@@ -1,1 +1,12 @@
-# Routing rules: task type -> agent, with a fallback. Stub: not built yet.
+# Global routing rules. Read by app/router.py.
+# Order for any task: the agent set on the task, then the project type's
+# default_agents, then `defaults` below, then `fallback` in the order listed.
+# An agent that is unavailable or has no adapter is skipped.
+
+defaults:           # task type -> agent
+  code: codex
+  review: claude_code
+  docs: claude_code
+  other: claude_code
+
+fallback: [claude_code, codex]

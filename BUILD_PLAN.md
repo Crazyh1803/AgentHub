@@ -19,7 +19,7 @@
              `--sandbox workspace-write` instead of `--full-auto`).
 - [x] 6. Context packer: build the brief within budget; UI shows a
        preview of the brief before sending
-- [ ] 7. Router: precedence rules + fallback when an agent is
+- [x] 7. Router: precedence rules + fallback when an agent is
        unavailable; tests
 - [ ] 8. Tasks + runs: task form; run in the background with htmx
        status polling; git snapshot, diff, commit;

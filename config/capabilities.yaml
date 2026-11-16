@@ -1,6 +1,6 @@
 # Every service the hub can reach, and how. One entry per adapter, keyed by
-# the adapter's name. The hub reads `brief_budget_chars` (the packer) today;
-# the router (step 7) reads the rest.
+# the adapter's name. In v0.1 the hub only reads `brief_budget_chars` (the
+# packer); the other fields describe the service for people and for v0.2.
 
 claude_code:
   route: cli

@@ -45,7 +45,7 @@ agent-hub/
     projects.py      # (added) loads types/*.yaml, creates and lists projects
     assets.py        # (added) asset index: scans a project folder into the DB
     packer.py        # builds the brief for a task
-    router.py        # reads routing.yaml + capabilities.yaml
+    router.py        # reads routing.yaml, picks the agent for a task
     adapters/
       __init__.py    # (added) finds every Adapter subclass in this folder
       base.py        # the Adapter interface + RunResult
@@ -237,6 +237,25 @@ The agent can still explore, but it starts already knowing the project.
   agent). `POST /projects/<id>/brief` packs the brief and shows it with its
   size against the budget. Nothing is stored or sent; step 8 turns this into
   the task form.
+
+## Router *(added)*
+
+`app/router.py` picks the agent for a task. `pick_agent(task_agent,
+task_type, project_type, routing, health)` is a pure function; it returns the
+agent, the reason, and who was skipped and why (for the UI and the run log).
+
+- Candidates, in order (decision 10): the agent set on the task (unless
+  `auto`), the project type's `default_agents[task_type]`, `defaults` in
+  `routing.yaml`, then `fallback` in `routing.yaml` in the order listed.
+- The first candidate that has an adapter and passed the health check wins.
+  One that is unavailable, or that v0.1 has no adapter for (`comfyui`,
+  `ollama`), is skipped. An agent chosen on the task falls back like any
+  other when it is unavailable.
+- If nothing is available the agent is `None`; the caller must not start a
+  run.
+- The router does not read `capabilities.yaml` in v0.1: health comes from
+  the adapters' `available()` and there is no quota-aware routing until v0.2.
+  (The spec's layout comment said it reads both files.)
 
 ## Themes
 
