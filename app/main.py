@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from app.adapters import check_health, load_adapters
 from app.assets import list_assets, scan_project
 from app.db import connect, init_db
+from app.packer import budget_for, build_brief
 from app.projects import (
     ProjectError,
     create_project,
@@ -23,6 +24,7 @@ from app.settings import ROOT, ensure_folders, load_settings
 WEB_DIR = ROOT / "web"
 THEMES_DIR = ROOT / "themes"
 TYPES_DIR = ROOT / "types"
+CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
 
 settings = load_settings()
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
@@ -80,8 +82,44 @@ def new_project(
 def project_page(request: Request, project_id: int) -> HTMLResponse:
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
-        context = {"project": project, "assets": list_assets(conn, project_id)}
+        context = {
+            "project": project,
+            "assets": list_assets(conn, project_id),
+            "agents": list(adapters),
+            "form": {},
+        }
     return _page(request, "project.html", context)
+
+
+@app.post("/projects/{project_id}/brief", response_class=HTMLResponse)
+def preview_brief(
+    request: Request,
+    project_id: int,
+    title: str = Form(""),
+    description: str = Form(""),
+    agent: str = Form(""),
+) -> HTMLResponse:
+    """Pack the brief for a task without sending it; htmx swaps in the preview."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        assets = list_assets(conn, project_id)
+    folder = Path(project["path"])
+    brief = error = None
+    if not title.strip():
+        error = "Give the task a title."
+    elif not folder.is_dir():
+        error = f"The project folder is missing: {folder}"
+    else:
+        budget = budget_for(agent, CAPABILITIES_FILE)
+        brief = build_brief(title, description, folder, assets, budget)
+    context = {
+        "project": project,
+        "agents": list(adapters),
+        "form": {"title": title, "description": description, "agent": agent},
+        "brief": brief,
+        "error": error,
+    }
+    return templates.TemplateResponse(request, "_brief.html", context)
 
 
 @app.post("/projects/{project_id}/rescan", response_class=HTMLResponse)

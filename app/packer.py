@@ -1,1 +1,154 @@
-"""Builds the brief for a task. Stub: not built yet."""
+"""Builds the brief for a task: plain markdown, under a size budget.
+
+Sections, in order (see ARCHITECTURE.md, "Context packer"):
+task, project summary, recent decisions, named files, output rules.
+"""
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+DEFAULT_BUDGET_CHARS = 24000
+DECISION_LINES = 10
+DECISION_LINES_WHEN_CUT = 5
+TEXT_TYPES = ("code", "doc", "data")    # asset types whose contents can be inlined
+SUMMARY_KEYS = ("name", "type", "goal", "stack", "conventions")
+
+OUTPUT_RULES = """\
+- Change only what this task needs. Stay inside this project folder.
+- Do not edit `project.yaml` or anything in `runs/`.
+- Do not run `git commit`; the hub commits your changes after the run.
+- Finish with a short report: what you changed, which files, and anything left open."""
+
+
+@dataclass
+class Brief:
+    text: str
+    budget: int
+    inlined: list[str] = field(default_factory=list)    # files sent in full
+    cuts: list[str] = field(default_factory=list)       # what was cut to fit
+
+    @property
+    def size(self) -> int:
+        return len(self.text)
+
+    @property
+    def over_budget(self) -> bool:
+        return self.size > self.budget
+
+
+def budget_for(agent: str, capabilities_file: Path) -> int:
+    """The agent's `brief_budget_chars` from capabilities.yaml, or the default."""
+    try:
+        data = yaml.safe_load(capabilities_file.read_text(encoding="utf-8")) or {}
+    except OSError:
+        data = {}
+    entry = data.get(agent) or {}
+    return int(entry.get("brief_budget_chars", DEFAULT_BUDGET_CHARS))
+
+
+def named_assets(text: str, assets: Sequence[Mapping]) -> list[Mapping]:
+    """The indexed files whose path appears in the text (either slash style)."""
+    text = text.replace("\\", "/")
+    found = []
+    for asset in assets:
+        # The path must stand alone: not part of a longer path or file name.
+        pattern = rf"(?<![\w./-]){re.escape(asset['path'])}(?![\w/-]|\.\w)"
+        if re.search(pattern, text, flags=re.IGNORECASE):
+            found.append(asset)
+    return found
+
+
+def build_brief(
+    title: str,
+    description: str,
+    folder: Path,
+    assets: Sequence[Mapping],
+    budget: int = DEFAULT_BUDGET_CHARS,
+) -> Brief:
+    """Pack the brief. `assets` are the project's asset index rows.
+
+    Over budget, cut file contents (largest first, replaced by their index
+    entry), then decisions down to 5 lines. The task and the output rules
+    are never cut, so a brief can still end up over budget.
+    """
+    summary = _project_summary(folder)
+    decisions = _decisions(folder)
+    named = named_assets(f"{title}\n{description}", assets)
+    contents = {a["path"]: _read_text(folder, a) for a in named}
+    contents = {path: text for path, text in contents.items() if text is not None}
+
+    def render(decision_lines: int) -> str:
+        files = [
+            _file_block(a["path"], contents[a["path"]]) if a["path"] in contents else _index_entry(a)
+            for a in named
+        ]
+        return _render(title, description, summary, decisions[:decision_lines], files)
+
+    cuts = []
+    text = render(DECISION_LINES)
+    while len(text) > budget and contents:
+        largest = max(contents, key=lambda path: len(contents[path]))
+        del contents[largest]
+        cuts.append(f"{largest}: contents replaced by its index entry")
+        text = render(DECISION_LINES)
+    if len(text) > budget and len(decisions) > DECISION_LINES_WHEN_CUT:
+        cuts.append(f"decisions cut to the first {DECISION_LINES_WHEN_CUT} lines")
+        text = render(DECISION_LINES_WHEN_CUT)
+    return Brief(text=text, budget=budget, inlined=list(contents), cuts=cuts)
+
+
+def _render(title: str, description: str, summary: dict, decisions: list[str], files: list[str]) -> str:
+    parts = [f"# Task: {title.strip()}"]
+    if description.strip():
+        parts.append(description.strip())
+    parts.append("## Project\n" + "\n".join(
+        f"- {key.capitalize()}: {summary.get(key) or '(not set)'}" for key in SUMMARY_KEYS
+    ))
+    parts.append("## Recent decisions\n" + ("\n".join(decisions) or "None recorded yet."))
+    if files:
+        parts.append("## Files named in the task\n" + "\n\n".join(files))
+    parts.append("## Output rules\n" + OUTPUT_RULES)
+    return "\n\n".join(parts) + "\n"
+
+
+def _project_summary(folder: Path) -> dict:
+    try:
+        data = yaml.safe_load((folder / "project.yaml").read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _decisions(folder: Path) -> list[str]:
+    """The non-blank lines of decisions.md; the file is newest-first."""
+    try:
+        text = (folder / "decisions.md").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return [line.rstrip() for line in text.splitlines() if line.strip()]
+
+
+def _read_text(folder: Path, asset: Mapping) -> str | None:
+    """A text file's contents, or None if it is binary or cannot be read."""
+    if asset["type"] not in TEXT_TYPES:
+        return None
+    try:
+        return (folder / asset["path"]).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _file_block(path: str, text: str) -> str:
+    """The file in a code fence longer than any run of backticks inside it."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"### `{path}`\n{fence}\n{text.rstrip()}\n{fence}"
+
+
+def _index_entry(asset: Mapping) -> str:
+    tags = f", tags: {asset['tags'].replace(',', ', ')}" if asset["tags"] else ""
+    return f"- `{asset['path']}` ({asset['type']}, {asset['size']} bytes{tags})"

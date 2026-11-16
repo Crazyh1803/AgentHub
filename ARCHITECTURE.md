@@ -70,6 +70,7 @@ agent-hub/
       _projects.html # project list + "New project" form; htmx swaps it
       _assets.html   # asset table + Rescan button; htmx swaps it
       _health.html   # adapter availability in the header + Recheck button
+      _brief.html    # brief preview form + the packed brief; htmx swaps it
     vendor/
       htmx.min.js    # (added) htmx 2.0.4, vendored, no build step
     base.css         # (added) layout CSS; uses theme variables only
@@ -121,6 +122,11 @@ MyGame/
    so the packer's "first 10 lines" are all decisions).
 4. `git init`, then one commit: `hub: create project <name>`.
 5. The `projects` row is inserted last.
+
+Before step 2 the hub checks that git has a name and email to commit with
+(`git var GIT_AUTHOR_IDENT`) and stops with instructions if not; it never
+sets git config itself. If any later step fails, the new folder is deleted
+again, so nothing half-made is left and the name can be reused.
 
 Type templates are copied from the spec as-is. Agents and tools a template
 names that v0.1 has no adapter for (`comfyui`, `ollama`, the 3d-print
@@ -186,7 +192,8 @@ class RunResult:
 - The executable is resolved with `shutil.which`, args are a list,
   `shell=False`, and the brief is always written to the CLI's stdin.
   Claude Code: `claude -p --permission-mode acceptEdits`. Codex:
-  `codex exec --full-auto -`.
+  `codex exec --sandbox workspace-write -` (`--full-auto` is gone from
+  codex-cli 0.166).
 - `run()` never raises for a missing CLI or a timeout: it returns exit code
   127 (not found) or 124 (timed out after 30 minutes) with the reason in
   `stderr`.
@@ -207,6 +214,29 @@ The brief is plain markdown, under a size budget set per agent:
 5. Output rules: what to change, what not to touch, how to report back
 
 The agent can still explore, but it starts already knowing the project.
+
+*(added)* How the packer works in v0.1 (`app/packer.py`):
+
+- `build_brief(title, description, folder, assets, budget)` reads only files
+  in the project folder plus the asset index rows it is given; it never
+  touches the database. It returns the text, the budget, the files inlined
+  and a list of what was cut.
+- A task "names" a file when a path from the asset index appears in its title
+  or description (either slash style, any case, not as part of a longer
+  path). Text files (`code`, `doc`, `data`) are inlined in a code fence;
+  anything else, or a file that cannot be read, gets its index entry (path,
+  type, size, tags). A file that is not in the index yet is not found, so
+  Rescan first.
+- "Lines" of `decisions.md` are its non-blank lines.
+- The budget is `brief_budget_chars` in the agent's `capabilities.yaml`
+  entry, default 24000. Cuts follow decision 13. The task and the output
+  rules are never cut, so a very long task can still be over budget; the
+  preview says so.
+- The output rules are one fixed block of text at the top of the module.
+- Preview: the project page has a "Brief preview" panel (title, description,
+  agent). `POST /projects/<id>/brief` packs the brief and shows it with its
+  size against the budget. Nothing is stored or sent; step 8 turns this into
+  the task form.
 
 ## Themes
 

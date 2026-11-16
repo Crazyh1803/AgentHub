@@ -1,7 +1,9 @@
 """Project types and project creation."""
 
+import os
 import re
 import shutil
+import stat
 import sqlite3
 import subprocess
 from datetime import datetime, timezone
@@ -57,25 +59,56 @@ def create_project(
     git = shutil.which("git")
     if git is None:
         raise ProjectError("git was not found on PATH; it is needed to create a project.")
+    if not _git_knows_user(git, projects_root):
+        raise ProjectError(
+            "Git does not know who you are yet, so it cannot commit. Run these "
+            "once in a terminal, then try again: "
+            'git config --global user.name "Your Name" and '
+            'git config --global user.email "you@example.com"'
+        )
 
     created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     folder.mkdir(parents=True)
-    for sub in dict.fromkeys([*project_type.get("folders", []), *ALWAYS_FOLDERS]):
-        (folder / sub).mkdir(parents=True, exist_ok=True)
-    _keep_empty_folders(folder)
-    _write_project_yaml(folder, name, project_type["name"], goal.strip(), created_at)
-    (folder / "decisions.md").write_text("", encoding="utf-8")
+    try:
+        for sub in dict.fromkeys([*project_type.get("folders", []), *ALWAYS_FOLDERS]):
+            (folder / sub).mkdir(parents=True, exist_ok=True)
+        _keep_empty_folders(folder)
+        _write_project_yaml(folder, name, project_type["name"], goal.strip(), created_at)
+        (folder / "decisions.md").write_text("", encoding="utf-8")
 
-    _git(git, folder, "init")
-    _git(git, folder, "add", "-A")
-    _git(git, folder, "commit", "-m", f"hub: create project {name}")
+        _git(git, folder, "init")
+        _git(git, folder, "add", "-A")
+        _git(git, folder, "commit", "-m", f"hub: create project {name}")
 
-    conn.execute(
-        "INSERT INTO projects (name, type, path, created_at) VALUES (?, ?, ?, ?)",
-        (name, project_type["name"], str(folder), created_at),
-    )
-    conn.commit()
+        conn.execute(
+            "INSERT INTO projects (name, type, path, created_at) VALUES (?, ?, ?, ?)",
+            (name, project_type["name"], str(folder), created_at),
+        )
+        conn.commit()
+    except Exception:
+        # Leave nothing half-made behind, so the same name can be tried again.
+        _remove_folder(folder)
+        raise
     return folder
+
+
+def _git_knows_user(git: str, cwd: Path) -> bool:
+    """True if git has a name and email to commit with."""
+    for ident in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        result = subprocess.run([git, "var", ident], cwd=cwd, capture_output=True, shell=False)
+        if result.returncode != 0:
+            return False
+    return True
+
+
+def _remove_folder(folder: Path) -> None:
+    """Delete a folder this module just created. Git marks its object files
+    read-only, which Windows refuses to delete until the flag is cleared."""
+    def clear_read_only(function, path, _exc):
+        os.chmod(path, stat.S_IWRITE)
+        function(path)
+
+    shutil.rmtree(folder, onexc=clear_read_only)
 
 
 def _write_project_yaml(folder: Path, name: str, type_name: str, goal: str, created_at: str) -> None:

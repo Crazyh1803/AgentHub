@@ -1,1 +1,21 @@
-# Every service the hub can reach, and how. Stub: not built yet.
+# Every service the hub can reach, and how. One entry per adapter, keyed by
+# the adapter's name. The hub reads `brief_budget_chars` (the packer) today;
+# the router (step 7) reads the rest.
+
+claude_code:
+  route: cli
+  command: claude -p
+  check: claude --version
+  auth: claude-login
+  cost: subscription
+  brief_budget_chars: 24000     # about 4 characters per token
+  good_for: [code, review, docs]
+
+codex:
+  route: cli
+  command: codex exec
+  check: codex --version
+  auth: chatgpt-login
+  cost: subscription
+  brief_budget_chars: 24000
+  good_for: [code, refactor, tests]

@@ -88,3 +88,36 @@ def test_unsafe_names_are_rejected(conn, settings, name):
     with pytest.raises(ProjectError, match="Name must"):
         create_project(conn, settings.projects_root, TYPES["game"], name)
     assert list(settings.projects_root.iterdir()) == []
+
+
+def test_missing_git_identity_is_explained_before_anything_is_created(conn, settings, monkeypatch, tmp_path):
+    for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.delenv(name)
+    empty_config = tmp_path / "gitconfig"
+    empty_config.write_text("[user]\n\tuseConfigOnly = true\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty_config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    with pytest.raises(ProjectError, match="Git does not know who you are"):
+        create_project(conn, settings.projects_root, TYPES["utility"], "Tool")
+    assert not (settings.projects_root / "Tool").exists()
+
+
+def test_a_failed_creation_leaves_no_folder_so_the_name_can_be_reused(conn, settings, monkeypatch):
+    from app import projects
+
+    real_git = projects._git
+
+    def failing_commit(git_exe, folder, *args):
+        if args[0] == "commit":
+            raise ProjectError("git commit failed")
+        real_git(git_exe, folder, *args)
+
+    monkeypatch.setattr(projects, "_git", failing_commit)
+    with pytest.raises(ProjectError, match="git commit failed"):
+        create_project(conn, settings.projects_root, TYPES["utility"], "Tool")
+    assert not (settings.projects_root / "Tool").exists()
+    assert list_projects(conn) == []
+
+    monkeypatch.setattr(projects, "_git", real_git)
+    assert create_project(conn, settings.projects_root, TYPES["utility"], "Tool").is_dir()

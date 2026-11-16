@@ -82,3 +82,30 @@ def test_new_project_form_shows_errors_and_keeps_input(client):
 
     unknown = client.post("/projects", data={"name": "Other", "type": "nope"})
     assert "Pick a project type" in unknown.text
+
+
+def test_project_page_has_the_brief_preview_form(client):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    page = client.get("/projects/1").text
+    assert 'hx-post="/projects/1/brief"' in page
+    assert ">codex</option>" in page
+
+
+def test_brief_preview_shows_the_packed_brief(client):
+    client.post("/projects", data={"name": "MyGame", "type": "game", "goal": "Fun"})
+    response = client.post(
+        "/projects/1/brief",
+        data={"title": "Read project.yaml", "description": "Check it.", "agent": "codex"},
+    )
+    assert response.status_code == 200
+    assert "# Task: Read project.yaml" in response.text
+    assert "- Goal: Fun" in response.text
+    assert "### `project.yaml`" in response.text
+    assert "of 24000 characters" in response.text
+
+
+def test_brief_preview_needs_a_title(client):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    response = client.post("/projects/1/brief", data={"title": " ", "agent": "codex"})
+    assert "Give the task a title." in response.text
+    assert "# Task" not in response.text

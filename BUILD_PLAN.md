@@ -13,10 +13,11 @@
 - [x] 5. Adapters: base.py, claude_code.py, codex.py; available()
        health check shown in the UI header; run() with stdin or
        brief file, tested with a trivial prompt
-       - [ ] Still open: a real reply from each CLI. On 2026-11-16
-             `claude -p` returned 401 (not logged in) and codex was
-             not installed, so run() is only proven with a stand-in CLI.
-- [ ] 6. Context packer: build the brief within budget; UI shows a
+       - [x] A real reply from each CLI: on the new machine both
+             adapters answered a trivial prompt with exit code 0
+             (claude 2.1.308, codex-cli 0.166; codex needed
+             `--sandbox workspace-write` instead of `--full-auto`).
+- [x] 6. Context packer: build the brief within budget; UI shows a
        preview of the brief before sending
 - [ ] 7. Router: precedence rules + fallback when an agent is
        unavailable; tests
