@@ -1,11 +1,30 @@
 from contextlib import closing
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import main
+from app.adapters.base import Adapter, RunResult
 from app.db import connect, init_db
 from app.settings import Settings
+
+
+class FakeAgent(Adapter):
+    """Stands in for a CLI: writes one file and reports what it was sent."""
+
+    name = "fake"
+
+    def __init__(self, exit_code=0):
+        self.exit_code = exit_code
+
+    def run(self, brief, workdir):
+        (workdir / "src" / "hello.txt").write_text("hello\n", encoding="utf-8")
+        now = datetime.now(timezone.utc)
+        return RunResult(
+            agent=self.name, started_at=now, finished_at=now, duration_s=1.5,
+            exit_code=self.exit_code, stdout=f"got {len(brief)} characters", stderr="",
+        )
 
 
 @pytest.fixture

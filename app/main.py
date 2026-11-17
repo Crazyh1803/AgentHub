@@ -1,16 +1,17 @@
 """FastAPI routes."""
 
+import json
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
-from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app.adapters import check_health, load_adapters
 from app.assets import list_assets, scan_project
-from app.db import connect, init_db
+from app.db import TASK_TYPES, connect, init_db
 from app.packer import budget_for, build_brief
 from app.projects import (
     ProjectError,
@@ -19,12 +20,23 @@ from app.projects import (
     list_projects,
     load_types,
 )
+from app.router import AUTO, load_routing, pick_agent
+from app.runs import (
+    create_task,
+    execute_run,
+    fail_unfinished_runs,
+    get_run,
+    list_runs,
+    project_is_busy,
+    start_run,
+)
 from app.settings import ROOT, ensure_folders, load_settings
 
 WEB_DIR = ROOT / "web"
 THEMES_DIR = ROOT / "themes"
 TYPES_DIR = ROOT / "types"
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
+ROUTING_FILE = ROOT / "config" / "routing.yaml"
 
 settings = load_settings()
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
@@ -37,6 +49,7 @@ async def lifespan(app: FastAPI):
     ensure_folders(settings)
     with closing(connect(settings.db_path)) as conn:
         init_db(conn)
+        fail_unfinished_runs(conn)
     health.update(check_health(adapters))
     yield
 
@@ -85,8 +98,8 @@ def project_page(request: Request, project_id: int) -> HTMLResponse:
         context = {
             "project": project,
             "assets": list_assets(conn, project_id),
-            "agents": list(adapters),
-            "form": {},
+            "runs": list_runs(conn, project_id),
+            **_task_context({}),
         }
     return _page(request, "project.html", context)
 
@@ -97,29 +110,56 @@ def preview_brief(
     project_id: int,
     title: str = Form(""),
     description: str = Form(""),
-    agent: str = Form(""),
+    type: str = Form("code"),
+    agent: str = Form(AUTO),
 ) -> HTMLResponse:
-    """Pack the brief for a task without sending it; htmx swaps in the preview."""
+    """Route and pack a task without sending it; htmx swaps in the preview."""
+    form = {"title": title, "description": description, "type": type, "agent": agent}
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
-        assets = list_assets(conn, project_id)
-    folder = Path(project["path"])
-    brief = error = None
-    if not title.strip():
-        error = "Give the task a title."
-    elif not folder.is_dir():
-        error = f"The project folder is missing: {folder}"
-    else:
-        budget = budget_for(agent, CAPABILITIES_FILE)
-        brief = build_brief(title, description, folder, assets, budget)
-    context = {
-        "project": project,
-        "agents": list(adapters),
-        "form": {"title": title, "description": description, "agent": agent},
-        "brief": brief,
-        "error": error,
-    }
-    return templates.TemplateResponse(request, "_brief.html", context)
+        route, brief, error = _plan_task(conn, project, form)
+    context = {"project": project, "route": route, "brief": brief, "error": error, **_task_context(form)}
+    return templates.TemplateResponse(request, "_task.html", context)
+
+
+@app.post("/projects/{project_id}/tasks", response_class=HTMLResponse)
+def send_task(
+    request: Request,
+    background: BackgroundTasks,
+    project_id: int,
+    title: str = Form(""),
+    description: str = Form(""),
+    type: str = Form("code"),
+    agent: str = Form(AUTO),
+) -> Response:
+    """Create the task, start its run in the background, go to the run page."""
+    form = {"title": title, "description": description, "type": type, "agent": agent}
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        route, brief, error = _plan_task(conn, project, form)
+        if not error and project_is_busy(conn, project_id):
+            error = "This project already has a run in progress. Wait for it to finish."
+        if error:
+            context = {"project": project, "route": route, "error": error, **_task_context(form)}
+            return templates.TemplateResponse(request, "_task.html", context)
+        task_id = create_task(conn, project_id, title, description, type, agent)
+        run_id = start_run(conn, task_id, route.agent)
+    note = "; ".join([route.reason, *route.skipped])
+    background.add_task(
+        _run_and_rescan, run_id, project_id, adapters[route.agent], brief.text, Path(project["path"]), note
+    )
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+@app.get("/runs/{run_id}", response_class=HTMLResponse)
+def run_page(request: Request, run_id: int) -> HTMLResponse:
+    return _page(request, "run.html", _run_context(run_id))
+
+
+@app.get("/runs/{run_id}/status", response_class=HTMLResponse)
+def run_status(request: Request, run_id: int) -> HTMLResponse:
+    """The run section alone; the page polls this while the run is going."""
+    return templates.TemplateResponse(request, "_run.html", _run_context(run_id))
 
 
 @app.post("/projects/{project_id}/rescan", response_class=HTMLResponse)
@@ -167,4 +207,60 @@ def _projects_context(conn, form: dict | None = None, error: str | None = None) 
         "types": load_types(TYPES_DIR).values(),
         "form": form or {},
         "error": error,
+    }
+
+
+def _task_context(form: dict) -> dict:
+    return {
+        "form": form,
+        "task_types": TASK_TYPES,
+        "agents": [AUTO, *adapters],
+    }
+
+
+def _plan_task(conn, project, form: dict):
+    """Pick the agent and pack the brief. Returns (route, brief, error)."""
+    folder = Path(project["path"])
+    if not form["title"].strip():
+        return None, None, "Give the task a title."
+    if form["type"] not in TASK_TYPES:
+        return None, None, "Pick a task type."
+    if not folder.is_dir():
+        return None, None, f"The project folder is missing: {folder}"
+    project_type = load_types(TYPES_DIR).get(project["type"], {})
+    route = pick_agent(form["agent"], form["type"], project_type, load_routing(ROUTING_FILE), health)
+    if route.agent is None:
+        return route, None, "No agent is available. Check the CLIs, then press Recheck."
+    brief = build_brief(
+        form["title"],
+        form["description"],
+        folder,
+        list_assets(conn, project["id"]),
+        budget_for(route.agent, CAPABILITIES_FILE),
+    )
+    return route, brief, None
+
+
+def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: Path, note: str) -> None:
+    """The background job: do the run, then bring the asset index up to date."""
+    execute_run(settings.db_path, run_id, adapter, brief, folder, note)
+    with closing(connect(settings.db_path)) as conn:
+        if folder.is_dir():
+            scan_project(conn, project_id, folder)
+
+
+def _run_context(run_id: int) -> dict:
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    try:
+        brief_file = Path(run["project_path"]) / "runs" / f"{run_id}-brief.md"
+        brief = brief_file.read_text(encoding="utf-8")
+    except OSError:
+        brief = ""
+    return {
+        "run": run,
+        "brief": brief,
+        "files_changed": json.loads(run["files_changed"] or "[]"),
     }

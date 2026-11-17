@@ -1,3 +1,12 @@
+from contextlib import closing
+
+import pytest
+from conftest import FakeAgent
+
+from app import main
+from app.db import connect
+
+
 def test_index_serves_page_with_comfy_theme(client):
     response = client.get("/")
     assert response.status_code == 200
@@ -109,3 +118,67 @@ def test_brief_preview_needs_a_title(client):
     response = client.post("/projects/1/brief", data={"title": " ", "agent": "codex"})
     assert "Give the task a title." in response.text
     assert "# Task" not in response.text
+
+
+@pytest.fixture
+def fake_agent(monkeypatch):
+    """Replace the real CLIs with a stand-in that writes one file."""
+    agent = FakeAgent()
+    monkeypatch.setattr(main, "adapters", {"claude_code": agent, "codex": agent})
+    return agent
+
+
+def test_preview_says_which_agent_would_get_the_task_and_why(client):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    response = client.post(
+        "/projects/1/brief", data={"title": "Add jumping", "type": "code", "agent": "auto"}
+    )
+    # The game type sends code to codex, which is down in these tests.
+    assert "<strong>claude_code</strong>" in response.text
+    assert "codex (default for code tasks in the game type) is unavailable" in response.text
+
+
+def test_sending_a_task_runs_it_and_the_run_page_shows_the_result(client, fake_agent):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    response = client.post(
+        "/projects/1/tasks",
+        data={"title": "Say hello", "description": "", "type": "docs", "agent": "claude_code"},
+    )
+    assert response.headers["HX-Redirect"] == "/runs/1"
+
+    # TestClient finishes the background run before it returns.
+    page = client.get("/runs/1").text
+    assert "Run #1: Say hello" in page
+    assert "done" in page
+    assert "src/hello.txt" in page
+    assert "+hello" in page
+    assert "# Task: Say hello" in page
+    assert "hx-trigger" not in page
+
+    project = client.get("/projects/1").text
+    assert 'href="/runs/1"' in project
+    assert "src/hello.txt" in project       # the asset index was rescanned
+
+
+def test_a_run_in_progress_polls_and_blocks_a_second_task(client, settings, fake_agent):
+    from app.runs import create_task, start_run
+
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    with closing(connect(settings.db_path)) as conn:
+        start_run(conn, create_task(conn, 1, "Slow one", "", "code", "auto"), "claude_code")
+
+    status = client.get("/runs/1/status").text
+    assert 'hx-get="/runs/1/status"' in status
+    assert "running" in status
+
+    response = client.post("/projects/1/tasks", data={"title": "Another", "type": "code"})
+    assert "HX-Redirect" not in response.headers
+    assert "already has a run in progress" in response.text
+
+
+def test_no_available_agent_is_an_error_not_a_run(client, monkeypatch, fake_agent):
+    monkeypatch.setattr(main, "health", {"claude_code": False, "codex": False})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    response = client.post("/projects/1/tasks", data={"title": "Anything", "type": "code"})
+    assert "No agent is available" in response.text
+    assert client.get("/runs/1").status_code == 404

@@ -161,7 +161,7 @@ textarea {
   resize: vertical;
 }
 
-pre.brief {
+pre.block {
   max-height: 32rem;
   margin: 1rem 0 0;
   padding: 1rem;
@@ -171,4 +171,13 @@ pre.brief {
   background: var(--bg);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.failed {
+  color: var(--accent);
 }

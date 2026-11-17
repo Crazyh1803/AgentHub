@@ -142,11 +142,15 @@ def _read_text(folder: Path, asset: Mapping) -> str | None:
         return None
 
 
-def _file_block(path: str, text: str) -> str:
-    """The file in a code fence longer than any run of backticks inside it."""
+def fenced(text: str) -> str:
+    """The text in a code fence longer than any run of backticks inside it."""
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     fence = "`" * max(3, longest + 1)
-    return f"### `{path}`\n{fence}\n{text.rstrip()}\n{fence}"
+    return f"{fence}\n{text.rstrip()}\n{fence}"
+
+
+def _file_block(path: str, text: str) -> str:
+    return f"### `{path}`\n{fenced(text)}"
 
 
 def _index_entry(asset: Mapping) -> str:

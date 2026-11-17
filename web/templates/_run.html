@@ -1,0 +1,42 @@
+{# While the run is going this section reloads itself every 2 seconds. #}
+<div id="run" {% if run.finished_at is none %}hx-get="/runs/{{ run.id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <section class="panel">
+    <h2>Run #{{ run.id }}: {{ run.title }}</h2>
+    <dl>
+      <dt>Project</dt><dd><a href="/projects/{{ run.project_id }}">{{ run.project_name }}</a></dd>
+      <dt>Status</dt><dd>{% include "_run_status.html" %}</dd>
+      <dt>Agent</dt><dd>{{ run.agent }}{% if run.asked_agent != run.agent %} <span class="muted">(the task asked for {{ run.asked_agent }})</span>{% endif %}</dd>
+      <dt>Task type</dt><dd>{{ run.task_type }}</dd>
+      <dt>Started (UTC)</dt><dd>{{ run.started_at[:19].replace("T", " ") }}</dd>
+      {% if run.finished_at is not none %}
+      <dt>Duration</dt><dd>{{ run.duration_s|round(1) }} s</dd>
+      <dt>Exit code</dt><dd>{{ run.exit_code }}</dd>
+      <dt>Files changed</dt><dd>{% for path in files_changed %}<code>{{ path }}</code>{{ ", " if not loop.last }}{% else %}none{% endfor %}</dd>
+      {% endif %}
+    </dl>
+  </section>
+
+  {% if run.finished_at is not none %}
+  <section class="panel">
+    <h2>Output</h2>
+    <pre class="block">{{ run.stdout or "(no output)" }}</pre>
+  </section>
+  {% if run.diff %}
+  <section class="panel">
+    <h2>Diff</h2>
+    <pre class="block">{{ run.diff }}</pre>
+  </section>
+  {% endif %}
+  {% if run.stderr %}
+  <section class="panel">
+    <h2>Errors and log (stderr)</h2>
+    <pre class="block">{{ run.stderr }}</pre>
+  </section>
+  {% endif %}
+  {% endif %}
+
+  <section class="panel">
+    <h2>Brief sent</h2>
+    <pre class="block">{{ brief or "(not written yet)" }}</pre>
+  </section>
+</div>

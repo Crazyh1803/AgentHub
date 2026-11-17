@@ -1,0 +1,132 @@
+import json
+import subprocess
+from contextlib import closing
+
+import pytest
+from conftest import FakeAgent
+
+from app.db import connect, init_db
+from app.projects import create_project, load_types
+from app.runs import (
+    EXIT_HUB_ERROR,
+    create_task,
+    execute_run,
+    fail_unfinished_runs,
+    get_run,
+    list_runs,
+    project_is_busy,
+    start_run,
+)
+from app.settings import ROOT
+
+TYPES = load_types(ROOT / "types")
+
+
+@pytest.fixture
+def conn(settings, git_identity):
+    settings.projects_root.mkdir()
+    with closing(connect(settings.db_path)) as conn:
+        init_db(conn)
+        yield conn
+
+
+@pytest.fixture
+def folder(conn, settings):
+    return create_project(conn, settings.projects_root, TYPES["utility"], "Tool")
+
+
+def new_run(conn, title="Say hello"):
+    task_id = create_task(conn, 1, title, "", "code", "auto")
+    return start_run(conn, task_id, "fake")
+
+
+def git(folder, *args):
+    result = subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True)
+    return result.stdout.strip()
+
+
+def test_a_run_is_recorded_with_its_diff_and_two_commits(conn, settings, folder):
+    run_id = new_run(conn)
+    assert project_is_busy(conn, 1)
+
+    execute_run(settings.db_path, run_id, FakeAgent(), "the brief", folder, "chosen on the task")
+
+    run = get_run(conn, run_id)
+    assert run["exit_code"] == 0
+    assert run["stdout"] == "got 9 characters"
+    assert run["duration_s"] == 1.5
+    assert run["finished_at"] is not None
+    assert json.loads(run["files_changed"]) == ["src/hello.txt"]
+    assert "+hello" in run["diff"]
+    assert run["brief_path"] == "runs/1-brief.md"
+    assert not project_is_busy(conn, 1)
+    assert conn.execute("SELECT status FROM tasks").fetchone()[0] == "done"
+
+    assert (folder / "runs" / "1-brief.md").read_text(encoding="utf-8") == "the brief"
+    assert git(folder, "log", "--format=%s").splitlines() == [
+        "hub: run 1 - Say hello",
+        "hub: snapshot before run 1",
+        "hub: create project Tool",
+    ]
+    assert git(folder, "status", "--porcelain") == ""
+
+
+def test_the_run_file_holds_the_outcome(conn, settings, folder):
+    execute_run(settings.db_path, new_run(conn), FakeAgent(), "the brief", folder, "chosen on the task")
+
+    report = (folder / "runs" / "1.md").read_text(encoding="utf-8")
+    assert report.startswith("# Run 1: Say hello")
+    assert "- Agent: fake (chosen on the task)" in report
+    assert "- Exit code: 0" in report
+    assert "- Files changed: src/hello.txt" in report
+    assert "got 9 characters" in report
+    assert "+hello" in report
+
+
+def test_work_done_before_the_run_goes_in_the_snapshot_not_the_diff(conn, settings, folder):
+    (folder / "notes" / "mine.md").write_text("my own edit\n", encoding="utf-8")
+    run_id = new_run(conn)
+    execute_run(settings.db_path, run_id, FakeAgent(), "the brief", folder)
+
+    run = get_run(conn, run_id)
+    assert json.loads(run["files_changed"]) == ["src/hello.txt"]
+    assert "my own edit" not in run["diff"]
+    assert "notes/mine.md" in git(folder, "show", "--name-only", "--format=", "HEAD~1")
+
+
+def test_a_failing_agent_marks_the_task_failed_but_still_commits(conn, settings, folder):
+    run_id = new_run(conn)
+    execute_run(settings.db_path, run_id, FakeAgent(exit_code=3), "the brief", folder)
+
+    assert get_run(conn, run_id)["exit_code"] == 3
+    assert conn.execute("SELECT status FROM tasks").fetchone()[0] == "failed"
+    assert git(folder, "status", "--porcelain") == ""
+
+
+def test_a_hub_failure_is_recorded_instead_of_raised(conn, settings, folder, tmp_path):
+    run_id = new_run(conn)
+    not_a_repo = tmp_path / "plain"
+    not_a_repo.mkdir()
+    execute_run(settings.db_path, run_id, FakeAgent(), "the brief", not_a_repo)
+
+    run = get_run(conn, run_id)
+    assert run["exit_code"] == EXIT_HUB_ERROR
+    assert "Hub error: git" in run["stderr"]
+    assert run["finished_at"] is not None
+
+
+def test_runs_cut_off_by_a_restart_are_marked_failed(conn, folder):
+    run_id = new_run(conn)
+    assert fail_unfinished_runs(conn) == 1
+
+    run = get_run(conn, run_id)
+    assert run["exit_code"] == EXIT_HUB_ERROR
+    assert "hub stopped" in run["stderr"]
+    assert conn.execute("SELECT status FROM tasks").fetchone()[0] == "failed"
+    assert fail_unfinished_runs(conn) == 0
+
+
+def test_runs_are_listed_newest_first_with_their_task(conn, settings, folder):
+    execute_run(settings.db_path, new_run(conn, "First"), FakeAgent(), "b", folder)
+    execute_run(settings.db_path, new_run(conn, "Second"), FakeAgent(), "b", folder)
+    assert [run["title"] for run in list_runs(conn, 1)] == ["Second", "First"]

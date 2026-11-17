@@ -45,6 +45,7 @@ agent-hub/
     projects.py      # (added) loads types/*.yaml, creates and lists projects
     assets.py        # (added) asset index: scans a project folder into the DB
     packer.py        # builds the brief for a task
+    runs.py          # (added) tasks and runs: records them, executes one run around git
     router.py        # reads routing.yaml, picks the agent for a task
     adapters/
       __init__.py    # (added) finds every Adapter subclass in this folder
@@ -70,7 +71,11 @@ agent-hub/
       _projects.html # project list + "New project" form; htmx swaps it
       _assets.html   # asset table + Rescan button; htmx swaps it
       _health.html   # adapter availability in the header + Recheck button
-      _brief.html    # brief preview form + the packed brief; htmx swaps it
+      _task.html     # task form, brief preview and Send button; htmx swaps it
+      _runs.html     # run log table on the project page
+      run.html       # one run
+      _run.html      # the run's details; reloads itself every 2 s while running
+      _run_status.html # running / done / failed text
     vendor/
       htmx.min.js    # (added) htmx 2.0.4, vendored, no build step
     base.css         # (added) layout CSS; uses theme variables only
@@ -256,6 +261,34 @@ agent, the reason, and who was skipped and why (for the UI and the run log).
 - The router does not read `capabilities.yaml` in v0.1: health comes from
   the adapters' `available()` and there is no quota-aware routing until v0.2.
   (The spec's layout comment said it reads both files.)
+
+## Tasks and runs *(added)*
+
+`app/runs.py` holds the task and run queries and `execute_run()`. In v0.1
+sending a task creates one task and one run.
+
+1. The task form on the project page (title, description, type, agent or
+   `auto`) has two buttons. "Preview brief" (`POST /projects/<id>/brief`)
+   routes and packs without storing anything. "Send to agent"
+   (`POST /projects/<id>/tasks`) routes, packs, inserts the task and the run
+   row, starts the run as a FastAPI background task and redirects to
+   `/runs/<id>`.
+2. A project runs one task at a time; a second Send is refused while a run
+   is in progress. If no agent is available nothing is created.
+3. `execute_run()`: write the brief to `runs/<id>-brief.md`; commit
+   `hub: snapshot before run <id>` (always, because the brief file is new);
+   run the adapter; `git add -A` and record the diff and changed files
+   against the snapshot commit; write `runs/<id>.md` (agent and routing
+   reason, times, exit code, output, stderr, diff); commit
+   `hub: run <id> - <task title>`; save the result on the run row.
+   `brief_path` is the brief file, relative to the project.
+4. Task status: `pending`, `running`, then `done` (exit code 0) or `failed`.
+   A hub-side failure (git, files) is recorded as exit code 125 with
+   `Hub error: ...` in `stderr`; it is never raised. Runs left unfinished by
+   a hub restart are marked failed the same way at startup.
+5. After the run the asset index is rescanned.
+6. The run page polls `GET /runs/<id>/status` every 2 seconds until the run
+   has finished. The project page lists its runs, newest first.
 
 ## Themes
 

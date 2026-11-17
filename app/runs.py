@@ -1,0 +1,186 @@
+"""Tasks and runs: records them, and executes one run wrapped in git commits.
+
+See ARCHITECTURE.md, "Tasks and runs" and decision 11.
+"""
+
+import json
+import shutil
+import sqlite3
+import subprocess
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+from app.adapters.base import Adapter, RunResult
+from app.db import connect
+from app.packer import fenced
+
+EXIT_HUB_ERROR = 125    # the hub itself failed (git, files), not the agent
+
+
+class RunError(Exception):
+    """The hub could not do its part of a run."""
+
+
+def create_task(
+    conn: sqlite3.Connection, project_id: int, title: str, description: str, task_type: str, agent: str
+) -> int:
+    cursor = conn.execute(
+        "INSERT INTO tasks (project_id, title, description, type, agent, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (project_id, title.strip(), description.strip(), task_type, agent, _now()),
+    )
+    conn.commit()
+    return cursor.lastrowid
+
+
+def start_run(conn: sqlite3.Connection, task_id: int, agent: str) -> int:
+    """Insert the run row (so its id exists) and mark the task as running."""
+    cursor = conn.execute(
+        "INSERT INTO runs (task_id, agent, started_at) VALUES (?, ?, ?)", (task_id, agent, _now())
+    )
+    conn.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (task_id,))
+    conn.commit()
+    return cursor.lastrowid
+
+
+RUN_QUERY = """
+SELECT runs.*, tasks.title, tasks.description, tasks.type AS task_type,
+       tasks.agent AS asked_agent, tasks.project_id,
+       projects.name AS project_name, projects.path AS project_path
+FROM runs
+JOIN tasks ON tasks.id = runs.task_id
+JOIN projects ON projects.id = tasks.project_id
+"""
+
+
+def get_run(conn: sqlite3.Connection, run_id: int) -> sqlite3.Row | None:
+    return conn.execute(RUN_QUERY + "WHERE runs.id = ?", (run_id,)).fetchone()
+
+
+def list_runs(conn: sqlite3.Connection, project_id: int) -> list[sqlite3.Row]:
+    """The project's runs, newest first."""
+    return conn.execute(
+        RUN_QUERY + "WHERE tasks.project_id = ? ORDER BY runs.id DESC", (project_id,)
+    ).fetchall()
+
+
+def project_is_busy(conn: sqlite3.Connection, project_id: int) -> bool:
+    """True while a run is in progress; two runs would fight over the git tree."""
+    row = conn.execute(
+        "SELECT 1 FROM runs JOIN tasks ON tasks.id = runs.task_id "
+        "WHERE tasks.project_id = ? AND runs.finished_at IS NULL LIMIT 1",
+        (project_id,),
+    ).fetchone()
+    return row is not None
+
+
+def fail_unfinished_runs(conn: sqlite3.Connection) -> int:
+    """At startup: a run with no end time was cut off when the hub stopped."""
+    cursor = conn.execute(
+        "UPDATE runs SET finished_at = ?, exit_code = ?, stderr = ? WHERE finished_at IS NULL",
+        (_now(), EXIT_HUB_ERROR, "Hub error: the hub stopped while this run was in progress."),
+    )
+    conn.execute("UPDATE tasks SET status = 'failed' WHERE status = 'running'")
+    conn.commit()
+    return cursor.rowcount
+
+
+def execute_run(
+    db_path: Path, run_id: int, adapter: Adapter, brief: str, folder: Path, route_note: str = ""
+) -> None:
+    """Do one run from start to finish. Meant for a background thread.
+
+    Brief file, snapshot commit, agent, diff, runs/<id>.md, run commit, then
+    the result is saved. Never raises: a hub failure is recorded on the run.
+    """
+    with closing(connect(db_path)) as conn:
+        run = get_run(conn, run_id)
+        brief_path = f"runs/{run_id}-brief.md"
+        result = None
+        try:
+            git = shutil.which("git")
+            if git is None:
+                raise RunError("git was not found on PATH")
+            (folder / "runs").mkdir(exist_ok=True)
+            (folder / brief_path).write_text(brief, encoding="utf-8")
+            _git(git, folder, "add", "-A")
+            _git(git, folder, "commit", "-m", f"hub: snapshot before run {run_id}")
+            base = _git(git, folder, "rev-parse", "HEAD").strip()
+
+            result = adapter.run(brief, folder)
+
+            _git(git, folder, "add", "-A")
+            result.diff = _git(git, folder, "diff", "--cached", base)
+            names = _git(git, folder, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", base)
+            result.files_changed = names.splitlines()
+            report = run_markdown(run, result, brief_path, route_note)
+            (folder / "runs" / f"{run_id}.md").write_text(report, encoding="utf-8")
+            _git(git, folder, "add", "-A")
+            _git(git, folder, "commit", "-m", f"hub: run {run_id} - {run['title']}")
+        except (RunError, OSError) as exc:
+            if result is None:
+                now = datetime.now(timezone.utc)
+                result = RunResult(
+                    agent=run["agent"], started_at=now, finished_at=now, duration_s=0,
+                    exit_code=EXIT_HUB_ERROR, stdout="", stderr="",
+                )
+            result.stderr = f"{result.stderr}\nHub error: {exc}".strip()
+            result.exit_code = result.exit_code or EXIT_HUB_ERROR
+        _save_result(conn, run, result, brief_path)
+
+
+def run_markdown(run: sqlite3.Row, result: RunResult, brief_path: str, route_note: str = "") -> str:
+    """The text of runs/<id>.md."""
+    agent = f"{result.agent} ({route_note})" if route_note else result.agent
+    lines = [
+        f"# Run {run['id']}: {run['title']}",
+        "",
+        f"- Agent: {agent}",
+        f"- Started: {run['started_at']}",
+        f"- Duration: {result.duration_s} s",
+        f"- Exit code: {result.exit_code}",
+        f"- Brief sent: `{brief_path}`",
+        f"- Files changed: {', '.join(result.files_changed) or 'none'}",
+        "",
+        "## Output",
+        fenced(result.stdout),
+    ]
+    if result.stderr.strip():
+        lines += ["", "## Errors and log (stderr)", fenced(result.stderr)]
+    if result.diff.strip():
+        lines += ["", "## Diff", fenced(result.diff)]
+    return "\n".join(lines) + "\n"
+
+
+def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, brief_path: str) -> None:
+    conn.execute(
+        """
+        UPDATE runs SET finished_at = ?, duration_s = ?, exit_code = ?, stdout = ?, stderr = ?,
+                        brief_path = ?, diff = ?, files_changed = ?, tokens_in = ?, tokens_out = ?
+        WHERE id = ?
+        """,
+        (
+            _now(), result.duration_s, result.exit_code, result.stdout, result.stderr,
+            brief_path, result.diff, json.dumps(result.files_changed),
+            result.tokens_in, result.tokens_out, run["id"],
+        ),
+    )
+    status = "done" if result.exit_code == 0 else "failed"
+    conn.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, run["task_id"]))
+    conn.commit()
+
+
+def _git(git: str, folder: Path, *args: str) -> str:
+    result = subprocess.run(
+        [git, *args], cwd=folder, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", shell=False,
+    )
+    if result.returncode != 0:
+        command = next(arg for arg in args if not arg.startswith("-") and "=" not in arg)
+        raise RunError(f"git {command} failed in {folder}: {result.stderr.strip()}")
+    return result.stdout
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")

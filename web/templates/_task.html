@@ -1,0 +1,49 @@
+<section id="task" class="panel">
+  <h2>New task</h2>
+  <p class="muted">Name a file by its path (as listed under Assets) to include it in the brief.</p>
+  {% if error %}
+  <p class="error" role="alert">{{ error }}{% if route and route.skipped %} ({{ route.skipped|join("; ") }}){% endif %}</p>
+  {% endif %}
+  <form hx-post="/projects/{{ project.id }}/brief" hx-target="#task" hx-swap="outerHTML">
+    <label>
+      Title
+      <input type="text" name="title" value="{{ form.title }}" required>
+    </label>
+    <label>
+      Description
+      <textarea name="description" rows="5">{{ form.description }}</textarea>
+    </label>
+    <label>
+      Type
+      <select name="type">
+        {% for name in task_types %}
+        <option value="{{ name }}" {% if form.type == name %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      Agent
+      <select name="agent">
+        {% for name in agents %}
+        <option value="{{ name }}" {% if form.agent == name %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div class="actions">
+      <button type="submit" class="quiet">Preview brief</button>
+      <button type="button" hx-post="/projects/{{ project.id }}/tasks" hx-disabled-elt="this">Send to agent</button>
+    </div>
+  </form>
+  {% if brief %}
+  <p class="muted">
+    Would go to <strong>{{ route.agent }}</strong> ({{ route.reason }}{% if route.skipped %}; {{ route.skipped|join("; ") }}{% endif %}).
+  </p>
+  <p class="{{ 'error' if brief.over_budget else 'muted' }}">
+    {{ brief.size }} of {{ brief.budget }} characters (about {{ brief.size // 4 }} tokens){% if brief.over_budget %}: over budget, the task itself is too long to cut{% endif %}
+  </p>
+  {% if brief.cuts %}
+  <p class="muted">Cut to fit: {{ brief.cuts|join("; ") }}.</p>
+  {% endif %}
+  <pre class="block">{{ brief.text }}</pre>
+  {% endif %}
+</section>

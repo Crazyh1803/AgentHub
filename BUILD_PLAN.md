@@ -21,7 +21,7 @@
        preview of the brief before sending
 - [x] 7. Router: precedence rules + fallback when an agent is
        unavailable; tests
-- [ ] 8. Tasks + runs: task form; run in the background with htmx
+- [x] 8. Tasks + runs: task form; run in the background with htmx
        status polling; git snapshot, diff, commit;
        runs/<id>.md; run log page
 - [ ] 9. Hackers theme + theme switcher saved to settings
