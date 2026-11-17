@@ -173,6 +173,20 @@ pre.block {
   overflow-wrap: anywhere;
 }
 
+/* A theme may set --overlay (Hackers: scanlines); without it nothing shows. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: var(--overlay, none);
+  pointer-events: none;
+}
+
+.theme-picker {
+  padding: 0.25rem 0.5rem;
+}
+
 .actions {
   display: flex;
   gap: 0.75rem;

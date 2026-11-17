@@ -34,7 +34,8 @@ The router sends work either to an agent with a packed brief, or straight to a t
 agent-hub/
   ARCHITECTURE.md
   BUILD_PLAN.md      # (added) the v0.1 steps; "next step" = first unchecked one
-  run.bat            # (added) double-click launcher: venv, uvicorn, browser
+  run.bat            # (added) double-click launcher: venv, uvicorn, browser;
+                     #   its window closes when the server stops without an error
   requirements.txt   # (added) Python dependencies
   pytest.ini         # (added) test settings
   data/              # (added) hub.db lives here; git-ignored, created on startup
@@ -46,6 +47,7 @@ agent-hub/
     assets.py        # (added) asset index: scans a project folder into the DB
     packer.py        # builds the brief for a task
     runs.py          # (added) tasks and runs: records them, executes one run around git
+    autoclose.py     # (added) stops the server when the last hub page is closed
     router.py        # reads routing.yaml, picks the agent for a task
     adapters/
       __init__.py    # (added) finds every Adapter subclass in this folder
@@ -62,7 +64,7 @@ agent-hub/
   config/
     routing.yaml
     capabilities.yaml
-    settings.yaml    # (added) projects_root, db_path, default_theme
+    settings.yaml    # (added) projects_root, db_path, default_theme, close_with_browser
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
@@ -79,6 +81,7 @@ agent-hub/
     vendor/
       htmx.min.js    # (added) htmx 2.0.4, vendored, no build step
     base.css         # (added) layout CSS; uses theme variables only
+    autoclose.js     # (added) reports page open/close to the server
   tests/             # (added) pytest tests, one file per core module
 ```
 
@@ -86,6 +89,11 @@ agent-hub/
 `web/templates/index.html` at `/`, mounts `web/` at `/static` and `themes/` at
 `/themes`. The page links one theme file, chosen by `default_theme` in
 `config/settings.yaml`; swapping that link swaps the theme.
+
+*(added)* Theme switcher: the header has a select listing every file in
+`themes/`. Picking one swaps the stylesheet link in the page (no reload) and
+posts to `/settings/theme`, which rewrites the `default_theme` line of
+`config/settings.yaml` (comments kept) so later pages and restarts use it.
 
 ## Database *(added)*
 
@@ -293,6 +301,28 @@ sending a task creates one task and one run.
 ## Themes
 
 A theme is one CSS file that sets variables only: `--bg`, `--panel`, `--text`, `--muted`, `--accent`, `--font-ui`, `--font-mono`, `--radius`. The UI uses those variables and nothing else for colour and type. Hackers = black background, neon green/cyan, monospace, scanline overlay; Comfy = warm neutrals, rounded corners, a sans-serif UI font.
+
+*(added)* One optional variable, `--overlay`: a CSS background that
+`base.css` draws over the whole page (it ignores clicks). Hackers uses it for
+the scanlines, so the theme file still holds variables only. A theme
+without it shows no overlay.
+
+## Closing with the browser *(added)*
+
+Asked for by Dan on 2026-11-17: closing the hub in the browser should also
+close the window `run.bat` opened.
+
+- `web/autoclose.js` posts to `/window/open` when a hub page is shown and
+  sends a beacon to `/window/close` when it is hidden or closed.
+- `app/autoclose.py` counts the open pages. When the count has been zero
+  for 5 seconds (moving between pages closes one and opens the next) and
+  no run is in progress, it asks uvicorn to shut down as Ctrl+C would.
+- The server then exits with code 0 and `run.bat` ends, which closes its
+  window. After an error exit `run.bat` pauses so the message can be read.
+- If the browser never reports the close (it crashed, or the hub was
+  restarted while a page was open), the server keeps running; close the
+  window by hand.
+- Turn it off with `close_with_browser: false` in `config/settings.yaml`.
 
 ## Decisions
 

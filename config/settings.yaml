@@ -1,4 +1,5 @@
 # Hub settings. Editable from the UI later.
 projects_root: ~/AgentHubProjects   # where project folders are created
 db_path: data/hub.db                # relative to the repo root
-default_theme: comfy                # a file name in themes/, without .css
+default_theme: hackers                # a file name in themes/, without .css
+close_with_browser: true            # stop the server when the last hub page is closed

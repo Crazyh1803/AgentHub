@@ -153,7 +153,7 @@ def test_sending_a_task_runs_it_and_the_run_page_shows_the_result(client, fake_a
     assert "src/hello.txt" in page
     assert "+hello" in page
     assert "# Task: Say hello" in page
-    assert "hx-trigger" not in page
+    assert 'hx-get="/runs/1/status"' not in page     # finished: no more polling
 
     project = client.get("/projects/1").text
     assert 'href="/runs/1"' in project
@@ -182,3 +182,40 @@ def test_no_available_agent_is_an_error_not_a_run(client, monkeypatch, fake_agen
     response = client.post("/projects/1/tasks", data={"title": "Anything", "type": "code"})
     assert "No agent is available" in response.text
     assert client.get("/runs/1").status_code == 404
+
+
+def test_hackers_theme_sets_all_variables(client):
+    css = client.get("/themes/hackers.css").text
+    for name in ("--bg", "--panel", "--text", "--muted", "--accent",
+                 "--font-ui", "--font-mono", "--radius"):
+        assert name in css
+
+
+def test_header_offers_every_theme(client):
+    page = client.get("/").text
+    assert 'hx-post="/settings/theme"' in page
+    assert '<option value="comfy" selected>' in page
+    assert '<option value="hackers" >' in page
+
+
+def test_picking_a_theme_saves_it_and_later_pages_use_it(client):
+    assert client.post("/settings/theme", data={"theme": "hackers"}).status_code == 204
+    assert "/themes/hackers.css" in client.get("/").text
+    assert main.SETTINGS_FILE.read_text(encoding="utf-8") == "default_theme: hackers   # keep me\n"
+
+
+def test_an_unknown_theme_is_refused(client):
+    assert client.post("/settings/theme", data={"theme": "../config/x"}).status_code == 400
+    assert "/themes/comfy.css" in client.get("/").text
+
+
+def test_pages_report_opening_and_closing(client, monkeypatch):
+    from app.autoclose import Presence
+
+    presence = Presence()
+    monkeypatch.setattr(main, "presence", presence)
+    assert "/static/autoclose.js" in client.get("/").text
+    assert client.post("/window/open").status_code == 204
+    assert presence.open_pages == 1
+    assert client.post("/window/close").status_code == 204
+    assert presence.open_pages == 0

@@ -1,1 +1,14 @@
-/* Hackers: black background, neon green/cyan, monospace. Stub: not built yet. */
+/* Hackers: black background, neon green and cyan, monospace, scanlines.
+   Variables only — no selectors other than :root. */
+:root {
+  --bg: #000000;
+  --panel: #06130b;
+  --text: #39ff14;
+  --muted: #21a35a;
+  --accent: #00e5ff;
+  --font-ui: "Cascadia Code", Consolas, "Courier New", monospace;
+  --font-mono: "Cascadia Code", Consolas, "Courier New", monospace;
+  --radius: 0;
+  /* Optional: drawn over the whole page by base.css. */
+  --overlay: repeating-linear-gradient(to bottom, transparent 0 2px, rgba(57, 255, 20, 0.07) 2px 3px);
+}

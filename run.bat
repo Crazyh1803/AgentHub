@@ -1,6 +1,6 @@
 @echo off
 rem Double-click to start Agent Hub and open it in your default browser.
-rem Close this window (or press Ctrl+C) to stop the server.
+rem Close the Agent Hub page in the browser (or this window) to stop the server.
 setlocal
 rem Set HUB_PORT before running to use a different port.
 set "HUB_HOST=127.0.0.1"
@@ -27,6 +27,10 @@ start "" /b powershell -NoProfile -WindowStyle Hidden -Command ^
 echo Starting Agent Hub at %HUB_URL%
 python -m uvicorn app.main:app --host %HUB_HOST% --port %HUB_PORT%
 
-echo.
-echo Agent Hub has stopped.
-pause
+rem The server stops by itself when the last Agent Hub page in the browser is
+rem closed; this window then closes too. It stays open only after an error.
+if errorlevel 1 (
+    echo.
+    echo Agent Hub stopped with an error. See the messages above.
+    pause
+)

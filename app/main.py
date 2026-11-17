@@ -1,5 +1,6 @@
 """FastAPI routes."""
 
+import dataclasses
 import json
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
@@ -9,6 +10,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from app import autoclose
 from app.adapters import check_health, load_adapters
 from app.assets import list_assets, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -22,6 +24,7 @@ from app.projects import (
 )
 from app.router import AUTO, load_routing, pick_agent
 from app.runs import (
+    any_run_in_progress,
     create_task,
     execute_run,
     fail_unfinished_runs,
@@ -30,7 +33,7 @@ from app.runs import (
     project_is_busy,
     start_run,
 )
-from app.settings import ROOT, ensure_folders, load_settings
+from app.settings import ROOT, SETTINGS_FILE, ensure_folders, load_settings, save_theme
 
 WEB_DIR = ROOT / "web"
 THEMES_DIR = ROOT / "themes"
@@ -42,6 +45,7 @@ settings = load_settings()
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 adapters = load_adapters()
 health: dict[str, bool] = {}    # adapter name -> available; filled at startup
+presence = autoclose.Presence()  # which hub pages are open in the browser
 
 
 @asynccontextmanager
@@ -51,6 +55,8 @@ async def lifespan(app: FastAPI):
         init_db(conn)
         fail_unfinished_runs(conn)
     health.update(check_health(adapters))
+    if settings.close_with_browser:
+        autoclose.watch(presence, _run_in_progress)
     yield
 
 
@@ -188,8 +194,43 @@ def recheck_health(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(request, "_health.html", {"health": health})
 
 
+@app.post("/settings/theme")
+def set_theme(theme: str = Form("")) -> Response:
+    """Save the theme picked in the header; the page swaps its own stylesheet."""
+    global settings
+    if theme not in _themes():
+        raise HTTPException(status_code=400, detail="Unknown theme")
+    save_theme(theme, SETTINGS_FILE)
+    settings = dataclasses.replace(settings, default_theme=theme)
+    return Response(status_code=204)
+
+
+@app.post("/window/open")
+def window_opened() -> Response:
+    """A hub page was opened in the browser (web/autoclose.js)."""
+    presence.opened()
+    return Response(status_code=204)
+
+
+@app.post("/window/close")
+def window_closed() -> Response:
+    presence.closed()
+    return Response(status_code=204)
+
+
+def _themes() -> list[str]:
+    return sorted(path.stem for path in THEMES_DIR.glob("*.css"))
+
+
+def _run_in_progress() -> bool:
+    with closing(connect(settings.db_path)) as conn:
+        return any_run_in_progress(conn)
+
+
 def _page(request: Request, template: str, context: dict) -> HTMLResponse:
     context["theme"] = settings.default_theme
+    context["themes"] = _themes()
+    context["close_with_browser"] = settings.close_with_browser
     context["health"] = health
     return templates.TemplateResponse(request, template, context)
 

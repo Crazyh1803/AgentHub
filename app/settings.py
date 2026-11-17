@@ -1,5 +1,6 @@
 """Loads config/settings.yaml and creates the folders it names."""
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +15,7 @@ class Settings:
     projects_root: Path
     db_path: Path
     default_theme: str
+    close_with_browser: bool = True
 
 
 def load_settings(path: Path = SETTINGS_FILE, root: Path = ROOT) -> Settings:
@@ -23,7 +25,17 @@ def load_settings(path: Path = SETTINGS_FILE, root: Path = ROOT) -> Settings:
         projects_root=_resolve(raw["projects_root"], root),
         db_path=_resolve(raw["db_path"], root),
         default_theme=raw["default_theme"],
+        close_with_browser=bool(raw.get("close_with_browser", True)),
     )
+
+
+def save_theme(theme: str, path: Path = SETTINGS_FILE) -> None:
+    """Change `default_theme` in the settings file, keeping its comments."""
+    text = path.read_text(encoding="utf-8")
+    text, count = re.subn(r"(?m)^default_theme:[ \t]*\S+", f"default_theme: {theme}", text)
+    if count == 0:
+        text = text.rstrip("\n") + f"\ndefault_theme: {theme}\n"
+    path.write_text(text, encoding="utf-8")
 
 
 def ensure_folders(settings: Settings) -> None:

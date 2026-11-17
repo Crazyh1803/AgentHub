@@ -50,6 +50,9 @@ def client(settings, git_identity, monkeypatch):
     settings.projects_root.mkdir()
     with closing(connect(settings.db_path)) as conn:
         init_db(conn)
+    settings_file = settings.db_path.parent / "settings.yaml"
+    settings_file.write_text("default_theme: comfy   # keep me\n", encoding="utf-8")
     monkeypatch.setattr(main, "settings", settings)
+    monkeypatch.setattr(main, "SETTINGS_FILE", settings_file)
     monkeypatch.setattr(main, "health", {"claude_code": True, "codex": False})
     return TestClient(main.app)

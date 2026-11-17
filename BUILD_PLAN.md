@@ -24,6 +24,6 @@
 - [x] 8. Tasks + runs: task form; run in the background with htmx
        status polling; git snapshot, diff, commit;
        runs/<id>.md; run log page
-- [ ] 9. Hackers theme + theme switcher saved to settings
+- [x] 9. Hackers theme + theme switcher saved to settings
 - [ ] 10. Walk through every done criterion in SPEC.md, fix the
         gaps, update ARCHITECTURE.md and write a README

@@ -75,6 +75,10 @@ def project_is_busy(conn: sqlite3.Connection, project_id: int) -> bool:
     return row is not None
 
 
+def any_run_in_progress(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT 1 FROM runs WHERE finished_at IS NULL LIMIT 1").fetchone() is not None
+
+
 def fail_unfinished_runs(conn: sqlite3.Connection) -> int:
     """At startup: a run with no end time was cut off when the hub stopped."""
     cursor = conn.execute(
