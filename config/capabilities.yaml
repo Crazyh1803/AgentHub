@@ -1,6 +1,8 @@
 # Every service the hub can reach, and how. One entry per adapter, keyed by
-# the adapter's name. In v0.1 the hub only reads `brief_budget_chars` (the
-# packer); the other fields describe the service for people and for v0.2.
+# the adapter's name. In v0.1 the hub reads `brief_budget_chars` (the packer)
+# and `run_timeout_minutes` (how long a run may take before the hub stops it;
+# default 30). The other fields describe the service for people and for v0.2.
+# Restart the hub after editing this file.
 
 claude_code:
   route: cli
@@ -9,6 +11,7 @@ claude_code:
   auth: claude-login
   cost: subscription
   brief_budget_chars: 24000     # about 4 characters per token
+  run_timeout_minutes: 30
   good_for: [code, review, docs]
 
 codex:
@@ -18,4 +21,5 @@ codex:
   auth: chatgpt-login
   cost: subscription
   brief_budget_chars: 24000
+  run_timeout_minutes: 30
   good_for: [code, refactor, tests]

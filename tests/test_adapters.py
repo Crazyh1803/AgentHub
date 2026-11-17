@@ -3,7 +3,7 @@ neither claude nor codex installed and spend no quota."""
 
 import sys
 
-from app.adapters import check_health, load_adapters
+from app.adapters import check_health, load_adapters, run_timeout_s
 from app.adapters.base import EXIT_NOT_FOUND, EXIT_TIMED_OUT, Adapter
 
 ECHO = (
@@ -73,6 +73,37 @@ def test_run_stops_at_the_timeout(tmp_path):
     assert result.exit_code == EXIT_TIMED_OUT
     assert "Timed out" in result.stderr
     assert result.duration_s < 20
+
+
+def test_a_timed_out_run_keeps_what_the_cli_wrote_before_it_was_stopped(tmp_path):
+    slow = Fake()
+    slow.run_args = ["-c", (
+        "import sys, time\n"
+        "print('halfway done', flush=True)\n"
+        "sys.stderr.write('working on step 2\\n'); sys.stderr.flush()\n"
+        "time.sleep(30)\n"
+    )]
+    slow.run_timeout_s = 3
+    result = slow.run("hello", tmp_path)
+    assert result.exit_code == EXIT_TIMED_OUT
+    assert "halfway done" in result.stdout
+    assert result.stderr.startswith("working on step 2")
+    assert "Timed out after 0.05 minutes" in result.stderr
+
+
+def test_run_timeout_comes_from_capabilities_with_a_default(tmp_path):
+    capabilities = tmp_path / "capabilities.yaml"
+    capabilities.write_text(
+        "codex:\n  run_timeout_minutes: 90\n"
+        "claude_code:\n  run_timeout_minutes: nonsense\n"
+        "other:\n  run_timeout_minutes: 0\n",
+        encoding="utf-8",
+    )
+    assert run_timeout_s("codex", capabilities) == 5400
+    assert run_timeout_s("claude_code", capabilities) == 1800
+    assert run_timeout_s("other", capabilities) == 1800
+    assert run_timeout_s("unknown", capabilities) == 1800
+    assert run_timeout_s("codex", tmp_path / "missing.yaml") == 1800
 
 
 def test_load_adapters_finds_both_providers():

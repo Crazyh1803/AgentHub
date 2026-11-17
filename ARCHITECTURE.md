@@ -2,7 +2,7 @@
 
 Copied from the "ARCHITECTURE.md" section of the v0.1 spec. This file is the
 source of truth for structure; every agent working on the hub must follow it.
-Lines marked *(added)* are not in the spec and were added when scaffolding.
+Lines marked *(added)* are not in the spec and were added while building v0.1.
 
 One Python backend, one plain web frontend, one SQLite file, and project folders on disk.
 
@@ -24,7 +24,7 @@ The router sends work either to an agent with a packed brief, or straight to a t
 | --- | --- | --- |
 | Project | Folder + `project.yaml` + DB row | Name, type, status, paths, notes, decisions |
 | Project Type | `types/<name>.yaml` | Folders to create, default agents, tools, checklists |
-| Agent | `adapters/<name>.py` | `available()`, `run()`, `usage()` |
+| Agent | `adapters/<name>.py` | `available()`, `run()` (`usage()` returns in v0.2, decision 9) |
 | Task | DB row | Title, description, type, chosen agent, status |
 | Run | DB row + `runs/<id>.md` in the project | Brief sent, output, diff, tokens if known, duration |
 
@@ -33,6 +33,9 @@ The router sends work either to an agent with a packed brief, or straight to a t
 ```
 agent-hub/
   ARCHITECTURE.md
+  README.md          # (added) how to install, start and use the hub
+  CLAUDE.md          # (added) rules for agents working on the hub itself
+  Agent Hub — v0.1 Spec.md   # (added) the spec this file was copied from
   BUILD_PLAN.md      # (added) the v0.1 steps; "next step" = first unchecked one
   run.bat            # (added) double-click launcher: venv, uvicorn, browser;
                      #   its window closes when the server stops without an error
@@ -42,7 +45,7 @@ agent-hub/
   app/
     main.py          # FastAPI routes
     settings.py      # (added) loads config/settings.yaml, creates missing folders
-    db.py            # SQLite schema + queries
+    db.py            # SQLite schema + connection; queries live in the module that uses them
     projects.py      # (added) loads types/*.yaml, creates and lists projects
     assets.py        # (added) asset index: scans a project folder into the DB
     packer.py        # builds the brief for a task
@@ -103,7 +106,7 @@ One SQLite file at `db_path`, created on startup by `app/db.py` (plain
 | Table | Columns |
 | --- | --- |
 | `projects` | `id`, `name` (unique), `type`, `status` (default `active`), `path` (unique), `created_at` |
-| `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter name or `auto`), `status` (default `pending`), `created_at` |
+| `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter name or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at` |
 | `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out` |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
 
@@ -208,8 +211,14 @@ class RunResult:
   `codex exec --sandbox workspace-write -` (`--full-auto` is gone from
   codex-cli 0.166).
 - `run()` never raises for a missing CLI or a timeout: it returns exit code
-  127 (not found) or 124 (timed out after 30 minutes) with the reason in
-  `stderr`.
+  127 (not found) or 124 (timed out) with the reason in `stderr`. On a
+  timeout the output and log the CLI wrote before it was stopped are kept.
+- The time limit is `run_timeout_minutes` in the agent's `capabilities.yaml`
+  entry, default 30. The hub sets it on a copy of the adapter for each run
+  (`run_timeout_s()` in `app/adapters/__init__.py`), so the interface stays
+  `run(brief, workdir)`.
+- The run log names the hub's own exit codes: 124 "timed out", 125 "hub
+  error", 127 "CLI not found". Any other non-zero code is the agent's.
 - Health: every adapter's `available()` runs at startup and the result is
   shown in the page header. "Recheck" runs the checks again without a
   restart. `--version` succeeding does not prove the CLI is logged in.
@@ -329,7 +338,8 @@ close the window `run.bat` opened.
 Made by Dan on 2026-11-16 in answer to open questions 7–15 from the Step 1
 review. Where a decision conflicts with the spec, the decision wins.
 
-7. **Settings.** `config/settings.yaml` holds `projects_root:
+7. **Settings.** *(v0.1 status: only the theme can be changed from the UI;
+   the two paths are edited in the file.)* `config/settings.yaml` holds `projects_root:
    ~/AgentHubProjects` (expanded with `pathlib`), `db_path: data/hub.db`
    (repo-relative, git-ignored) and `default_theme: comfy`. The UI can edit
    these. Missing folders are created on startup.

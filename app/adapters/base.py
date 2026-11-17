@@ -41,7 +41,7 @@ class Adapter:
     run_args: list[str]             # flags for a headless run that reads stdin
     version_args: list[str] = ["--version"]
     version_timeout_s: float = 30
-    run_timeout_s: float = 1800
+    run_timeout_s: float = 1800    # the hub sets it per agent from capabilities.yaml
 
     def available(self) -> bool:
         """Run `<cli> --version`; False if missing or failing."""
@@ -78,8 +78,14 @@ class Adapter:
                 shell=False,
             )
         except subprocess.TimeoutExpired as exc:
-            stdout = exc.stdout.decode("utf-8", "replace") if exc.stdout else ""
-            return self._result(started, EXIT_TIMED_OUT, stdout, f"Timed out after {self.run_timeout_s} s")
+            # Keep whatever the CLI wrote before it was stopped: often the only
+            # record of what it was doing.
+            note = (
+                f"Timed out after {self.run_timeout_s / 60:g} minutes: the hub stopped "
+                f"{self.executable}. Anything above is what it wrote before that."
+            )
+            stderr = "\n".join(part for part in (_text(exc.stderr).rstrip(), note) if part)
+            return self._result(started, EXIT_TIMED_OUT, _text(exc.stdout), stderr)
         except OSError as exc:
             return self._result(started, EXIT_NOT_FOUND, "", f"Could not start {self.executable}: {exc}")
         return self._result(started, done.returncode, done.stdout, done.stderr)
@@ -95,3 +101,12 @@ class Adapter:
             stdout=stdout,
             stderr=stderr,
         )
+
+
+def _text(output: str | bytes | None) -> str:
+    """Captured output as text; after a timeout it can be bytes, text or None."""
+    if output is None:
+        return ""
+    if isinstance(output, bytes):
+        return output.decode("utf-8", "replace")
+    return output

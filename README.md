@@ -1,0 +1,127 @@
+# Agent Hub
+
+A local app that keeps each project's memory in one place and hands tasks to
+Claude Code or Codex with a packed brief. It creates the project folder, packs
+the context, picks the agent, runs it, and logs what changed, so you do not
+need a terminal for day-to-day use.
+
+This is v0.1. The full spec is in `Agent Hub — v0.1 Spec.md`; how the code is
+organised is in `ARCHITECTURE.md`.
+
+## What you need
+
+- Windows 11 (Linux should work but is untested)
+- Python 3.12
+- git, with your name and email set (see "Problems" below)
+- At least one agent CLI, installed and logged in:
+  - Claude Code (`claude`)
+  - Codex CLI (`codex`)
+
+## Install (once)
+
+In a terminal, in this folder:
+
+```
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+## Start and stop
+
+Double-click `run.bat`. A command window opens, the server starts, and the hub
+opens in your browser at http://127.0.0.1:8000/.
+
+To stop, close the Agent Hub tab in the browser. A few seconds later the server
+stops and the command window closes by itself. If a run is in progress the hub
+waits for it to finish first. You can also just close the command window.
+
+After changing the hub's code or `config/settings.yaml`, stop and start it
+again; a running hub does not pick up changes.
+
+To use another port, set `HUB_PORT` before starting `run.bat`.
+
+## Using it
+
+1. **Create a project.** On the home page give it a name, pick a type (Game,
+   Utility app, 3D print) and optionally a one-line goal. The hub creates the
+   folder under your projects folder, with `project.yaml`, `decisions.md`,
+   `notes/`, `assets/`, `runs/` and a git repository.
+2. **Open the project.** The page shows the indexed files (Assets), the task
+   form and the run log. Press Rescan after adding files by hand.
+3. **Write a task.** Give it a title, a description, a type and an agent.
+   `auto` lets the hub choose. To include a file in the brief, write its path
+   as shown under Assets, for example `src/main.py`.
+4. **Preview brief** shows exactly what the agent would be sent, which agent
+   would get it and why, and how large it is.
+5. **Send to agent** starts the run and opens its page, which updates until
+   the run ends. It then shows the output, the files changed, the diff and
+   the brief that was sent.
+
+Every run is two git commits in the project: `hub: snapshot before run <id>`
+(your work so far plus the brief) and `hub: run <id> - <title>` (what the
+agent changed). To undo a run, revert the second commit. The same record is
+written to `runs/<id>.md` in the project.
+
+Things worth filling in by hand, because every brief includes them:
+
+- `project.yaml`: `goal`, `stack` and `conventions`
+- `decisions.md`: one line per decision, newest at the top (the first 10
+  lines are sent)
+
+## Which agent gets a task
+
+In this order, skipping any agent that is unavailable:
+
+1. The agent chosen on the task
+2. The project type's default for that task type (`types/<type>.yaml`)
+3. The default in `config/routing.yaml`
+4. The fallback list in `config/routing.yaml`
+
+The header shows which CLIs were found at startup; press Recheck after
+installing or fixing one. "Available" means the CLI answered `--version`; it
+does not prove you are logged in.
+
+## Settings
+
+| File | What it holds |
+| --- | --- |
+| `config/settings.yaml` | Projects folder, database path, theme, close-with-browser switch |
+| `config/routing.yaml` | Default agent per task type, and the fallback order |
+| `config/capabilities.yaml` | Per agent: brief size budget (`brief_budget_chars`) and time limit for a run (`run_timeout_minutes`, default 30) |
+| `types/*.yaml` | Project types: folders to create and default agents |
+| `themes/*.css` | Themes. Pick one from the select in the page header |
+
+A new theme is one CSS file in `themes/` that sets the variables listed in
+`ARCHITECTURE.md`. A new project type is one YAML file in `types/`.
+
+## Problems
+
+- **"Git does not know who you are yet"** when creating a project. Run these
+  once, with your own details, then try again:
+
+  ```
+  git config --global user.name "Your Name"
+  git config --global user.email "you@example.com"
+  ```
+
+- **Internal Server Error after an update.** The running hub still has the
+  old code. Stop it and start `run.bat` again.
+- **A run fails straight away.** Open the run and read "Output" and "Errors
+  and log": the CLI's own message is there (not logged in, usage limit
+  reached, and so on).
+- **A run "timed out (exit code 124)".** It took longer than the agent's
+  `run_timeout_minutes` and the hub stopped it. Whatever the agent changed
+  up to then is still committed, and its output and log so far are on the
+  run page. Split the task into smaller ones, or raise the limit in
+  `config/capabilities.yaml` and restart the hub.
+- **An agent shows as unavailable.** Its CLI is not on PATH or `--version`
+  fails. Fix it, then press Recheck.
+- **The command window stays open after closing the tab.** The browser did
+  not report the close. Close the window by hand. To switch the feature off,
+  set `close_with_browser: false` in `config/settings.yaml`.
+
+## Tests
+
+```
+.venv\Scripts\python -m pytest
+```

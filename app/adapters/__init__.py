@@ -5,6 +5,9 @@ Adding a provider is adding a file here; deleting a file removes it.
 
 import importlib
 import pkgutil
+from pathlib import Path
+
+import yaml
 
 from app.adapters.base import Adapter
 
@@ -25,3 +28,18 @@ def load_adapters() -> dict[str, Adapter]:
 def check_health(adapters: dict[str, Adapter]) -> dict[str, bool]:
     """Run every adapter's available() check."""
     return {name: adapter.available() for name, adapter in adapters.items()}
+
+
+def run_timeout_s(agent: str, capabilities_file: Path) -> float:
+    """The agent's `run_timeout_minutes` from capabilities.yaml, in seconds.
+
+    Missing, unreadable or not a positive number: the default (30 minutes).
+    """
+    try:
+        data = yaml.safe_load(capabilities_file.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        data = {}
+    minutes = (data.get(agent) or {}).get("run_timeout_minutes")
+    if isinstance(minutes, (int, float)) and not isinstance(minutes, bool) and minutes > 0:
+        return float(minutes) * 60
+    return Adapter.run_timeout_s

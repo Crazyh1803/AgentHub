@@ -1,5 +1,6 @@
 """FastAPI routes."""
 
+import copy
 import dataclasses
 import json
 from contextlib import asynccontextmanager, closing
@@ -11,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import autoclose
-from app.adapters import check_health, load_adapters
+from app.adapters import check_health, load_adapters, run_timeout_s
 from app.assets import list_assets, scan_project
 from app.db import TASK_TYPES, connect, init_db
 from app.packer import budget_for, build_brief
@@ -151,8 +152,11 @@ def send_task(
         task_id = create_task(conn, project_id, title, description, type, agent)
         run_id = start_run(conn, task_id, route.agent)
     note = "; ".join([route.reason, *route.skipped])
+    # A copy, so the time limit set for this run never leaks into another.
+    adapter = copy.copy(adapters[route.agent])
+    adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
     background.add_task(
-        _run_and_rescan, run_id, project_id, adapters[route.agent], brief.text, Path(project["path"]), note
+        _run_and_rescan, run_id, project_id, adapter, brief.text, Path(project["path"]), note
     )
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 

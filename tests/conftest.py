@@ -19,6 +19,7 @@ class FakeAgent(Adapter):
         self.exit_code = exit_code
 
     def run(self, brief, workdir):
+        type(self).last_timeout_s = self.run_timeout_s     # what the hub set for this run
         (workdir / "src" / "hello.txt").write_text("hello\n", encoding="utf-8")
         now = datetime.now(timezone.utc)
         return RunResult(

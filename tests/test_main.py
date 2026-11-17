@@ -219,3 +219,28 @@ def test_pages_report_opening_and_closing(client, monkeypatch):
     assert presence.open_pages == 1
     assert client.post("/window/close").status_code == 204
     assert presence.open_pages == 0
+
+
+def test_a_run_gets_the_time_limit_set_for_its_agent(client, monkeypatch, tmp_path, fake_agent):
+    capabilities = tmp_path / "capabilities.yaml"
+    capabilities.write_text("claude_code:\n  run_timeout_minutes: 45\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", capabilities)
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
+    assert type(fake_agent).last_timeout_s == 2700
+    assert fake_agent.run_timeout_s == 1800     # the shared adapter is left alone
+
+
+def test_a_timed_out_run_says_so_in_the_log(client, settings, fake_agent):
+    from app.runs import create_task, start_run
+
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    with closing(connect(settings.db_path)) as conn:
+        run_id = start_run(conn, create_task(conn, 1, "Big job", "", "code", "auto"), "codex")
+        conn.execute(
+            "UPDATE runs SET finished_at = started_at, duration_s = 1800, exit_code = 124 WHERE id = ?",
+            (run_id,),
+        )
+        conn.commit()
+    assert "timed out (exit code 124)" in client.get(f"/runs/{run_id}").text
+    assert "timed out (exit code 124)" in client.get("/projects/1").text
