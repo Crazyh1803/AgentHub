@@ -112,6 +112,33 @@ def _subfolder(parent: Folder, name: str) -> Folder:
     return folder
 
 
+class UploadError(Exception):
+    """An uploaded file could not be saved; the message is shown to the user."""
+
+
+def save_upload(project_folder: Path, subfolder: str, filename: str, data: bytes) -> Path:
+    """Save one uploaded file into a folder of the project. Returns its path.
+
+    The folder must be inside the project, the name must not be hidden, and an
+    existing file is never overwritten.
+    """
+    sub = Path(subfolder.strip().replace("\\", "/") or ".")
+    if sub.is_absolute() or sub.drive or any(part.startswith(".") for part in sub.parts):
+        raise UploadError(f"'{subfolder}' is not a folder inside the project.")
+    name = Path(filename.replace("\\", "/")).name     # drop any folders the browser sent
+    if not name or name.startswith("."):
+        raise UploadError(f"'{filename}' is not a file name the hub will save.")
+    target_folder = (project_folder / sub).resolve()
+    if not target_folder.is_relative_to(project_folder.resolve()):
+        raise UploadError(f"'{subfolder}' is not a folder inside the project.")
+    target = target_folder / name
+    if target.exists():
+        raise UploadError(f"{(sub / name).as_posix()} already exists. Rename the file or remove the old one.")
+    target_folder.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return target
+
+
 def scan_project(conn: sqlite3.Connection, project_id: int, folder: Path) -> int:
     """Bring the assets table in line with the folder. Returns the file count.
 

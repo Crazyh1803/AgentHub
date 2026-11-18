@@ -101,7 +101,14 @@ posts to `/settings/theme`, which rewrites the `default_theme` line of
 ## Database *(added)*
 
 One SQLite file at `db_path`, created on startup by `app/db.py` (plain
-`sqlite3`, foreign keys on). Timestamps are ISO 8601 text in UTC.
+`sqlite3`, foreign keys on). Timestamps are ISO 8601 text in UTC; pages
+show them in the computer's local time (the `local_time` template filter).
+
+Deleting a project (`POST /projects/<id>/delete`, `delete_project()`)
+removes its row, and the foreign keys remove its tasks, runs and assets. The
+folder stays on disk unless the "also delete the folder" box is ticked, and
+the hub only ever deletes a folder inside `projects_root`. A project with a
+run in progress cannot be deleted.
 
 | Table | Columns |
 | --- | --- |
@@ -171,6 +178,11 @@ project page.
 - `tags` default to the file's folder names (`assets,textures`). A rescan
   refreshes type and size but never overwrites tags.
 - Rows for files that no longer exist are removed.
+- *(added)* Files can be uploaded from the Assets section
+  (`POST /projects/<id>/upload`, `save_upload()`). They are saved into a
+  folder inside the project (default `assets`), then the index is rescanned.
+  A folder outside the project, a hidden name or an existing file is refused;
+  nothing is overwritten.
 
 ## Adapter interface (the only extension point in v0.1)
 
@@ -212,7 +224,8 @@ class RunResult:
   the agent, times, exit code and output. The hub adds the ids, brief path
   and diff when it records the run.
 - The shared logic lives in `base.py`. A provider file only sets `name`,
-  `executable` and `run_args`. `app/adapters/__init__.py` discovers every
+  `executable`, `run_args` and, if the CLI needs a marker after its options,
+  `stdin_args`. `app/adapters/__init__.py` discovers every
   `Adapter` subclass in the folder, so adding or deleting a file is enough.
 - The executable is resolved with `shutil.which`, args are a list,
   `shell=False`, and the brief is always written to the CLI's stdin.
@@ -226,6 +239,9 @@ class RunResult:
   entry, default 30. The hub sets it on a copy of the adapter for each run
   (`run_timeout_s()` in `app/adapters/__init__.py`), so the interface stays
   `run(brief, workdir)`.
+- The model is `model` in the same entry (`run_model()`); empty means the
+  CLI's own default. When set, `--model <name>` goes before `stdin_args`, and
+  the run's markdown record names the model.
 - The run log names the hub's own exit codes: 124 "timed out", 125 "hub
   error", 127 "CLI not found". Any other non-zero code is the agent's.
 - Health: every adapter's `available()` runs at startup and the result is

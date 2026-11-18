@@ -244,3 +244,63 @@ def test_a_timed_out_run_says_so_in_the_log(client, settings, fake_agent):
         conn.commit()
     assert "timed out (exit code 124)" in client.get(f"/runs/{run_id}").text
     assert "timed out (exit code 124)" in client.get("/projects/1").text
+
+
+def test_times_are_shown_in_local_time():
+    from datetime import datetime, timezone
+
+    stamp = "2026-11-18T15:04:05+00:00"
+    expected = datetime(2026, 11, 18, 15, 4, 5, tzinfo=timezone.utc).astimezone()
+    assert main.local_time(stamp) == expected.strftime("%Y-%m-%d %H:%M:%S")
+    assert main.local_time(None) == ""
+    assert main.local_time("not a time") == "not a time"
+
+
+def test_deleting_a_project_from_its_page(client, settings):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    assert 'hx-post="/projects/1/delete"' in client.get("/projects/1").text
+    response = client.post("/projects/1/delete", data={})
+    assert response.headers["HX-Redirect"] == "/"
+    assert client.get("/projects/1").status_code == 404
+    assert (settings.projects_root / "MyGame").is_dir()        # folder kept
+
+    client.post("/projects", data={"name": "Other", "type": "game"})
+    with closing(connect(settings.db_path)) as conn:
+        (other_id,) = conn.execute("SELECT id FROM projects WHERE name = 'Other'").fetchone()
+    client.post(f"/projects/{other_id}/delete", data={"delete_folder": "1"})
+    assert not (settings.projects_root / "Other").exists()
+
+
+def test_a_busy_project_cannot_be_deleted(client, settings):
+    from app.runs import create_task, start_run
+
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    with closing(connect(settings.db_path)) as conn:
+        start_run(conn, create_task(conn, 1, "Slow", "", "code", "auto"), "codex")
+    response = client.post("/projects/1/delete", data={"delete_folder": "1"})
+    assert "run in progress" in response.text
+    assert (settings.projects_root / "MyGame").is_dir()
+
+
+def test_uploading_files_saves_and_lists_them(client, settings):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    files = [("files", ("logo.png", b"png", "image/png")), ("files", ("spec.md", b"# s", "text/markdown"))]
+    section = client.post("/projects/1/upload", data={"folder": "assets/refs"}, files=files).text
+    assert "Saved" in section and "assets/refs/logo.png" in section
+    assert (settings.projects_root / "MyGame" / "assets" / "refs" / "spec.md").read_bytes() == b"# s"
+
+    again = client.post("/projects/1/upload", data={"folder": "assets/refs"}, files=files[:1]).text
+    assert "already exists" in again
+
+    outside = client.post("/projects/1/upload", data={"folder": "../x"}, files=files[:1]).text
+    assert "not a folder inside the project" in outside
+
+
+def test_a_run_uses_the_model_set_for_its_agent(client, monkeypatch, tmp_path, fake_agent):
+    capabilities = tmp_path / "capabilities.yaml"
+    capabilities.write_text("claude_code:\n  model: sonnet\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", capabilities)
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
+    assert type(fake_agent).last_model == "sonnet"
+    assert fake_agent.model is None             # the shared adapter is left alone

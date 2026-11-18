@@ -32,6 +32,24 @@
   {% if error %}
   <p class="error" role="alert">{{ error }}</p>
   {% endif %}
+  {% if uploaded %}
+  <p class="muted">Saved {% for path in uploaded %}<code>{{ path }}</code>{{ ", " if not loop.last }}{% endfor %}.</p>
+  {% endif %}
+  <form class="upload" hx-post="/projects/{{ project.id }}/upload" hx-target="#assets"
+        hx-swap="outerHTML" hx-encoding="multipart/form-data" hx-disabled-elt="find button">
+    <label>
+      Add files
+      <input type="file" name="files" multiple required>
+    </label>
+    <label>
+      To folder
+      <input type="text" name="folder" value="{{ upload_folder or 'assets' }}" list="upload-folders">
+    </label>
+    <datalist id="upload-folders">
+      <option value="assets"><option value="notes"><option value="src">
+    </datalist>
+    <button type="submit" class="quiet">Upload</button>
+  </form>
   {% if assets %}
   {% set tree = assets|asset_tree %}
   <p class="muted">

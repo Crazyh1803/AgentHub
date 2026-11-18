@@ -7,7 +7,7 @@
       <dt>Status</dt><dd>{% include "_run_status.html" %}</dd>
       <dt>Agent</dt><dd>{{ run.agent }}{% if run.asked_agent != run.agent %} <span class="muted">(the task asked for {{ run.asked_agent }})</span>{% endif %}</dd>
       <dt>Task type</dt><dd>{{ run.task_type }}</dd>
-      <dt>Started (UTC)</dt><dd>{{ run.started_at[:19].replace("T", " ") }}</dd>
+      <dt>Started</dt><dd>{{ run.started_at|local_time }}</dd>
       {% if run.finished_at is not none %}
       <dt>Duration</dt><dd>{{ run.duration_s|round(1) }} s</dd>
       <dt>Exit code</dt><dd>{{ run.exit_code }}</dd>

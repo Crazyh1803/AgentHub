@@ -3,7 +3,7 @@
   {% if runs %}
   <table>
     <thead>
-      <tr><th>Run</th><th>Task</th><th>Agent</th><th>Status</th><th>Started (UTC)</th><th>Duration</th></tr>
+      <tr><th>Run</th><th>Task</th><th>Agent</th><th>Status</th><th>Started</th><th>Duration</th></tr>
     </thead>
     <tbody>
       {% for run in runs %}
@@ -12,7 +12,7 @@
         <td>{{ run.title }}</td>
         <td>{{ run.agent }}</td>
         <td>{% include "_run_status.html" %}</td>
-        <td class="muted">{{ run.started_at[:19].replace("T", " ") }}</td>
+        <td class="muted">{{ run.started_at|local_time }}</td>
         <td class="muted">{% if run.duration_s is not none %}{{ run.duration_s|round(1) }} s{% endif %}</td>
       </tr>
       {% endfor %}

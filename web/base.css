@@ -151,6 +151,29 @@ button {
   cursor: pointer;
 }
 
+form.upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  max-width: none;
+  margin-bottom: 1rem;
+}
+
+button.danger {
+  background: transparent;
+  color: var(--accent);
+}
+
+label.check {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+label.check code {
+  overflow-wrap: anywhere;
+}
+
 textarea {
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--muted);

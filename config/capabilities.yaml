@@ -1,8 +1,12 @@
 # Every service the hub can reach, and how. One entry per adapter, keyed by
-# the adapter's name. In v0.1 the hub reads `brief_budget_chars` (the packer)
-# and `run_timeout_minutes` (how long a run may take before the hub stops it;
-# default 30). The other fields describe the service for people and for v0.2.
-# Restart the hub after editing this file.
+# the adapter's name. In v0.1 the hub reads `brief_budget_chars` (the packer),
+# `run_timeout_minutes` (how long a run may take before the hub stops it;
+# default 30) and `model` (passed to the CLI as --model; leave it empty for
+# the CLI's own default). The other fields describe the service for people
+# and for v0.2. Edits apply to the next run; no restart needed.
+#
+# Model names are the CLI's own, for example claude: opus, sonnet, haiku or a
+# full id; codex: any name its /model menu lists.
 
 claude_code:
   route: cli
@@ -12,6 +16,7 @@ claude_code:
   cost: subscription
   brief_budget_chars: 24000     # about 4 characters per token
   run_timeout_minutes: 30
+  model:                        # empty: the CLI's default
   good_for: [code, review, docs]
 
 codex:
@@ -22,4 +27,5 @@ codex:
   cost: subscription
   brief_budget_chars: 24000
   run_timeout_minutes: 30
+  model:
   good_for: [code, refactor, tests]

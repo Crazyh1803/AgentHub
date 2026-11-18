@@ -39,9 +39,18 @@ class Adapter:
     name: str
     executable: str                 # looked up on PATH with shutil.which
     run_args: list[str]             # flags for a headless run that reads stdin
+    stdin_args: list[str] = []      # last on the line, e.g. "-" for "read the prompt from stdin"
+    model_flag: str = "--model"
     version_args: list[str] = ["--version"]
     version_timeout_s: float = 30
-    run_timeout_s: float = 1800    # the hub sets it per agent from capabilities.yaml
+    # The hub sets these per agent from capabilities.yaml.
+    run_timeout_s: float = 1800
+    model: str | None = None        # None: the CLI's own default model
+
+    def command_args(self) -> list[str]:
+        """Everything after the executable for a run."""
+        model = [self.model_flag, self.model] if self.model else []
+        return [*self.run_args, *model, *self.stdin_args]
 
     def available(self) -> bool:
         """Run `<cli> --version`; False if missing or failing."""
@@ -67,7 +76,7 @@ class Adapter:
             return self._result(started, EXIT_NOT_FOUND, "", f"{self.executable} was not found on PATH")
         try:
             done = subprocess.run(
-                [exe, *self.run_args],
+                [exe, *self.command_args()],
                 input=brief,
                 cwd=workdir,
                 capture_output=True,

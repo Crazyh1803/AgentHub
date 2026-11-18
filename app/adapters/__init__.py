@@ -30,16 +30,30 @@ def check_health(adapters: dict[str, Adapter]) -> dict[str, bool]:
     return {name: adapter.available() for name, adapter in adapters.items()}
 
 
+def _capabilities(agent: str, capabilities_file: Path) -> dict:
+    """The agent's entry in capabilities.yaml; {} if missing or unreadable."""
+    try:
+        data = yaml.safe_load(capabilities_file.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    entry = data.get(agent) if isinstance(data, dict) else None
+    return entry if isinstance(entry, dict) else {}
+
+
 def run_timeout_s(agent: str, capabilities_file: Path) -> float:
     """The agent's `run_timeout_minutes` from capabilities.yaml, in seconds.
 
     Missing, unreadable or not a positive number: the default (30 minutes).
     """
-    try:
-        data = yaml.safe_load(capabilities_file.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
-        data = {}
-    minutes = (data.get(agent) or {}).get("run_timeout_minutes")
+    minutes = _capabilities(agent, capabilities_file).get("run_timeout_minutes")
     if isinstance(minutes, (int, float)) and not isinstance(minutes, bool) and minutes > 0:
         return float(minutes) * 60
     return Adapter.run_timeout_s
+
+
+def run_model(agent: str, capabilities_file: Path) -> str | None:
+    """The agent's `model` from capabilities.yaml, or None for the CLI's default."""
+    model = _capabilities(agent, capabilities_file).get("model")
+    if isinstance(model, str) and model.strip():
+        return model.strip()
+    return None

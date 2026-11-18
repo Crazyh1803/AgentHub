@@ -4,21 +4,32 @@ import copy
 import dataclasses
 import json
 from contextlib import asynccontextmanager, closing
+from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request, Response
+from fastapi import (
+    BackgroundTasks,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import autoclose
-from app.adapters import check_health, load_adapters, run_timeout_s
-from app.assets import asset_tree, list_assets, scan_project
+from app.adapters import check_health, load_adapters, run_model, run_timeout_s
+from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
 from app.packer import budget_for, build_brief
 from app.projects import (
     ProjectError,
     create_project,
+    delete_project,
     get_project,
     list_projects,
     load_types,
@@ -45,6 +56,23 @@ ROUTING_FILE = ROOT / "config" / "routing.yaml"
 settings = load_settings()
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 templates.env.filters["asset_tree"] = asset_tree
+
+
+def local_time(stamp: str | None) -> str:
+    """A stored UTC timestamp as this computer's local time, for display.
+    The hub runs on the same machine as the browser, so its zone is yours."""
+    if not stamp:
+        return ""
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+
+
+templates.env.filters["local_time"] = local_time
 adapters = load_adapters()
 health: dict[str, bool] = {}    # adapter name -> available; filled at startup
 presence = autoclose.Presence()  # which hub pages are open in the browser
@@ -156,6 +184,9 @@ def send_task(
     # A copy, so the time limit set for this run never leaks into another.
     adapter = copy.copy(adapters[route.agent])
     adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
+    adapter.model = run_model(route.agent, CAPABILITIES_FILE)
+    if adapter.model:
+        note += f"; model {adapter.model}"
     background.add_task(
         _run_and_rescan, run_id, project_id, adapter, brief.text, Path(project["path"]), note
     )
@@ -190,6 +221,61 @@ def rescan(request: Request, project_id: int) -> HTMLResponse:
             "error": error,
         }
     return templates.TemplateResponse(request, "_assets.html", context)
+
+
+@app.post("/projects/{project_id}/upload", response_class=HTMLResponse)
+async def upload(
+    request: Request,
+    project_id: int,
+    files: list[UploadFile] = File(default=[]),
+    folder: str = Form("assets"),
+) -> HTMLResponse:
+    """Save files into the project folder, rescan, return the assets section."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        project_folder = Path(project["path"])
+        named = [upload_file for upload_file in files if upload_file.filename]
+        saved, problems = [], []
+        if not project_folder.is_dir():
+            problems.append(f"The project folder is missing: {project_folder}")
+        elif not named:
+            problems.append("Pick at least one file to upload.")
+        else:
+            for upload_file in named:
+                try:
+                    path = save_upload(project_folder, folder, upload_file.filename, await upload_file.read())
+                    saved.append(path.relative_to(project_folder).as_posix())
+                except UploadError as exc:
+                    problems.append(str(exc))
+            scan_project(conn, project_id, project_folder)
+        context = {
+            "project": project,
+            "assets": list_assets(conn, project_id),
+            "error": " ".join(problems) or None,
+            "uploaded": saved,
+            "upload_folder": folder,
+        }
+    return templates.TemplateResponse(request, "_assets.html", context)
+
+
+@app.post("/projects/{project_id}/delete", response_class=HTMLResponse)
+def remove_project(request: Request, project_id: int, delete_folder: str = Form("")) -> Response:
+    """Remove the project from the hub, and its folder only if asked."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        error = None
+        if project_is_busy(conn, project_id):
+            error = "This project has a run in progress. Wait for it to finish."
+        else:
+            try:
+                delete_project(conn, project_id, settings.projects_root, bool(delete_folder))
+            except ProjectError as exc:
+                error = str(exc)
+    if error:
+        return templates.TemplateResponse(
+            request, "_delete.html", {"project": project, "error": error}
+        )
+    return Response(headers={"HX-Redirect": "/"})
 
 
 @app.post("/health/recheck", response_class=HTMLResponse)

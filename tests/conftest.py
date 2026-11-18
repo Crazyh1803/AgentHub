@@ -20,6 +20,7 @@ class FakeAgent(Adapter):
 
     def run(self, brief, workdir):
         type(self).last_timeout_s = self.run_timeout_s     # what the hub set for this run
+        type(self).last_model = self.model
         (workdir / "src" / "hello.txt").write_text("hello\n", encoding="utf-8")
         now = datetime.now(timezone.utc)
         return RunResult(

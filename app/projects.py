@@ -92,6 +92,31 @@ def create_project(
     return folder
 
 
+def delete_project(
+    conn: sqlite3.Connection, project_id: int, projects_root: Path, remove_folder: bool = False
+) -> None:
+    """Remove a project from the hub: its row, tasks, runs and asset index.
+
+    The folder stays on disk unless remove_folder is set, and even then only a
+    folder inside projects_root is deleted, never one somewhere else.
+    """
+    project = get_project(conn, project_id)
+    if project is None:
+        raise ProjectError("That project does not exist.")
+    folder = Path(project["path"])
+    if remove_folder and folder.exists():
+        if not folder.resolve().is_relative_to(projects_root.resolve()):
+            raise ProjectError(
+                f"The folder {folder} is outside {projects_root}, so the hub will not delete it."
+            )
+        try:
+            _remove_folder(folder)
+        except OSError as exc:
+            raise ProjectError(f"Could not delete {folder}: {exc}. Close any program using it.")
+    conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))  # cascades
+    conn.commit()
+
+
 def _git_knows_user(git: str, cwd: Path) -> bool:
     """True if git has a name and email to commit with."""
     for ident in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):

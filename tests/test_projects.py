@@ -121,3 +121,39 @@ def test_a_failed_creation_leaves_no_folder_so_the_name_can_be_reused(conn, sett
 
     monkeypatch.setattr(projects, "_git", real_git)
     assert create_project(conn, settings.projects_root, TYPES["utility"], "Tool").is_dir()
+
+
+def test_delete_keeps_the_folder_unless_asked(conn, settings):
+    from app.projects import delete_project
+    from app.runs import create_task, start_run
+
+    folder = create_project(conn, settings.projects_root, TYPES["game"], "Keep")
+    start_run(conn, create_task(conn, 1, "t", "", "code", "auto"), "codex")
+    delete_project(conn, 1, settings.projects_root)
+    assert list_projects(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0     # cascaded
+    assert (folder / "project.yaml").is_file()
+
+
+def test_delete_can_remove_the_folder_too(conn, settings):
+    from app.projects import delete_project
+
+    folder = create_project(conn, settings.projects_root, TYPES["game"], "Gone")
+    delete_project(conn, 1, settings.projects_root, remove_folder=True)
+    assert not folder.exists()       # including git's read-only objects
+    assert list_projects(conn) == []
+
+
+def test_delete_never_removes_a_folder_outside_the_projects_root(conn, settings, tmp_path):
+    from app.projects import delete_project
+
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    conn.execute(
+        "INSERT INTO projects (name, type, path, created_at) VALUES ('X', 'game', ?, 'now')",
+        (str(outside),),
+    )
+    with pytest.raises(ProjectError, match="outside"):
+        delete_project(conn, 1, settings.projects_root, remove_folder=True)
+    assert outside.is_dir()
+    assert len(list_projects(conn)) == 1

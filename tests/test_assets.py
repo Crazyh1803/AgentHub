@@ -164,3 +164,38 @@ def test_folders_that_only_hold_one_folder_are_shown_as_one_row():
     assert (chain.name, chain.path) == ("src/main/java/com/x", "src/android/app/src/main/java/com/x")
     assert [f["path"] for f in chain.files] == ["src/android/app/src/main/java/com/x/A.kt"]
     assert [f.name for f in chain.folders] == ["ui"]
+
+
+def test_save_upload_puts_the_file_in_the_project(tmp_path):
+    from app.assets import save_upload
+
+    path = save_upload(tmp_path, "assets/refs", r"C:\fakepath\logo.png", b"png")
+    assert path == tmp_path / "assets" / "refs" / "logo.png"
+    assert path.read_bytes() == b"png"
+
+
+@pytest.mark.parametrize("folder, name", [
+    ("../outside", "a.txt"),
+    ("/abs", "a.txt"),
+    ("C:/Windows", "a.txt"),
+    (".git", "a.txt"),
+    ("assets", ".env"),
+    ("assets", ""),
+])
+def test_save_upload_refuses_paths_outside_or_hidden(tmp_path, folder, name):
+    from app.assets import UploadError, save_upload
+
+    project = tmp_path / "project"
+    project.mkdir()
+    with pytest.raises(UploadError):
+        save_upload(project, folder, name, b"x")
+    assert not (tmp_path / "outside").exists()
+
+
+def test_save_upload_never_overwrites(tmp_path):
+    from app.assets import UploadError, save_upload
+
+    save_upload(tmp_path, "notes", "plan.md", b"first")
+    with pytest.raises(UploadError, match="already exists"):
+        save_upload(tmp_path, "notes", "plan.md", b"second")
+    assert (tmp_path / "notes" / "plan.md").read_bytes() == b"first"

@@ -116,3 +116,27 @@ def test_load_adapters_finds_both_providers():
 
 def test_check_health_reports_each_adapter():
     assert check_health({"fake": Fake(), "missing": Missing()}) == {"fake": True, "missing": False}
+
+
+def test_the_model_flag_goes_before_the_stdin_marker():
+    codex = load_adapters()["codex"]
+    assert codex.command_args() == ["exec", "--sandbox", "workspace-write", "-"]
+    codex.model = "some-model"
+    assert codex.command_args() == ["exec", "--sandbox", "workspace-write", "--model", "some-model", "-"]
+
+
+def test_claude_gets_the_model_when_one_is_set():
+    claude = load_adapters()["claude_code"]
+    claude.model = "sonnet"
+    assert claude.command_args()[-2:] == ["--model", "sonnet"]
+
+
+def test_run_model_reads_capabilities(tmp_path):
+    from app.adapters import run_model
+
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("claude_code:\n  model: opus\ncodex:\n  model:\n", encoding="utf-8")
+    assert run_model("claude_code", caps) == "opus"
+    assert run_model("codex", caps) is None
+    assert run_model("other", caps) is None
+    assert run_model("codex", tmp_path / "missing.yaml") is None

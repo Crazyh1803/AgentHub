@@ -1,0 +1,15 @@
+<section id="delete" class="panel">
+  <h2>Delete project</h2>
+  <p class="muted">Removes the project, its run log and asset index from the hub. The folder stays on disk unless you tick the box.</p>
+  {% if error %}
+  <p class="error" role="alert">{{ error }}</p>
+  {% endif %}
+  <form hx-post="/projects/{{ project.id }}/delete" hx-target="#delete" hx-swap="outerHTML"
+        hx-confirm="Delete {{ project.name }} from the hub?">
+    <label class="check">
+      <input type="checkbox" name="delete_folder" value="1">
+      <span>Also delete the folder <code>{{ project.path }}</code> and every file in it. This cannot be undone.</span>
+    </label>
+    <button type="submit" class="danger">Delete project</button>
+  </form>
+</section>
