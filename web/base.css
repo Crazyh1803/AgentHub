@@ -195,3 +195,28 @@ body::before {
 .failed {
   color: var(--accent);
 }
+
+/* Asset index as a folder tree: folders collapse, files sit in small tables. */
+details.folder {
+  margin: 0.25rem 0;
+}
+
+details.folder > summary {
+  cursor: pointer;
+  padding: 0.25rem 0;
+}
+
+.folder-name {
+  font-family: var(--font-mono);
+  margin-right: 0.5rem;
+}
+
+.folder-body {
+  margin-left: 1.25rem;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--muted);
+}
+
+table.files td {
+  padding: 0.25rem 0.75rem 0.25rem 0;
+}

@@ -1,3 +1,29 @@
+{# One folder's contents: its sub-folders (collapsed) and then its files. #}
+{% macro folder_contents(folder) %}
+  {% for sub in folder.folders %}
+  <details class="folder">
+    <summary>
+      <span class="folder-name">{{ sub.name }}/</span>
+      <span class="muted">{{ sub.count }} file{{ "" if sub.count == 1 else "s" }}, {{ sub.size|filesizeformat }}</span>
+    </summary>
+    <div class="folder-body">{{ folder_contents(sub) }}</div>
+  </details>
+  {% endfor %}
+  {% if folder.files %}
+  <table class="files">
+    <tbody>
+      {% for asset in folder.files %}
+      <tr>
+        <td><code title="{{ asset.path }}">{{ asset.path.rsplit("/", 1)[-1] }}</code></td>
+        <td class="muted">{{ asset.type }}</td>
+        <td class="muted">{{ asset.size|filesizeformat }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+{% endmacro %}
+
 <section id="assets" class="panel">
   <div class="row">
     <h2>Assets</h2>
@@ -7,22 +33,13 @@
   <p class="error" role="alert">{{ error }}</p>
   {% endif %}
   {% if assets %}
-  <p class="muted">{{ assets|length }} file{{ "" if assets|length == 1 else "s" }}, {{ assets|sum(attribute="size")|filesizeformat }}</p>
-  <table>
-    <thead>
-      <tr><th>Path</th><th>Type</th><th>Size</th><th>Tags</th></tr>
-    </thead>
-    <tbody>
-      {% for asset in assets %}
-      <tr>
-        <td><code>{{ asset.path }}</code></td>
-        <td>{{ asset.type }}</td>
-        <td>{{ asset.size|filesizeformat }}</td>
-        <td class="muted">{{ asset.tags.replace(",", ", ") }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  {% set tree = assets|asset_tree %}
+  <p class="muted">
+    {{ tree.count }} file{{ "" if tree.count == 1 else "s" }}, {{ tree.size|filesizeformat }}.
+    Files git ignores (build output, caches) are left out. To include a file in a task, write its path,
+    as shown when you point at its name.
+  </p>
+  {{ folder_contents(tree) }}
   {% else %}
   <p class="muted">No files indexed yet. Press Rescan to scan the folder.</p>
   {% endif %}

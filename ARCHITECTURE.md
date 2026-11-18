@@ -156,6 +156,15 @@ project page.
 
 - Hidden files and folders are skipped: any path with a part starting with
   `.` (`.git/`, `.gitkeep`, `.env`).
+- Files the project's `.gitignore` excludes are skipped too (build output,
+  caches): the file list comes from `git ls-files --cached --others
+  --exclude-standard`. A folder that is not a git repo is scanned in full.
+- The project page shows the index as a folder tree (`asset_tree()`):
+  folders collapse, each shows its file count and size, and a chain of
+  folders holding only one folder is shown as one row
+  (`src/main/java/com/x/`). Pointing at a file shows its full path, which is
+  what a task names to include it in the brief. Tags are stored but not
+  shown, since they repeat the folder names.
 - `path` is relative to the project folder, with forward slashes.
 - `type` comes from the file extension: `image`, `model`, `audio`, `video`,
   `code`, `doc`, `data`, or `other`. The table is at the top of the module.

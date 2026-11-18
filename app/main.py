@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import autoclose
 from app.adapters import check_health, load_adapters, run_timeout_s
-from app.assets import list_assets, scan_project
+from app.assets import asset_tree, list_assets, scan_project
 from app.db import TASK_TYPES, connect, init_db
 from app.packer import budget_for, build_brief
 from app.projects import (
@@ -44,6 +44,7 @@ ROUTING_FILE = ROOT / "config" / "routing.yaml"
 
 settings = load_settings()
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
+templates.env.filters["asset_tree"] = asset_tree
 adapters = load_adapters()
 health: dict[str, bool] = {}    # adapter name -> available; filled at startup
 presence = autoclose.Presence()  # which hub pages are open in the browser

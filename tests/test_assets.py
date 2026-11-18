@@ -3,7 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from app.assets import asset_type, list_assets, scan_project
+import subprocess
+
+from app.assets import asset_tree, asset_type, list_assets, scan_project
 from app.db import connect, init_db
 
 
@@ -102,3 +104,63 @@ def test_scan_only_touches_its_own_project(conn, tmp_path):
     scan_project(conn, first, tmp_path / "A")
     assert paths(conn, first) == []
     assert paths(conn, second) == ["b.md"]
+
+
+def test_files_git_ignores_are_left_out(conn, tmp_path):
+    folder = tmp_path / "MyApp"
+    project_id = add_project(conn, folder)
+    subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
+    write(folder, ".gitignore", "build/\n*.log\n")
+    write(folder, "src/main.kt")
+    write(folder, "src/build/out.class")
+    write(folder, "build/app.apk")
+    write(folder, "debug.log")
+    write(folder, "notes/new.md")              # untracked but not ignored: kept
+
+    scan_project(conn, project_id, folder)
+    assert paths(conn, project_id) == ["notes/new.md", "src/main.kt"]
+
+
+def test_a_folder_that_is_not_a_git_repo_is_scanned_in_full(conn, tmp_path):
+    folder = tmp_path / "Loose"
+    project_id = add_project(conn, folder)
+    write(folder, "build/app.apk")
+    scan_project(conn, project_id, folder)
+    assert paths(conn, project_id) == ["build/app.apk"]
+
+
+def test_asset_tree_groups_files_into_folders_with_totals():
+    rows = [
+        {"path": "assets/textures/wall.png", "size": 100},
+        {"path": "assets/textures/floor.png", "size": 50},
+        {"path": "assets/models/hero.blend", "size": 1000},
+        {"path": "notes/idea.md", "size": 5},
+        {"path": "project.yaml", "size": 10},
+    ]
+    root = asset_tree(rows)
+
+    assert (root.count, root.size) == (5, 1165)
+    assert [f["path"] for f in root.files] == ["project.yaml"]
+    assert [f.name for f in root.folders] == ["assets", "notes"]
+
+    assets = root.folders[0]
+    assert (assets.path, assets.count, assets.size) == ("assets", 3, 1150)
+    assert assets.files == []
+    assert [f.name for f in assets.folders] == ["models", "textures"]
+    textures = assets.folders[1]
+    assert textures.path == "assets/textures"
+    assert [f["path"] for f in textures.files] == ["assets/textures/wall.png", "assets/textures/floor.png"]
+
+
+def test_folders_that_only_hold_one_folder_are_shown_as_one_row():
+    rows = [
+        {"path": "src/android/app/src/main/java/com/x/A.kt", "size": 1},
+        {"path": "src/android/app/src/main/java/com/x/ui/B.kt", "size": 1},
+        {"path": "src/android/app/build.gradle.kts", "size": 1},
+    ]
+    src = asset_tree(rows).folders[0]
+    assert (src.name, src.path) == ("src/android/app", "src/android/app")
+    chain = src.folders[0]
+    assert (chain.name, chain.path) == ("src/main/java/com/x", "src/android/app/src/main/java/com/x")
+    assert [f["path"] for f in chain.files] == ["src/android/app/src/main/java/com/x/A.kt"]
+    assert [f.name for f in chain.folders] == ["ui"]

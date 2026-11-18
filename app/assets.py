@@ -1,6 +1,10 @@
 """Asset index: scans a project folder into the assets table."""
 
+import shutil
 import sqlite3
+import subprocess
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # File extension -> asset type. Anything not listed is "other".
@@ -25,15 +29,87 @@ def asset_type(path: Path) -> str:
 
 
 def find_files(folder: Path) -> list[Path]:
-    """Every file under the folder, skipping hidden ones (.git, .gitkeep, ...)."""
-    files = []
-    for path in folder.rglob("*"):
-        relative = path.relative_to(folder)
-        if any(part.startswith(".") for part in relative.parts):
-            continue
-        if path.is_file():
-            files.append(relative)
+    """Every file under the folder, skipping hidden ones (.git, .gitkeep, ...)
+    and anything the project's .gitignore excludes (build output, caches)."""
+    candidates = _git_files(folder)
+    if candidates is None:      # not a git repo, or git is missing
+        candidates = [path.relative_to(folder) for path in folder.rglob("*")]
+    files = {
+        relative
+        for relative in candidates
+        if not any(part.startswith(".") for part in relative.parts)
+        and (folder / relative).is_file()
+    }
     return sorted(files)
+
+
+def _git_files(folder: Path) -> list[Path] | None:
+    """Tracked and untracked files that git does not ignore, or None."""
+    git = shutil.which("git")
+    if git is None:
+        return None
+    result = subprocess.run(
+        [git, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=folder, capture_output=True, shell=False,
+    )
+    if result.returncode != 0:
+        return None
+    names = result.stdout.decode("utf-8", "replace").split("\0")
+    return [Path(name) for name in names if name]
+
+
+@dataclass
+class Folder:
+    """One folder of the asset index, for showing it as a tree."""
+
+    name: str
+    path: str                                       # relative, "" for the project root
+    folders: list["Folder"] = field(default_factory=list)
+    files: list[Mapping] = field(default_factory=list)
+    count: int = 0                                  # files in this folder and below
+    size: int = 0                                   # their bytes
+
+
+def asset_tree(assets: Sequence[Mapping]) -> Folder:
+    """Group asset rows (sorted by path) into nested folders."""
+    root = Folder(name="", path="")
+    for asset in assets:
+        *parents, _ = asset["path"].split("/")
+        folder = root
+        folder.count += 1
+        folder.size += asset["size"]
+        for name in parents:
+            folder = _subfolder(folder, name)
+            folder.count += 1
+            folder.size += asset["size"]
+        folder.files.append(asset)
+    for folder in root.folders:
+        _merge_single_chains(folder)
+    return root
+
+
+def _merge_single_chains(folder: Folder) -> None:
+    """Show a run of folders that only hold one folder each as one row,
+    like "main/java/com/touchline", so deep source trees stay short."""
+    while len(folder.folders) == 1 and not folder.files:
+        child = folder.folders[0]
+        folder.name = f"{folder.name}/{child.name}"
+        folder.path = child.path
+        folder.folders = child.folders
+        folder.files = child.files
+    for sub in folder.folders:
+        _merge_single_chains(sub)
+
+
+def _subfolder(parent: Folder, name: str) -> Folder:
+    for folder in parent.folders:
+        if folder.name == name:
+            return folder
+    path = f"{parent.path}/{name}" if parent.path else name
+    folder = Folder(name=name, path=path)
+    parent.folders.append(folder)
+    parent.folders.sort(key=lambda f: f.name.lower())
+    return folder
 
 
 def scan_project(conn: sqlite3.Connection, project_id: int, folder: Path) -> int:
