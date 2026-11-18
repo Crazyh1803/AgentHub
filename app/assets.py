@@ -9,7 +9,7 @@ TYPES_BY_EXTENSION = {
     "model": "blend fbx obj gltf glb stl scad 3mf",
     "audio": "wav mp3 ogg flac",
     "video": "mp4 mov webm",
-    "code": "py js ts cs c cpp h gd lua rs go java html css sh ps1",
+    "code": "py js mjs cjs ts tsx jsx kt kts gradle swift dart cs c cpp h gd lua rs go java html css sh ps1 bat",
     "doc": "md txt pdf docx",
     "data": "json yaml yml toml csv xml ini gcode",
 }

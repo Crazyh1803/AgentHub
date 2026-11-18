@@ -53,7 +53,5 @@ Known gaps, left for Dan to decide:
 
 - Decision 7 says the UI can edit the settings; only the theme can be. The
   projects folder and database path are edited in `config/settings.yaml`.
-- Closing the browser tab should stop the server; the server side is
-  proven, the browser side still needs one try in a real browser.
 - `CLAUDE.md` refers to `SPEC.md`, but the file is named
   `Agent Hub — v0.1 Spec.md`.
