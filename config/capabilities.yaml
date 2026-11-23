@@ -22,7 +22,8 @@ claude_code:
   usage:                        # v0.2 gauges, read from the CLI's own logs
     reader: claude_logs
     logs: ~/.claude/projects
-    limits:                     # your estimate in tokens (cache reads not counted);
+    snapshot: ~/.claude/usage_snapshot.json   # real quota, saved by app/usage_tap.py (status line)
+    limits:                     # fallback estimate in tokens (cache reads not counted);
       5h:                       # empty: the gauge shows tokens but no percent
       week:
   good_for: [code, review, docs]

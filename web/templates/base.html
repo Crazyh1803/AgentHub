@@ -4,9 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Agent Hub{% endblock %}</title>
-  <link id="theme" rel="stylesheet" href="/themes/{{ theme }}.css">
-  <link rel="stylesheet" href="/static/base.css">
+  <link id="theme" rel="stylesheet" href="/themes/{{ theme }}.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/base.css?v={{ asset_version }}">
   <script src="/static/vendor/htmx.min.js" defer></script>
+  <script src="/static/gauges/gauges.js?v={{ asset_version }}" defer></script>
+  <script src="/static/gauges/dial.js?v={{ asset_version }}" defer></script>
+  <script src="/static/gauges/terminal.js?v={{ asset_version }}" defer></script>
   {% if close_with_browser %}<script src="/static/autoclose.js" defer></script>{% endif %}
 </head>
 <body>
@@ -15,7 +18,7 @@
     {% include "_health.html" %}
     <select class="theme-picker" name="theme" aria-label="Theme"
             hx-post="/settings/theme" hx-trigger="change" hx-swap="none"
-            onchange="document.getElementById('theme').href = '/themes/' + this.value + '.css'">
+            onchange="document.getElementById('theme').href = '/themes/' + this.value + '.css?v={{ asset_version }}'">
       {% for name in themes %}
       <option value="{{ name }}" {% if name == theme %}selected{% endif %}>{{ name }}</option>
       {% endfor %}

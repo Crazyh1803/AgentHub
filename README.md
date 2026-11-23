@@ -98,6 +98,21 @@ installed and logged in (`claude auth status`, `codex login status`).
 A new theme is one CSS file in `themes/` that sets the variables listed in
 `ARCHITECTURE.md`. A new project type is one YAML file in `types/`.
 
+### Claude's real quota in the usage gauges
+
+Claude Code doesn't log its quota, but it hands it to its status line. To
+show it in the hub, add this to `~/.claude/settings.json` (use your own path
+to the hub):
+
+```json
+"statusLine": { "type": "command", "command": "python C:/path/to/AgentHub/app/usage_tap.py" }
+```
+
+The status bar then shows `5h 34% | 7d 12%`, and each update saves the quota
+to `~/.claude/usage_snapshot.json` (`usage.snapshot` in
+`config/capabilities.yaml`). It only updates while an interactive Claude Code
+session is open; the gauge says how old the reading is. No tokens are used.
+
 ## Problems
 
 - **"Git does not know who you are yet"** when creating a project. Run these

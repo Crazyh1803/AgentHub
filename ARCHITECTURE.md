@@ -53,6 +53,7 @@ agent-hub/
     autoclose.py     # (added) stops the server when the last hub page is closed
     router.py        # reads routing.yaml, picks the agent for a task
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
+    usage_tap.py     # (added, v0.2) Claude Code status-line command: saves Claude's quota
     adapters/
       __init__.py    # (added) finds every Adapter subclass in this folder
       base.py        # the Adapter interface + RunResult
@@ -82,6 +83,8 @@ agent-hub/
       run.html       # one run
       _run.html      # the run's details; reloads itself every 2 s while running
       _run_status.html # running / done / failed text
+      _usage.html    # (added, v0.2) usage strip under the header, with the gauge data
+    gauges/          # (added, v0.2) gauge styles: gauges.js (loader), dial.js, terminal.js
     vendor/
       htmx.min.js    # (added) htmx 2.0.4, vendored, no build step
     base.css         # (added) layout CSS; uses theme variables only
@@ -388,6 +391,11 @@ A theme is one CSS file that sets variables only: `--bg`, `--panel`, `--text`, `
 the scanlines, so the theme file still holds variables only. A theme
 without it shows no overlay.
 
+*(added, v0.2)* One more variable, `--gauge-style`, names the gauges that
+draw the usage strip: a file in `web/gauges/` (`dial` for Comfy, `terminal`
+for Hackers). A theme without it, or naming a style that does not exist,
+keeps the plain meters.
+
 ## Closing with the browser *(added)*
 
 Asked for by Dan on 2026-11-17: closing the hub in the browser should also
@@ -504,3 +512,45 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
 - Decision: read the logs directly instead of through `ccusage` (spec rule
   5). `ccusage` gives tokens but not Codex's measured quota, and would add a
   Node package downloaded on first use; the two readers are about 150 lines.
+
+*(added)* v0.2 step 2, the gauges (`web/gauges/`):
+
+- `_usage.html` embeds every agent's `usage.json` plus `available` (the
+  health check) as JSON, and renders plain meters underneath as the no-JS
+  fallback. `gauges.js` reads the theme's `--gauge-style` and lets that style
+  redraw each agent with `render(el, usage, theme)`. It redraws after each
+  htmx swap (every minute) and when the theme picker loads a new theme.
+- A style registers itself: `HubGauges.register(name, {render})`. Adding a
+  style is adding a file and a `<script>` line in `base.html`; deleting one
+  leaves the plain meters. Styles colour only with the theme variables.
+- The four gauges: fuel = quota left in the fullest window (or tokens with
+  "no limit known"), speedometer = tokens in the last hour against
+  `peak_rate_per_hour` (the busiest hour of the last 7 days), odometer =
+  tokens in 30 days, warning = the agent is unavailable or `near_limit`
+  (90% of any window, `WARN_AT` in `app/usage.py`).
+- `dial` (Comfy): SVG ring, half dial with a needle, digit odometer, a light
+  that glows. `terminal` (Hackers): ASCII fuel bar, a scrolling token ticker,
+  zero-padded odometer, blinking `QUOTA CRITICAL` or `OFFLINE`. Animations
+  stop under `prefers-reduced-motion`.
+- CSS and JS links carry `?v=<hub start time>`, so a restarted hub never runs
+  on files the browser cached.
+
+*(added)* v0.2, Claude's real quota from the status line:
+
+- Claude Code pipes a JSON blob to its status-line command after each
+  message; its `rate_limits` holds percent used and reset time for
+  `five_hour` and `seven_day`. `app/usage_tap.py` (standard library only,
+  run by Claude Code with plain `python`) saves `rate_limits`, the save time
+  and the blob's top-level field names to a snapshot file, atomically, and
+  prints `5h N% | 7d N%`. It never raises, so it can't break the status line.
+- The `claude_logs` reader reads that file when `usage.snapshot` is set.
+  Each window it covers takes the measured percent and reset time (a passed
+  reset reads as 0%) and replaces the `limits` estimate; confidence becomes
+  `measured`. Tokens still come from the logs. A missing or unreadable
+  snapshot leaves the log-based reading as it was.
+- The snapshot only updates while an interactive Claude Code session is
+  open (`claude -p` runs don't drive the status line), so the note gives its
+  time. Decision: not polling Anthropic's undocumented OAuth usage endpoint;
+  it is unofficial and needs the login token.
+- The user adds the `statusLine` entry to `~/.claude/settings.json`
+  themselves (README); the hub never edits CLI settings.

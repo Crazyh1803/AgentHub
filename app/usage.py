@@ -6,9 +6,10 @@ ARCHITECTURE.md ("Usage gauges") describes, which the gauges draw.
 
 - Codex writes its real quota (percent of the 5-hour and weekly windows used,
   and when each resets) into every session log: confidence "measured".
-- Claude Code logs tokens per message but not its quota, so its percent is
-  tokens against a limit you estimate in capabilities.yaml: "estimated", or
-  "unknown" while no limit is set.
+- Claude Code logs tokens per message but not its quota. Its real quota comes
+  from the status-line tap (app/usage_tap.py, `usage.snapshot`): "measured".
+  Without a snapshot the percent is tokens against a limit you estimate in
+  capabilities.yaml: "estimated", or "unknown" while no limit is set.
 """
 
 import json
@@ -23,6 +24,7 @@ import yaml
 WINDOWS = {"5h": timedelta(hours=5), "week": timedelta(days=7)}
 MONTH = timedelta(days=30)
 HOUR = timedelta(hours=1)
+WARN_AT = 0.9           # the warning light comes on at 90% of any window
 
 
 @dataclass
@@ -41,6 +43,7 @@ class Usage:
     windows: list[Window] = field(default_factory=list)
     tokens_month: int = 0               # the last 30 days
     burn_rate_per_hour: int = 0         # tokens in the last hour
+    peak_rate_per_hour: int = 0         # the busiest hour of the last 7 days (speedometer scale)
     updated: str = ""
     note: str = ""                      # why something is unknown
 
@@ -50,10 +53,16 @@ class Usage:
         known = [w for w in self.windows if w.pct_used is not None]
         return max(known, key=lambda w: w.pct_used) if known else None
 
+    @property
+    def near_limit(self) -> bool:
+        tight = self.tightest
+        return tight is not None and tight.pct_used >= WARN_AT
+
     def to_json(self) -> dict:
         data = asdict(self)
         tight = self.tightest
         data.update(
+            near_limit=self.near_limit,
             window=tight.name if tight else None,
             pct_used=tight.pct_used if tight else None,
             tokens_used=tight.tokens_used if tight else None,
@@ -171,7 +180,50 @@ def read_claude(agent: str, config: dict, now: datetime) -> Usage:
         usage.note = "Claude Code does not log its quota. Set usage.limits in capabilities.yaml to see a percent."
     if not root.is_dir():
         usage.note = f"No Claude Code logs at {root}."
+    if config.get("snapshot"):
+        _apply_snapshot(usage, Path(config["snapshot"]).expanduser(), now)
     return usage
+
+
+# The status line's window names (app/usage_tap.py saves its rate_limits).
+STATUSLINE_WINDOWS = (("five_hour", "5h"), ("seven_day", "week"))
+
+
+def _reset_time(value) -> datetime | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return datetime.fromtimestamp(value, timezone.utc)
+    return _time(value)
+
+
+def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> None:
+    """Claude's real quota, saved by the status-line tap. It replaces the
+    estimate for each window it covers; tokens still come from the logs."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    limits = data.get("rate_limits") if isinstance(data, dict) else None
+    if not isinstance(limits, dict):
+        return
+    found = False
+    for slot, name in STATUSLINE_WINDOWS:
+        reading = limits.get(slot)
+        percent = reading.get("used_percentage") if isinstance(reading, dict) else None
+        if not isinstance(percent, (int, float)) or isinstance(percent, bool):
+            continue
+        window = next(w for w in usage.windows if w.name == name)
+        resets_at = _reset_time(reading.get("resets_at"))
+        window.resets_at = _iso(resets_at)
+        window.limit_estimate = None
+        if resets_at is not None and resets_at <= now:
+            window.pct_used = 0.0       # the window has reset since this reading
+        else:
+            window.pct_used = min(max(float(percent) / 100, 0.0), 1.0)
+        found = True
+    if found:
+        usage.confidence = "measured"
+        usage.note = (f"Quota as of {data.get('saved_at')}, from the Claude Code status line; "
+                      "it updates while an interactive Claude Code session is open.")
 
 
 # ---------------------------------------------------------------- Codex
@@ -230,6 +282,12 @@ def _from_token_times(agent: str, items, now: datetime) -> Usage:
         usage.windows.append(Window(name=name, tokens_used=sum(t for m, t in items if m >= now - span)))
     usage.tokens_month = sum(t for m, t in items if m >= now - MONTH)
     usage.burn_rate_per_hour = sum(t for m, t in items if m >= now - HOUR)
+    hours: dict[int, int] = {}
+    for moment, tokens in items:
+        if moment >= now - WINDOWS["week"]:
+            bucket = int((now - moment) / HOUR)
+            hours[bucket] = hours.get(bucket, 0) + tokens
+    usage.peak_rate_per_hour = max([usage.burn_rate_per_hour, *hours.values()])
     return usage
 
 

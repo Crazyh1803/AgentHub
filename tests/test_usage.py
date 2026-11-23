@@ -119,3 +119,61 @@ def test_write_usage_writes_one_json_per_agent(tmp_path):
     data = json.loads((tmp_path / "out" / "codex.json").read_text(encoding="utf-8"))
     assert data["agent"] == "codex"
     assert {"window", "pct_used", "tokens_used", "limit_estimate", "confidence", "updated"} <= set(data)
+
+
+def test_peak_hour_and_warning_light(tmp_path):
+    write_log(tmp_path / "claude" / "p" / "a.jsonl", [
+        claude_entry("m1", NOW - timedelta(minutes=10), inp=0, out=100),
+        claude_entry("m2", NOW - timedelta(hours=30), inp=0, out=700),
+        claude_entry("m3", NOW - timedelta(hours=30, minutes=20), inp=0, out=200),
+        claude_entry("m4", NOW - timedelta(days=9), inp=0, out=5000),      # older than a week
+    ])
+    caps = config(tmp_path, "    limits:\n      5h: 110\n")
+    usage = read_usage(caps, NOW)["claude_code"]
+    assert usage.burn_rate_per_hour == 100
+    assert usage.peak_rate_per_hour == 900
+    assert usage.near_limit is True             # 100 of 110 is past 90%
+    assert usage.to_json()["near_limit"] is True
+
+
+def snapshot_config(tmp_path, snapshot, claude_limits=""):
+    caps = config(tmp_path, claude_limits)
+    path = tmp_path / "snap.json"
+    if snapshot is not None:
+        path.write_text(json.dumps(snapshot), encoding="utf-8")
+    caps.write_text(caps.read_text(encoding="utf-8").replace(
+        "codex:\n", f"    snapshot: {path}\ncodex:\n", 1), encoding="utf-8")
+    return caps
+
+
+def test_claude_status_line_snapshot_gives_measured_quota(tmp_path):
+    write_log(tmp_path / "claude" / "p" / "a.jsonl", [claude_entry("m1", NOW - timedelta(hours=1))])
+    reset = NOW + timedelta(hours=2)
+    caps = snapshot_config(tmp_path, {"saved_at": "2026-11-23T11:50:00+00:00", "rate_limits": {
+        "five_hour": {"used_percentage": 34, "resets_at": int(reset.timestamp())},
+        "seven_day": {"used_percentage": 12.5, "resets_at": stamp(NOW + timedelta(days=3))},
+    }}, "    limits:\n      5h: 1000\n")
+    usage = read_usage(caps, NOW)["claude_code"]
+    five, week = usage.windows
+    assert usage.confidence == "measured"
+    assert five.pct_used == 0.34 and five.limit_estimate is None   # snapshot beats the estimate
+    assert five.resets_at == reset.isoformat(timespec="seconds")
+    assert week.pct_used == 0.125
+    assert five.tokens_used == 100                                 # tokens still from the logs
+    assert "status line" in usage.note
+
+
+def test_claude_snapshot_window_that_has_reset_reads_as_empty(tmp_path):
+    caps = snapshot_config(tmp_path, {"rate_limits": {
+        "five_hour": {"used_percentage": 95, "resets_at": int((NOW - timedelta(minutes=1)).timestamp())}}})
+    usage = read_usage(caps, NOW)["claude_code"]
+    assert usage.windows[0].pct_used == 0.0 and usage.windows[1].pct_used is None
+    assert not usage.near_limit
+
+
+def test_claude_missing_or_odd_snapshot_falls_back_to_logs(tmp_path):
+    for snap in (None, {"rate_limits": None, "fields": ["model"]}, ["not", "a", "dict"]):
+        usage = read_usage(snapshot_config(tmp_path, snap), NOW)["claude_code"]
+        assert usage.confidence == "unknown"
+    (tmp_path / "snap.json").write_text("{half", encoding="utf-8")
+    assert read_usage(snapshot_config(tmp_path, None), NOW)["claude_code"].confidence == "unknown"

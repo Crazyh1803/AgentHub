@@ -9,4 +9,6 @@
   --font-ui: "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Code", Consolas, monospace;
   --radius: 12px;
+  /* Which gauges draw the usage strip: a file in web/gauges/. */
+  --gauge-style: dial;
 }

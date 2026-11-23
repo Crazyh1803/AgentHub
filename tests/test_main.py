@@ -1,3 +1,4 @@
+import re
 from contextlib import closing
 
 import pytest
@@ -417,3 +418,28 @@ def test_usage_panel_shows_each_agents_reading(client, monkeypatch, tmp_path, se
 
 def test_short_tokens():
     assert [main.short_tokens(n) for n in (None, 950, 12345, 3171975)] == ["?", "950", "12k", "3.2M"]
+
+
+def test_usage_panel_carries_gauge_data_and_pages_load_the_gauges(client, monkeypatch, tmp_path):
+    import json as _json
+    import re
+
+    caps = tmp_path / "caps.yaml"
+    caps.write_text(f"codex:\n  usage:\n    reader: codex_logs\n    logs: {tmp_path / 'none'}\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "_usage", {"at": None, "readings": {}})
+    page = client.get("/").text
+    for name in ("gauges", "dial", "terminal"):
+        assert f"/static/gauges/{name}.js?v=" in page
+    assert client.get("/static/gauges/dial.js").status_code == 200
+    panel = client.get("/usage").text
+    data = _json.loads(re.search(r'class="usage-data">(.*?)</script>', panel, re.S).group(1))
+    assert data["codex"]["available"] is False          # codex is down in these tests
+    assert data["codex"]["near_limit"] is False
+
+
+def test_every_theme_names_a_gauge_style_that_exists(client):
+    for theme in main._themes():
+        css = client.get(f"/themes/{theme}.css").text
+        style = re.search(r"--gauge-style:\s*([\w-]+)", css).group(1)
+        assert (main.WEB_DIR / "gauges" / f"{style}.js").is_file()

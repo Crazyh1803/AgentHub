@@ -96,6 +96,8 @@ templates.env.filters["short_tokens"] = short_tokens
 adapters = load_adapters()
 health: dict[str, bool] = {}    # adapter name -> available; filled at startup
 presence = autoclose.Presence()  # which hub pages are open in the browser
+# Added to CSS and JS links, so a restarted hub never runs on cached files.
+ASSET_VERSION = str(int(time.time()))
 USAGE_MAX_AGE_S = 60            # how often the usage panel re-reads the CLI logs
 _usage = {"at": None, "readings": {}}
 _usage_lock = threading.Lock()
@@ -373,7 +375,14 @@ def remove_project(request: Request, project_id: int, delete_folder: str = Form(
 @app.get("/usage", response_class=HTMLResponse)
 def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
     """The usage strip under the header; it reloads itself every minute."""
-    return templates.TemplateResponse(request, "_usage.html", {"usage": current_usage(force=refresh)})
+    readings = current_usage(force=refresh)
+    # What the gauges draw (web/gauges/): each reading plus the health check.
+    gauge_data = {
+        agent: usage.to_json() | {"available": health.get(agent, False)}
+        for agent, usage in readings.items()
+    }
+    context = {"usage": readings, "gauge_data": gauge_data}
+    return templates.TemplateResponse(request, "_usage.html", context)
 
 
 @app.post("/health/recheck", response_class=HTMLResponse)
@@ -418,6 +427,7 @@ def _run_in_progress() -> bool:
 
 def _page(request: Request, template: str, context: dict) -> HTMLResponse:
     context["theme"] = settings.default_theme
+    context["asset_version"] = ASSET_VERSION
     context["themes"] = _themes()
     context["close_with_browser"] = settings.close_with_browser
     context["health"] = health

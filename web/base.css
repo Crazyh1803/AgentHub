@@ -308,3 +308,98 @@ table.files td {
 .meter.high > span {
   background: var(--accent);
 }
+
+/* Gauges drawn by web/gauges/ (the theme picks them with --gauge-style). */
+.gauge-head {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.gauge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: end;
+}
+
+.gauge {
+  display: grid;
+  justify-items: center;
+  gap: 0.1rem;
+  min-width: 4.5rem;
+}
+
+.gauge svg {
+  width: 3rem;
+  height: auto;
+}
+
+.gauge-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.gauge-title {
+  font-size: 0.75rem;
+}
+
+.odometer {
+  padding: 0.1rem 0.35rem;
+  border: 1px solid var(--muted);
+  border-radius: calc(var(--radius) / 3);
+  background: var(--bg);
+  font-family: var(--font-mono);
+  letter-spacing: 0.1em;
+}
+
+.warning-on {
+  animation: glow 1.6s ease-in-out infinite;
+}
+
+@keyframes glow {
+  50% { opacity: 0.45; }
+}
+
+.gauges-terminal {
+  font-family: var(--font-mono);
+  white-space: pre;
+}
+
+.term-label {
+  color: var(--muted);
+}
+
+.term-hot {
+  color: var(--accent);
+}
+
+.term-blink {
+  animation: blink 1s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% { visibility: hidden; }
+}
+
+.ticker {
+  display: inline-block;
+  max-width: 14rem;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.ticker > span {
+  display: inline-block;
+  padding-left: 100%;
+  animation: ticker 12s linear infinite;
+}
+
+@keyframes ticker {
+  to { transform: translateX(-100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .warning-on, .term-blink, .ticker > span {
+    animation: none;
+  }
+}
