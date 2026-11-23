@@ -259,3 +259,52 @@ details.folder > summary {
 table.files td {
   padding: 0.25rem 0.75rem 0.25rem 0;
 }
+
+/* Usage strip (v0.2): one block per agent. */
+.usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 1rem 2rem;
+  margin-bottom: 1.5rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: 0.9rem;
+}
+
+.usage-agent {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.usage-window {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.usage-label {
+  min-width: 2.5rem;
+  color: var(--muted);
+}
+
+.meter {
+  display: inline-block;
+  width: 8rem;
+  height: 0.6rem;
+  overflow: hidden;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.meter > span {
+  display: block;
+  height: 100%;
+  background: var(--muted);
+}
+
+.meter.high > span {
+  background: var(--accent);
+}

@@ -1,0 +1,121 @@
+"""Usage readers, run against small fake CLI logs."""
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from app.usage import read_usage, write_usage
+
+NOW = datetime(2026, 11, 23, 12, 0, tzinfo=timezone.utc)
+
+
+def stamp(moment):
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+def claude_entry(msg_id, moment, inp=10, out=90, cache_new=0, cache_read=5000):
+    return {"timestamp": stamp(moment), "message": {"id": msg_id, "usage": {
+        "input_tokens": inp, "output_tokens": out,
+        "cache_creation_input_tokens": cache_new, "cache_read_input_tokens": cache_read}}}
+
+
+def codex_entry(moment, inp, cached, out, primary=None, secondary=None):
+    payload = {"type": "token_count", "info": {"total_token_usage": {
+        "input_tokens": inp, "cached_input_tokens": cached, "output_tokens": out}}}
+    if primary is not None:
+        payload["rate_limits"] = {"primary": primary, "secondary": secondary}
+    return {"timestamp": stamp(moment), "type": "event_msg", "payload": payload}
+
+
+def write_log(path: Path, entries):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(e) for e in entries) + "\nnot json\n", encoding="utf-8")
+
+
+def config(tmp_path, claude_limits=""):
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text(
+        "claude_code:\n  usage:\n    reader: claude_logs\n"
+        f"    logs: {tmp_path / 'claude'}\n{claude_limits}"
+        "codex:\n  usage:\n    reader: codex_logs\n"
+        f"    logs: {tmp_path / 'codex'}\n"
+        "other:\n  brief_budget_chars: 100\n",
+        encoding="utf-8",
+    )
+    return caps
+
+
+def test_claude_counts_each_message_once_without_cache_reads(tmp_path):
+    write_log(tmp_path / "claude" / "proj" / "a.jsonl", [
+        claude_entry("m1", NOW - timedelta(minutes=30), out=50),      # streamed twice:
+        claude_entry("m1", NOW - timedelta(minutes=30), out=90),      # the last one counts
+        claude_entry("m2", NOW - timedelta(hours=3), cache_new=200),
+        claude_entry("m3", NOW - timedelta(days=2)),
+        claude_entry("m4", NOW - timedelta(days=10)),
+    ])
+    usage = read_usage(config(tmp_path), NOW)["claude_code"]
+    five, week = usage.windows
+    assert five.tokens_used == 100 + 300
+    assert week.tokens_used == 100 + 300 + 100
+    assert usage.tokens_month == 600
+    assert usage.burn_rate_per_hour == 100
+    assert usage.confidence == "unknown" and five.pct_used is None
+    assert "usage.limits" in usage.note
+
+
+def test_claude_percent_comes_from_your_limit_estimate(tmp_path):
+    write_log(tmp_path / "claude" / "p" / "a.jsonl", [claude_entry("m1", NOW - timedelta(hours=1), inp=0, out=250)])
+    caps = config(tmp_path, "    limits:\n      5h: 1000\n      week:\n")
+    usage = read_usage(caps, NOW)["claude_code"]
+    assert usage.confidence == "estimated"
+    assert usage.windows[0].pct_used == 0.25
+    assert usage.windows[1].pct_used is None       # no estimate for the week
+    assert usage.to_json()["window"] == "5h"
+
+
+def test_codex_uses_the_newest_quota_reading(tmp_path):
+    reset_5h = (NOW + timedelta(hours=2)).timestamp()
+    reset_week = (NOW + timedelta(days=3)).timestamp()
+    write_log(tmp_path / "codex" / "2026" / "old.jsonl", [
+        codex_entry(NOW - timedelta(hours=4), 1000, 400, 100,
+                    {"used_percent": 5.0, "resets_at": reset_5h}, {"used_percent": 1.0, "resets_at": reset_week}),
+    ])
+    write_log(tmp_path / "codex" / "2026" / "new.jsonl", [
+        codex_entry(NOW - timedelta(minutes=20), 500, 0, 50),
+        codex_entry(NOW - timedelta(minutes=10), 2000, 1000, 300,
+                    {"used_percent": 42.0, "resets_at": reset_5h}, {"used_percent": 12.5, "resets_at": reset_week}),
+    ])
+    usage = read_usage(config(tmp_path), NOW)["codex"]
+    five, week = usage.windows
+    assert usage.confidence == "measured"
+    assert (five.pct_used, week.pct_used) == (0.42, 0.125)
+    assert five.resets_at.startswith("2026-11-23T14:00")
+    assert five.tokens_used == (1000 - 400 + 100) + (2000 - 1000 + 300)   # last total per session
+    assert usage.burn_rate_per_hour == 1300
+
+
+def test_a_window_that_has_reset_reads_as_empty(tmp_path):
+    past = (NOW - timedelta(minutes=5)).timestamp()
+    write_log(tmp_path / "codex" / "s.jsonl", [
+        codex_entry(NOW - timedelta(hours=6), 10, 0, 10,
+                    {"used_percent": 99.0, "resets_at": past}, {"used_percent": 50.0, "resets_at": past + 86400})
+    ])
+    five, week = read_usage(config(tmp_path), NOW)["codex"].windows
+    assert five.pct_used == 0.0
+    assert week.pct_used == 0.5
+
+
+def test_missing_logs_are_unknown_not_errors(tmp_path):
+    readings = read_usage(config(tmp_path), NOW)
+    assert set(readings) == {"claude_code", "codex"}          # no usage block: no reading
+    assert readings["codex"].confidence == "unknown"
+    assert "No Codex quota readings" in readings["codex"].note
+    assert "No Claude Code logs" in readings["claude_code"].note
+    assert read_usage(tmp_path / "missing.yaml", NOW) == {}
+
+
+def test_write_usage_writes_one_json_per_agent(tmp_path):
+    write_usage(read_usage(config(tmp_path), NOW), tmp_path / "out")
+    data = json.loads((tmp_path / "out" / "codex.json").read_text(encoding="utf-8"))
+    assert data["agent"] == "codex"
+    assert {"window", "pct_used", "tokens_used", "limit_estimate", "confidence", "updated"} <= set(data)

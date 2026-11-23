@@ -19,6 +19,12 @@ claude_code:
   run_timeout_minutes: 30
   model:                        # empty: the CLI's default
   models: [fable, opus, sonnet, haiku]
+  usage:                        # v0.2 gauges, read from the CLI's own logs
+    reader: claude_logs
+    logs: ~/.claude/projects
+    limits:                     # your estimate in tokens (cache reads not counted);
+      5h:                       # empty: the gauge shows tokens but no percent
+      week:
   good_for: [code, review, docs]
 
 codex:
@@ -31,4 +37,7 @@ codex:
   run_timeout_minutes: 30
   model:
   models: [gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra]
+  usage:                        # Codex logs its real quota; nothing to estimate
+    reader: codex_logs
+    logs: ~/.codex/sessions
   good_for: [code, refactor, tests]

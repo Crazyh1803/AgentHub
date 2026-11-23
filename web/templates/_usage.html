@@ -1,0 +1,25 @@
+{# Usage per agent, read from the CLIs' own logs (app/usage.py). Reloads
+   itself every minute; "Refresh" re-reads the logs now. #}
+<div id="usage" class="usage" hx-get="/usage" hx-trigger="every 60s" hx-swap="outerHTML">
+  {% for agent, reading in usage.items() %}
+  <div class="usage-agent" title="{{ reading.note }}">
+    <strong>{{ agent }}</strong>
+    <span class="muted">{{ reading.confidence }}</span>
+    {% for window in reading.windows %}
+    <div class="usage-window">
+      <span class="usage-label">{{ window.name }}</span>
+      {% if window.pct_used is not none %}
+      <span class="meter{% if window.pct_used >= 0.9 %} high{% endif %}"><span style="width: {{ (window.pct_used * 100)|round(0) }}%"></span></span>
+      <span>{{ (window.pct_used * 100)|round(0)|int }}%{% if window.resets_at %} <span class="muted">· resets {{ window.resets_at|local_time }}</span>{% endif %}</span>
+      {% else %}
+      <span>{{ window.tokens_used|short_tokens }} tokens <span class="muted">· no limit known</span></span>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <div class="muted">{{ reading.burn_rate_per_hour|short_tokens }}/hour now · {{ reading.tokens_month|short_tokens }} in 30 days</div>
+  </div>
+  {% else %}
+  <p class="muted">No usage readers set up in config/capabilities.yaml.</p>
+  {% endfor %}
+  <button class="quiet" hx-get="/usage?refresh=true" hx-target="#usage" hx-swap="outerHTML">Refresh</button>
+</div>

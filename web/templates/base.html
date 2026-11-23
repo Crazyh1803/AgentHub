@@ -21,6 +21,7 @@
       {% endfor %}
     </select>
   </header>
+  <div id="usage" hx-get="/usage" hx-trigger="load" hx-swap="outerHTML"></div>
   <main>
     {% block content %}{% endblock %}
   </main>

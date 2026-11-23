@@ -52,6 +52,7 @@ agent-hub/
     runs.py          # (added) tasks and runs: records them, executes one run around git
     autoclose.py     # (added) stops the server when the last hub page is closed
     router.py        # reads routing.yaml, picks the agent for a task
+    usage.py         # (added, v0.2) usage readings from the CLIs' own logs
     adapters/
       __init__.py    # (added) finds every Adapter subclass in this folder
       base.py        # the Adapter interface + RunResult
@@ -444,7 +445,7 @@ review. Where a decision conflicts with the spec, the decision wins.
 15. **Frontend.** htmx, vendored at `web/vendor/htmx.min.js`, with Jinja2
     templates rendered by FastAPI. No Alpine unless a later step needs it.
 
-## Usage gauges (v0.2 — not built in v0.1)
+## Usage gauges (v0.2)
 
 Themes change how usage looks; one fixed data shape keeps them all honest. The hub writes one `usage.json` per agent, and a gauge is a small JS file that draws it: `render(el, usage, theme)`. A theme picks which gauge goes in each slot, so new styles never touch the core.
 
@@ -472,3 +473,34 @@ A car dashboard maps cleanly onto the data, so use it as the default set:
 | Warning light | Agent near its limit or unavailable | Triggers the router fallback |
 
 Comfy renders these as soft dials and rings. Hackers renders the same data as terminal output: ASCII bars, a scrolling token ticker, a red `QUOTA CRITICAL` blink. Quota limits for subscriptions are estimates, so every gauge shows `confidence` and never pretends a guess is exact.
+
+*(added)* v0.2 step 1, usage readings (`app/usage.py`):
+
+- No model is called and nothing is sent anywhere: each agent's `usage`
+  block in `capabilities.yaml` names a reader that reads the CLI's own local
+  logs (`logs:` is that folder). Readers are plain functions in `READERS`.
+- `codex_logs`: Codex writes its real quota into every session log
+  (`token_count` events: `rate_limits.primary` is the 5-hour window,
+  `secondary` the week, each with percent used and reset time). The newest
+  reading wins, and a window whose reset time has passed reads as 0%.
+  Confidence `measured`. Tokens are input minus cached input plus output,
+  per session.
+- `claude_logs`: Claude Code logs tokens per message but not its quota.
+  Tokens are input + output + cache writes (cache reads are left out; they
+  would drown out the rest), counted once per message id. The percent is
+  tokens against `usage.limits` (`5h`, `week`) that you estimate; without
+  them the window shows tokens only and confidence is `unknown`, otherwise
+  `estimated`. Windows are rolling (last 5 hours, last 7 days).
+- `usage.json` keeps the spec's fields (taken from the fullest window) and
+  adds `windows` (both, each with percent, reset time and tokens),
+  `tokens_month` (last 30 days) and `note` (why something is unknown).
+  `est_cost_usd` is left out: subscriptions have no per-token price.
+- Only logs changed in the last 30 days are read, and each file's result is
+  cached until the file changes, so a refresh re-reads only what grew.
+- `GET /usage` returns the usage strip under the header (plain meters for
+  now; the themed gauges are step 2). It re-reads at most once a minute
+  (`USAGE_MAX_AGE_S`), "Refresh" forces it, and each reading is also written
+  to `data/usage/<agent>.json`.
+- Decision: read the logs directly instead of through `ccusage` (spec rule
+  5). `ccusage` gives tokens but not Codex's measured quota, and would add a
+  Node package downloaded on first use; the two readers are about 150 lines.

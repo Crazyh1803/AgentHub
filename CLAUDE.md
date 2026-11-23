@@ -3,7 +3,7 @@
 Read `SPEC.md` before starting any task. `ARCHITECTURE.md` is the source of truth for structure; if code and that file disagree, stop and ask.
 
 ## Scope
-- Build v0.1 only (see "v0.1 scope" in SPEC.md). Anything listed under "Out of v0.1" is out, even if it seems easy.
+- v0.1 is done. On 2026-11-23 Dan chose to start v0.2 before the two-week gate: usage gauges, quota-aware routing and the local Qwen/Ollama worker. Everything else under "Out of v0.1" (v0.3 and later) is still out, even if it seems easy.
 - Five concepts only: Project, Project Type, Agent, Task, Run. Do not add a sixth without asking.
 
 ## Stack (do not change without asking)

@@ -401,3 +401,19 @@ def test_adding_an_existing_folder_from_the_home_page(client, tmp_path):
     again = client.post("/projects/import", data={"folder": str(folder), "type": "utility"}).text
     assert "already the project" in again
     assert f'value="{folder}"' in again
+
+
+def test_usage_panel_shows_each_agents_reading(client, monkeypatch, tmp_path, settings):
+    caps = tmp_path / "caps.yaml"
+    caps.write_text(f"codex:\n  usage:\n    reader: codex_logs\n    logs: {tmp_path / 'none'}\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "_usage", {"at": None, "readings": {}})
+    assert 'hx-get="/usage"' in client.get("/").text
+    panel = client.get("/usage").text
+    assert "<strong>codex</strong>" in panel
+    assert "no limit known" in panel
+    assert (settings.db_path.parent / "usage" / "codex.json").is_file()
+
+
+def test_short_tokens():
+    assert [main.short_tokens(n) for n in (None, 950, 12345, 3171975)] == ["?", "950", "12k", "3.2M"]

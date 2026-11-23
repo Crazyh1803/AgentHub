@@ -3,6 +3,8 @@
 import copy
 import dataclasses
 import json
+import threading
+import time
 from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,6 +49,7 @@ from app.runs import (
     start_run,
     thread_for,
 )
+from app.usage import read_usage, write_usage
 from app.settings import ROOT, SETTINGS_FILE, ensure_folders, load_settings, save_theme
 
 WEB_DIR = ROOT / "web"
@@ -76,9 +79,38 @@ def local_time(stamp: str | None) -> str:
 
 
 templates.env.filters["local_time"] = local_time
+
+
+def short_tokens(count: int | None) -> str:
+    """12345 -> "12k", 3171975 -> "3.2M", for the usage panel."""
+    if count is None:
+        return "?"
+    if count >= 1_000_000:
+        return f"{count / 1_000_000:.1f}M"
+    if count >= 1_000:
+        return f"{count / 1_000:.0f}k"
+    return str(count)
+
+
+templates.env.filters["short_tokens"] = short_tokens
 adapters = load_adapters()
 health: dict[str, bool] = {}    # adapter name -> available; filled at startup
 presence = autoclose.Presence()  # which hub pages are open in the browser
+USAGE_MAX_AGE_S = 60            # how often the usage panel re-reads the CLI logs
+_usage = {"at": None, "readings": {}}
+_usage_lock = threading.Lock()
+
+
+def current_usage(force: bool = False) -> dict:
+    """The latest usage readings, re-read when older than USAGE_MAX_AGE_S.
+    Also written to <data folder>/usage/<agent>.json."""
+    with _usage_lock:
+        stale = _usage["at"] is None or time.monotonic() - _usage["at"] > USAGE_MAX_AGE_S
+        if force or stale:
+            readings = read_usage(CAPABILITIES_FILE)
+            write_usage(readings, settings.db_path.parent / "usage")
+            _usage.update(at=time.monotonic(), readings=readings)
+        return _usage["readings"]
 
 
 @asynccontextmanager
@@ -336,6 +368,12 @@ def remove_project(request: Request, project_id: int, delete_folder: str = Form(
             request, "_delete.html", {"project": project, "error": error}
         )
     return Response(headers={"HX-Redirect": "/"})
+
+
+@app.get("/usage", response_class=HTMLResponse)
+def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
+    """The usage strip under the header; it reloads itself every minute."""
+    return templates.TemplateResponse(request, "_usage.html", {"usage": current_usage(force=refresh)})
 
 
 @app.post("/health/recheck", response_class=HTMLResponse)
