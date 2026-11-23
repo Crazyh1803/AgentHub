@@ -149,3 +149,12 @@ def test_over_budget_older_reports_go_first_never_the_latest(tmp_path):
     assert brief.cuts == ["run 1: report left out", "run 2: report left out"]
     assert "c" * 3000 in brief.text
     assert "### Run 1: Step 1" in brief.text      # the heading and files stay
+
+
+def test_an_adapter_can_replace_the_output_rules(tmp_path):
+    from app.packer import OUTPUT_RULES
+
+    default = build_brief("Write the README", "", tmp_path, [])
+    assert default.text.endswith("## Output rules\n" + OUTPUT_RULES + "\n")
+    text_only = build_brief("Write the README", "", tmp_path, [], output_rules="- Reply with the text.")
+    assert text_only.text.endswith("## Output rules\n- Reply with the text.\n")

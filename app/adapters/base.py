@@ -48,6 +48,8 @@ class Adapter:
     # The hub sets these per agent from capabilities.yaml.
     run_timeout_s: float = 1800
     model: str | None = None        # None: the CLI's own default model
+    # The brief's "Output rules"; None: the packer's (edit files, report).
+    output_rules: str | None = None
 
     def command_args(self) -> list[str]:
         """Everything after the executable for a run."""

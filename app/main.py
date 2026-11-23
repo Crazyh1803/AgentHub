@@ -27,7 +27,7 @@ from app import autoclose
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
-from app.packer import budget_for, build_brief
+from app.packer import OUTPUT_RULES, budget_for, build_brief
 from app.projects import (
     ProjectError,
     create_project,
@@ -543,6 +543,7 @@ def _plan_task(conn, project, form: dict) -> dict:
         list_assets(conn, project["id"]),
         budget_for(route.agent, CAPABILITIES_FILE),
         thread_for(conn, followed["id"], THREAD_RUNS) if followed is not None else (),
+        adapters[route.agent].output_rules or OUTPUT_RULES,
     )
     return plan | {"brief": brief, "model": model, "model_notes": notes}
 

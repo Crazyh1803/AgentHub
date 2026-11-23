@@ -59,6 +59,7 @@ agent-hub/
       base.py        # the Adapter interface + RunResult
       claude_code.py
       codex.py
+      ollama.py      # (added, v0.2) local model via `ollama run`; answers only
   types/             # project type templates
     game.yaml
     utility.yaml
@@ -179,8 +180,8 @@ Because the folder can be outside `projects_root`, deleting such a project
 never deletes its folder (see Database).
 
 Type templates are copied from the spec as-is. Agents and tools a template
-names that v0.1 has no adapter for (`comfyui`, `ollama`, the 3d-print
-`pipeline`) are stored but not used yet.
+names that have no adapter (`comfyui`, the 3d-print `pipeline`; `ollama` has
+one since v0.2) are stored but not used yet.
 
 ## Asset index *(added)*
 
@@ -345,8 +346,7 @@ agent, the reason, and who was skipped and why (for the UI and the run log).
   `auto`), the project type's `default_agents[task_type]`, `defaults` in
   `routing.yaml`, then `fallback` in `routing.yaml` in the order listed.
 - The first candidate that has an adapter and passed the health check wins.
-  One that is unavailable, or that v0.1 has no adapter for (`comfyui`,
-  `ollama`), is skipped. An agent chosen on the task falls back like any
+  One that is unavailable, or that has no adapter (`comfyui`), is skipped. An agent chosen on the task falls back like any
   other when it is unavailable.
 - If nothing is available the agent is `None`; the caller must not start a
   run.
@@ -563,3 +563,24 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   it is unofficial and needs the login token.
 - The user adds the `statusLine` entry to `~/.claude/settings.json`
   themselves (README); the hub never edits CLI settings.
+
+*(added)* v0.2 step 4, the local model worker (`app/adapters/ollama.py`):
+
+- `ollama run <model> --nowordwrap --hidethinking`, brief on stdin. The model
+  is a positional argument, so the adapter overrides `command_args()`, and it
+  is required: `capabilities.yaml` sets the default (`model`) and the list
+  (`models`). With none set, the run fails with exit 2 and says where to set
+  it.
+- Health check: `ollama list`, which fails while the Ollama server is not
+  running. The hub never starts Ollama.
+- `ollama run` can only answer, not edit files. An adapter may set
+  `output_rules`, which replace the brief's "Output rules" (`build_brief(...,
+  output_rules=)`); Ollama's ask for the content itself (a file as its path
+  plus a fenced block). The run's report is that answer; no files change, so
+  nothing is committed.
+- Its stderr is a spinner drawn with terminal control codes; the adapter
+  strips them, leaving only real messages.
+- Routing: no default or fallback sends work to it; you pick it on the task.
+  No usage reader (it is free), so the router never skips it for quota.
+- Known gap: the hub doesn't share agent-kit's one-heavy-job lock, so a
+  Qwen run started from the hub can overlap an `ak-comfy`/`ak-blender` job.

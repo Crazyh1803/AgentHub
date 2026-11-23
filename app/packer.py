@@ -71,6 +71,7 @@ def build_brief(
     assets: Sequence[Mapping],
     budget: int = DEFAULT_BUDGET_CHARS,
     thread: Sequence[Mapping] = (),
+    output_rules: str = OUTPUT_RULES,
 ) -> Brief:
     """Pack the brief. `assets` are the project's asset index rows; `thread`
     is the earlier runs a follow-up continues, oldest first (runs.thread_for).
@@ -94,7 +95,8 @@ def build_brief(
             for a in named
         ]
         earlier = [_thread_step(step, step["run_id"] in with_report) for step in thread]
-        return _render(title, description, earlier, summary, decisions[:decision_lines], files)
+        return _render(title, description, earlier, summary, decisions[:decision_lines], files,
+                       output_rules)
 
     cuts = []
     text = render(DECISION_LINES)
@@ -114,7 +116,8 @@ def build_brief(
 
 
 def _render(
-    title: str, description: str, earlier: list[str], summary: dict, decisions: list[str], files: list[str]
+    title: str, description: str, earlier: list[str], summary: dict, decisions: list[str], files: list[str],
+    output_rules: str = OUTPUT_RULES,
 ) -> str:
     parts = [f"# Task: {title.strip()}"]
     if description.strip():
@@ -131,7 +134,7 @@ def _render(
     parts.append("## Recent decisions\n" + ("\n".join(decisions) or "None recorded yet."))
     if files:
         parts.append("## Files named in the task\n" + "\n\n".join(files))
-    parts.append("## Output rules\n" + OUTPUT_RULES)
+    parts.append("## Output rules\n" + output_rules)
     return "\n\n".join(parts) + "\n"
 
 

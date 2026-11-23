@@ -106,9 +106,9 @@ def test_run_timeout_comes_from_capabilities_with_a_default(tmp_path):
     assert run_timeout_s("codex", tmp_path / "missing.yaml") == 1800
 
 
-def test_load_adapters_finds_both_providers():
+def test_load_adapters_finds_every_provider():
     adapters = load_adapters()
-    assert list(adapters) == ["claude_code", "codex"]
+    assert list(adapters) == ["claude_code", "codex", "ollama"]
     assert adapters["claude_code"].executable == "claude"
     assert adapters["claude_code"].run_args[0] == "-p"
     assert adapters["codex"].run_args[0] == "exec"
@@ -155,3 +155,29 @@ def test_health_checks_use_each_clis_login_status():
     adapters = load_adapters()
     assert adapters["claude_code"].check_args == ["auth", "status"]
     assert adapters["codex"].check_args == ["login", "status"]
+
+
+def test_ollama_takes_the_model_as_an_argument_and_cleans_its_spinner(monkeypatch, tmp_path):
+    from app.adapters import ollama
+
+    adapter = ollama.Ollama()
+    adapter.model = "qwen:7b"
+    assert adapter.command_args() == ["run", "qwen:7b", "--nowordwrap", "--hidethinking"]
+    noise = "\x1b[?25l\x1b[1G⠋ \x1b[K\x1b[?25h\r\x1b[2K\x1b[1G\nError: model 'qwen:7b' not found\n"
+    assert ollama.clean(noise) == "Error: model 'qwen:7b' not found"
+
+
+def test_ollama_without_a_model_fails_with_a_clear_message(tmp_path):
+    from app.adapters import ollama
+
+    result = ollama.Ollama().run("brief", tmp_path)
+    assert result.exit_code == ollama.EXIT_NO_MODEL
+    assert "capabilities.yaml" in result.stderr
+
+
+def test_ollama_asks_for_content_instead_of_edits():
+    from app.adapters import ollama
+    from app.adapters.base import Adapter
+
+    assert Adapter.output_rules is None
+    assert "cannot edit files" in ollama.Ollama.output_rules

@@ -16,6 +16,10 @@ organised is in `ARCHITECTURE.md`.
 - At least one agent CLI, installed and logged in:
   - Claude Code (`claude`)
   - Codex CLI (`codex`)
+  - Optional: Ollama (`ollama`), running, for free local tasks. Pick
+    `ollama` on a task for docs drafts, comments or summaries; it answers
+    in its report but can't edit files. Its models are in
+    `config/capabilities.yaml`.
 
 ## Install (once)
 
