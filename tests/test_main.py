@@ -386,3 +386,18 @@ def test_a_follow_up_of_another_projects_run_is_refused(client, fake_agent):
     response = client.post("/projects/2/tasks", data={"title": "x", "type": "docs", "follows_run_id": "1"})
     assert "not in this project" in response.text
     assert "Following up on" not in client.get("/projects/2", params={"follow": 1}).text
+
+
+def test_adding_an_existing_folder_from_the_home_page(client, tmp_path):
+    folder = tmp_path / "Old App"
+    (folder / "src").mkdir(parents=True)
+    (folder / "src" / "app.kt").write_text("fun main() {}\n", encoding="utf-8")
+    assert 'hx-post="/projects/import"' in client.get("/").text
+
+    section = client.post("/projects/import", data={"folder": str(folder), "type": "utility"}).text
+    assert "Old App" in section
+    assert "src/app.kt" in client.get("/projects/1").text
+
+    again = client.post("/projects/import", data={"folder": str(folder), "type": "utility"}).text
+    assert "already the project" in again
+    assert f'value="{folder}"' in again

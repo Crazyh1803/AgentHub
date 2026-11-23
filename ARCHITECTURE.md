@@ -152,6 +152,28 @@ Before step 2 the hub checks that git has a name and email to commit with
 sets git config itself. If any later step fails, the new folder is deleted
 again, so nothing half-made is left and the name can be reused.
 
+*(added)* Adding an existing folder (`import_project()`, `POST
+/projects/import`, a second form on the home page):
+
+1. The path must be absolute and an existing folder, anywhere on disk
+   (quotes from Explorer's "Copy as path" are stripped). It must not already
+   be a project. The name defaults to the folder's name and only needs to be
+   unique and at most 63 characters, since the folder already exists.
+2. A folder inside another git repo (not its top level) is refused: runs
+   commit with `git add -A`, which would reach outside the project.
+3. Only what is missing is added: `notes/`, `assets/`, `runs/` (each with a
+   `.gitkeep`), `project.yaml`, `decisions.md`. The type's own folders are
+   not added, and nothing that exists is changed.
+4. No repo yet: `git init` and one commit of the whole folder (`hub: add
+   project <name>`). An existing repo: one commit of only the added files
+   (`git commit -- <paths>`), so the user's changes and staged work stay as
+   they were. Nothing added: no commit.
+5. The row is inserted and the folder scanned. If a step fails, the files
+   and folders the hub added are removed again.
+
+Because the folder can be outside `projects_root`, deleting such a project
+never deletes its folder (see Database).
+
 Type templates are copied from the spec as-is. Agents and tools a template
 names that v0.1 has no adapter for (`comfyui`, `ollama`, the 3d-print
 `pipeline`) are stored but not used yet.

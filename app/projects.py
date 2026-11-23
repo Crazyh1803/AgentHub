@@ -92,6 +92,101 @@ def create_project(
     return folder
 
 
+def import_project(
+    conn: sqlite3.Connection,
+    project_type: dict,
+    folder_text: str,
+    name: str = "",
+    goal: str = "",
+) -> Path:
+    """Add a folder that already exists as a project. Returns the folder.
+
+    Only what is missing is added: project.yaml, decisions.md, notes/,
+    assets/, runs/, and a git repo if there is none. Nothing that exists is
+    changed, and the commit holds only the files the hub added.
+    """
+    folder = Path(folder_text.strip().strip('"').strip()).expanduser()
+    if not folder_text.strip() or not folder.is_absolute():
+        raise ProjectError("Give the folder's full path, like C:\\Users\\you\\Coding\\MyApp.")
+    if not folder.is_dir():
+        raise ProjectError(f"There is no folder at {folder}.")
+    folder = folder.resolve()
+    name = (name.strip() or folder.name).strip()
+    if not 0 < len(name) <= 63 or not name.isprintable():
+        raise ProjectError("Give the project a name of 63 characters at most.")
+    projects = list_projects(conn)
+    for row in projects:
+        if Path(row["path"]).resolve() == folder:
+            raise ProjectError(f"That folder is already the project '{row['name']}'.")
+    for row in projects:
+        if row["name"].lower() == name.lower():
+            raise ProjectError(f"There is already a project named '{name}'. Pick another name.")
+    git = shutil.which("git")
+    if git is None:
+        raise ProjectError("git was not found on PATH; it is needed to add a project.")
+    top = subprocess.run(
+        [git, "rev-parse", "--show-toplevel"], cwd=folder, capture_output=True, text=True, shell=False
+    )
+    has_repo = top.returncode == 0
+    if has_repo and Path(top.stdout.strip()).resolve() != folder:
+        raise ProjectError(
+            f"That folder is inside the git repo at {Path(top.stdout.strip())}. "
+            "Add that folder instead, so the hub's commits cover the whole repo."
+        )
+    if not _git_knows_user(git, folder):
+        raise ProjectError(
+            "Git does not know who you are yet, so it cannot commit. Run these "
+            "once in a terminal, then try again: "
+            'git config --global user.name "Your Name" and '
+            'git config --global user.email "you@example.com"'
+        )
+
+    created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    added: list[Path] = []          # everything the hub creates, to undo on failure
+    try:
+        for sub in ALWAYS_FOLDERS:
+            if not (folder / sub).exists():
+                (folder / sub).mkdir()
+                (folder / sub / ".gitkeep").write_text("", encoding="utf-8")
+                added.append(folder / sub)
+        if not (folder / "project.yaml").exists():
+            _write_project_yaml(folder, name, project_type["name"], goal.strip(), created_at)
+            added.append(folder / "project.yaml")
+        if not (folder / "decisions.md").exists():
+            (folder / "decisions.md").write_text("", encoding="utf-8")
+            added.append(folder / "decisions.md")
+
+        if not has_repo:
+            _git(git, folder, "init")
+            added.append(folder / ".git")
+            _git(git, folder, "add", "-A")
+            _git(git, folder, "commit", "-m", f"hub: add project {name}")
+        elif added:
+            paths = [path.relative_to(folder).as_posix() for path in added]
+            _git(git, folder, "add", "--", *paths)
+            # Commit only these paths, never work the user had staged.
+            _git(git, folder, "commit", "-m", f"hub: add project files for {name}", "--", *paths)
+
+        conn.execute(
+            "INSERT INTO projects (name, type, path, created_at) VALUES (?, ?, ?, ?)",
+            (name, project_type["name"], str(folder), created_at),
+        )
+        conn.commit()
+    except Exception:
+        if has_repo and added:      # unstage what was added, best effort
+            subprocess.run(
+                [git, "reset", "-q", "--", *[p.relative_to(folder).as_posix() for p in added]],
+                cwd=folder, capture_output=True, shell=False,
+            )
+        for path in reversed(added):
+            if path.is_dir():
+                _remove_folder(path)
+            else:
+                path.unlink(missing_ok=True)
+        raise
+    return folder
+
+
 def delete_project(
     conn: sqlite3.Connection, project_id: int, projects_root: Path, remove_folder: bool = False
 ) -> None:

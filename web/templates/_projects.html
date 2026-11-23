@@ -47,4 +47,41 @@
       <button type="submit">Create project</button>
     </form>
   </section>
+
+  <section class="panel">
+    <h2>Add an existing folder</h2>
+    <p class="muted">
+      For a project you already started elsewhere. The hub adds only what is missing
+      (<code>project.yaml</code>, <code>decisions.md</code>, <code>notes/</code>, <code>assets/</code>,
+      <code>runs/</code>, and a git repo if there is none) and changes nothing else. Each run
+      starts by committing everything in the folder, so commit or stash work in progress first.
+    </p>
+    {% if import_error %}
+    <p class="error" role="alert">{{ import_error }}</p>
+    {% endif %}
+    <form hx-post="/projects/import" hx-target="#projects" hx-swap="outerHTML">
+      <label>
+        Folder <span class="muted">(full path; "Copy as path" in Explorer works)</span>
+        <input type="text" name="folder" value="{{ import_form.folder }}" required
+               placeholder="C:\Users\you\Coding\MyApp">
+      </label>
+      <label>
+        Type
+        <select name="type" required>
+          {% for type in types %}
+          <option value="{{ type.name }}" {% if import_form.type == type.name %}selected{% endif %}>{{ type.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>
+        Name <span class="muted">(optional; defaults to the folder's name)</span>
+        <input type="text" name="name" value="{{ import_form.name }}" maxlength="63">
+      </label>
+      <label>
+        Goal <span class="muted">(optional, one line; used only if there is no project.yaml yet)</span>
+        <input type="text" name="goal" value="{{ import_form.goal }}">
+      </label>
+      <button type="submit">Add folder</button>
+    </form>
+  </section>
 </div>

@@ -46,6 +46,10 @@ To use another port, set `HUB_PORT` before starting `run.bat`.
    Utility app, 3D print) and optionally a one-line goal. The hub creates the
    folder under your projects folder, with `project.yaml`, `decisions.md`,
    `notes/`, `assets/`, `runs/` and a git repository.
+   Already have a project folder? Use **Add an existing folder** on the home
+   page with its full path. The hub adds only what is missing (and a git repo
+   if there is none) and changes nothing else. Runs commit everything in the
+   folder, so commit your own work in progress first.
 2. **Open the project.** The page shows the indexed files (Assets), the task
    form and the run log. Press Rescan after adding files by hand.
 3. **Write a task.** Give it a title, a description, a type and an agent.

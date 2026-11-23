@@ -31,6 +31,7 @@ from app.projects import (
     create_project,
     delete_project,
     get_project,
+    import_project,
     list_projects,
     load_types,
 )
@@ -126,6 +127,32 @@ def new_project(
         except ProjectError as exc:
             error = str(exc)
         context = _projects_context(conn, form=form, error=error)
+    return templates.TemplateResponse(request, "_projects.html", context)
+
+
+@app.post("/projects/import", response_class=HTMLResponse)
+def add_existing_folder(
+    request: Request,
+    folder: str = Form(""),
+    type: str = Form(""),
+    name: str = Form(""),
+    goal: str = Form(""),
+) -> HTMLResponse:
+    """Add a folder that already exists, then return the projects section."""
+    types = load_types(TYPES_DIR)
+    import_form = {"folder": folder, "type": type, "name": name, "goal": goal}
+    import_error = None
+    with closing(connect(settings.db_path)) as conn:
+        try:
+            if type not in types:
+                raise ProjectError("Pick a project type.")
+            path = import_project(conn, types[type], folder, name, goal)
+            project_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            scan_project(conn, project_id, path)
+            import_form = {}
+        except ProjectError as exc:
+            import_error = str(exc)
+        context = _projects_context(conn) | {"import_form": import_form, "import_error": import_error}
     return templates.TemplateResponse(request, "_projects.html", context)
 
 
@@ -372,6 +399,8 @@ def _projects_context(conn, form: dict | None = None, error: str | None = None) 
         "types": load_types(TYPES_DIR).values(),
         "form": form or {},
         "error": error,
+        "import_form": {},
+        "import_error": None,
     }
 
 

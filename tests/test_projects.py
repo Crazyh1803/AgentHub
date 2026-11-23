@@ -157,3 +157,88 @@ def test_delete_never_removes_a_folder_outside_the_projects_root(conn, settings,
         delete_project(conn, 1, settings.projects_root, remove_folder=True)
     assert outside.is_dir()
     assert len(list_projects(conn)) == 1
+
+
+def make_folder(tmp_path, name="Existing"):
+    folder = tmp_path / "elsewhere" / name
+    (folder / "src").mkdir(parents=True)
+    (folder / "src" / "main.py").write_text("print('hi')\n", encoding="utf-8")
+    return folder
+
+
+def test_import_a_plain_folder_adds_what_is_missing_and_a_repo(conn, tmp_path):
+    from app.projects import import_project
+
+    folder = make_folder(tmp_path)
+    assert import_project(conn, TYPES["utility"], f'"{folder}"', goal="Old tool") == folder.resolve()
+    for sub in ("notes", "assets", "runs"):
+        assert (folder / sub).is_dir()
+    data = yaml.safe_load((folder / "project.yaml").read_text(encoding="utf-8"))
+    assert (data["name"], data["type"], data["goal"]) == ("Existing", "utility", "Old tool")
+    assert git(folder, "log", "--format=%s") == "hub: add project Existing"
+    assert git(folder, "status", "--porcelain") == ""
+    (row,) = list_projects(conn)
+    assert row["path"] == str(folder.resolve())
+
+
+def test_import_a_repo_commits_only_the_files_it_adds(conn, tmp_path):
+    from app.projects import import_project
+
+    folder = make_folder(tmp_path)
+    (folder / "project.yaml").write_text("name: Mine\n", encoding="utf-8")
+    for args in (["init"], ["add", "-A"], ["commit", "-m", "mine"]):
+        subprocess.run(["git", *args], cwd=folder, capture_output=True, check=True)
+    (folder / "src" / "main.py").write_text("print('work in progress')\n", encoding="utf-8")
+    (folder / "staged.txt").write_text("staged\n", encoding="utf-8")
+    git(folder, "add", "staged.txt")
+
+    import_project(conn, TYPES["game"], str(folder), name="Renamed")
+
+    assert (folder / "project.yaml").read_text(encoding="utf-8") == "name: Mine\n"    # left alone
+    assert git(folder, "log", "--format=%s").splitlines() == ["hub: add project files for Renamed", "mine"]
+    committed = git(folder, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert sorted(committed) == ["assets/.gitkeep", "decisions.md", "notes/.gitkeep", "runs/.gitkeep"]
+    status = git(folder, "status", "--porcelain")
+    assert "M src/main.py" in status and "A  staged.txt" in status     # the user's work untouched
+    assert list_projects(conn)[0]["name"] == "Renamed"
+
+
+@pytest.mark.parametrize("text, message", [
+    ("", "full path"),
+    ("relative/path", "full path"),
+])
+def test_import_needs_a_full_path(conn, text, message):
+    from app.projects import import_project
+
+    with pytest.raises(ProjectError, match=message):
+        import_project(conn, TYPES["game"], text)
+
+
+def test_import_refuses_missing_duplicate_and_nested_folders(conn, settings, tmp_path):
+    from app.projects import import_project
+
+    with pytest.raises(ProjectError, match="There is no folder"):
+        import_project(conn, TYPES["game"], str(tmp_path / "nope"))
+
+    made = create_project(conn, settings.projects_root, TYPES["game"], "MyGame")
+    with pytest.raises(ProjectError, match="already the project 'MyGame'"):
+        import_project(conn, TYPES["game"], str(made), name="Other")
+    with pytest.raises(ProjectError, match="already a project named"):
+        import_project(conn, TYPES["game"], str(make_folder(tmp_path)), name="mygame")
+    with pytest.raises(ProjectError, match="inside the git repo"):
+        import_project(conn, TYPES["game"], str(made / "src"))
+
+
+def test_a_failed_import_removes_what_it_added(conn, tmp_path, monkeypatch):
+    from app import projects
+
+    folder = make_folder(tmp_path)
+
+    def broken_git(git, cwd, *args):
+        raise ProjectError("git broke")
+
+    monkeypatch.setattr(projects, "_git", broken_git)
+    with pytest.raises(ProjectError, match="git broke"):
+        projects.import_project(conn, TYPES["game"], str(folder))
+    assert sorted(p.name for p in folder.iterdir()) == ["src"]
+    assert list_projects(conn) == []
