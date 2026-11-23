@@ -81,6 +81,11 @@ In this order, skipping any agent that is unavailable:
 3. The default in `config/routing.yaml`
 4. The fallback list in `config/routing.yaml`
 
+When picking automatically, an agent that has used more than 90% of a usage
+window (the gauges) is skipped too, unless every available agent has. Change
+the 10% reserve with `quota_reserve` in `config/routing.yaml`. An agent you
+choose on the task always runs.
+
 The header shows which CLIs were found at startup; press Recheck after
 installing, fixing or logging in to one. "Available" means the CLI is
 installed and logged in (`claude auth status`, `codex login status`).

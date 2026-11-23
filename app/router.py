@@ -3,6 +3,11 @@
 Order: the agent set on the task, then the project type's default for the
 task type, then routing.yaml's default, then routing.yaml's fallback list.
 The first one that has an adapter and is available wins.
+
+Quota (v0.2): when picking automatically, an agent whose fullest usage window
+is past 1 - quota_reserve (routing.yaml) is passed over too. If every
+available agent is that low, the least-used one still runs, so a nearly full
+quota never blocks work on its own. An agent chosen on the task always runs.
 """
 
 from collections.abc import Mapping
@@ -12,6 +17,7 @@ from pathlib import Path
 import yaml
 
 AUTO = "auto"
+DEFAULT_RESERVE = 0.1       # keep 10% of a window back: skip agents past 90%
 
 
 @dataclass
@@ -22,7 +28,8 @@ class Route:
 
 
 def load_routing(routing_file: Path) -> dict:
-    """routing.yaml as {"defaults": {task type: agent}, "fallback": [agents]}."""
+    """routing.yaml as {"defaults": {task type: agent}, "fallback": [agents],
+    "quota_reserve": 0..1}."""
     try:
         data = yaml.safe_load(routing_file.read_text(encoding="utf-8")) or {}
     except OSError:
@@ -30,7 +37,15 @@ def load_routing(routing_file: Path) -> dict:
     return {
         "defaults": dict(data.get("defaults") or {}),
         "fallback": list(data.get("fallback") or []),
+        "quota_reserve": _reserve(data.get("quota_reserve", DEFAULT_RESERVE)),
     }
+
+
+def _reserve(value) -> float:
+    """0..1; anything else (empty, text, out of range) gives the default."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1:
+        return float(value)
+    return DEFAULT_RESERVE
 
 
 def pick_agent(
@@ -39,8 +54,13 @@ def pick_agent(
     project_type: Mapping,
     routing: Mapping,
     health: Mapping[str, bool],
+    quota: Mapping[str, tuple[str, float]] | None = None,
 ) -> Route:
-    """Choose an agent. `health` maps every adapter name to its availability."""
+    """Choose an agent. `health` maps every adapter name to its availability;
+    `quota` maps an agent to its fullest usage window (name, fraction used),
+    for agents whose quota is known."""
+    quota = quota or {}
+    limit = 1 - routing.get("quota_reserve", DEFAULT_RESERVE)
     candidates = []
     if task_agent and task_agent != AUTO:
         candidates.append((task_agent, "chosen on the task"))
@@ -54,13 +74,26 @@ def pick_agent(
     candidates += [(name, "fallback in routing.yaml") for name in routing["fallback"]]
 
     skipped = []
+    low = []                    # available but past the reserve: (fraction, name, reason)
     seen = set()
     for name, reason in candidates:
         if name in seen:
             continue
         seen.add(name)
-        if health.get(name):
+        if not health.get(name):
+            problem = "is unavailable" if name in health else "has no adapter"
+            skipped.append(f"{name} ({reason}) {problem}")
+            continue
+        window, used = quota.get(name, ("", 0.0))
+        if used < limit:
             return Route(agent=name, reason=reason, skipped=skipped)
-        problem = "is unavailable" if name in health else "has no adapter"
-        skipped.append(f"{name} ({reason}) {problem}")
+        state = f"{used:.0%} of its {window} quota used"
+        if reason == "chosen on the task":
+            return Route(agent=name, reason=f"{reason}, though {state}", skipped=skipped)
+        skipped.append(f"{name} ({reason}) has {state}")
+        low.append((used, name, reason))
+    if low:
+        used, name, reason = min(low)
+        return Route(agent=name, reason=f"{reason}; every available agent is low on quota, "
+                     "so the least used one runs", skipped=skipped)
     return Route(agent=None, reason="no agent is available", skipped=skipped)

@@ -177,3 +177,10 @@ def test_claude_missing_or_odd_snapshot_falls_back_to_logs(tmp_path):
         assert usage.confidence == "unknown"
     (tmp_path / "snap.json").write_text("{half", encoding="utf-8")
     assert read_usage(snapshot_config(tmp_path, None), NOW)["claude_code"].confidence == "unknown"
+
+
+def test_claude_note_explains_a_snapshot_without_quota(tmp_path):
+    note = read_usage(snapshot_config(tmp_path, {"rate_limits": None, "fields": ["cwd", "model"]}), NOW)["claude_code"].note
+    assert "sent no rate_limits" in note and "cwd, model" in note
+    note = read_usage(snapshot_config(tmp_path, {"rate_limits": None, "error": "JSONDecodeError: x"}), NOW)["claude_code"].note
+    assert note == "The status-line tap failed: JSONDecodeError: x"

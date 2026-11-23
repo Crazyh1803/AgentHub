@@ -353,6 +353,15 @@ agent, the reason, and who was skipped and why (for the UI and the run log).
 - The router does not read `capabilities.yaml` in v0.1: health comes from
   the adapters' `available()` and there is no quota-aware routing until v0.2.
   (The spec's layout comment said it reads both files.)
+- *(added, v0.2 step 3)* Quota-aware: `pick_agent(..., health, quota)`
+  takes each agent's fullest usage window (`main._quota()`, from the usage
+  readings, agents with a known percent only). When picking automatically,
+  an available agent past `1 - quota_reserve` (`routing.yaml`, default 0.1,
+  so 90%) is skipped with "has N% of its <window> quota used". If every
+  available agent is past it, the least used one still runs, so a nearly
+  full quota never blocks work by itself. An agent chosen on the task always
+  runs; the reason says it is low. The router still never reads usage
+  itself: the caller passes it in, so it stays a pure function.
 
 ## Tasks and runs *(added)*
 

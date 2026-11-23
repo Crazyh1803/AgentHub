@@ -58,10 +58,46 @@ def test_load_routing_tolerates_a_missing_or_empty_file(tmp_path):
     empty = tmp_path / "routing.yaml"
     empty.write_text("# nothing yet\n", encoding="utf-8")
     for path in (empty, tmp_path / "missing.yaml"):
-        assert load_routing(path) == {"defaults": {}, "fallback": []}
+        assert load_routing(path) == {"defaults": {}, "fallback": [], "quota_reserve": 0.1}
 
 
 def test_the_shipped_routing_file_covers_every_task_type():
     routing = load_routing(ROOT / "config" / "routing.yaml")
     assert set(routing["defaults"]) == set(TASK_TYPES)
     assert routing["fallback"]
+
+
+QUOTA_ROUTING = ROUTING | {"quota_reserve": 0.1}
+
+
+def test_auto_skips_an_agent_low_on_quota_and_says_why():
+    route = pick_agent("auto", "code", GAME, QUOTA_ROUTING, BOTH_UP, {"codex": ("5h", 0.93)})
+    assert route.agent == "claude_code"
+    assert route.skipped == ["codex (default for code tasks in the game type) has 93% of its 5h quota used"]
+
+
+def test_an_agent_under_the_reserve_or_without_a_reading_still_runs():
+    assert pick_agent("auto", "code", GAME, QUOTA_ROUTING, BOTH_UP, {"codex": ("week", 0.89)}).agent == "codex"
+    assert pick_agent("auto", "code", GAME, QUOTA_ROUTING, BOTH_UP, {}).agent == "codex"
+
+
+def test_an_agent_chosen_on_the_task_runs_even_when_low():
+    route = pick_agent("codex", "code", GAME, QUOTA_ROUTING, BOTH_UP, {"codex": ("5h", 0.95)})
+    assert route.agent == "codex"
+    assert route.reason == "chosen on the task, though 95% of its 5h quota used"
+
+
+def test_when_every_available_agent_is_low_the_least_used_runs():
+    quota = {"codex": ("5h", 0.97), "claude_code": ("week", 0.92)}
+    route = pick_agent("auto", "code", GAME, QUOTA_ROUTING, BOTH_UP, quota)
+    assert route.agent == "claude_code"
+    assert "least used" in route.reason
+    assert len(route.skipped) == 2
+
+
+def test_quota_reserve_is_read_from_routing_yaml_with_a_safe_default(tmp_path):
+    path = tmp_path / "routing.yaml"
+    for text, expected in (("quota_reserve: 0.25\n", 0.25), ("quota_reserve: 0\n", 0.0),
+                           ("quota_reserve: lots\n", 0.1), ("quota_reserve: 2\n", 0.1), ("", 0.1)):
+        path.write_text(text, encoding="utf-8")
+        assert load_routing(path)["quota_reserve"] == expected

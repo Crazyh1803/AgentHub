@@ -494,6 +494,17 @@ def _pick_model(form: dict, route) -> tuple[str | None, list[str], str | None]:
     return default, [note], None
 
 
+def _quota() -> dict[str, tuple[str, float]]:
+    """Each agent's fullest usage window, for the router (agents with a known
+    percent only)."""
+    quota = {}
+    for agent, reading in current_usage().items():
+        tight = reading.tightest
+        if tight is not None:
+            quota[agent] = (tight.name, tight.pct_used)
+    return quota
+
+
 def _plan_task(conn, project, form: dict) -> dict:
     """Pick the agent and model and pack the brief.
 
@@ -517,7 +528,8 @@ def _plan_task(conn, project, form: dict) -> dict:
     if not folder.is_dir():
         return plan | {"error": f"The project folder is missing: {folder}"}
     project_type = load_types(TYPES_DIR).get(project["type"], {})
-    route = pick_agent(form["agent"], form["type"], project_type, load_routing(ROUTING_FILE), health)
+    route = pick_agent(form["agent"], form["type"], project_type, load_routing(ROUTING_FILE),
+                       health, _quota())
     plan["route"] = route
     if route.agent is None:
         return plan | {"error": "No agent is available. Check the CLIs, then press Recheck."}

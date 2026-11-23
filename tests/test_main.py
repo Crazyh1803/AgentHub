@@ -443,3 +443,15 @@ def test_every_theme_names_a_gauge_style_that_exists(client):
         css = client.get(f"/themes/{theme}.css").text
         style = re.search(r"--gauge-style:\s*([\w-]+)", css).group(1)
         assert (main.WEB_DIR / "gauges" / f"{style}.js").is_file()
+
+
+def test_preview_passes_over_an_agent_low_on_quota(client, monkeypatch):
+    from app.usage import Usage, Window
+
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True})
+    monkeypatch.setattr(main, "_usage", {"at": float("inf"), "readings": {
+        "codex": Usage(agent="codex", windows=[Window(name="5h", pct_used=0.96)])}})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    page = client.post("/projects/1/brief", data={"title": "Add jumping", "type": "code", "agent": "auto"}).text
+    assert "Would go to <strong>claude_code</strong>" in page
+    assert "96% of its 5h quota used" in page

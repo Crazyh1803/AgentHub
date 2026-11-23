@@ -2,6 +2,8 @@
 # Order for any task: the agent set on the task, then the project type's
 # default_agents, then `defaults` below, then `fallback` in the order listed.
 # An agent that is unavailable or has no adapter is skipped.
+# When picking automatically, an agent past 1 - quota_reserve of any usage
+# window (the gauges) is skipped too, unless every available agent is.
 
 defaults:           # task type -> agent
   code: codex
@@ -10,3 +12,5 @@ defaults:           # task type -> agent
   other: claude_code
 
 fallback: [claude_code, codex]
+
+quota_reserve: 0.1  # 0..1; 0.1 skips an agent once a window is 90% used

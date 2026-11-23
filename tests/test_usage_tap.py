@@ -24,8 +24,25 @@ def test_tap_without_rate_limits_still_saves_the_field_list(tmp_path):
     assert json.loads(target.read_text(encoding="utf-8"))["fields"] == ["model"]
 
 
-def test_tap_never_raises_on_bad_input(tmp_path):
+def test_tap_reads_a_byte_order_mark_and_utf8(tmp_path):
+    class Pipe:                       # what Windows hands the script
+        buffer = io.BytesIO('﻿{"cwd": "C:/Fußball", "rate_limits": {"five_hour": {"used_percentage": 5}}}'.encode("utf-8"))
     target = tmp_path / "snap.json"
-    assert main(["tap", str(target)], io.StringIO("not json")).startswith("usage tap:")
-    assert main(["tap", str(target)], io.StringIO("[1]")) == "usage tap: no data"
-    assert not target.exists()
+    assert main(["tap", str(target)], Pipe) == "5h 5% | 7d ?"
+
+
+def test_tap_never_raises_and_records_why_it_failed(tmp_path):
+    target = tmp_path / "snap.json"
+    assert main(["tap", str(target)], io.StringIO("not json")).startswith("usage tap: JSONDecodeError")
+    saved = json.loads(target.read_text(encoding="utf-8"))
+    assert saved["rate_limits"] is None and saved["error"].startswith("JSONDecodeError")
+    assert main(["tap", str(target)], io.StringIO("[1]")) == "usage tap: ValueError"
+
+
+def test_a_failure_keeps_the_last_good_reading(tmp_path):
+    target = tmp_path / "snap.json"
+    main(["tap", str(target)], io.StringIO('{"rate_limits": {"five_hour": {"used_percentage": 40}}}'))
+    main(["tap", str(target)], io.StringIO("garbage"))
+    saved = json.loads(target.read_text(encoding="utf-8"))
+    assert saved["rate_limits"]["five_hour"]["used_percentage"] == 40
+    assert saved["error"].startswith("JSONDecodeError")

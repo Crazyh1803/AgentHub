@@ -202,8 +202,15 @@ def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
-    limits = data.get("rate_limits") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return
+    limits = data.get("rate_limits")
     if not isinstance(limits, dict):
+        if data.get("error"):
+            usage.note = f"The status-line tap failed: {data['error']}"
+        elif data.get("fields"):
+            usage.note = ("Claude Code's status line sent no rate_limits (it sent: "
+                          f"{', '.join(map(str, data['fields']))}).")
         return
     found = False
     for slot, name in STATUSLINE_WINDOWS:

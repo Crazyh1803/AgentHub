@@ -56,16 +56,34 @@ def save(path: Path, content: dict) -> None:
         raise
 
 
+def read_blob(stdin) -> dict:
+    """The status-line JSON. Read as bytes: on Windows the pipe can start with
+    a byte-order mark and the console code page isn't UTF-8."""
+    raw = stdin.buffer.read() if hasattr(stdin, "buffer") else stdin.read().encode("utf-8")
+    return json.loads(raw.decode("utf-8-sig", errors="replace"))
+
+
 def main(argv: list[str], stdin=sys.stdin) -> str:
     target = Path(argv[1] if len(argv) > 1 else DEFAULT_SNAPSHOT).expanduser()
+    now = datetime.now(timezone.utc)
     try:
-        data = json.load(stdin)
+        data = read_blob(stdin)
         if not isinstance(data, dict):
-            return "usage tap: no data"
-        content = snapshot(data, datetime.now(timezone.utc))
+            raise ValueError("the status line sent JSON that is not an object")
+        content = snapshot(data, now)
         save(target, content)
         return status_text(content["rate_limits"])
     except Exception as error:     # never break the status line
+        try:                        # leave the reason where the hub looks,
+            try:                    # keeping the last good reading
+                previous = json.loads(target.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                previous = {}
+            if not isinstance(previous, dict) or not previous.get("rate_limits"):
+                previous = {"saved_at": now.isoformat(timespec="seconds"), "rate_limits": None}
+            save(target, previous | {"error": f"{type(error).__name__}: {error}"})
+        except Exception:
+            pass
         return f"usage tap: {type(error).__name__}"
 
 
