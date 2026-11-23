@@ -1,7 +1,8 @@
 """Builds the brief for a task: plain markdown, under a size budget.
 
 Sections, in order (see ARCHITECTURE.md, "Context packer"):
-task, project summary, recent decisions, named files, output rules.
+task, earlier runs in the thread (follow-ups only), project summary, recent
+decisions, named files, output rules.
 """
 
 import re
@@ -16,6 +17,7 @@ DECISION_LINES = 10
 DECISION_LINES_WHEN_CUT = 5
 TEXT_TYPES = ("code", "doc", "data")    # asset types whose contents can be inlined
 SUMMARY_KEYS = ("name", "type", "goal", "stack", "conventions")
+REPORT_CHARS = 4000     # the end of each earlier run's report; that is where the summary is
 
 OUTPUT_RULES = """\
 - Change only what this task needs. Stay inside this project folder.
@@ -68,12 +70,15 @@ def build_brief(
     folder: Path,
     assets: Sequence[Mapping],
     budget: int = DEFAULT_BUDGET_CHARS,
+    thread: Sequence[Mapping] = (),
 ) -> Brief:
-    """Pack the brief. `assets` are the project's asset index rows.
+    """Pack the brief. `assets` are the project's asset index rows; `thread`
+    is the earlier runs a follow-up continues, oldest first (runs.thread_for).
 
     Over budget, cut file contents (largest first, replaced by their index
-    entry), then decisions down to 5 lines. The task and the output rules
-    are never cut, so a brief can still end up over budget.
+    entry), then the reports of earlier runs (oldest first, never the latest),
+    then decisions down to 5 lines. The task and the output rules are never
+    cut, so a brief can still end up over budget.
     """
     summary = _project_summary(folder)
     decisions = _decisions(folder)
@@ -81,12 +86,15 @@ def build_brief(
     contents = {a["path"]: _read_text(folder, a) for a in named}
     contents = {path: text for path, text in contents.items() if text is not None}
 
+    with_report = [step["run_id"] for step in thread]
+
     def render(decision_lines: int) -> str:
         files = [
             _file_block(a["path"], contents[a["path"]]) if a["path"] in contents else _index_entry(a)
             for a in named
         ]
-        return _render(title, description, summary, decisions[:decision_lines], files)
+        earlier = [_thread_step(step, step["run_id"] in with_report) for step in thread]
+        return _render(title, description, earlier, summary, decisions[:decision_lines], files)
 
     cuts = []
     text = render(DECISION_LINES)
@@ -95,16 +103,28 @@ def build_brief(
         del contents[largest]
         cuts.append(f"{largest}: contents replaced by its index entry")
         text = render(DECISION_LINES)
+    while len(text) > budget and len(with_report) > 1:
+        oldest = with_report.pop(0)
+        cuts.append(f"run {oldest}: report left out")
+        text = render(DECISION_LINES)
     if len(text) > budget and len(decisions) > DECISION_LINES_WHEN_CUT:
         cuts.append(f"decisions cut to the first {DECISION_LINES_WHEN_CUT} lines")
         text = render(DECISION_LINES_WHEN_CUT)
     return Brief(text=text, budget=budget, inlined=list(contents), cuts=cuts)
 
 
-def _render(title: str, description: str, summary: dict, decisions: list[str], files: list[str]) -> str:
+def _render(
+    title: str, description: str, earlier: list[str], summary: dict, decisions: list[str], files: list[str]
+) -> str:
     parts = [f"# Task: {title.strip()}"]
     if description.strip():
         parts.append(description.strip())
+    if earlier:
+        parts.append(
+            "## Earlier in this thread\n"
+            "This task follows up on the runs below (oldest first). Their changes are already "
+            "in the project folder; open the files if you need them.\n\n" + "\n\n".join(earlier)
+        )
     parts.append("## Project\n" + "\n".join(
         f"- {key.capitalize()}: {summary.get(key) or '(not set)'}" for key in SUMMARY_KEYS
     ))
@@ -113,6 +133,23 @@ def _render(title: str, description: str, summary: dict, decisions: list[str], f
         parts.append("## Files named in the task\n" + "\n\n".join(files))
     parts.append("## Output rules\n" + OUTPUT_RULES)
     return "\n\n".join(parts) + "\n"
+
+
+def _thread_step(step: Mapping, with_report: bool) -> str:
+    """One earlier run: what it was asked, what it changed, what it said."""
+    status = "done" if step["exit_code"] == 0 else f"failed, exit code {step['exit_code']}"
+    by = step["agent"] + (f", {step['model']}" if step["model"] else "")
+    lines = [f"### Run {step['run_id']}: {step['title']} ({by}; {status})"]
+    if step["description"].strip():
+        lines.append("Asked: " + step["description"].strip())
+    changed = ", ".join(f"`{path}`" for path in step["files_changed"]) or "none"
+    lines.append(f"Files changed: {changed}")
+    report = step["report"].strip()
+    if with_report and report:
+        if len(report) > REPORT_CHARS:
+            report = "[...start cut...]\n" + report[-REPORT_CHARS:]
+        lines.append("Agent's report:\n" + fenced(report))
+    return "\n".join(lines)
 
 
 def _project_summary(folder: Path) -> dict:

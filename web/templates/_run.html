@@ -3,9 +3,13 @@
   <section class="panel">
     <h2>Run #{{ run.id }}: {{ run.title }}</h2>
     <dl>
+      {% if run.follows_run_id %}
+      <dt>Follows</dt><dd><a href="/runs/{{ run.follows_run_id }}">run #{{ run.follows_run_id }}</a></dd>
+      {% endif %}
       <dt>Project</dt><dd><a href="/projects/{{ run.project_id }}">{{ run.project_name }}</a></dd>
       <dt>Status</dt><dd>{% include "_run_status.html" %}</dd>
       <dt>Agent</dt><dd>{{ run.agent }}{% if run.asked_agent != run.agent %} <span class="muted">(the task asked for {{ run.asked_agent }})</span>{% endif %}</dd>
+      <dt>Model</dt><dd>{{ run.model or "the CLI's default" }}</dd>
       <dt>Task type</dt><dd>{{ run.task_type }}</dd>
       <dt>Started</dt><dd>{{ run.started_at|local_time }}</dd>
       {% if run.finished_at is not none %}
@@ -14,6 +18,10 @@
       <dt>Files changed</dt><dd>{% for path in files_changed %}<code>{{ path }}</code>{{ ", " if not loop.last }}{% else %}none{% endfor %}</dd>
       {% endif %}
     </dl>
+    {% if run.finished_at is not none %}
+    <p><a class="button" href="/projects/{{ run.project_id }}?follow={{ run.id }}#task">Follow up</a>
+      <span class="muted">Refine this result in a new task that carries this thread.</span></p>
+    {% endif %}
   </section>
 
   {% if run.finished_at is not none %}

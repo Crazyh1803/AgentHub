@@ -39,7 +39,7 @@ def test_unavailable_when_cli_is_missing():
 
 def test_unavailable_when_version_command_fails():
     broken = Fake()
-    broken.version_args = ["-c", "import sys; sys.exit(1)"]
+    broken.check_args = ["-c", "import sys; sys.exit(1)"]
     assert broken.available() is False
 
 
@@ -140,3 +140,18 @@ def test_run_model_reads_capabilities(tmp_path):
     assert run_model("codex", caps) is None
     assert run_model("other", caps) is None
     assert run_model("codex", tmp_path / "missing.yaml") is None
+
+
+def test_model_choices_put_the_default_first_when_missing(tmp_path):
+    from app.adapters import model_choices
+
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("claude_code:\n  model: fable\n  models: [opus, opus, sonnet]\n", encoding="utf-8")
+    assert model_choices("claude_code", caps) == ["fable", "opus", "sonnet"]
+    assert model_choices("codex", caps) == []
+
+
+def test_health_checks_use_each_clis_login_status():
+    adapters = load_adapters()
+    assert adapters["claude_code"].check_args == ["auth", "status"]
+    assert adapters["codex"].check_args == ["login", "status"]

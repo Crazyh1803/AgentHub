@@ -41,8 +41,10 @@ class Adapter:
     run_args: list[str]             # flags for a headless run that reads stdin
     stdin_args: list[str] = []      # last on the line, e.g. "-" for "read the prompt from stdin"
     model_flag: str = "--model"
-    version_args: list[str] = ["--version"]
-    version_timeout_s: float = 30
+    # The health check. A provider sets its CLI's "am I logged in?" command,
+    # which fails when signed out; --version would pass even then.
+    check_args: list[str] = ["--version"]
+    check_timeout_s: float = 30
     # The hub sets these per agent from capabilities.yaml.
     run_timeout_s: float = 1800
     model: str | None = None        # None: the CLI's own default model
@@ -53,15 +55,16 @@ class Adapter:
         return [*self.run_args, *model, *self.stdin_args]
 
     def available(self) -> bool:
-        """Run `<cli> --version`; False if missing or failing."""
+        """Run the CLI's check (its login status); False if missing, failing
+        or logged out."""
         exe = shutil.which(self.executable)
         if exe is None:
             return False
         try:
             result = subprocess.run(
-                [exe, *self.version_args],
+                [exe, *self.check_args],
                 capture_output=True,
-                timeout=self.version_timeout_s,
+                timeout=self.check_timeout_s,
                 shell=False,
             )
         except (OSError, subprocess.TimeoutExpired):

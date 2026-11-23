@@ -10,3 +10,5 @@ class ClaudeCode(Adapter):
     # acceptEdits lets it edit files in the project without asking; shell
     # commands it would need approval for are refused, not run.
     run_args = ["-p", "--permission-mode", "acceptEdits"]
+    # Exits non-zero when nobody is logged in (then every run would fail).
+    check_args = ["auth", "status"]

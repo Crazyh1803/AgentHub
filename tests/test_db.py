@@ -98,3 +98,42 @@ def test_deleting_a_project_removes_its_rows(conn):
     add_task(conn, project_id)
     conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     assert conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
+
+
+def test_an_older_database_gets_the_model_column(tmp_path):
+    import sqlite3
+
+    from app.db import connect, init_db
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY, task_id INTEGER, agent TEXT, started_at TEXT)")
+    old.commit()
+    old.close()
+    conn = connect(path)
+    init_db(conn)
+    init_db(conn)       # safe to run twice
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
+    conn.close()
+    assert "model" in columns
+
+
+def test_an_older_database_gets_the_follows_column(tmp_path):
+    import sqlite3
+
+    from app.db import connect, init_db
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE tasks (id INTEGER PRIMARY KEY, project_id INTEGER, title TEXT, "
+                "description TEXT, type TEXT, agent TEXT, status TEXT, created_at TEXT)")
+    old.execute("INSERT INTO tasks (title) VALUES ('kept')")
+    old.commit()
+    old.close()
+    conn = connect(path)
+    init_db(conn)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+    row = conn.execute("SELECT title, follows_run_id FROM tasks").fetchone()
+    conn.close()
+    assert "follows_run_id" in columns
+    assert tuple(row) == ("kept", None)

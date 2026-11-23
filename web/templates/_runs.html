@@ -9,8 +9,8 @@
       {% for run in runs %}
       <tr>
         <td><a href="/runs/{{ run.id }}">#{{ run.id }}</a></td>
-        <td>{{ run.title }}</td>
-        <td>{{ run.agent }}</td>
+        <td>{% if run.follows_run_id %}<span class="muted" title="Follows run #{{ run.follows_run_id }}">↳ #{{ run.follows_run_id }}</span> {% endif %}{{ run.title }}</td>
+        <td>{{ run.agent }}{% if run.model %} <span class="muted">· {{ run.model }}</span>{% endif %}</td>
         <td>{% include "_run_status.html" %}</td>
         <td class="muted">{{ run.started_at|local_time }}</td>
         <td class="muted">{% if run.duration_s is not none %}{{ run.duration_s|round(1) }} s{% endif %}</td>

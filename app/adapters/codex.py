@@ -12,3 +12,5 @@ class Codex(Adapter):
     # The trailing "-" tells `codex exec` to read the prompt from stdin; it
     # comes after any --model flag.
     stdin_args = ["-"]
+    # Exits non-zero when nobody is logged in (then every run would fail).
+    check_args = ["login", "status"]

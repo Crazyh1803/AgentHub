@@ -24,7 +24,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     type        TEXT NOT NULL CHECK (type IN ('code', 'review', 'docs', 'other')),
     agent       TEXT NOT NULL DEFAULT 'auto',   -- an adapter name, or 'auto'
     status      TEXT NOT NULL DEFAULT 'pending',
-    created_at  TEXT NOT NULL
+    created_at  TEXT NOT NULL,
+    -- A follow-up task continues the thread of this run (NULL: a new thread).
+    follows_run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL
 );
 
 -- A run row is inserted when the run starts and filled in when it ends,
@@ -37,6 +39,7 @@ CREATE TABLE IF NOT EXISTS runs (
     finished_at   TEXT,
     duration_s    REAL,
     exit_code     INTEGER,
+    model         TEXT,                     -- NULL: the CLI's own default
     stdout        TEXT,
     stderr        TEXT,
     brief_path    TEXT,
@@ -69,4 +72,20 @@ def connect(db_path: Path) -> sqlite3.Connection:
 def init_db(conn: sqlite3.Connection) -> None:
     """Create any missing tables. Safe to run on every startup."""
     conn.executescript(SCHEMA)
+    _add_missing_columns(conn)
     conn.commit()
+
+
+# Columns added after a table was first created: (table, column, type).
+# CREATE TABLE IF NOT EXISTS leaves an older database's tables as they were.
+ADDED_COLUMNS = [
+    ("runs", "model", "TEXT"),
+    ("tasks", "follows_run_id", "INTEGER REFERENCES runs(id) ON DELETE SET NULL"),
+]
+
+
+def _add_missing_columns(conn: sqlite3.Connection) -> None:
+    for table, column, sql_type in ADDED_COLUMNS:
+        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")

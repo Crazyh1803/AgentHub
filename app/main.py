@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import autoclose
-from app.adapters import check_health, load_adapters, run_model, run_timeout_s
+from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
 from app.packer import budget_for, build_brief
@@ -44,6 +44,7 @@ from app.runs import (
     list_runs,
     project_is_busy,
     start_run,
+    thread_for,
 )
 from app.settings import ROOT, SETTINGS_FILE, ensure_folders, load_settings, save_theme
 
@@ -52,6 +53,7 @@ THEMES_DIR = ROOT / "themes"
 TYPES_DIR = ROOT / "types"
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
 ROUTING_FILE = ROOT / "config" / "routing.yaml"
+THREAD_RUNS = 3     # how many earlier runs a follow-up's brief includes
 
 settings = load_settings()
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
@@ -128,14 +130,29 @@ def new_project(
 
 
 @app.get("/projects/{project_id}", response_class=HTMLResponse)
-def project_page(request: Request, project_id: int) -> HTMLResponse:
+def project_page(request: Request, project_id: int, follow: int | None = None) -> HTMLResponse:
+    """The project page. With ?follow=<run id> the task form starts as a
+    follow-up of that run: same agent and model, linked to its thread."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+        form = {}
+        followed, _ = _followed_run(conn, project_id, str(follow or ""))
+        if followed is not None:
+            form = {
+                "title": "Follow-up: " + followed["title"].removeprefix("Follow-up: "),
+                "type": followed["task_type"],
+                "agent": followed["agent"],
+                # Its model, if it is still in the list for that agent.
+                "model": followed["model"] if followed["model"] in model_choices(
+                    followed["agent"], CAPABILITIES_FILE) else "",
+                "follows": str(followed["id"]),
+                "follows_title": followed["title"],
+            }
         context = {
             "project": project,
             "assets": list_assets(conn, project_id),
             "runs": list_runs(conn, project_id),
-            **_task_context({}),
+            **_task_context(form),
         }
     return _page(request, "project.html", context)
 
@@ -148,13 +165,18 @@ def preview_brief(
     description: str = Form(""),
     type: str = Form("code"),
     agent: str = Form(AUTO),
+    model: str = Form(""),
+    follows_run_id: str = Form(""),
 ) -> HTMLResponse:
     """Route and pack a task without sending it; htmx swaps in the preview."""
-    form = {"title": title, "description": description, "type": type, "agent": agent}
+    form = {
+        "title": title, "description": description, "type": type,
+        "agent": agent, "model": model, "follows": follows_run_id,
+    }
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
-        route, brief, error = _plan_task(conn, project, form)
-    context = {"project": project, "route": route, "brief": brief, "error": error, **_task_context(form)}
+        plan = _plan_task(conn, project, form)
+    context = {"project": project, **plan, **_task_context(form)}
     return templates.TemplateResponse(request, "_task.html", context)
 
 
@@ -167,30 +189,41 @@ def send_task(
     description: str = Form(""),
     type: str = Form("code"),
     agent: str = Form(AUTO),
+    model: str = Form(""),
+    follows_run_id: str = Form(""),
 ) -> Response:
     """Create the task, start its run in the background, go to the run page."""
-    form = {"title": title, "description": description, "type": type, "agent": agent}
+    form = {
+        "title": title, "description": description, "type": type,
+        "agent": agent, "model": model, "follows": follows_run_id,
+    }
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
-        route, brief, error = _plan_task(conn, project, form)
-        if not error and project_is_busy(conn, project_id):
-            error = "This project already has a run in progress. Wait for it to finish."
-        if error:
-            context = {"project": project, "route": route, "error": error, **_task_context(form)}
+        plan = _plan_task(conn, project, form)
+        if not plan["error"] and project_is_busy(conn, project_id):
+            plan["error"] = "This project already has a run in progress. Wait for it to finish."
+        if plan["error"]:
+            context = {"project": project, **plan, "brief": None, **_task_context(form)}
             return templates.TemplateResponse(request, "_task.html", context)
-        task_id = create_task(conn, project_id, title, description, type, agent)
-        run_id = start_run(conn, task_id, route.agent)
-    note = "; ".join([route.reason, *route.skipped])
-    # A copy, so the time limit set for this run never leaks into another.
+        route, brief = plan["route"], plan["brief"]
+        follows = plan["followed"]["id"] if plan["followed"] is not None else None
+        task_id = create_task(conn, project_id, title, description, type, agent, follows)
+        run_id = start_run(conn, task_id, route.agent, plan["model"])
+    note = "; ".join([route.reason, *route.skipped, *plan["model_notes"]])
+    # A copy, so the settings for this run never leak into another.
     adapter = copy.copy(adapters[route.agent])
     adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
-    adapter.model = run_model(route.agent, CAPABILITIES_FILE)
-    if adapter.model:
-        note += f"; model {adapter.model}"
+    adapter.model = plan["model"]
     background.add_task(
         _run_and_rescan, run_id, project_id, adapter, brief.text, Path(project["path"]), note
     )
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+@app.get("/models", response_class=HTMLResponse)
+def model_field(request: Request, agent: str = AUTO) -> HTMLResponse:
+    """The task form's Model list for the chosen agent; htmx swaps it in."""
+    return templates.TemplateResponse(request, "_model_field.html", _model_field_context(agent, ""))
 
 
 @app.get("/runs/{run_id}", response_class=HTMLResponse)
@@ -347,30 +380,92 @@ def _task_context(form: dict) -> dict:
         "form": form,
         "task_types": TASK_TYPES,
         "agents": [AUTO, *adapters],
+        **_model_field_context(form.get("agent", AUTO), form.get("model", "")),
     }
 
 
-def _plan_task(conn, project, form: dict):
-    """Pick the agent and pack the brief. Returns (route, brief, error)."""
+def _model_field_context(agent: str, chosen: str) -> dict:
+    """What the Model list shows: the agent's models, its default, the pick."""
+    if agent not in adapters:
+        return {"model_agent": None, "models": [], "default_model": None, "chosen_model": ""}
+    return {
+        "model_agent": agent,
+        "models": model_choices(agent, CAPABILITIES_FILE),
+        "default_model": run_model(agent, CAPABILITIES_FILE),
+        "chosen_model": chosen,
+    }
+
+
+def _pick_model(form: dict, route) -> tuple[str | None, list[str], str | None]:
+    """The model for the run: (model or None for the CLI default, notes, error).
+
+    A model picked on the form belongs to the agent picked on the form. If the
+    router had to fall back to another agent, that agent uses its own default.
+    """
+    chosen = form.get("model", "").strip()
+    if not chosen:
+        return run_model(route.agent, CAPABILITIES_FILE), [], None
+    asked = form["agent"]
+    if asked not in adapters:
+        return None, [], "Pick an agent to choose its model."
+    if chosen not in model_choices(asked, CAPABILITIES_FILE):
+        return None, [], f"{chosen} is not in the model list for {asked} (config/capabilities.yaml)."
+    if route.agent == asked:
+        return chosen, [], None
+    default = run_model(route.agent, CAPABILITIES_FILE)
+    note = f"{chosen} is a {asked} model, so {route.agent} uses {default or 'its CLI default'}"
+    return default, [note], None
+
+
+def _plan_task(conn, project, form: dict) -> dict:
+    """Pick the agent and model and pack the brief.
+
+    Returns route, brief, model, model_notes and error (None when it worked).
+    """
+    plan = {
+        "route": None, "brief": None, "model": None, "model_notes": [], "error": None,
+        "followed": None,
+    }
+    followed, error = _followed_run(conn, project["id"], form.get("follows", ""))
+    plan["followed"] = followed
+    if followed is not None:
+        form["follows_title"] = followed["title"]
+    if error:
+        return plan | {"error": error}
     folder = Path(project["path"])
     if not form["title"].strip():
-        return None, None, "Give the task a title."
+        return plan | {"error": "Give the task a title."}
     if form["type"] not in TASK_TYPES:
-        return None, None, "Pick a task type."
+        return plan | {"error": "Pick a task type."}
     if not folder.is_dir():
-        return None, None, f"The project folder is missing: {folder}"
+        return plan | {"error": f"The project folder is missing: {folder}"}
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     route = pick_agent(form["agent"], form["type"], project_type, load_routing(ROUTING_FILE), health)
+    plan["route"] = route
     if route.agent is None:
-        return route, None, "No agent is available. Check the CLIs, then press Recheck."
+        return plan | {"error": "No agent is available. Check the CLIs, then press Recheck."}
+    model, notes, error = _pick_model(form, route)
+    if error:
+        return plan | {"error": error}
     brief = build_brief(
         form["title"],
         form["description"],
         folder,
         list_assets(conn, project["id"]),
         budget_for(route.agent, CAPABILITIES_FILE),
+        thread_for(conn, followed["id"], THREAD_RUNS) if followed is not None else (),
     )
-    return route, brief, None
+    return plan | {"brief": brief, "model": model, "model_notes": notes}
+
+
+def _followed_run(conn, project_id: int, value: str):
+    """The run a follow-up continues: (run or None, error or None)."""
+    if not value.strip():
+        return None, None
+    run = get_run(conn, int(value)) if value.strip().isdigit() else None
+    if run is None or run["project_id"] != project_id:
+        return None, "The run this follows up on is not in this project any more."
+    return run, None
 
 
 def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: Path, note: str) -> None:

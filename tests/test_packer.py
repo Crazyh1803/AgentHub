@@ -114,3 +114,38 @@ def test_budget_comes_from_capabilities_with_a_default(tmp_path):
     assert budget_for("claude_code", capabilities) == DEFAULT_BUDGET_CHARS
     assert budget_for("unknown", capabilities) == DEFAULT_BUDGET_CHARS
     assert budget_for("codex", tmp_path / "missing.yaml") == DEFAULT_BUDGET_CHARS
+
+
+def thread_step(run_id, report="All good.", files=("src/a.py",), exit_code=0):
+    return {
+        "run_id": run_id, "title": f"Step {run_id}", "description": f"Do step {run_id}",
+        "agent": "codex", "model": "gpt-a", "exit_code": exit_code,
+        "files_changed": list(files), "report": report,
+    }
+
+
+def test_a_follow_up_brief_carries_the_earlier_runs(tmp_path):
+    brief = build_brief("Follow-up: Step 2", "Make it blue.", tmp_path, [],
+                        thread=[thread_step(1), thread_step(2, exit_code=1)])
+    text = brief.text
+    assert text.index("# Task: Follow-up: Step 2") < text.index("## Earlier in this thread") < text.index("## Project")
+    assert text.index("### Run 1: Step 1 (codex, gpt-a; done)") < text.index("### Run 2: Step 2 (codex, gpt-a; failed, exit code 1)")
+    assert "Asked: Do step 2" in text
+    assert "Files changed: `src/a.py`" in text
+    assert "All good." in text
+
+
+def test_only_the_end_of_a_long_report_is_kept(tmp_path):
+    report = "start " + "x" * 5000 + " the summary"
+    text = build_brief("T", "", tmp_path, [], thread=[thread_step(1, report=report)]).text
+    assert "the summary" in text
+    assert "start x" not in text
+    assert "[...start cut...]" in text
+
+
+def test_over_budget_older_reports_go_first_never_the_latest(tmp_path):
+    thread = [thread_step(1, report="a" * 3000), thread_step(2, report="b" * 3000), thread_step(3, report="c" * 3000)]
+    brief = build_brief("T", "", tmp_path, [], budget=5000, thread=thread)
+    assert brief.cuts == ["run 1: report left out", "run 2: report left out"]
+    assert "c" * 3000 in brief.text
+    assert "### Run 1: Step 1" in brief.text      # the heading and files stay

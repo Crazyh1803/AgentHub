@@ -1,31 +1,34 @@
 # Every service the hub can reach, and how. One entry per adapter, keyed by
 # the adapter's name. In v0.1 the hub reads `brief_budget_chars` (the packer),
 # `run_timeout_minutes` (how long a run may take before the hub stops it;
-# default 30) and `model` (passed to the CLI as --model; leave it empty for
-# the CLI's own default). The other fields describe the service for people
-# and for v0.2. Edits apply to the next run; no restart needed.
+# default 30), `model` (the default, passed to the CLI as --model; leave it
+# empty for the CLI's own default) and `models` (the choices in the task
+# form's Model list). The other fields describe the service for people and
+# for v0.2. Edits apply to the next page load or run; no restart needed.
 #
-# Model names are the CLI's own, for example claude: opus, sonnet, haiku or a
-# full id; codex: any name its /model menu lists.
+# Model names are the CLI's own: claude takes aliases such as fable, opus,
+# sonnet and haiku, or a full id; codex takes any name its /model menu lists.
 
 claude_code:
   route: cli
   command: claude -p
-  check: claude --version
+  check: claude auth status     # the hub's health check (in the adapter)
   auth: claude-login
   cost: subscription
   brief_budget_chars: 24000     # about 4 characters per token
   run_timeout_minutes: 30
   model:                        # empty: the CLI's default
+  models: [fable, opus, sonnet, haiku]
   good_for: [code, review, docs]
 
 codex:
   route: cli
   command: codex exec
-  check: codex --version
+  check: codex login status
   auth: chatgpt-login
   cost: subscription
   brief_budget_chars: 24000
   run_timeout_minutes: 30
   model:
+  models: [gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra]
   good_for: [code, refactor, tests]

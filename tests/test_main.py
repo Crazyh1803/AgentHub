@@ -304,3 +304,85 @@ def test_a_run_uses_the_model_set_for_its_agent(client, monkeypatch, tmp_path, f
     client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
     assert type(fake_agent).last_model == "sonnet"
     assert fake_agent.model is None             # the shared adapter is left alone
+
+
+@pytest.fixture
+def model_config(monkeypatch, tmp_path):
+    capabilities = tmp_path / "capabilities.yaml"
+    capabilities.write_text(
+        "claude_code:\n  model: sonnet\n  models: [opus, sonnet]\n"
+        "codex:\n  models: [gpt-a]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", capabilities)
+
+
+def test_model_list_follows_the_agent(client, model_config):
+    auto = client.get("/models", params={"agent": "auto"}).text
+    assert "disabled" in auto
+    claude = client.get("/models", params={"agent": "claude_code"}).text
+    assert "default (sonnet)" in claude
+    assert '<option value="opus"' in claude
+    codex = client.get("/models", params={"agent": "codex"}).text
+    assert "default (the CLI&#39;s own)" in codex
+    assert '<option value="gpt-a"' in codex
+
+
+def test_a_model_picked_on_the_form_is_used_and_recorded(client, model_config, fake_agent, settings):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    preview = client.post("/projects/1/brief", data={"title": "Hi", "type": "docs", "agent": "claude_code", "model": "opus"})
+    assert "<strong>opus</strong>" in preview.text
+    client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code", "model": "opus"})
+    assert type(fake_agent).last_model == "opus"
+    assert "<dd>opus</dd>" in client.get("/runs/1").text
+    report = (settings.projects_root / "MyGame" / "runs" / "1.md").read_text(encoding="utf-8")
+    assert "- Model: opus" in report
+
+
+def test_a_model_not_in_the_list_is_refused(client, model_config, fake_agent):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    response = client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code", "model": "gpt-a"})
+    assert "not in the model list for claude_code" in response.text
+    assert client.get("/runs/1").status_code == 404
+
+
+def test_on_fallback_the_other_agent_uses_its_own_default(client, model_config, fake_agent):
+    # codex is down in these tests, so a codex task falls back to claude_code.
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    client.post("/projects/1/tasks", data={"title": "Hi", "type": "code", "agent": "codex", "model": "gpt-a"})
+    assert type(fake_agent).last_model == "sonnet"
+    assert "<dd>sonnet</dd>" in client.get("/runs/1").text
+
+
+def test_follow_up_from_a_run_page_carries_the_thread(client, fake_agent, settings):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    client.post("/projects/1/tasks", data={"title": "Say hello", "type": "docs", "agent": "claude_code"})
+    assert 'href="/projects/1?follow=1#task"' in client.get("/runs/1").text
+
+    page = client.get("/projects/1", params={"follow": 1}).text
+    assert "Following up on" in page
+    assert 'name="follows_run_id" value="1"' in page
+    assert 'value="Follow-up: Say hello"' in page
+
+    form = {"title": "Follow-up: Say hello", "description": "Say it louder.", "type": "docs",
+            "agent": "claude_code", "follows_run_id": "1"}
+    preview = client.post("/projects/1/brief", data=form).text
+    assert "## Earlier in this thread" in preview
+    assert "### Run 1: Say hello" in preview
+    assert "got " in preview                    # run 1's report
+
+    client.post("/projects/1/tasks", data=form)
+    run2 = client.get("/runs/2").text
+    assert 'href="/runs/1">run #1</a>' in run2
+    assert "↳ #1" in client.get("/projects/1").text
+    report = (settings.projects_root / "MyGame" / "runs" / "2.md").read_text(encoding="utf-8")
+    assert "- Follows: run 1" in report
+
+
+def test_a_follow_up_of_another_projects_run_is_refused(client, fake_agent):
+    client.post("/projects", data={"name": "A", "type": "game"})
+    client.post("/projects", data={"name": "B", "type": "game"})
+    client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
+    response = client.post("/projects/2/tasks", data={"title": "x", "type": "docs", "follows_run_id": "1"})
+    assert "not in this project" in response.text
+    assert "Following up on" not in client.get("/projects/2", params={"follow": 1}).text

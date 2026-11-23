@@ -23,21 +23,28 @@ class RunError(Exception):
 
 
 def create_task(
-    conn: sqlite3.Connection, project_id: int, title: str, description: str, task_type: str, agent: str
+    conn: sqlite3.Connection,
+    project_id: int,
+    title: str,
+    description: str,
+    task_type: str,
+    agent: str,
+    follows_run_id: int | None = None,
 ) -> int:
     cursor = conn.execute(
-        "INSERT INTO tasks (project_id, title, description, type, agent, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (project_id, title.strip(), description.strip(), task_type, agent, _now()),
+        "INSERT INTO tasks (project_id, title, description, type, agent, follows_run_id, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (project_id, title.strip(), description.strip(), task_type, agent, follows_run_id, _now()),
     )
     conn.commit()
     return cursor.lastrowid
 
 
-def start_run(conn: sqlite3.Connection, task_id: int, agent: str) -> int:
+def start_run(conn: sqlite3.Connection, task_id: int, agent: str, model: str | None = None) -> int:
     """Insert the run row (so its id exists) and mark the task as running."""
     cursor = conn.execute(
-        "INSERT INTO runs (task_id, agent, started_at) VALUES (?, ?, ?)", (task_id, agent, _now())
+        "INSERT INTO runs (task_id, agent, model, started_at) VALUES (?, ?, ?, ?)",
+        (task_id, agent, model, _now()),
     )
     conn.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (task_id,))
     conn.commit()
@@ -46,7 +53,7 @@ def start_run(conn: sqlite3.Connection, task_id: int, agent: str) -> int:
 
 RUN_QUERY = """
 SELECT runs.*, tasks.title, tasks.description, tasks.type AS task_type,
-       tasks.agent AS asked_agent, tasks.project_id,
+       tasks.agent AS asked_agent, tasks.project_id, tasks.follows_run_id,
        projects.name AS project_name, projects.path AS project_path
 FROM runs
 JOIN tasks ON tasks.id = runs.task_id
@@ -63,6 +70,34 @@ def list_runs(conn: sqlite3.Connection, project_id: int) -> list[sqlite3.Row]:
     return conn.execute(
         RUN_QUERY + "WHERE tasks.project_id = ? ORDER BY runs.id DESC", (project_id,)
     ).fetchall()
+
+
+def thread_for(conn: sqlite3.Connection, run_id: int, limit: int = 3) -> list[dict]:
+    """The run and the runs it follows up on, oldest first, at most `limit`.
+
+    Each is a plain dict for the packer: run_id, title, description, agent,
+    model, exit_code, files_changed (list) and report (the agent's output).
+    """
+    thread = []
+    seen = set()
+    next_id = run_id
+    while next_id is not None and next_id not in seen and len(thread) < limit:
+        seen.add(next_id)
+        run = get_run(conn, next_id)
+        if run is None:
+            break
+        thread.append({
+            "run_id": run["id"],
+            "title": run["title"],
+            "description": run["description"],
+            "agent": run["agent"],
+            "model": run["model"],
+            "exit_code": run["exit_code"],
+            "files_changed": json.loads(run["files_changed"] or "[]"),
+            "report": run["stdout"] or "",
+        })
+        next_id = run["follows_run_id"]
+    return list(reversed(thread))
 
 
 def project_is_busy(conn: sqlite3.Connection, project_id: int) -> bool:
@@ -141,6 +176,8 @@ def run_markdown(run: sqlite3.Row, result: RunResult, brief_path: str, route_not
         f"# Run {run['id']}: {run['title']}",
         "",
         f"- Agent: {agent}",
+        *([f"- Follows: run {run['follows_run_id']}"] if run["follows_run_id"] else []),
+        f"- Model: {run['model'] or 'the CLI default'}",
         f"- Started: {run['started_at']}",
         f"- Duration: {result.duration_s} s",
         f"- Exit code: {result.exit_code}",

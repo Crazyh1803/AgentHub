@@ -159,6 +159,22 @@ form.upload {
   margin-bottom: 1rem;
 }
 
+a.button {
+  display: inline-block;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--panel);
+  text-decoration: none;
+}
+
+p.thread {
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--accent);
+  background: var(--bg);
+}
+
 button.danger {
   background: transparent;
   color: var(--accent);

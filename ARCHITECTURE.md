@@ -101,7 +101,8 @@ posts to `/settings/theme`, which rewrites the `default_theme` line of
 ## Database *(added)*
 
 One SQLite file at `db_path`, created on startup by `app/db.py` (plain
-`sqlite3`, foreign keys on). Timestamps are ISO 8601 text in UTC; pages
+`sqlite3`, foreign keys on). A column added later is listed in `ADDED_COLUMNS`
+and added to an older database at startup. Timestamps are ISO 8601 text in UTC; pages
 show them in the computer's local time (the `local_time` template filter).
 
 Deleting a project (`POST /projects/<id>/delete`, `delete_project()`)
@@ -113,8 +114,8 @@ run in progress cannot be deleted.
 | Table | Columns |
 | --- | --- |
 | `projects` | `id`, `name` (unique), `type`, `status` (default `active`), `path` (unique), `created_at` |
-| `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter name or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at` |
-| `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out` |
+| `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter name or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
+| `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out` |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
 
 A run row is inserted when the run starts, so its id exists for the snapshot
@@ -191,7 +192,7 @@ class Adapter:
     name: str
 
     def available(self) -> bool:
-        """Run `<cli> --version`; False if missing or failing."""
+        """Run the CLI's login check; False if missing, failing or logged out."""
 
     def run(self, brief: str, workdir: Path) -> RunResult:
         """Send the brief headless, wait, return output + exit code."""
@@ -239,14 +240,22 @@ class RunResult:
   entry, default 30. The hub sets it on a copy of the adapter for each run
   (`run_timeout_s()` in `app/adapters/__init__.py`), so the interface stays
   `run(brief, workdir)`.
-- The model is `model` in the same entry (`run_model()`); empty means the
-  CLI's own default. When set, `--model <name>` goes before `stdin_args`, and
-  the run's markdown record names the model.
+- The model: the task form has a Model list that follows the Agent list
+  (`GET /models?agent=<name>` swaps it in). Its choices are `models` in the
+  agent's entry (`model_choices()`); its default is `model` (`run_model()`),
+  and empty means the CLI's own default. With agent `auto` the list is off and
+  each agent uses its default. A picked model must be in the list. If the
+  router falls back to another agent, that agent uses its own default and the
+  run notes why. When a model is set, `--model <name>` goes before
+  `stdin_args`; the run row, run page and `runs/<id>.md` record it.
 - The run log names the hub's own exit codes: 124 "timed out", 125 "hub
   error", 127 "CLI not found". Any other non-zero code is the agent's.
 - Health: every adapter's `available()` runs at startup and the result is
   shown in the page header. "Recheck" runs the checks again without a
-  restart. `--version` succeeding does not prove the CLI is logged in.
+  restart. The check is each adapter's `check_args`, the CLI's
+  own login check (`claude auth status`, `codex login status`), which fails
+  when nobody is logged in, so a logged-out CLI shows as unavailable and
+  routing falls back. `--version` would pass even then.
 
 A new provider is one new file in `adapters/` plus one entry in `capabilities.yaml`. Nothing else changes.
 
@@ -255,6 +264,7 @@ A new provider is one new file in `adapters/` plus one entry in `capabilities.ya
 The brief is plain markdown, under a size budget set per agent:
 
 1. Task title and description
+   *(added)* 1b. For a follow-up: the earlier runs in its thread
 2. Project summary from `project.yaml` (type, goal, stack, conventions)
 3. First 10 lines of `decisions.md` (the file is newest-first; decision 8)
 4. Contents of files the task names, or the asset index entries for them
@@ -284,6 +294,20 @@ The agent can still explore, but it starts already knowing the project.
   agent). `POST /projects/<id>/brief` packs the brief and shows it with its
   size against the budget. Nothing is stored or sent; step 8 turns this into
   the task form.
+- *(added)* Follow-ups. A finished run's page has a "Follow up" button
+  (`/projects/<id>?follow=<run id>`) that opens the task form linked to that
+  run, with its title, type, agent and model filled in. The task stores
+  `follows_run_id`, so runs form a thread; it is still one Task and one Run,
+  not a new concept. `thread_for()` in `app/runs.py` collects the run and
+  those it follows, at most `THREAD_RUNS` (3, in `app/main.py`), oldest
+  first, and the packer adds them under "Earlier in this thread" after the
+  task: what each was asked, its agent, model and result, the files it
+  changed, and the last 4000 characters of its report. File contents are not
+  resent; they are in the folder already. Over budget, earlier reports are
+  left out oldest first (after file contents, before decisions), never the
+  latest. A follow-up must name a run of the same project. This is cheaper
+  than resuming the CLI's own session, which would resend the whole
+  conversation.
 
 ## Router *(added)*
 

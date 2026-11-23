@@ -78,8 +78,8 @@ In this order, skipping any agent that is unavailable:
 4. The fallback list in `config/routing.yaml`
 
 The header shows which CLIs were found at startup; press Recheck after
-installing or fixing one. "Available" means the CLI answered `--version`; it
-does not prove you are logged in.
+installing, fixing or logging in to one. "Available" means the CLI is
+installed and logged in (`claude auth status`, `codex login status`).
 
 ## Settings
 
@@ -114,8 +114,8 @@ A new theme is one CSS file in `themes/` that sets the variables listed in
   up to then is still committed, and its output and log so far are on the
   run page. Split the task into smaller ones, or raise the limit in
   `config/capabilities.yaml` and restart the hub.
-- **An agent shows as unavailable.** Its CLI is not on PATH or `--version`
-  fails. Fix it, then press Recheck.
+- **An agent shows as unavailable.** Its CLI is not on PATH or not logged
+  in. Log in with `claude auth login` or `codex login`, then press Recheck.
 - **The command window stays open after closing the tab.** The browser did
   not report the close. Close the window by hand. To switch the feature off,
   set `close_with_browser: false` in `config/settings.yaml`.

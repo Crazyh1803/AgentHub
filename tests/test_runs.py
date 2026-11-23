@@ -130,3 +130,23 @@ def test_runs_are_listed_newest_first_with_their_task(conn, settings, folder):
     execute_run(settings.db_path, new_run(conn, "First"), FakeAgent(), "b", folder)
     execute_run(settings.db_path, new_run(conn, "Second"), FakeAgent(), "b", folder)
     assert [run["title"] for run in list_runs(conn, 1)] == ["Second", "First"]
+
+
+def test_thread_for_walks_back_through_follow_ups(conn, folder):
+    import json as _json
+
+    from app.runs import create_task, start_run, thread_for
+
+    first = start_run(conn, create_task(conn, 1, "One", "", "code", "auto"), "codex")
+    conn.execute("UPDATE runs SET stdout = 'did one', files_changed = ?, exit_code = 0 WHERE id = ?",
+                 (_json.dumps(["a.py"]), first))
+    second = start_run(conn, create_task(conn, 1, "Two", "", "code", "auto", first), "codex")
+    third = start_run(conn, create_task(conn, 1, "Three", "", "code", "auto", second), "codex", "gpt-a")
+    fourth = start_run(conn, create_task(conn, 1, "Four", "", "code", "auto", third), "codex")
+    conn.commit()
+
+    assert [s["title"] for s in thread_for(conn, second)] == ["One", "Two"]
+    assert thread_for(conn, first)[0]["files_changed"] == ["a.py"]
+    assert thread_for(conn, first)[0]["report"] == "did one"
+    assert [s["run_id"] for s in thread_for(conn, fourth)] == [second, third, fourth]   # at most 3
+    assert thread_for(conn, third)[-1]["model"] == "gpt-a"

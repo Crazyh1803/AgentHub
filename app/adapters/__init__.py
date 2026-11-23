@@ -51,6 +51,18 @@ def run_timeout_s(agent: str, capabilities_file: Path) -> float:
     return Adapter.run_timeout_s
 
 
+def model_choices(agent: str, capabilities_file: Path) -> list[str]:
+    """The agent's `models` list from capabilities.yaml, with its default
+    `model` first if the list leaves it out. Empty for an unknown agent."""
+    entry = _capabilities(agent, capabilities_file)
+    listed = entry.get("models") if isinstance(entry.get("models"), list) else []
+    names = [str(name).strip() for name in listed if str(name).strip()]
+    default = run_model(agent, capabilities_file)
+    if default and default not in names:
+        names.insert(0, default)
+    return list(dict.fromkeys(names))
+
+
 def run_model(agent: str, capabilities_file: Path) -> str | None:
     """The agent's `model` from capabilities.yaml, or None for the CLI's default."""
     model = _capabilities(agent, capabilities_file).get("model")

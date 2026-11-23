@@ -1,6 +1,6 @@
 <div id="health" class="health">
   {% for name, available in health.items() %}
-  <span class="agent {{ 'up' if available else 'down' }}" title="{{ name }} --version {{ 'succeeded' if available else 'failed or the CLI is missing' }}">
+  <span class="agent {{ 'up' if available else 'down' }}" title="{{ name }}: {{ 'installed and logged in' if available else 'missing, failing or logged out; log in, then press Recheck' }}">
     {{ name }}: {{ "available" if available else "unavailable" }}
   </span>
   {% endfor %}

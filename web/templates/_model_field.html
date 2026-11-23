@@ -1,0 +1,17 @@
+{# The task form's Model list. It follows the Agent list: htmx swaps this in
+   when the agent changes. With "auto" each agent uses its own default. #}
+<label id="model-field">
+  Model
+  {% if model_agent %}
+  <select name="model">
+    <option value="">default ({{ default_model or "the CLI's own" }})</option>
+    {% for name in models %}
+    <option value="{{ name }}" {% if chosen_model == name %}selected{% endif %}>{{ name }}</option>
+    {% endfor %}
+  </select>
+  {% else %}
+  <select name="model" disabled>
+    <option value="">each agent's default (pick an agent to choose)</option>
+  </select>
+  {% endif %}
+</label>
