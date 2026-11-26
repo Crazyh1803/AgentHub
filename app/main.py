@@ -23,7 +23,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, pipeline
+from app import autoclose, mcp_config, pipeline
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -237,8 +237,26 @@ def project_page(request: Request, project_id: int, follow: int | None = None) -
             "runs": list_runs(conn, project_id),
             **_task_context(form),
             **_pipeline_context(project),
+            **_agent_tools_context(project),
         }
     return _page(request, "project.html", context)
+
+
+@app.post("/projects/{project_id}/agent-tools", response_class=HTMLResponse)
+def set_agent_tools(request: Request, project_id: int, on: str = Form("")) -> HTMLResponse:
+    """Turn Agent tools (the hub's MCP server) on or off for a project."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    folder = Path(project["path"])
+    error = None
+    try:
+        if not folder.is_dir():
+            raise ValueError(f"The project folder is missing: {folder}")
+        (mcp_config.enable if on == "1" else mcp_config.disable)(folder)
+    except (OSError, ValueError) as exc:
+        error = str(exc)
+    context = {"project": project, **_agent_tools_context(project), "agent_tools_error": error}
+    return templates.TemplateResponse(request, "_agent_tools.html", context)
 
 
 @app.post("/projects/{project_id}/brief", response_class=HTMLResponse)
@@ -301,6 +319,8 @@ def send_task(
     adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
     if route.agent in adapters:
         adapter.model = plan["model"]
+        if _agent_tools_on(Path(project["path"])):
+            adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, Path(project["path"]))]
     background.add_task(
         _run_and_rescan, run_id, project_id, adapter, text, Path(project["path"]), note
     )
@@ -666,6 +686,23 @@ def _pipeline_context(project, form: dict | None = None) -> dict:
     steps = pipeline.load_steps(project_type, tools, tool_health,
                                 lambda tool: can_drive(tool, CAPABILITIES_FILE))
     return {"pipeline_steps": steps, "pipeline_form": form or {}, "pipeline_error": None}
+
+
+def _agent_tools_on(folder: Path) -> bool:
+    try:
+        return mcp_config.is_enabled(folder)
+    except (OSError, ValueError):
+        return False
+
+
+def _agent_tools_context(project) -> dict:
+    """The Agent tools panel: on or off, and which tools each agent gets."""
+    names = list(tools)
+    drivers = {name: can_drive(name, CAPABILITIES_FILE) for name in names}
+    per_agent = {agent: [name for name in names if agent in drivers[name]]
+                 for agent in adapters if mcp_config.agent_args(agent, Path(project["path"]))}
+    return {"agent_tools_on": _agent_tools_on(Path(project["path"])),
+            "agent_tools": per_agent, "agent_tools_error": None}
 
 
 def _pipeline_error(conn, project, all_steps, steps: list[tuple[str, str]]) -> str | None:

@@ -1,3 +1,4 @@
+import json
 import re
 from contextlib import closing
 
@@ -634,3 +635,29 @@ def test_a_tool_not_allowed_for_the_hub_or_missing_never_falls_back(client, fake
     monkeypatch.setattr(main, "tool_health", {"faketool": False})
     assert "Faketool is unavailable" in client.post("/projects/1/tasks", data=data).text
     assert client.get("/runs/1").status_code == 404
+
+
+def test_agent_tools_are_off_until_turned_on(client, fake_agent, settings):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    folder = settings.projects_root / "MyGame"
+    assert "<strong>Off.</strong>" in client.get("/projects/1").text
+    client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
+    assert type(fake_agent).last_run_args == []
+    assert not (folder / ".mcp.json").exists()
+
+
+def test_turning_agent_tools_on_gives_agent_runs_the_hub_server(client, fake_agent, settings):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    folder = settings.projects_root / "MyGame"
+
+    panel = client.post("/projects/1/agent-tools", data={"on": "1"}).text
+
+    assert "<strong>On.</strong>" in panel
+    assert "agent-hub" in json.loads((folder / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
+    args = type(fake_agent).last_run_args
+    assert args[args.index("--allowedTools") + 1] == "mcp__agent-hub"
+    assert fake_agent.run_args == []            # the shared adapter is left alone
+
+    client.post("/projects/1/agent-tools", data={"on": "0"})
+    assert not (folder / ".mcp.json").exists()

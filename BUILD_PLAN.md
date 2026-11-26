@@ -147,11 +147,22 @@ runner, then each tool on top of it. Every tool is one adapter file plus one
              `assets/textures/` with sidecars and indexed
        - [ ] Known gap: hub tool runs don't take agent-kit's one-heavy-job
              lock
-- [ ] 9. MCP config for agents: the hub writes (never proxies) the MCP
+- [x] 9. MCP config for agents: the hub writes (never proxies) the MCP
        entries that let Claude Code / Codex / Gemini drive Blender,
        OpenSCAD and ComfyUI themselves (blender-mcp, openscad-mcp,
        comfyui-mcp-server). Opt-in per project; blender-mcp can run
        arbitrary code, so local only and off by default.
+       - [x] Decided (Dan, 2026-11-26): the hub's own small MCP server
+             (`app/mcp_server.py`) offering the hub's tools, instead of the
+             third-party servers (not installed, need uv, and blender-mcp
+             needs Blender's window open). Agent tools panel per project,
+             off by default; writes the `agent-hub` entry in `.mcp.json`
+       - [x] Checked with the real CLIs: `claude -p` (haiku) and
+             `codex exec` each called `openscad` through the server and
+             reported exit code 0; the call was logged in
+             `runs/tool-calls.md`
+       - [ ] Gemini: agy 1.5 can't take MCP servers per run or per project
+             (only its global config), so Gemini runs don't get the tools
 - [ ] 10. Walk through v0.3 done criteria (to be written with Dan before
         step 1), update `ARCHITECTURE.md` and the README
 
