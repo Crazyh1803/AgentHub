@@ -68,6 +68,9 @@ agent-hub/
       openscad.py    # (v0.3 step 3) scad/*.scad -> stl/<name>.stl + .png
       stl_preview.py # (v0.3 step 3) draws a PNG from an STL, no GPU; not a Tool
       creality_print.py # (v0.3 step 4) slicer: stl/*.stl -> gcode/<name>.gcode
+      blender.py     # (v0.3 step 7) .blend -> scene info, preview PNG, GLB
+      scripts/       # run inside other programs, never imported by the hub (no __init__.py)
+        blender_hub.py # the Blender side of blender.py
   types/             # project type templates
     game.yaml
     utility.yaml
@@ -522,6 +525,35 @@ scratch files in `%TEMP%\crealityprint_model`, as the GUI does.
   first, down to the first system preset, and passes the merged copy from
   `%TEMP%\agent-hub\creality_print\`. The merged copy keeps the system
   preset's own `inherits`, which the CLI does resolve.
+
+### Blender *(v0.3 step 7)*
+
+`app/tools/blender.py`, with `app/tools/scripts/blender_hub.py` running
+inside Blender (`scripts/` has no `__init__.py`, so `load_tools()` never
+imports it; it needs `bpy`). For each `assets/models/<name>.blend` (or only
+`file=...`):
+
+```
+blender --background --factory-startup assets/models/<name>.blend
+    --python app/tools/scripts/blender_hub.py -- info,preview,glb
+    assets/models/<name>.glb assets/previews/<name>.png
+```
+
+`do=` picks the actions (comma list; all three by default); any other
+parameter is refused. `--factory-startup` keeps the user's add-ons and
+preferences out. The `.blend` is opened and never saved.
+
+- **info:** objects and meshes, triangles after modifiers, overall size in
+  scene units, material names, as `HUB ...` lines in the output. The tool
+  puts those lines first, above Blender's own output.
+- **preview:** a 512×512 Workbench render on a transparent background from a
+  camera of the hub's own (fixed three-quarter view, fitted to the visible
+  meshes with 30% margin), so previews look alike whatever camera the file
+  has. Workbench renders headless on Dan's laptop (Blender 5.2.3 LTS gets
+  the NVIDIA GPU), unlike OpenSCAD's PNG export.
+- **glb:** `export_scene.gltf` as GLB with modifiers applied.
+- Paths are made absolute inside Blender: it reads a relative render path
+  against the drive root, not the working folder.
 
 ## Pipeline *(added, v0.3 step 5)*
 

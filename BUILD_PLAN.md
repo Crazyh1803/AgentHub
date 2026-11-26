@@ -126,9 +126,15 @@ runner, then each tool on top of it. Every tool is one adapter file plus one
        Printer address goes in `config/`.
        - [ ] Blocked until Dan roots the K1 SE and installs Moonraker
              (Guilouz helper script); until then, manual upload only
-- [ ] 7. Blender: run `blender --background --python <script>` as a tool
+- [x] 7. Blender: run `blender --background --python <script>` as a tool
        run (scene info, preview PNG, GLB export), output into the
        project's `assets/`
+       - [x] Blender 5.2.3 LTS, path in `capabilities.yaml`. One hub script
+             (`app/tools/scripts/blender_hub.py`) does `do=info,preview,glb`:
+             scene info in the log, `assets/previews/<name>.png` (Workbench,
+             headless on the GPU), `assets/models/<name>.glb`
+       - [x] Checked end to end on a throwaway hub: a `game` project's
+             `.blend` gave info, preview and GLB in one run, all indexed
 - [ ] 8. ComfyUI: queue an API-format workflow JSON on
        `localhost:8188`, poll for the result, save images to `assets/`
        with a sidecar `.json` (workflow, prompt, seed)
