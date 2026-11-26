@@ -16,6 +16,7 @@ class FakeAgent(Adapter):
     """Stands in for a CLI: writes one file and reports what it was sent."""
 
     name = "fake"
+    run_args = []
 
     def __init__(self, exit_code=0):
         self.exit_code = exit_code
@@ -23,6 +24,7 @@ class FakeAgent(Adapter):
     def run(self, brief, workdir):
         type(self).last_timeout_s = self.run_timeout_s     # what the hub set for this run
         type(self).last_model = self.model
+        type(self).last_run_args = list(self.run_args)
         (workdir / "src" / "hello.txt").write_text("hello\n", encoding="utf-8")
         now = datetime.now(timezone.utc)
         return RunResult(

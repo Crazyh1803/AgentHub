@@ -1,0 +1,24 @@
+{# Agent tools (v0.3 step 9): the hub's MCP server for this project; htmx swaps it. #}
+<section id="agent-tools" class="panel">
+  <h2>Agent tools</h2>
+  {% if agent_tools_error %}
+  <p class="error" role="alert">{{ agent_tools_error }}</p>
+  {% endif %}
+  {% if agent_tools_on %}
+  <p><strong>On.</strong> Agents working on this project can run the hub's tools themselves, through the hub's MCP server <code>agent-hub</code>. Each call is logged in <code>runs/tool-calls.md</code>.</p>
+  {% else %}
+  <p><strong>Off.</strong> Only the hub runs its tools here. Turn this on to let agents run them as part of a task: it writes an <code>agent-hub</code> entry to the project's <code>.mcp.json</code>.</p>
+  {% endif %}
+  <ul>
+    {% for agent, names in agent_tools.items() %}
+    <li>{{ agent }}: {{ names | join(", ") if names else "none" }}</li>
+    {% endfor %}
+    <li class="muted">gemini: none (agy can't load a project's MCP servers yet)</li>
+  </ul>
+  <form hx-post="/projects/{{ project.id }}/agent-tools" hx-target="#agent-tools" hx-swap="outerHTML">
+    <input type="hidden" name="on" value="{{ '0' if agent_tools_on else '1' }}">
+    <div class="actions">
+      <button type="submit" hx-disabled-elt="this">{{ "Turn off" if agent_tools_on else "Turn on" }}</button>
+    </div>
+  </form>
+</section>

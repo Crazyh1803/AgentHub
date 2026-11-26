@@ -53,6 +53,8 @@ agent-hub/
     autoclose.py     # (added) stops the server when the last hub page is closed
     router.py        # reads routing.yaml, picks the agent for a task
     pipeline.py      # (added, v0.3 step 5) runs a project type's pipeline as chained tool runs
+    mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
+    mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
     usage_tap.py     # (added, v0.2) Claude Code status-line command: saves Claude's quota
     adapters/
@@ -620,6 +622,39 @@ step and a Run pipeline button (`POST /projects/<id>/pipeline`).
   another pipeline or deleting the project is refused meanwhile, and the
   hub does not close with the browser. A run page keeps polling while its
   pipeline runs, so the "Next" link appears without a reload.
+
+## Agent tools (MCP) *(added, v0.3 step 9)*
+
+Lets an agent run the hub's tools itself during its own run, through the
+hub's own MCP server. The hub writes config; it never sits between an agent
+and a tool (Dan, 2026-11-26: the hub's own server instead of the
+third-party blender-mcp / openscad-mcp / comfyui-mcp-server).
+
+- **Server** (`app/mcp_server.py`, `python -m app.mcp_server <folder>
+  --agent <name>`): plain JSON-RPC over stdio, no dependency. It offers the
+  tools whose `can_drive` names that agent, each with one string argument
+  `params` (the same `name=value` lines as a tool run; the tool module's
+  docstring is the description). A call runs `Tool.run()` in that project
+  folder, so the same checks and outputs apply, and appends an entry to
+  `runs/tool-calls.md`. No Run of its own: the agent's run commits what the
+  tool made, so still five concepts.
+- **Opt-in per project, off by default** (`app/mcp_config.py`): the
+  project page's Agent tools panel (`_agent_tools.html`,
+  `POST /projects/<id>/agent-tools`) writes or removes the `agent-hub`
+  entry in the project's `.mcp.json`, keeping any other servers there. The
+  entry's presence is the setting. The same file lets an interactive Claude
+  Code session in that folder use the tools.
+- **Hub agent runs**: when the entry is there, `send_task` adds
+  `agent_args()` to the run's copy of the adapter: Claude Code gets
+  `--mcp-config <entry as JSON> --allowedTools mcp__agent-hub`, Codex gets
+  `-c mcp_servers.agent-hub.*` including `default_tools_approval_mode =
+  "approve"` (`codex exec` never asks, so it would refuse the call).
+  Gemini gets nothing: agy 1.5 refuses `mcpServers` in `--settings` and
+  reads MCP servers only from the user's global config, which the hub
+  doesn't touch. Ollama can't use tools.
+- **Safety**: only the hub's own tools, which run fixed programs on files
+  inside the project (the Blender tool runs only the hub's script, not
+  arbitrary Python).
 
 ## Themes
 

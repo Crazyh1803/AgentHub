@@ -68,7 +68,7 @@ openscad:                       # v0.3: a tool the hub runs itself (app/tools/op
   auth: none
   cost: free
   run_timeout_minutes: 10       # per command: one STL (the hub draws the PNG)
-  can_drive: [hub]              # agents join in v0.3 step 9 (MCP)
+  can_drive: [hub, claude_code, codex]   # agents via MCP when a project turns on Agent tools
   good_for: [render_stl, render_png, set_parameters]
 
 creality_print:                 # v0.3: the slicer the hub runs itself (app/tools/creality_print.py)
@@ -79,7 +79,7 @@ creality_print:                 # v0.3: the slicer the hub runs itself (app/tool
   auth: none
   cost: free
   run_timeout_minutes: 15       # per STL
-  can_drive: [hub]
+  can_drive: [hub, claude_code, codex]   # agents via MCP when a project turns on Agent tools
   # Presets by Creality Print's own names. A task can pick others with
   # machine=, process= and filament=. User presets are looked up first.
   profiles: C:/Program Files/Creality/Creality Print 7.3/resources/profiles/Creality
@@ -97,7 +97,7 @@ blender:                        # v0.3: a tool the hub runs itself (app/tools/bl
   auth: none
   cost: free
   run_timeout_minutes: 10       # per .blend file
-  can_drive: [hub]              # agents join in v0.3 step 9 (blender-mcp)
+  can_drive: [hub, claude_code, codex]   # agents via MCP when a project turns on Agent tools
   good_for: [scene_info, render_preview, export_glb]
 
 comfyui:                        # v0.3: a tool the hub runs itself (app/tools/comfyui.py)
@@ -107,7 +107,7 @@ comfyui:                        # v0.3: a tool the hub runs itself (app/tools/co
   auth: none
   cost: free
   run_timeout_minutes: 10       # per image
-  can_drive: [hub]              # agents join in v0.3 step 9 (comfyui-mcp-server)
+  can_drive: [hub, claude_code, codex]   # agents via MCP when a project turns on Agent tools
   # API-format workflows (Workflow > Export (API)). A project's own
   # workflows/ folder is searched first, then these.
   workflows: [~/agent-kit/workflows]
