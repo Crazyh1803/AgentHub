@@ -112,5 +112,5 @@ def pick_tool(name: str, tool_health: Mapping[str, bool], drivers: list[str]) ->
         return Route(agent=None, reason=f"{name} is not set up to be run by the hub "
                      "(add hub to its can_drive in config/capabilities.yaml)")
     if not tool_health[name]:
-        return Route(agent=None, reason=f"{name} is unavailable: install it or put it on PATH, then press Recheck")
+        return Route(agent=None, reason=f"{name} is unavailable: not installed, or not running; fix that, then press Recheck")
     return Route(agent=name, reason="a tool the hub runs itself, no agent")

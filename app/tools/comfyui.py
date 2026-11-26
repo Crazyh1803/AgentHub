@@ -1,0 +1,256 @@
+"""ComfyUI: queue an API-format workflow on a local ComfyUI server, wait for
+it, and save the images in the project with a sidecar .json (v0.3 step 8).
+
+ComfyUI is a server, not a program, so this tool talks HTTP (urllib, no new
+dependency) instead of starting a process. The hub never starts ComfyUI:
+when it isn't running the tool shows as unavailable.
+
+Parameters (one name=value per line):
+  prompt=   required; goes into the text encoder feeding the sampler's
+            "positive" input (the same rule as agent-kit's ak-comfy)
+  workflow= the workflow's name; the project's workflows/<name>.json first,
+            then the folders in capabilities.yaml. Default from there too
+  seed=     the sampler's seed; random if not given. With count, the
+            images use seed, seed+1, ...
+  count=    how many images, 1-16 (default 1)
+  out=      the project folder for the images (default assets/generated)
+
+Everything else in the workflow runs as saved. Each image is written as
+<out>/<prompt words>_<seed>.png with a sidecar .json: workflow, prompt,
+seed, model and the full graph that was queued.
+"""
+
+import copy
+import json
+import random
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from app.adapters.base import EXIT_NOT_FOUND, EXIT_TIMED_OUT, RunResult, make_result
+from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, parse_params
+
+PARAMS = ("prompt", "workflow", "seed", "count", "out")
+MAX_COUNT = 16
+MODEL_INPUTS = ("ckpt_name", "unet_name")
+
+
+class ComfyUI(Tool):
+    name = "comfyui"
+    executable = "ComfyUI"          # shown in the log; nothing is started
+    check_timeout_s = 3
+
+    def __init__(self):
+        self.url = "http://127.0.0.1:8188"
+        self.workflow_dirs: list[Path] = []
+        self.default_workflow = ""
+        self.out_dir = "assets/generated"
+        self.poll_s = 1.0
+
+    def configure(self, entry: dict) -> None:
+        if isinstance(entry.get("url"), str) and entry["url"].strip():
+            self.url = entry["url"].strip().rstrip("/")
+        folders = entry.get("workflows") or []
+        self.workflow_dirs = [Path(str(f)).expanduser() for f in folders if str(f).strip()]
+        self.default_workflow = str(entry.get("workflow") or "")
+        self.out_dir = str(entry.get("out") or self.out_dir)
+
+    def available(self) -> bool:
+        """True if the ComfyUI server answers."""
+        try:
+            with urllib.request.urlopen(f"{self.url}/system_stats", timeout=self.check_timeout_s) as response:
+                return response.status == 200
+        except (OSError, ValueError):
+            return False
+
+    def command_line(self, text: str, workdir: Path) -> str:
+        job = self._job(parse_params(text), workdir)
+        return "\n".join(_describe(self.url, job, seed) for seed in job["seeds"])
+
+    def run(self, text: str, workdir: Path) -> RunResult:
+        started = datetime.now(timezone.utc)
+        try:
+            job = self._job(parse_params(text), workdir)
+        except ParamError as exc:
+            result = make_result(self.name, started, EXIT_BAD_INPUT, "", str(exc))
+            result.command = "ComfyUI (not queued: bad input)"
+            return result
+        out = workdir / job["out"]
+        out.mkdir(parents=True, exist_ok=True)
+        lines, exit_code, error = [], 0, ""
+        for seed in job["seeds"]:
+            try:
+                saved = self._generate(job, seed, out, workdir)
+            except _Failed as exc:
+                exit_code, error = exc.exit_code, str(exc)
+                break
+            lines += [f"Saved {path}" for path in saved]
+        result = make_result(self.name, started, exit_code, "\n".join(lines), error)
+        result.command = "\n".join(_describe(self.url, job, seed) for seed in job["seeds"])
+        return result
+
+    # -- the job ---------------------------------------------------------
+
+    def _job(self, params: dict[str, str], workdir: Path) -> dict:
+        """Check the parameters and load the workflow. Raises ParamError."""
+        unknown = [name for name in params if name not in PARAMS]
+        if unknown:
+            raise ParamError(f"Unknown parameter {', '.join(unknown)}: use {', '.join(PARAMS)}")
+        prompt = params.get("prompt", "").strip()
+        if not prompt:
+            raise ParamError("prompt= is required: what the image should show")
+        name = params.get("workflow", "").strip() or self.default_workflow
+        if not name:
+            raise ParamError("No workflow: set workflow= or `workflow` in config/capabilities.yaml")
+        graph = _load_graph(self._workflow_file(name, workdir))
+        sampler, text_node = _prompt_targets(graph)
+        count = _int(params.get("count", "1"), "count")
+        if not 1 <= count <= MAX_COUNT:
+            raise ParamError(f"count must be 1 to {MAX_COUNT}")
+        seed = _int(params["seed"], "seed") if params.get("seed") else random.randrange(2**32)
+        out = params.get("out", "").strip() or self.out_dir
+        if not (workdir / out).resolve().is_relative_to(workdir.resolve()):
+            raise ParamError(f"out={out} must be a folder inside the project")
+        return {"name": name, "graph": graph, "sampler": sampler, "text_node": text_node,
+                "prompt": prompt, "seeds": [seed + i for i in range(count)],
+                "out": Path(out).as_posix()}
+
+    def _workflow_file(self, name: str, workdir: Path) -> Path:
+        for folder in [workdir / "workflows", *self.workflow_dirs]:
+            path = folder / f"{name}.json"
+            if path.is_file():
+                return path
+        raise ParamError(f"No workflow named {name}: looked in the project's workflows/ and "
+                         f"{', '.join(str(f) for f in self.workflow_dirs) or 'no other folders'}")
+
+    # -- talking to ComfyUI ----------------------------------------------
+
+    def _generate(self, job: dict, seed: int, out: Path, workdir: Path) -> list[str]:
+        """Queue one image, wait, save it and its sidecar. Raises _Failed."""
+        graph = copy.deepcopy(job["graph"])
+        graph[job["text_node"]]["inputs"]["text"] = job["prompt"]
+        graph[job["sampler"]]["inputs"]["seed"] = seed
+        queued = self._post("/prompt", {"prompt": graph, "client_id": str(uuid.uuid4())})
+        prompt_id = queued.get("prompt_id")
+        if not prompt_id:
+            raise _Failed(f"ComfyUI did not queue the workflow: {json.dumps(queued)[:2000]}")
+        entry = self._wait(prompt_id)
+        images = [image for node in (entry.get("outputs") or {}).values() for image in node.get("images", [])
+                  if image.get("type", "output") == "output"]
+        if not images:
+            raise _Failed("ComfyUI finished but made no images (does the workflow have a SaveImage node?)")
+        saved = []
+        stem = f"{_slug(job['prompt'])}_{seed}"
+        for index, image in enumerate(images):
+            name = f"{stem}.png" if len(images) == 1 else f"{stem}_{index + 1}.png"
+            (out / name).write_bytes(self._get_bytes("/view?" + urllib.parse.urlencode(
+                {k: image.get(k, "") for k in ("filename", "subfolder", "type")})))
+            saved.append((out / name).relative_to(workdir).as_posix())
+        sidecar = {
+            "workflow": job["name"], "prompt": job["prompt"], "seed": seed,
+            "model": _models(graph), "comfyui": self.url, "prompt_id": prompt_id,
+            "images": saved, "graph": graph,
+        }
+        (out / f"{stem}.json").write_text(json.dumps(sidecar, indent=2), encoding="utf-8")
+        return saved
+
+    def _wait(self, prompt_id: str) -> dict:
+        deadline = time.monotonic() + self.run_timeout_s
+        while time.monotonic() < deadline:
+            entry = self._get_json(f"/history/{prompt_id}").get(prompt_id)
+            if entry:
+                status = entry.get("status") or {}
+                if status.get("status_str") == "error":
+                    raise _Failed(f"ComfyUI reported an error: {json.dumps(status.get('messages'))[:2000]}")
+                if status.get("completed", True):
+                    return entry
+            time.sleep(self.poll_s)
+        raise _Failed(f"Timed out after {self.run_timeout_s / 60:g} minutes waiting for ComfyUI "
+                      f"(prompt {prompt_id} may still be running there)", EXIT_TIMED_OUT)
+
+    def _post(self, path: str, body: dict) -> dict:
+        data = json.dumps(body).encode("utf-8")
+        request = urllib.request.Request(f"{self.url}{path}", data=data,
+                                         headers={"Content-Type": "application/json"})
+        return json.loads(self._open(request))
+
+    def _get_json(self, path: str) -> dict:
+        return json.loads(self._open(f"{self.url}{path}") or b"{}")
+
+    def _get_bytes(self, path: str) -> bytes:
+        return self._open(f"{self.url}{path}")
+
+    def _open(self, request) -> bytes:
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            # ComfyUI explains a refused workflow (missing model, bad node) in the body.
+            raise _Failed(f"ComfyUI answered {exc.code}: {exc.read().decode('utf-8', 'replace')[:2000]}")
+        except (OSError, ValueError) as exc:
+            raise _Failed(f"ComfyUI is not reachable at {self.url}: {exc}. "
+                          "Start it (ak-comfy does), then press Recheck.", EXIT_NOT_FOUND)
+
+
+class _Failed(Exception):
+    def __init__(self, message: str, exit_code: int = 1):
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+def _load_graph(path: Path) -> dict:
+    try:
+        graph = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ParamError(f"Could not read the workflow {path.name}: {exc}") from exc
+    if isinstance(graph, dict) and "nodes" in graph and "links" in graph:
+        raise ParamError(f"{path.name} is a UI-format workflow: in ComfyUI use "
+                         "Workflow > Export (API) and save that instead")
+    if not isinstance(graph, dict) or not all(isinstance(n, dict) and "class_type" in n for n in graph.values()):
+        raise ParamError(f"{path.name} is not an API-format ComfyUI workflow")
+    return graph
+
+
+def _prompt_targets(graph: dict) -> tuple[str, str]:
+    """(sampler node id, text node id): the first node with a seed and a
+    positive input, and the node feeding that input, which must take text."""
+    for node_id, node in graph.items():
+        inputs = node.get("inputs", {})
+        if "seed" in inputs and isinstance(inputs.get("positive"), list):
+            text_node = str(inputs["positive"][0])
+            if "text" in graph.get(text_node, {}).get("inputs", {}):
+                return node_id, text_node
+    raise ParamError("The workflow has no sampler with a seed whose positive input comes "
+                     "from a text encoder, so the hub can't set the prompt")
+
+
+def _models(graph: dict) -> list[str]:
+    return [str(node["inputs"][key]) for node in graph.values() for key in MODEL_INPUTS
+            if key in node.get("inputs", {})]
+
+
+def _int(value: str, name: str) -> int:
+    try:
+        return int(value)
+    except ValueError:
+        raise ParamError(f"{name}={value} is not a whole number") from None
+
+
+def _slug(text: str, limit: int = 40) -> str:
+    """The prompt's first words for a file name, cut at a word boundary."""
+    slug = ""
+    for word in re.findall(r"[a-z0-9]+", text.lower()):
+        candidate = f"{slug}_{word}" if slug else word
+        if len(candidate) > limit:
+            break
+        slug = candidate
+    return slug or re.sub(r"[^a-z0-9]", "", text.lower())[:limit] or "image"
+
+
+def _describe(url: str, job: dict, seed: int) -> str:
+    return f"POST {url}/prompt workflow={job['name']} seed={seed} -> {job['out']}/{_slug(job['prompt'])}_{seed}.png"

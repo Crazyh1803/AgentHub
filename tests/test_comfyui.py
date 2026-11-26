@@ -1,0 +1,211 @@
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from app.adapters.base import EXIT_NOT_FOUND
+from app.settings import ROOT
+from app.tools import load_tools
+from app.tools.base import EXIT_BAD_INPUT, ParamError
+from app.tools.comfyui import ComfyUI
+
+PNG = b"\x89PNG\r\n\x1a\nfake image"
+
+# The shape of agent-kit's z-image-turbo workflow, cut down.
+WORKFLOW = {
+    "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "z_image_turbo.safetensors"}},
+    "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": "PROMPT"}},
+    "6": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["5", 0]}},
+    "8": {"class_type": "KSampler", "inputs": {"positive": ["5", 0], "negative": ["6", 0], "seed": 0}},
+    "10": {"class_type": "SaveImage", "inputs": {"images": ["9", 0], "filename_prefix": "x"}},
+}
+
+
+class FakeComfy:
+    """A stand-in ComfyUI: /system_stats, /prompt, /history/<id>, /view."""
+
+    def __init__(self):
+        self.queued = []                # the graphs it was sent
+        self.polls = {}                 # prompt id -> history calls so far
+        self.fail_with = None           # an HTTP status to refuse /prompt with
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _send(self, status, body, kind="application/json"):
+                data = body if isinstance(body, bytes) else json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                if self.path == "/system_stats":
+                    return self._send(200, {"system": {}})
+                if self.path.startswith("/history/"):
+                    prompt_id = self.path.rsplit("/", 1)[1]
+                    fake.polls[prompt_id] = fake.polls.get(prompt_id, 0) + 1
+                    if fake.polls[prompt_id] < 2:           # still running the first time
+                        return self._send(200, {})
+                    image = {"filename": f"{prompt_id}.png", "subfolder": "", "type": "output"}
+                    return self._send(200, {prompt_id: {
+                        "outputs": {"10": {"images": [image]}},
+                        "status": {"status_str": "success", "completed": True}}})
+                if self.path.startswith("/view?"):
+                    return self._send(200, PNG, "image/png")
+                self._send(404, {})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if fake.fail_with:
+                    return self._send(fake.fail_with, {"error": "value_not_in_list", "node_errors": {"1": "no model"}})
+                fake.queued.append(body["prompt"])
+                self._send(200, {"prompt_id": f"p{len(fake.queued)}", "number": 1})
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+
+@pytest.fixture
+def comfy():
+    fake = FakeComfy()
+    yield fake
+    fake.server.shutdown()
+
+
+@pytest.fixture
+def workflows(tmp_path):
+    folder = tmp_path / "shared-workflows"
+    folder.mkdir()
+    (folder / "turbo.json").write_text(json.dumps(WORKFLOW), encoding="utf-8")
+    return folder
+
+
+@pytest.fixture
+def tool(comfy, workflows):
+    tool = ComfyUI()
+    tool.configure({"url": comfy.url, "workflows": [str(workflows)], "workflow": "turbo"})
+    tool.poll_s = 0.01
+    return tool
+
+
+@pytest.fixture
+def project(tmp_path):
+    folder = tmp_path / "project"
+    folder.mkdir()
+    return folder
+
+
+def test_available_only_while_the_server_answers(tool, comfy):
+    assert tool.available()
+    comfy.server.shutdown()
+    comfy.server.server_close()
+    assert not tool.available()
+
+
+def test_an_image_is_queued_with_the_prompt_and_seed_and_saved_with_a_sidecar(tool, comfy, project):
+    result = tool.run("prompt=Mossy stone wall, tileable\nseed=42", project)
+
+    assert result.exit_code == 0, result.stderr
+    [graph] = comfy.queued
+    assert graph["5"]["inputs"]["text"] == "Mossy stone wall, tileable"
+    assert graph["8"]["inputs"]["seed"] == 42
+    image = project / "assets" / "generated" / "mossy_stone_wall_tileable_42.png"
+    assert image.read_bytes() == PNG
+    sidecar = json.loads(image.with_suffix(".json").read_text(encoding="utf-8"))
+    assert sidecar["workflow"] == "turbo"
+    assert sidecar["prompt"] == "Mossy stone wall, tileable"
+    assert sidecar["seed"] == 42
+    assert sidecar["model"] == ["z_image_turbo.safetensors"]
+    assert sidecar["graph"]["8"]["inputs"]["seed"] == 42
+    assert "Saved assets/generated/mossy_stone_wall_tileable_42.png" in result.stdout
+    assert "seed=42" in result.command
+
+
+def test_count_makes_one_image_per_seed(tool, comfy, project):
+    result = tool.run("prompt=crate\nseed=7\ncount=3\nout=assets/textures", project)
+
+    assert result.exit_code == 0, result.stderr
+    assert [g["8"]["inputs"]["seed"] for g in comfy.queued] == [7, 8, 9]
+    assert sorted(p.name for p in (project / "assets" / "textures").glob("*.png")) == [
+        "crate_7.png", "crate_8.png", "crate_9.png"]
+
+
+def test_without_a_seed_one_is_picked_and_recorded(tool, comfy, project):
+    result = tool.run("prompt=crate", project)
+    seed = comfy.queued[0]["8"]["inputs"]["seed"]
+    assert (project / "assets" / "generated" / f"crate_{seed}.json").is_file()
+    assert result.exit_code == 0
+
+
+def test_a_project_workflow_wins_over_the_shared_one(tool, comfy, project):
+    own = json.loads(json.dumps(WORKFLOW))
+    own["1"]["inputs"]["unet_name"] = "project_model.safetensors"
+    (project / "workflows").mkdir()
+    (project / "workflows" / "turbo.json").write_text(json.dumps(own), encoding="utf-8")
+
+    tool.run("prompt=crate\nseed=1", project)
+
+    assert comfy.queued[0]["1"]["inputs"]["unet_name"] == "project_model.safetensors"
+
+
+@pytest.mark.parametrize("text, problem", [
+    ("seed=1", "prompt= is required"),
+    ("prompt=x\nsteps=20", "Unknown parameter steps"),
+    ("prompt=x\nworkflow=missing", "No workflow named missing"),
+    ("prompt=x\ncount=40", "count must be 1 to 16"),
+    ("prompt=x\nseed=abc", "seed=abc is not a whole number"),
+    ("prompt=x\nout=../elsewhere", "must be a folder inside the project"),
+])
+def test_bad_input_is_refused_before_anything_is_queued(tool, comfy, project, text, problem):
+    with pytest.raises(ParamError, match=problem):
+        tool.command_line(text, project)
+    result = tool.run(text, project)
+    assert result.exit_code == EXIT_BAD_INPUT
+    assert comfy.queued == []
+
+
+def test_a_ui_format_workflow_says_how_to_export_it(tool, workflows, project):
+    (workflows / "ui.json").write_text(json.dumps({"nodes": [], "links": []}), encoding="utf-8")
+    with pytest.raises(ParamError, match="Export \\(API\\)"):
+        tool.command_line("prompt=x\nworkflow=ui", project)
+
+
+def test_a_workflow_without_a_prompt_target_is_refused(tool, workflows, project):
+    graph = {"1": {"class_type": "LoadImage", "inputs": {"image": "a.png"}}}
+    (workflows / "plain.json").write_text(json.dumps(graph), encoding="utf-8")
+    with pytest.raises(ParamError, match="can't set the prompt"):
+        tool.command_line("prompt=x\nworkflow=plain", project)
+
+
+def test_a_refused_workflow_reports_comfyuis_reason(tool, comfy, project):
+    comfy.fail_with = 400
+    result = tool.run("prompt=crate\nseed=1", project)
+    assert result.exit_code == 1
+    assert "ComfyUI answered 400" in result.stderr and "no model" in result.stderr
+
+
+def test_comfyui_not_running_is_exit_127_with_a_hint(tool, comfy, project):
+    comfy.server.shutdown()
+    comfy.server.server_close()
+    result = tool.run("prompt=crate\nseed=1", project)
+    assert result.exit_code == EXIT_NOT_FOUND
+    assert "not reachable" in result.stderr and "ak-comfy" in result.stderr
+
+
+def test_file_names_keep_whole_words():
+    from app.tools.comfyui import _slug
+    assert _slug("mossy cobblestone ground texture, top-down, seamless") == "mossy_cobblestone_ground_texture_top"
+    assert _slug("!!!") == "image"
+
+
+def test_the_real_config_finds_the_default_workflow(project):
+    tool = load_tools(ROOT / "config" / "capabilities.yaml")["comfyui"]
+    if not any((folder / f"{tool.default_workflow}.json").is_file() for folder in tool.workflow_dirs):
+        pytest.skip("agent-kit's workflows are not on this machine")
+    assert "workflow=z-image-turbo" in tool.command_line("prompt=crate\nseed=5", project)

@@ -69,6 +69,7 @@ agent-hub/
       stl_preview.py # (v0.3 step 3) draws a PNG from an STL, no GPU; not a Tool
       creality_print.py # (v0.3 step 4) slicer: stl/*.stl -> gcode/<name>.gcode
       blender.py     # (v0.3 step 7) .blend -> scene info, preview PNG, GLB
+      comfyui.py     # (v0.3 step 8) queues a workflow on ComfyUI over HTTP, saves images + sidecars
       scripts/       # run inside other programs, never imported by the hub (no __init__.py)
         blender_hub.py # the Blender side of blender.py
   types/             # project type templates
@@ -554,6 +555,38 @@ preferences out. The `.blend` is opened and never saved.
 - **glb:** `export_scene.gltf` as GLB with modifiers applied.
 - Paths are made absolute inside Blender: it reads a relative render path
   against the drive root, not the working folder.
+
+### ComfyUI *(v0.3 step 8)*
+
+`app/tools/comfyui.py`. ComfyUI is a server, so this tool talks HTTP with
+`urllib` (no new dependency) and overrides `available()` (`GET
+/system_stats`, 3 s), `command_line()` and `run()`; nothing is started.
+The hub never starts ComfyUI: while it is down the tool is unavailable and
+a run says to start it (agent-kit's `ak-comfy` does) and press Recheck.
+
+- **Parameters:** `prompt=` (required), `workflow=`, `seed=` (random if not
+  given, always recorded), `count=` (1-16; seeds `seed`, `seed+1`, ...) and
+  `out=` (a folder inside the project). Anything else is refused.
+- **Workflows** are API-format JSON (Workflow > Export (API)); a UI-format
+  file is refused with that hint. The project's `workflows/<name>.json` is
+  used first, then the `workflows` folders in `capabilities.yaml`
+  (`~/agent-kit/workflows`; default `z-image-turbo`).
+- **Prompt and seed:** the same rule as `ak-comfy`. The first node with a
+  `seed` and a linked `positive` input is the sampler; the node feeding
+  `positive` must take `text` and gets the prompt. Everything else runs as
+  saved.
+- **Per image:** `POST /prompt`, poll `GET /history/<id>` every second (up
+  to `run_timeout_minutes`), fetch each output image with `GET /view`. It
+  is saved as `<out>/<prompt words>_<seed>.png` beside a sidecar
+  `<prompt words>_<seed>.json`: workflow, prompt, seed, model (the loaders'
+  `ckpt_name` / `unet_name`), ComfyUI URL, prompt id, image paths and the
+  full graph that was queued, so an image can be made again.
+- **Failures:** ComfyUI's own reason for a refused workflow (HTTP 400 body)
+  goes to stderr with exit code 1; not reachable is 127; a timeout is 124
+  (the job may still be running in ComfyUI).
+- **Known gap:** agent-kit runs one heavy local job at a time (a lock shared
+  by `ak-qwen`, `ak-comfy`, `ak-blender`). Hub tool runs don't take that
+  lock, so a hub Blender or ComfyUI run can overlap an agent-kit job.
 
 ## Pipeline *(added, v0.3 step 5)*
 
