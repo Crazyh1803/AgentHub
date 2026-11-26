@@ -455,3 +455,114 @@ def test_preview_passes_over_an_agent_low_on_quota(client, monkeypatch):
     page = client.post("/projects/1/brief", data={"title": "Add jumping", "type": "code", "agent": "auto"}).text
     assert "Would go to <strong>claude_code</strong>" in page
     assert "96% of its 5h quota used" in page
+
+
+def test_every_page_has_the_projects_sidebar(client):
+    assert 'id="sidebar"' in client.get("/").text
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    page = client.get("/projects/1").text
+    assert 'class="sidebar-item current' in page
+    assert 'aria-current="page"' in page
+
+
+def test_creating_a_project_tells_the_sidebar_to_refresh(client):
+    response = client.post("/projects", data={"name": "MyGame", "type": "game"})
+    assert response.headers["HX-Trigger"] == "projects-changed"
+    assert ">MyGame</span>" in client.get("/sidebar").text
+
+
+def test_pin_button_moves_the_project_to_the_top(client):
+    client.post("/projects", data={"name": "First", "type": "game"})
+    client.post("/projects", data={"name": "Second", "type": "game"})
+    sidebar = client.post("/projects/1/pin", data={"pinned": "1", "current": "2"}).text
+    assert sidebar.index(">First</span>") < sidebar.index(">Second</span>")
+    assert 'aria-label="Unpin First"' in sidebar
+    assert "?current=2" in sidebar
+
+    sidebar = client.post("/projects/1/pin", data={"pinned": "0"}).text
+    assert 'aria-label="Pin First"' in sidebar
+
+
+def test_pinning_a_missing_project_is_404(client):
+    assert client.post("/projects/99/pin", data={"pinned": "1"}).status_code == 404
+
+
+def test_sidebar_marks_running_and_failed_projects(client, settings):
+    client.post("/projects", data={"name": "Busy", "type": "game"})
+    client.post("/projects", data={"name": "Broken", "type": "game"})
+    with closing(connect(settings.db_path)) as conn:
+        for project_id, status in ((1, "running"), (2, "failed")):
+            conn.execute(
+                "INSERT INTO tasks (project_id, title, type, status, created_at) "
+                "VALUES (?, 't', 'code', ?, '2026-01-01T00:00:00+00:00')",
+                (project_id, status),
+            )
+        conn.commit()
+    sidebar = client.get("/sidebar").text
+    assert 'class="dot running"' in sidebar
+    assert 'class="dot failed"' in sidebar
+
+
+def _add_run(settings, project_id, title, finished):
+    with closing(connect(settings.db_path)) as conn:
+        task_id = conn.execute(
+            "INSERT INTO tasks (project_id, title, type, created_at) "
+            "VALUES (?, ?, 'code', '2026-01-01T00:00:00+00:00')",
+            (project_id, title),
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO runs (task_id, agent, started_at, finished_at, exit_code) "
+            "VALUES (?, 'codex', '2026-01-01T00:00:00+00:00', ?, ?)",
+            (task_id, "2026-01-01T00:01:00+00:00" if finished else None, 0 if finished else None),
+        )
+        conn.commit()
+
+
+def test_home_lists_recent_runs_from_every_project_newest_first(client, settings):
+    client.post("/projects", data={"name": "Alpha", "type": "game"})
+    client.post("/projects", data={"name": "Beta", "type": "game"})
+    _add_run(settings, 1, "Fix the jump", finished=True)
+    _add_run(settings, 2, "Write the docs", finished=True)
+    page = client.get("/").text
+    assert "Recent runs" in page
+    assert page.index("Write the docs") < page.index("Fix the jump")
+    assert '<a href="/projects/2">Beta</a>' in page
+    assert "<th>Folder</th>" not in page     # the old projects table is gone
+
+
+def test_recent_runs_poll_only_while_a_run_is_going(client, settings):
+    client.post("/projects", data={"name": "Alpha", "type": "game"})
+    _add_run(settings, 1, "Done one", finished=True)
+    assert "every 3s" not in client.get("/runs/recent").text
+    _add_run(settings, 1, "Going one", finished=False)
+    assert "every 3s" in client.get("/runs/recent").text
+
+
+def test_home_without_runs_points_to_the_sidebar(client):
+    client.post("/projects", data={"name": "Alpha", "type": "game"})
+    assert "Pick a project in the sidebar" in client.get("/").text
+
+
+def test_creating_a_project_links_to_it(client):
+    response = client.post("/projects", data={"name": "MyGame", "type": "game"})
+    assert 'Added <a href="/projects/1">MyGame</a>' in response.text
+
+
+def test_home_shows_only_the_last_ten_runs(client, settings):
+    client.post("/projects", data={"name": "Alpha", "type": "game"})
+    for number in range(12):
+        _add_run(settings, 1, f"Task {number:02}", finished=True)
+    page = client.get("/").text
+    assert "Task 11" in page and "Task 02" in page
+    assert "Task 01" not in page
+
+
+def test_add_project_forms_are_dialogs_that_reopen_on_error(client):
+    page = client.get("/").text
+    assert '<dialog id="new-project"' in page and '<dialog id="add-folder"' in page
+    assert "openDialog('new-project')" in page
+    assert 'href="/#new-project"' in page        # the sidebar's + link
+    assert "data-reopen" not in page
+
+    response = client.post("/projects", data={"name": "", "type": "game"})
+    assert "data-reopen" in response.text.split('id="add-folder"')[0]

@@ -5,9 +5,9 @@
 
 body {
   margin: 0 auto;
-  max-width: 60rem;
+  max-width: var(--page-max, none);
   min-height: 100vh;
-  padding: 2rem;
+  padding: 1.5rem 2rem;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
@@ -402,4 +402,290 @@ table.files td {
   .warning-on, .term-blink, .ticker > span {
     animation: none;
   }
+}
+
+/* Page layout: projects sidebar beside the content, using the whole window.
+   Every look below is a theme variable with a default, so a theme file can
+   restyle the sidebar without touching this file:
+     --page-max            widest the page gets (default: the whole window)
+     --content-max         widest the content column gets (default: no limit)
+     --sidebar-width       --sidebar-collapsed-width
+     --sidebar-order       -1 puts the sidebar left (default), 1 puts it right
+     --sidebar-bg          --sidebar-text        --sidebar-border
+     --sidebar-current-bg  --sidebar-current-mark
+     --pin-on  --pin-off   the pin button's glyphs, as CSS strings
+     --toggle-open  --toggle-closed   the collapse button's glyphs
+     --dot-running  --dot-failed  --dot-size  --dot-radius   run status dots */
+.layout {
+  display: flex;
+  align-items: start;
+  gap: 1.5rem;
+}
+
+.content {
+  flex: 1;
+  min-width: 0;
+  max-width: var(--content-max, none);
+}
+
+.sidebar {
+  order: var(--sidebar-order, -1);
+  position: sticky;
+  top: 1rem;
+  flex: 0 0 var(--sidebar-width, 15rem);
+  max-height: calc(100vh - 2rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0.75rem;
+  border: 1px solid var(--sidebar-border, transparent);
+  border-radius: var(--radius);
+  background: var(--sidebar-bg, var(--panel));
+  color: var(--sidebar-text, var(--text));
+}
+
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.sidebar-title {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.sidebar button {
+  padding: 0.1rem 0.4rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  line-height: 1;
+}
+
+.sidebar button:hover,
+.sidebar button:focus-visible {
+  border-color: var(--muted);
+  color: var(--sidebar-text, var(--text));
+}
+
+.sidebar-toggle::before {
+  content: var(--toggle-open, "\00AB");
+}
+
+.sidebar-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sidebar-item {
+  display: flex;
+  align-items: center;
+  border-left: 3px solid transparent;
+  border-radius: var(--radius);
+}
+
+.sidebar-item.current {
+  border-left-color: var(--sidebar-current-mark, var(--accent));
+  background: var(--sidebar-current-bg, var(--bg));
+}
+
+.sidebar-item > a {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.35rem 0.5rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.sidebar-item > a:hover .side-name {
+  text-decoration: underline;
+}
+
+.side-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-initial {
+  display: none;
+  font-weight: bold;
+  text-transform: uppercase;
+}
+
+.pin::before {
+  content: var(--pin-off, "\2606");
+}
+
+.pin.on::before {
+  content: var(--pin-on, "\2605");
+}
+
+.sidebar .pin.on {
+  color: var(--accent);
+}
+
+/* Unpinned pins show only on hover or focus, so the list stays quiet. */
+.sidebar-item:not(:hover):not(:focus-within) .pin:not(.on) {
+  opacity: 0;
+}
+
+/* Running fills the dot and pulses; failed is a hollow ring, so the two
+   differ by shape as well as colour. */
+.dot {
+  flex: none;
+  width: var(--dot-size, 0.6rem);
+  height: var(--dot-size, 0.6rem);
+  border: 2px solid var(--dot-running, var(--accent));
+  border-radius: var(--dot-radius, 50%);
+}
+
+.dot.running {
+  background: var(--dot-running, var(--accent));
+  animation: glow 1.6s ease-in-out infinite;
+}
+
+.dot.failed {
+  border-color: var(--dot-failed, var(--accent));
+}
+
+/* Collapsed: a thin strip of initials and dots. */
+.sidebar-collapsed .sidebar {
+  flex-basis: var(--sidebar-collapsed-width, 3.25rem);
+  padding: 0.5rem 0.25rem;
+}
+
+.sidebar-collapsed .sidebar-head {
+  justify-content: center;
+}
+
+.sidebar-collapsed .sidebar-title,
+.sidebar-collapsed .side-name,
+.sidebar-collapsed .pin,
+.sidebar-collapsed .sidebar-empty {
+  display: none;
+}
+
+.sidebar-collapsed .side-initial {
+  display: inline;
+}
+
+.sidebar-collapsed .sidebar-item > a {
+  justify-content: center;
+  padding: 0.35rem 0;
+}
+
+.sidebar-collapsed .sidebar-toggle::before {
+  content: var(--toggle-closed, "\00BB");
+}
+
+/* Narrow windows: the sidebar sits above the content; collapsed hides the list. */
+@media (max-width: 48rem) {
+  body {
+    padding: 1rem;
+  }
+
+  .layout {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sidebar,
+  .sidebar-collapsed .sidebar {
+    position: static;
+    flex-basis: auto;
+    max-height: none;
+    order: -1;
+  }
+
+  .sidebar-collapsed .sidebar-list {
+    display: none;
+  }
+
+  .sidebar-collapsed .sidebar-head {
+    justify-content: space-between;
+    margin: 0;
+  }
+
+  .sidebar-collapsed .sidebar-title {
+    display: inline;
+  }
+
+  .sidebar-toggle::before {
+    content: var(--toggle-open-narrow, "\25B4");
+  }
+
+  .sidebar-collapsed .sidebar-toggle::before {
+    content: var(--toggle-closed-narrow, "\25BE");
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot.running {
+    animation: none;
+  }
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* Pop-up forms on the home page (web/dialogs.js). */
+dialog.panel {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  border: 1px solid var(--muted);
+  color: var(--text);
+}
+
+dialog.panel::backdrop {
+  background: var(--backdrop, color-mix(in srgb, var(--bg) 75%, transparent));
+}
+
+dialog .row {
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+dialog .row h2 {
+  margin: 0;
+}
+
+#projects > .actions {
+  margin-bottom: 1.5rem;
+}
+
+p.created {
+  margin-top: 0;
+}
+
+.sidebar-add {
+  margin-left: auto;
+  padding: 0.1rem 0.4rem;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.sidebar-add::before {
+  content: var(--add-icon, "+");
+}
+
+.sidebar-add:hover,
+.sidebar-add:focus-visible {
+  color: var(--sidebar-text, var(--text));
+}
+
+.sidebar-collapsed .sidebar-add {
+  display: none;
 }

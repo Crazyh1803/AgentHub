@@ -5,7 +5,14 @@ import pytest
 import yaml
 
 from app.db import connect, init_db
-from app.projects import ProjectError, create_project, list_projects, load_types
+from app.projects import (
+    ProjectError,
+    create_project,
+    list_projects,
+    load_types,
+    set_pinned,
+    sidebar_projects,
+)
 from app.settings import ROOT
 
 TYPES = load_types(ROOT / "types")
@@ -242,3 +249,32 @@ def test_a_failed_import_removes_what_it_added(conn, tmp_path, monkeypatch):
         projects.import_project(conn, TYPES["game"], str(folder))
     assert sorted(p.name for p in folder.iterdir()) == ["src"]
     assert list_projects(conn) == []
+
+
+def _add_task(conn, project_id, status, created_at):
+    conn.execute(
+        "INSERT INTO tasks (project_id, title, type, status, created_at) VALUES (?, 't', 'code', ?, ?)",
+        (project_id, status, created_at),
+    )
+
+
+def test_sidebar_lists_pinned_first_then_most_recently_active(conn, settings):
+    for name in ("Old", "Busy", "New"):
+        create_project(conn, settings.projects_root, TYPES["game"], name)
+    conn.execute("UPDATE projects SET created_at = '2026-01-0' || id")   # Old=1, Busy=2, New=3
+    _add_task(conn, 2, "done", "2026-02-01T00:00:00+00:00")             # Busy is the latest active
+    assert [row["name"] for row in sidebar_projects(conn)] == ["Busy", "New", "Old"]
+
+    set_pinned(conn, 1, True)
+    assert [row["name"] for row in sidebar_projects(conn)] == ["Old", "Busy", "New"]
+    set_pinned(conn, 1, False)
+    assert sidebar_projects(conn)[0]["name"] == "Busy"
+
+
+def test_sidebar_state_is_the_latest_task_status(conn, settings):
+    create_project(conn, settings.projects_root, TYPES["game"], "Quiet")
+    create_project(conn, settings.projects_root, TYPES["game"], "Broken")
+    _add_task(conn, 2, "done", "2026-02-01T00:00:00+00:00")
+    _add_task(conn, 2, "failed", "2026-02-02T00:00:00+00:00")
+    states = {row["name"]: row["state"] for row in sidebar_projects(conn)}
+    assert states == {"Quiet": None, "Broken": "failed"}

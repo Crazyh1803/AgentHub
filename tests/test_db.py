@@ -137,3 +137,22 @@ def test_an_older_database_gets_the_follows_column(tmp_path):
     conn.close()
     assert "follows_run_id" in columns
     assert tuple(row) == ("kept", None)
+
+
+def test_an_older_database_gets_the_pinned_column(tmp_path):
+    import sqlite3
+
+    from app.db import connect, init_db
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT, type TEXT, "
+                "status TEXT, path TEXT, created_at TEXT)")
+    old.execute("INSERT INTO projects (name) VALUES ('kept')")
+    old.commit()
+    old.close()
+    conn = connect(path)
+    init_db(conn)
+    row = conn.execute("SELECT name, pinned FROM projects").fetchone()
+    conn.close()
+    assert tuple(row) == ("kept", 0)

@@ -74,9 +74,10 @@ agent-hub/
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
-      index.html     # home page
+      index.html     # home page: recent runs, then the add-project forms
       project.html   # one project
-      _projects.html # project list + "New project" form; htmx swaps it
+      _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
+      _recent_runs.html # (added) latest runs across all projects, on the home page
       _assets.html   # asset table + Rescan button; htmx swaps it
       _health.html   # adapter availability in the header + Recheck button
       _task.html     # task form, brief preview and Send button; htmx swaps it
@@ -85,11 +86,14 @@ agent-hub/
       _run.html      # the run's details; reloads itself every 2 s while running
       _run_status.html # running / done / failed text
       _usage.html    # (added, v0.2) usage strip under the header, with the gauge data
+      _sidebar.html  # (added) projects sidebar on every page; htmx refreshes it
     gauges/          # (added, v0.2) gauge styles: gauges.js (loader), dial.js, terminal.js
     vendor/
       htmx.min.js    # (added) htmx 2.0.4, vendored, no build step
     base.css         # (added) layout CSS; uses theme variables only
     autoclose.js     # (added) reports page open/close to the server
+    sidebar.js       # (added) collapses the sidebar; remembered in the browser
+    dialogs.js       # (added) opens the pop-up forms (<dialog>)
   tests/             # (added) pytest tests, one file per core module
 ```
 
@@ -118,7 +122,7 @@ run in progress cannot be deleted.
 
 | Table | Columns |
 | --- | --- |
-| `projects` | `id`, `name` (unique), `type`, `status` (default `active`), `path` (unique), `created_at` |
+| `projects` | `id`, `name` (unique), `type`, `status` (default `active`), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at` |
 | `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter name or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
 | `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out` |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
@@ -404,6 +408,45 @@ without it shows no overlay.
 draw the usage strip: a file in `web/gauges/` (`dial` for Comfy, `terminal`
 for Hackers). A theme without it, or naming a style that does not exist,
 keeps the plain meters.
+
+*(added)* The projects sidebar (below) adds layout variables, all optional
+with defaults in `base.css`, so a theme can restyle it from its own file:
+`--page-max`, `--content-max`, `--sidebar-width`, `--sidebar-collapsed-width`,
+`--sidebar-order` (-1 left, 1 right), `--sidebar-bg`, `--sidebar-text`,
+`--sidebar-border`, `--sidebar-current-bg`, `--sidebar-current-mark`,
+`--pin-on`, `--pin-off`, `--toggle-open`, `--toggle-closed` (glyphs, as CSS
+strings), `--dot-running`, `--dot-failed`, `--dot-size`, `--dot-radius`.
+The list with comments is at the end of `base.css`.
+
+## Projects sidebar *(added)*
+
+Asked for by Dan on 2026-11-26, to move between projects while reviewing.
+The page now uses the whole window: the header across the top, the sidebar
+beside the content (above it in windows narrower than 48rem).
+
+- `_sidebar.html` is on every page (`_page()` adds `sidebar_projects()`).
+  Projects are listed pinned first, then by latest activity (the newest task,
+  else `created_at`). The current project is marked.
+- A dot shows when a project's latest task is `running` (filled, pulsing) or
+  `failed` (hollow ring), so the two differ by shape as well as colour.
+- The pin button posts to `POST /projects/<id>/pin` (`pinned` = 1 or 0),
+  which sets `projects.pinned` and returns the sidebar.
+- The sidebar reloads itself from `GET /sidebar?current=<id>` every 10 s
+  while the tab is visible, and at once when creating or adding a project
+  answers with the `HX-Trigger: projects-changed` header.
+- The collapse button shrinks it to a strip of initials and dots. The choice
+  is a class on `<html>`, kept in the browser's `localStorage` (not the
+  database); `base.html` applies it before the page draws.
+
+*(added)* With the sidebar listing the projects, the home page no longer has
+a projects table. It shows the 10 latest runs across all projects
+(`recent_runs()`), each linking to its run and its project. Above them, two
+buttons open the add-project forms as pop-up dialogs; the sidebar's `+`
+links to `/#new-project`, which opens the first. A form that comes back with
+an error opens again (`data-reopen`). While any of those runs is still
+going, the list reloads itself from `GET /runs/recent` every 3 s. Adding a
+project shows a link to it. Optional theme variables: `--backdrop` (behind
+a dialog) and `--add-icon` (the sidebar's `+`).
 
 ## Closing with the browser *(added)*
 

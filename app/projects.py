@@ -35,6 +35,29 @@ def list_projects(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute("SELECT * FROM projects ORDER BY id DESC").fetchall()
 
 
+def sidebar_projects(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Projects for the sidebar: pinned first, then the most recently active.
+
+    Each row has `id`, `name`, `pinned` and `state`: the status of the
+    project's latest task (pending, running, done, failed), or None."""
+    return conn.execute(
+        """
+        SELECT p.id, p.name, p.pinned,
+               (SELECT t.status FROM tasks t WHERE t.project_id = p.id
+                ORDER BY t.id DESC LIMIT 1) AS state,
+               COALESCE((SELECT MAX(t.created_at) FROM tasks t WHERE t.project_id = p.id),
+                        p.created_at) AS active_at
+        FROM projects p
+        ORDER BY p.pinned DESC, active_at DESC, p.id DESC
+        """
+    ).fetchall()
+
+
+def set_pinned(conn: sqlite3.Connection, project_id: int, pinned: bool) -> None:
+    conn.execute("UPDATE projects SET pinned = ? WHERE id = ?", (int(pinned), project_id))
+    conn.commit()
+
+
 def get_project(conn: sqlite3.Connection, project_id: int) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
 

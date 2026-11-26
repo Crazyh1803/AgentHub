@@ -1,29 +1,20 @@
 <div id="projects">
-  <section class="panel">
-    <h2>Projects</h2>
-    {% if projects %}
-    <table>
-      <thead>
-        <tr><th>Name</th><th>Type</th><th>Status</th><th>Folder</th></tr>
-      </thead>
-      <tbody>
-        {% for project in projects %}
-        <tr>
-          <td><a href="/projects/{{ project.id }}">{{ project.name }}</a></td>
-          <td>{{ project.type }}</td>
-          <td>{{ project.status }}</td>
-          <td><code>{{ project.path }}</code></td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <p class="muted">No projects yet. Create the first one below.</p>
-    {% endif %}
-  </section>
+  <div class="actions">
+    <button type="button" onclick="openDialog('new-project')">New project</button>
+    <button type="button" class="quiet" onclick="openDialog('add-folder')">Add an existing folder</button>
+  </div>
+  {% if created %}
+  <p class="panel created" role="status">
+    Added <a href="/projects/{{ created.id }}">{{ created.name }}</a>. It is in the sidebar now.
+  </p>
+  {% endif %}
 
-  <section class="panel">
-    <h2>New project</h2>
+  <dialog id="new-project" class="panel" aria-labelledby="new-project-title"
+          {% if error %}data-reopen{% endif %}>
+    <div class="row">
+      <h2 id="new-project-title">New project</h2>
+      <button type="button" class="quiet" onclick="this.closest('dialog').close()">Close</button>
+    </div>
     {% if error %}
     <p class="error" role="alert">{{ error }}</p>
     {% endif %}
@@ -46,10 +37,14 @@
       </label>
       <button type="submit">Create project</button>
     </form>
-  </section>
+  </dialog>
 
-  <section class="panel">
-    <h2>Add an existing folder</h2>
+  <dialog id="add-folder" class="panel" aria-labelledby="add-folder-title"
+          {% if import_error %}data-reopen{% endif %}>
+    <div class="row">
+      <h2 id="add-folder-title">Add an existing folder</h2>
+      <button type="button" class="quiet" onclick="this.closest('dialog').close()">Close</button>
+    </div>
     <p class="muted">
       For a project you already started elsewhere. The hub adds only what is missing
       (<code>project.yaml</code>, <code>decisions.md</code>, <code>notes/</code>, <code>assets/</code>,
@@ -83,5 +78,5 @@
       </label>
       <button type="submit">Add folder</button>
     </form>
-  </section>
+  </dialog>
 </div>

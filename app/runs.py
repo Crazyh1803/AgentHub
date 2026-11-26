@@ -65,6 +65,11 @@ def get_run(conn: sqlite3.Connection, run_id: int) -> sqlite3.Row | None:
     return conn.execute(RUN_QUERY + "WHERE runs.id = ?", (run_id,)).fetchone()
 
 
+def recent_runs(conn: sqlite3.Connection, limit: int = 10) -> list[sqlite3.Row]:
+    """The latest runs across every project, newest first."""
+    return conn.execute(RUN_QUERY + "ORDER BY runs.id DESC LIMIT ?", (limit,)).fetchall()
+
+
 def list_runs(conn: sqlite3.Connection, project_id: int) -> list[sqlite3.Row]:
     """The project's runs, newest first."""
     return conn.execute(
