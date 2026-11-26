@@ -76,6 +76,39 @@ Things worth filling in by hand, because every brief includes them:
 - `decisions.md`: one line per decision, newest at the top (the first 10
   lines are sent)
 
+## Tools: programs the hub runs itself (v0.3)
+
+Some tasks need a program, not a model. In the task form's agent list, the
+**Tools** group runs one directly: no agent, no tokens. The description is
+the tool's parameters, one `name=value` per line (empty for the defaults);
+Preview shows the exact command. A tool run is recorded like any run.
+
+| Tool | Does | Parameters |
+| --- | --- | --- |
+| `openscad` | `scad/*.scad` to `stl/*.stl` plus a preview PNG | any `.scad` variable (`width=50`), `file=` |
+| `creality_print` | `stl/*.stl` to `gcode/*.gcode` (Creality Print, headless) | `machine=`, `process=`, `filament=` (preset names), `file=` |
+| `printer` | uploads `gcode/*.gcode` to the printer (Moonraker); never starts a print | `file=` |
+| `blender` | for `assets/models/*.blend`: scene info, preview PNG, GLB | `do=info,preview,glb`, `file=` |
+| `comfyui` | an image from a ComfyUI workflow, with a sidecar `.json` | `prompt=` (required), `workflow=`, `seed=`, `count=`, `out=` |
+
+Paths and default presets are in `config/capabilities.yaml`. A tool shows
+as unavailable until its program is installed (or, for ComfyUI and the
+printer, running); press Recheck after fixing that. The hub never starts
+ComfyUI (`ak-comfy` does) and needs the printer's address (`url` under
+`printer`) before it can reach it.
+
+**3D-print pipeline.** A 3D print project has a **Run pipeline** button:
+OpenSCAD, then the slicer, then the printer upload, each as its own run,
+stopping at the first failure. The printer step is skipped while the
+printer can't be reached.
+
+**Agent tools.** On a project page, **Agent tools > Turn on** lets Claude
+Code and Codex run these tools themselves during a task (for example "make
+it 45 mm wide and render it"), through the hub's own MCP server. It is off
+by default; turning it on writes an `agent-hub` entry to the project's
+`.mcp.json`, and each call is logged in `runs/tool-calls.md`. Gemini (agy)
+can't use it yet, and agents never get the printer.
+
 ## Which agent gets a task
 
 In this order, skipping any agent that is unavailable:
@@ -100,7 +133,7 @@ installed and logged in (`claude auth status`, `codex login status`).
 | --- | --- |
 | `config/settings.yaml` | Projects folder, database path, theme, close-with-browser switch |
 | `config/routing.yaml` | Default agent per task type, and the fallback order |
-| `config/capabilities.yaml` | Per agent: brief size budget (`brief_budget_chars`) and time limit for a run (`run_timeout_minutes`, default 30) |
+| `config/capabilities.yaml` | Per agent: brief size budget (`brief_budget_chars`) and time limit for a run (`run_timeout_minutes`, default 30). Per tool: program path, presets, addresses, and who may run it (`can_drive`) |
 | `types/*.yaml` | Project types: folders to create and default agents |
 | `themes/*.css` | Themes. Pick one from the select in the page header |
 

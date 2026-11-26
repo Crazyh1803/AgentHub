@@ -238,6 +238,18 @@ def test_gemini_keeps_raw_output_when_there_is_no_result_event():
     assert (result.stdout, result.exit_code, result.tokens_in) == (raw, 1, None)
 
 
+def test_gemini_without_a_result_event_is_a_failed_run_even_with_exit_0():
+    from datetime import datetime, timezone
+
+    from app.adapters import gemini
+
+    denied = "jetski: no output produced, a tool required the \"command\" permission\n"
+    started = '{"event": "init", "session": "x"}\n'
+    result = gemini.read_events(Fake()._result(datetime.now(timezone.utc), 0, started, denied))
+    assert result.exit_code == 1
+    assert "no output produced" in result.stderr
+
+
 def test_gemini_runs_agy_headless_with_edits_and_a_sandbox():
     adapter = load_adapters()["gemini"]
     assert adapter.executable == "agy"

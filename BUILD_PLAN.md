@@ -168,8 +168,52 @@ runner, then each tool on top of it. Every tool is one adapter file plus one
              `runs/tool-calls.md`
        - [ ] Gemini: agy 1.5 can't take MCP servers per run or per project
              (only its global config), so Gemini runs don't get the tools
-- [ ] 10. Walk through v0.3 done criteria (to be written with Dan before
+- [x] 10. Walk through v0.3 done criteria (to be written with Dan before
         step 1), update `ARCHITECTURE.md` and the README
+        - [x] Criteria drafted from the steps above (Dan asked to finish
+              v0.3 on 2026-11-26) and walked through below; README has a
+              Tools section
+
+## v0.3 done criteria, checked on 2026-11-26
+
+Checked on a throwaway hub (temporary database and projects folder) with
+the real programs: OpenSCAD Nightly, Creality Print 7.3, ComfyUI 0.42.1,
+claude 2.1.308, agy 1.5.18. Blender 5.2.3 and Codex were checked in steps 7
+and 9.
+
+- [x] The header shows each tool's health: blender, comfyui,
+      creality_print and openscad available; printer unavailable (no
+      address yet).
+- [x] A `3d-print` project shows the Pipeline, Printer and Agent tools
+      panels; the Printer panel says to set the printer's address.
+- [x] One press of Run pipeline with `width=50` gave `stl/bracket.stl`,
+      `stl/bracket.png` and `gcode/bracket.gcode` in two tool runs (exit
+      code 0 each); the printer step was skipped, not a failure.
+- [x] With Agent tools on, a Claude Code task (haiku) changed the `.scad`
+      default to 45 mm and rendered it itself through the hub's MCP server:
+      run exit code 0, the call logged in `runs/tool-calls.md`. (Codex did
+      the same in step 9.)
+- [x] A `comfyui` tool run on a `game` project made
+      `assets/textures/short_green_grass_ground_texture_top_3.png` with its
+      sidecar.
+- [x] A Blender tool run gives info, preview and GLB (step 7).
+- [ ] A Gemini task: "Create notes/gemini.md containing one line: the
+      bracket's default width" made no file, with the default model and
+      with flash. agy tried a terminal command, which its headless mode
+      denies without asking, and still exited 0. Fixed in the hub: such a
+      run is now recorded as failed (exit code 1) with agy's message. Open
+      for Dan: allow agy's terminal commands inside its sandbox (a
+      `permissions.allow` rule through `--settings`), or keep Gemini to
+      tasks that need no commands.
+- [x] `ARCHITECTURE.md` describes Agent tools (MCP) and the printer; the
+      README has a Tools section.
+
+Known gaps, left for Dan to decide:
+
+- The printer has only been tested against a stand-in Moonraker.
+- Gemini runs don't get Agent tools (agy reads MCP servers only from the
+  user's global config).
+- Hub tool runs don't take agent-kit's one-heavy-job lock.
 
 ## After v0.3
 
