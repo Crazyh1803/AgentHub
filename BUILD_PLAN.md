@@ -197,14 +197,14 @@ and 9.
       `assets/textures/short_green_grass_ground_texture_top_3.png` with its
       sidecar.
 - [x] A Blender tool run gives info, preview and GLB (step 7).
-- [ ] A Gemini task: "Create notes/gemini.md containing one line: the
-      bracket's default width" made no file, with the default model and
-      with flash. agy tried a terminal command, which its headless mode
-      denies without asking, and still exited 0. Fixed in the hub: such a
-      run is now recorded as failed (exit code 1) with agy's message. Open
-      for Dan: allow agy's terminal commands inside its sandbox (a
-      `permissions.allow` rule through `--settings`), or keep Gemini to
-      tasks that need no commands.
+- [x] A Gemini task: "Create notes/gemini.md containing one line: the
+      bracket's default width". First it made no file: agy tried a
+      terminal command, which headless mode denies without asking, and
+      still exited 0. Fixed: such a run is now recorded as failed, and
+      (Dan, 2026-11-26) Gemini runs allow terminal commands inside agy's
+      sandbox (`command(*)` through `--settings`, this run only). Rerun:
+      exit code 0, `notes/gemini.md` says 40 mm. The sandbox refused a
+      write to the home folder (a temp folder was allowed).
 - [x] `ARCHITECTURE.md` describes Agent tools (MCP) and the printer; the
       README has a Tools section.
 
