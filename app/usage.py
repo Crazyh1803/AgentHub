@@ -1,7 +1,8 @@
 """Usage readings per agent, from the CLIs' own local logs (v0.2).
 
-Nothing is sent anywhere and no model is called: each reader only reads files
-the CLI already writes. The result is one `usage.json` per agent in the shape
+No model is ever called. The Claude and Codex readers only read files the
+CLI already writes; the Gemini reader asks `agy` for its quota (a local
+command that costs no tokens). The result is one `usage.json` per agent in the shape
 ARCHITECTURE.md ("Usage gauges") describes, which the gauges draw.
 
 - Codex writes its real quota (percent of the 5-hour and weekly windows used,
@@ -10,10 +11,16 @@ ARCHITECTURE.md ("Usage gauges") describes, which the gauges draw.
   from the status-line tap (app/usage_tap.py, `usage.snapshot`): "measured".
   Without a snapshot the percent is tokens against a limit you estimate in
   capabilities.yaml: "estimated", or "unknown" while no limit is set.
+- Gemini (the Antigravity CLI) keeps no quota on disk; `agy -p /usage`
+  fetches the real 5-hour and weekly limits for a model group: "measured".
+  It is re-asked at most every `refresh_minutes` (default 5).
 """
 
 import json
 import os
+import shutil
+import subprocess
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -280,6 +287,73 @@ def read_codex(agent: str, config: dict, now: datetime) -> Usage:
     return usage
 
 
+# ---------------------------------------------------------------- Gemini (agy)
+
+AGY_WINDOWS = {"5h": "5h", "weekly": "week"}    # agy's window name -> ours
+AGY_TIMEOUT_S = 30
+_agy_last: dict = {"at": None, "usage": None}
+
+
+def _ask_agy(command: str) -> list[dict]:
+    """The model groups `agy -p /usage` reports; [] if it can't be asked."""
+    exe = shutil.which(command)
+    if exe is None:
+        return []
+    try:
+        done = subprocess.run(
+            [exe, "-p", "/usage", "--output-format", "stream-json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            stdin=subprocess.DEVNULL, timeout=AGY_TIMEOUT_S, shell=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    for line in done.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("event") == "command_result":
+            groups = ((event.get("command") or {}).get("data") or {}).get("groups")
+            return groups if isinstance(groups, list) else []
+    return []
+
+
+def usage_from_agy(agent: str, groups: list[dict], group_name: str, now: datetime) -> Usage:
+    """Our reading from agy's groups: the named group's 5-hour and weekly
+    windows, as the fraction used."""
+    usage = _from_token_times(agent, [], now)
+    group = next((g for g in groups if isinstance(g, dict) and g.get("name") == group_name), None)
+    if group is None:
+        usage.note = f"agy reported no quota for \"{group_name}\"; is it installed and signed in?"
+        return usage
+    for bucket in group.get("buckets") or []:
+        name = AGY_WINDOWS.get(bucket.get("window")) if isinstance(bucket, dict) else None
+        remaining = bucket.get("remaining_fraction") if name else None
+        if not isinstance(remaining, (int, float)) or isinstance(remaining, bool):
+            continue
+        window = next(w for w in usage.windows if w.name == name)
+        window.pct_used = min(max(1.0 - float(remaining), 0.0), 1.0)
+        resets_at = _time(bucket.get("reset_time"))
+        if resets_at is not None and resets_at.year > 1970:   # 1970: never used
+            window.resets_at = _iso(resets_at)
+    if any(w.pct_used is not None for w in usage.windows):
+        usage.confidence = "measured"
+        usage.note = f"Quota for {group_name}, from agy /usage at {_iso(now)}."
+    return usage
+
+
+def read_agy(agent: str, config: dict, now: datetime) -> Usage:
+    minutes = config.get("refresh_minutes")
+    max_age_s = float(minutes) * 60 if isinstance(minutes, (int, float)) and minutes > 0 else 300
+    last = _agy_last["at"]
+    if last is not None and time.monotonic() - last < max_age_s and _agy_last["usage"] is not None:
+        return _agy_last["usage"]
+    groups = _ask_agy(str(config.get("command") or "agy"))
+    usage = usage_from_agy(agent, groups, str(config.get("group") or "Gemini Models"), now)
+    _agy_last.update(at=time.monotonic(), usage=usage)
+    return usage
+
+
 # ---------------------------------------------------------------- shared
 
 def _from_token_times(agent: str, items, now: datetime) -> Usage:
@@ -298,7 +372,7 @@ def _from_token_times(agent: str, items, now: datetime) -> Usage:
     return usage
 
 
-READERS = {"claude_logs": read_claude, "codex_logs": read_codex}
+READERS = {"claude_logs": read_claude, "codex_logs": read_codex, "agy_usage": read_agy}
 
 
 def read_usage(capabilities_file: Path, now: datetime | None = None) -> dict[str, Usage]:

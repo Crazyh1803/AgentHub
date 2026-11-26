@@ -248,7 +248,7 @@ Every service the hub can reach, and how, lives in one file the router reads. Ro
 | Git / GitHub | `git` + `gh` CLI | GitHub MCP server | Free | v0.1 |
 | Ollama (local Qwen) | REST API `localhost:11434` | `ollama run` CLI | Free | v0.2 |
 | Usage stats | ccusage (reads local logs) | Own parser of `~/.claude/projects` and `~/.codex/sessions` | Free | v0.2 |
-| Gemini | Gemini CLI | Gemini API | Subscription (Google AI Pro) | v0.3 |
+| Gemini | Antigravity CLI `agy` (the old Gemini CLI is retired for individual accounts) | Gemini API | Subscription (Google AI Pro) | v0.3 |
 | Grok | xAI API | Browser | Per-token | Last (before going public) |
 | OpenSCAD | CLI `openscad -o out.stl -D w=40 part.scad` | OpenSCAD MCP server | Free | v0.3 |
 | Slicer | PrusaSlicer CLI `--export-gcode` | OrcaSlicer CLI | Free | v0.3 |

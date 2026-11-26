@@ -11,6 +11,6 @@ defaults:           # task type -> agent
   docs: claude_code
   other: claude_code
 
-fallback: [claude_code, codex]
+fallback: [claude_code, codex, gemini]
 
 quota_reserve: 0.1  # 0..1; 0.1 skips an agent once a window is 90% used

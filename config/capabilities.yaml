@@ -43,6 +43,23 @@ codex:
     logs: ~/.codex/sessions
   good_for: [code, refactor, tests]
 
+gemini:                         # v0.3: Antigravity CLI (`agy`), Google AI Pro login
+  route: cli
+  command: agy --input-format stream-json --output-format stream-json
+  check: agy models             # fails when signed out
+  auth: google-login
+  cost: subscription
+  brief_budget_chars: 24000
+  run_timeout_minutes: 30
+  model:                        # empty: the CLI's default
+  models: [gemini-4-neon-medium, gemini-4-neon-high, gemini-4-carbon-medium, gemini-3.8-flash-medium]
+  usage:                        # real quota from `agy -p /usage` (no tokens spent)
+    reader: agy_usage
+    command: agy
+    group: Gemini Models        # agy's model group whose limits the gauges show
+    refresh_minutes: 5          # how often the hub asks agy again
+  good_for: [code, review, docs]
+
 ollama:                         # v0.2: a local model, free and offline
   route: cli
   command: ollama run <model>

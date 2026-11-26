@@ -1,0 +1,65 @@
+"""Gemini adapter: the Antigravity CLI (`agy`), brief on stdin (v0.3).
+
+Google retired the old `gemini` CLI for individual accounts, so this runs
+`agy` and signs in with the same Google account (AI Pro). `agy --print` only
+takes the prompt as an argument, so the brief goes in as one stream-json
+message on stdin instead, and the reply comes back as stream-json events.
+The run keeps the final reply as its output and the token counts the CLI
+reports.
+"""
+
+import json
+from pathlib import Path
+
+from app.adapters.base import Adapter, RunResult
+
+
+class Gemini(Adapter):
+    name = "gemini"
+    executable = "agy"
+    # accept-edits lets it edit files in the project without asking; the
+    # sandbox restricts its terminal commands.
+    run_args = [
+        "--input-format", "stream-json",
+        "--output-format", "stream-json",
+        "--mode", "accept-edits",
+        "--sandbox",
+    ]
+    # Lists the models the signed-in account can use; fails when signed out.
+    check_args = ["models"]
+
+    def run(self, brief: str, workdir: Path) -> RunResult:
+        message = json.dumps({"event": "user", "message": {"content": brief}})
+        result = super().run(message + "\n", workdir)
+        return read_events(result)
+
+
+def read_events(result: RunResult) -> RunResult:
+    """Replace the raw event stream with the final reply, its token counts
+    and, on failure, the CLI's error. Output with no result event is kept
+    as it is, so nothing the CLI wrote is lost."""
+    final = None
+    for line in result.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("event") == "result":
+            final = event.get("result") or {}
+    if final is None:
+        return result
+
+    result.stdout = str(final.get("response") or "")
+    usage = final.get("usage") or {}
+    result.tokens_in = _count(usage.get("input_tokens"))
+    result.tokens_out = _count(usage.get("output_tokens"))
+    if final.get("status") != "SUCCESS":
+        error = str(final.get("error") or f"agy finished with status {final.get('status')}")
+        result.stderr = "\n".join(part for part in (result.stderr.rstrip(), error) if part)
+        if result.exit_code == 0:
+            result.exit_code = 1
+    return result
+
+
+def _count(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None

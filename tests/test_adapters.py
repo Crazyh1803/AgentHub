@@ -108,7 +108,7 @@ def test_run_timeout_comes_from_capabilities_with_a_default(tmp_path):
 
 def test_load_adapters_finds_every_provider():
     adapters = load_adapters()
-    assert list(adapters) == ["claude_code", "codex", "ollama"]
+    assert list(adapters) == ["claude_code", "codex", "gemini", "ollama"]
     assert adapters["claude_code"].executable == "claude"
     assert adapters["claude_code"].run_args[0] == "-p"
     assert adapters["codex"].run_args[0] == "exec"
@@ -181,3 +181,70 @@ def test_ollama_asks_for_content_instead_of_edits():
 
     assert Adapter.output_rules is None
     assert "cannot edit files" in ollama.Ollama.output_rules
+
+
+# What `agy` writes in stream-json mode (trimmed to the fields the hub reads).
+AGY_EVENTS = (
+    '{"event": "init", "init": {"model": "gemini-4-neon-low"}}\n'
+    '{"event": "step_update", "step_update": {"step_type": "tool", "tool_name": "write_file"}}\n'
+    '{"event": "result", "result": {"status": "SUCCESS", "response": "done\\n",'
+    ' "usage": {"input_tokens": 16308, "output_tokens": 249}}}\n'
+)
+
+
+def test_gemini_sends_the_brief_as_one_stream_json_message(monkeypatch, tmp_path):
+    import json
+    from datetime import datetime, timezone
+
+    from app.adapters import gemini
+    from app.adapters.base import Adapter
+
+    sent = {}
+
+    def fake_run(self, text, workdir):
+        sent["text"] = text
+        return self._result(datetime.now(timezone.utc), 0, AGY_EVENTS, "")
+
+    monkeypatch.setattr(Adapter, "run", fake_run)
+    brief = "Line one\nLine \"two\""
+    result = gemini.Gemini().run(brief, tmp_path)
+
+    assert sent["text"].count("\n") == 1          # one NDJSON line
+    assert json.loads(sent["text"]) == {"event": "user", "message": {"content": brief}}
+    assert result.stdout == "done\n"
+    assert (result.tokens_in, result.tokens_out) == (16308, 249)
+    assert result.exit_code == 0
+
+
+def test_gemini_reports_a_failed_turn_as_a_failed_run():
+    from datetime import datetime, timezone
+
+    from app.adapters import gemini
+
+    failed = '{"event": "result", "result": {"status": "ERROR", "error": "quota exhausted"}}\n'
+    result = gemini.read_events(Fake()._result(datetime.now(timezone.utc), 0, failed, ""))
+    assert result.exit_code == 1
+    assert result.stderr == "quota exhausted"
+    assert result.stdout == ""
+
+
+def test_gemini_keeps_raw_output_when_there_is_no_result_event():
+    from datetime import datetime, timezone
+
+    from app.adapters import gemini
+
+    raw = "Error: not signed in\n"
+    result = gemini.read_events(Fake()._result(datetime.now(timezone.utc), 1, raw, ""))
+    assert (result.stdout, result.exit_code, result.tokens_in) == (raw, 1, None)
+
+
+def test_gemini_runs_agy_headless_with_edits_and_a_sandbox():
+    adapter = load_adapters()["gemini"]
+    assert adapter.executable == "agy"
+    assert adapter.check_args == ["models"]
+    adapter.model = "gemini-4-neon-low"
+    args = adapter.command_args()
+    assert args[args.index("--input-format") + 1] == "stream-json"
+    assert args[args.index("--mode") + 1] == "accept-edits"
+    assert "--sandbox" in args
+    assert args[-2:] == ["--model", "gemini-4-neon-low"]
