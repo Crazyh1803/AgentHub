@@ -23,7 +23,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose
+from app import autoclose, pipeline
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -44,6 +44,7 @@ from app.runs import (
     any_run_in_progress,
     create_task,
     execute_run,
+    followed_by,
     fail_unfinished_runs,
     get_run,
     list_runs,
@@ -55,7 +56,7 @@ from app.runs import (
 from app.usage import read_usage, write_usage
 from app.settings import ROOT, SETTINGS_FILE, ensure_folders, load_settings, save_theme
 from app.tools import can_drive, check_tools, load_tools
-from app.tools.base import ParamError
+from app.tools.base import ParamError, parse_params
 
 WEB_DIR = ROOT / "web"
 THEMES_DIR = ROOT / "themes"
@@ -235,6 +236,7 @@ def project_page(request: Request, project_id: int, follow: int | None = None) -
             "assets": list_assets(conn, project_id),
             "runs": list_runs(conn, project_id),
             **_task_context(form),
+            **_pipeline_context(project),
         }
     return _page(request, "project.html", context)
 
@@ -282,7 +284,7 @@ def send_task(
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         plan = _plan_task(conn, project, form)
-        if not plan["error"] and project_is_busy(conn, project_id):
+        if not plan["error"] and _busy(conn, project_id):
             plan["error"] = "This project already has a run in progress. Wait for it to finish."
         if plan["error"]:
             context = {"project": project, **plan, "brief": None, **_task_context(form)}
@@ -303,6 +305,30 @@ def send_task(
         _run_and_rescan, run_id, project_id, adapter, text, Path(project["path"]), note
     )
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+@app.post("/projects/{project_id}/pipeline", response_class=HTMLResponse)
+async def run_pipeline(request: Request, background: BackgroundTasks, project_id: int) -> Response:
+    """Run the project type's pipeline (v0.3 step 5): each ready step as a
+    tool run, in order, stopping at the first failure."""
+    form = {key: str(value) for key, value in (await request.form()).items()}
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        context = _pipeline_context(project, form)
+        title = form.get("title", "").strip() or "Pipeline"
+        steps = [(step.tool, form.get(f"params_{step.tool}", "")) for step in context["pipeline_steps"]
+                 if step.state == "ready"]
+        error = _pipeline_error(conn, project, context["pipeline_steps"], steps)
+        if error:
+            context = {"project": project, **context, "pipeline_error": error}
+            return templates.TemplateResponse(request, "_pipeline.html", context)
+        first_run_id = pipeline.start(conn, project_id, title, steps)
+    folder = Path(project["path"])
+    background.add_task(
+        pipeline.finish, settings.db_path, project_id, folder, title, steps, first_run_id,
+        _tool_for_run, lambda: _rescan(project_id, folder),
+    )
+    return Response(headers={"HX-Redirect": f"/runs/{first_run_id}"})
 
 
 @app.get("/models", response_class=HTMLResponse)
@@ -384,7 +410,7 @@ def remove_project(request: Request, project_id: int, delete_folder: str = Form(
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         error = None
-        if project_is_busy(conn, project_id):
+        if _busy(conn, project_id):
             error = "This project has a run in progress. Wait for it to finish."
         else:
             try:
@@ -467,8 +493,15 @@ def _themes() -> list[str]:
 
 
 def _run_in_progress() -> bool:
+    if pipeline.any_active():
+        return True
     with closing(connect(settings.db_path)) as conn:
         return any_run_in_progress(conn)
+
+
+def _busy(conn, project_id: int) -> bool:
+    """A run in progress, or a pipeline between two of its steps."""
+    return project_is_busy(conn, project_id) or pipeline.is_active(project_id)
 
 
 def _page(request: Request, template: str, context: dict) -> HTMLResponse:
@@ -626,6 +659,55 @@ def _plan_tool(form: dict, folder: Path) -> dict:
     return {"route": route, "command": command}
 
 
+def _pipeline_context(project, form: dict | None = None) -> dict:
+    """The project type's pipeline steps for the project page; empty for a
+    type without one."""
+    project_type = load_types(TYPES_DIR).get(project["type"], {})
+    steps = pipeline.load_steps(project_type, tools, tool_health,
+                                lambda tool: can_drive(tool, CAPABILITIES_FILE))
+    return {"pipeline_steps": steps, "pipeline_form": form or {}, "pipeline_error": None}
+
+
+def _pipeline_error(conn, project, all_steps, steps: list[tuple[str, str]]) -> str | None:
+    """Why the pipeline can't start, or None."""
+    if not all_steps:
+        return "This project type has no pipeline."
+    blocked = [f"{step.tool}: {step.reason}" for step in all_steps if step.state == "blocked"]
+    if blocked:
+        return "Can't run the pipeline. " + "; ".join(blocked) + "."
+    if not steps:
+        return "No step of this pipeline has a tool yet."
+    if _busy(conn, project["id"]):
+        return "This project already has a run in progress. Wait for it to finish."
+    folder = Path(project["path"])
+    if not folder.is_dir():
+        return f"The project folder is missing: {folder}"
+    for index, (tool, params) in enumerate(steps):
+        try:
+            # The first step must be able to run now. Later steps work on what
+            # earlier ones make, so only their parameters are checked here.
+            if index == 0:
+                tools[tool].command_line(params, folder)
+            else:
+                parse_params(params)
+        except ParamError as exc:
+            return f"{tool}: {exc}"
+    return None
+
+
+def _tool_for_run(name: str):
+    """A copy of the tool with its time limit, so a run's settings never leak."""
+    tool = copy.copy(tools[name])
+    tool.run_timeout_s = run_timeout_s(name, CAPABILITIES_FILE)
+    return tool
+
+
+def _rescan(project_id: int, folder: Path) -> None:
+    with closing(connect(settings.db_path)) as conn:
+        if folder.is_dir():
+            scan_project(conn, project_id, folder)
+
+
 def _followed_run(conn, project_id: int, value: str):
     """The run a follow-up continues: (run or None, error or None)."""
     if not value.strip():
@@ -647,6 +729,7 @@ def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: P
 def _run_context(run_id: int) -> dict:
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
+        next_runs = followed_by(conn, run_id) if run is not None else []
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     try:
@@ -659,4 +742,7 @@ def _run_context(run_id: int) -> dict:
         "brief": brief,
         "is_tool": run["agent"] in tools or bool(run["command"]),
         "files_changed": json.loads(run["files_changed"] or "[]"),
+        "next_runs": next_runs,
+        # Keep polling after this run ends while its pipeline starts the next step.
+        "pipeline_running": pipeline.is_active(run["project_id"]),
     }

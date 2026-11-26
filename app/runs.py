@@ -79,6 +79,16 @@ def list_runs(conn: sqlite3.Connection, project_id: int) -> list[sqlite3.Row]:
     ).fetchall()
 
 
+def followed_by(conn: sqlite3.Connection, run_id: int) -> list[sqlite3.Row]:
+    """The runs whose task follows up on this run (a follow-up, or the next
+    pipeline step), oldest first."""
+    return conn.execute(
+        "SELECT runs.id, tasks.title FROM runs JOIN tasks ON tasks.id = runs.task_id "
+        "WHERE tasks.follows_run_id = ? ORDER BY runs.id",
+        (run_id,),
+    ).fetchall()
+
+
 def thread_for(conn: sqlite3.Connection, run_id: int, limit: int = 3) -> list[dict]:
     """The run and the runs it follows up on, oldest first, at most `limit`.
 

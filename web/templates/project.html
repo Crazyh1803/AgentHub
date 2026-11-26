@@ -10,6 +10,7 @@
   </dl>
 </section>
 {% include "_assets.html" %}
+{% if pipeline_steps %}{% include "_pipeline.html" %}{% endif %}
 {% include "_task.html" %}
 {% include "_runs.html" %}
 {% include "_delete.html" %}
