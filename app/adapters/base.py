@@ -33,6 +33,7 @@ class RunResult:
     files_changed: list[str] = field(default_factory=list)
     tokens_in: int | None = None
     tokens_out: int | None = None
+    command: str = ""              # tool runs: the command line the hub ran
 
 
 class Adapter:
@@ -59,62 +60,81 @@ class Adapter:
     def available(self) -> bool:
         """Run the CLI's check (its login status); False if missing, failing
         or logged out."""
-        exe = shutil.which(self.executable)
-        if exe is None:
-            return False
-        try:
-            result = subprocess.run(
-                [exe, *self.check_args],
-                capture_output=True,
-                timeout=self.check_timeout_s,
-                shell=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        return result.returncode == 0
+        return check_command(self.executable, self.check_args, self.check_timeout_s)
 
     def run(self, brief: str, workdir: Path) -> RunResult:
         """Send the brief headless on stdin, wait, return output + exit code."""
-        started = datetime.now(timezone.utc)
-        exe = shutil.which(self.executable)
-        if exe is None:
-            return self._result(started, EXIT_NOT_FOUND, "", f"{self.executable} was not found on PATH")
-        try:
-            done = subprocess.run(
-                [exe, *self.command_args()],
-                input=brief,
-                cwd=workdir,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=self.run_timeout_s,
-                shell=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            # Keep whatever the CLI wrote before it was stopped: often the only
-            # record of what it was doing.
-            note = (
-                f"Timed out after {self.run_timeout_s / 60:g} minutes: the hub stopped "
-                f"{self.executable}. Anything above is what it wrote before that."
-            )
-            stderr = "\n".join(part for part in (_text(exc.stderr).rstrip(), note) if part)
-            return self._result(started, EXIT_TIMED_OUT, _text(exc.stdout), stderr)
-        except OSError as exc:
-            return self._result(started, EXIT_NOT_FOUND, "", f"Could not start {self.executable}: {exc}")
-        return self._result(started, done.returncode, done.stdout, done.stderr)
+        return run_command(
+            self.name, self.executable, self.command_args(), workdir, self.run_timeout_s, stdin=brief
+        )
 
     def _result(self, started: datetime, exit_code: int, stdout: str, stderr: str) -> RunResult:
-        finished = datetime.now(timezone.utc)
-        return RunResult(
-            agent=self.name,
-            started_at=started,
-            finished_at=finished,
-            duration_s=round((finished - started).total_seconds(), 3),
-            exit_code=exit_code,
-            stdout=stdout,
-            stderr=stderr,
+        return make_result(self.name, started, exit_code, stdout, stderr)
+
+
+def check_command(executable: str, args: list[str], timeout_s: float) -> bool:
+    """True if the executable is on PATH and `executable *args` exits 0."""
+    exe = shutil.which(executable)
+    if exe is None:
+        return False
+    try:
+        result = subprocess.run(
+            [exe, *args], capture_output=True, timeout=timeout_s, shell=False,
         )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+def run_command(
+    name: str, executable: str, args: list[str], workdir: Path, timeout_s: float,
+    stdin: str | None = None,
+) -> RunResult:
+    """Run `executable *args` in workdir and wait. Never raises for a missing
+    executable or a timeout: exit code 127 or 124 with the reason in stderr.
+    Shared by agent adapters and hub tools (app/tools/)."""
+    started = datetime.now(timezone.utc)
+    exe = shutil.which(executable)
+    if exe is None:
+        return make_result(name, started, EXIT_NOT_FOUND, "", f"{executable} was not found on PATH")
+    try:
+        done = subprocess.run(
+            [exe, *args],
+            input=stdin,
+            stdin=subprocess.DEVNULL if stdin is None else None,
+            cwd=workdir,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+            shell=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        # Keep whatever the CLI wrote before it was stopped: often the only
+        # record of what it was doing.
+        note = (
+            f"Timed out after {timeout_s / 60:g} minutes: the hub stopped "
+            f"{executable}. Anything above is what it wrote before that."
+        )
+        stderr = "\n".join(part for part in (_text(exc.stderr).rstrip(), note) if part)
+        return make_result(name, started, EXIT_TIMED_OUT, _text(exc.stdout), stderr)
+    except OSError as exc:
+        return make_result(name, started, EXIT_NOT_FOUND, "", f"Could not start {executable}: {exc}")
+    return make_result(name, started, done.returncode, done.stdout, done.stderr)
+
+
+def make_result(name: str, started: datetime, exit_code: int, stdout: str, stderr: str) -> RunResult:
+    finished = datetime.now(timezone.utc)
+    return RunResult(
+        agent=name,
+        started_at=started,
+        finished_at=finished,
+        duration_s=round((finished - started).total_seconds(), 3),
+        exit_code=exit_code,
+        stdout=stdout,
+        stderr=stderr,
+    )
 
 
 def _text(output: str | bytes | None) -> str:

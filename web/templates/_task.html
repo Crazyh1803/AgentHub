@@ -35,6 +35,13 @@
         {% for name in agents %}
         <option value="{{ name }}" {% if form.agent == name %}selected{% endif %}>{{ name }}</option>
         {% endfor %}
+        {% if tools %}
+        <optgroup label="Tools (run by the hub, no tokens)">
+          {% for name in tools %}
+          <option value="{{ name }}" {% if form.agent == name %}selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </optgroup>
+        {% endif %}
       </select>
     </label>
     {% include "_model_field.html" %}
@@ -43,6 +50,10 @@
       <button type="button" hx-post="/projects/{{ project.id }}/tasks" hx-disabled-elt="this">Send to agent</button>
     </div>
   </form>
+  {% if command %}
+  <p class="muted">Would run <strong>{{ route.agent }}</strong> ({{ route.reason }}). No agent tokens are spent.</p>
+  <pre class="block">{{ command }}</pre>
+  {% endif %}
   {% if brief %}
   <p class="muted">
     Would go to <strong>{{ route.agent }}</strong> ({{ route.reason }}{% if route.skipped %}; {{ route.skipped|join("; ") }}{% endif %})

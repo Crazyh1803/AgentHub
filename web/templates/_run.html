@@ -8,8 +8,13 @@
       {% endif %}
       <dt>Project</dt><dd><a href="/projects/{{ run.project_id }}">{{ run.project_name }}</a></dd>
       <dt>Status</dt><dd>{% include "_run_status.html" %}</dd>
+      {% if is_tool %}
+      <dt>Tool</dt><dd>{{ run.agent }} <span class="muted">(run by the hub, no agent)</span></dd>
+      <dt>Command</dt><dd>{% if run.command %}{% for line in run.command.splitlines() %}<code>{{ line }}</code>{{ "<br>"|safe if not loop.last }}{% endfor %}{% else %}not run yet{% endif %}</dd>
+      {% else %}
       <dt>Agent</dt><dd>{{ run.agent }}{% if run.asked_agent != run.agent %} <span class="muted">(the task asked for {{ run.asked_agent }})</span>{% endif %}</dd>
       <dt>Model</dt><dd>{{ run.model or "the CLI's default" }}</dd>
+      {% endif %}
       <dt>Task type</dt><dd>{{ run.task_type }}</dd>
       <dt>Started</dt><dd>{{ run.started_at|local_time }}</dd>
       {% if run.finished_at is not none %}
@@ -44,7 +49,7 @@
   {% endif %}
 
   <section class="panel">
-    <h2>Brief sent</h2>
+    <h2>{{ "Parameters" if is_tool else "Brief sent" }}</h2>
     <pre class="block">{{ brief or "(not written yet)" }}</pre>
   </section>
 </div>

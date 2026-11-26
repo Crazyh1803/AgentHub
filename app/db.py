@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS runs (
     diff          TEXT,
     files_changed TEXT,                     -- JSON list of paths
     tokens_in     INTEGER,
-    tokens_out    INTEGER
+    tokens_out    INTEGER,
+    command       TEXT                      -- tool runs: the command line the hub ran
 );
 
 CREATE TABLE IF NOT EXISTS assets (
@@ -83,6 +84,7 @@ ADDED_COLUMNS = [
     ("runs", "model", "TEXT"),
     ("tasks", "follows_run_id", "INTEGER REFERENCES runs(id) ON DELETE SET NULL"),
     ("projects", "pinned", "INTEGER NOT NULL DEFAULT 0"),
+    ("runs", "command", "TEXT"),
 ]
 
 

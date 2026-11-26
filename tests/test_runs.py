@@ -150,3 +150,25 @@ def test_thread_for_walks_back_through_follow_ups(conn, folder):
     assert thread_for(conn, first)[0]["report"] == "did one"
     assert [s["run_id"] for s in thread_for(conn, fourth)] == [second, third, fourth]   # at most 3
     assert thread_for(conn, third)[-1]["model"] == "gpt-a"
+
+
+class GcodeAgent(FakeAgent):
+    """Makes a large text file of a kind the hub keeps out of diffs."""
+
+    def run(self, brief, workdir):
+        result = super().run(brief, workdir)
+        (workdir / "part.gcode").write_text("G1 X1 Y1\n" * 5000, encoding="utf-8")
+        return result
+
+
+def test_generated_machine_files_are_committed_but_not_shown_in_the_diff(conn, settings, folder):
+    run_id = new_run(conn)
+
+    execute_run(settings.db_path, run_id, GcodeAgent(), "the brief", folder)
+
+    run = get_run(conn, run_id)
+    assert "part.gcode" in json.loads(run["files_changed"])
+    assert "Binary files /dev/null and b/part.gcode differ" in run["diff"]
+    assert "G1 X1 Y1" not in run["diff"]
+    assert "+hello" in run["diff"]                          # ordinary text still shows
+    assert git(folder, "show", "HEAD:part.gcode").startswith("G1 X1 Y1")

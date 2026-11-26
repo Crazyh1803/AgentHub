@@ -76,20 +76,41 @@ runner, then each tool on top of it. Every tool is one adapter file plus one
              spent), re-asked at most every 5 minutes. Token counts per
              run come from its output
        - [x] Routing: last in the fallback, after Claude Code and Codex
-- [ ] 2. Tool runs (the foundation for steps 3-7): the router can send a
+- [x] 2. Tool runs (the foundation for steps 3-7): the router can send a
        task to a tool the hub runs with no agent (`can_drive: [hub]`).
        A tool run is still a Run (command, output, files made, duration,
        exit code, `runs/<id>.md`), so no sixth concept. Decide with Dan:
        tool adapters live in `adapters/` beside the agents, or in a
        `tools/` folder with the same `available()` / `run()` shape.
        Update `ARCHITECTURE.md` in the same change.
-- [ ] 3. OpenSCAD: render `scad/*.scad` to `stl/` and a preview PNG,
+       - [x] Dan chose `app/tools/` (2026-11-26). Same `available()` /
+             `run()` shape; parameters are `name=value` lines in the task
+             description; no fallback from a tool to an agent. No real
+             tool yet: tested with a stand-in that runs Python
+- [x] 3. OpenSCAD: render `scad/*.scad` to `stl/` and a preview PNG,
        with `-D name=value` parameter overrides from the task form, so a
        dimension change costs zero tokens. Test with a tiny `.scad`.
-- [ ] 4. Slicer: `stl/*.stl` to `gcode/` with a profile from `config/`.
-       - [ ] Decide PrusaSlicer or OrcaSlicer first: the spec says
-             PrusaSlicer with Orca as fallback, the `3d-print` type says
-             `orcaslicer` and `config/creality.ini`
+       - [x] OpenSCAD Nightly (2026.11.26), path in `capabilities.yaml`.
+             Neither it nor 2021.01 can export PNG on this laptop (no
+             OpenGL offscreen view), so the hub draws the preview from the
+             STL in plain Python (Dan's choice, 2026-11-26)
+       - [x] Checked end to end on a throwaway hub: `width=50` and
+             `hole=5` on a bracket gave `stl/bracket.stl` and
+             `stl/bracket.png` in one run commit, no agent
+- [x] 4. Slicer: `stl/*.stl` to `gcode/` with a profile from `config/`.
+       - [x] Decided (Dan, 2026-11-26): Creality Print 7.3, already
+             installed, instead of PrusaSlicer or OrcaSlicer. Its headless
+             mode is the hidden `--cli` switch (plus `--need-gcode-file`).
+             Presets are Creality Print's own, by name, set in
+             `capabilities.yaml`; the `3d-print` type now names
+             `creality_print` (no `config/creality.ini`)
+       - [x] Dan's own presets work: the hub merges them onto their parent,
+             because the CLI can't read them as saved
+       - [x] Checked end to end on a throwaway hub: OpenSCAD, then a slice
+             with "Quality Trees - Matte PLA" and "Soleyin Grey PLA" gave
+             `gcode/bracket.gcode` (tree supports, about 8 min)
+       - [x] Run logs no longer carry the text of STL or G-code files in
+             their diff (`config/gitattributes`): 425 KB to 4 KB per run
 - [ ] 5. 3D-print pipeline: one button on a `3d-print` project runs the
        type's `pipeline` (OpenSCAD, then slicer) as tool runs, stopping
        at the first failure

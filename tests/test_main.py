@@ -2,7 +2,7 @@ import re
 from contextlib import closing
 
 import pytest
-from conftest import FakeAgent
+from conftest import FakeAgent, FakeTool
 
 from app import main
 from app.db import connect
@@ -566,3 +566,71 @@ def test_add_project_forms_are_dialogs_that_reopen_on_error(client):
 
     response = client.post("/projects", data={"name": "", "type": "game"})
     assert "data-reopen" in response.text.split('id="add-folder"')[0]
+
+
+@pytest.fixture
+def fake_tool(client, monkeypatch, tmp_path):
+    """A hub tool, available and allowed to run with no agent."""
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("faketool:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
+    monkeypatch.setattr(main, "tool_health", {"faketool": True})
+    client.post("/projects", data={"name": "Bracket", "type": "3d-print"})
+    return caps
+
+
+def test_tools_are_offered_on_the_task_form_and_in_the_header(client, fake_tool):
+    page = client.get("/projects/1").text
+    assert 'optgroup label="Tools' in page
+    assert '<option value="faketool"' in page
+    assert "faketool: available" in page
+
+
+def test_tool_preview_shows_the_command_not_a_brief(client, fake_tool):
+    response = client.post("/projects/1/brief", data={
+        "title": "Render", "description": "width=40", "type": "other", "agent": "faketool",
+    })
+    assert "<strong>faketool</strong>" in response.text
+    assert "No agent tokens are spent" in response.text
+    assert "width=40</pre>" in response.text
+    assert "# Task" not in response.text
+
+
+def test_sending_a_task_to_a_tool_records_a_tool_run(client, fake_tool, settings):
+    response = client.post("/projects/1/tasks", data={
+        "title": "Render", "description": "width=40", "type": "other", "agent": "faketool",
+    })
+    assert response.headers["HX-Redirect"] == "/runs/1"
+
+    page = client.get("/runs/1").text
+    assert "done" in page
+    assert "run by the hub, no agent" in page
+    assert "width=40</code>" in page          # the command
+    assert "out/params.txt" in page           # files made
+    assert "Model" not in page
+    with closing(connect(settings.db_path)) as conn:
+        run = conn.execute("SELECT agent, model, command, tokens_in FROM runs").fetchone()
+    assert (run["agent"], run["model"], run["tokens_in"]) == ("faketool", None, None)
+    log = next((settings.projects_root).glob("*/runs/1.md")).read_text(encoding="utf-8")
+    assert "- Tool: faketool" in log
+    assert "- Parameters: `runs/1-brief.md`" in log
+
+
+def test_bad_tool_parameters_are_refused_before_a_run(client, fake_tool):
+    response = client.post("/projects/1/tasks", data={
+        "title": "Render", "description": "forty wide", "type": "other", "agent": "faketool",
+    })
+    assert "Line 1 is not name=value" in response.text
+    assert client.get("/runs/1").status_code == 404
+
+
+def test_a_tool_not_allowed_for_the_hub_or_missing_never_falls_back(client, fake_tool, monkeypatch, fake_agent):
+    fake_tool.write_text("faketool:\n  can_drive: [claude_code]\n", encoding="utf-8")
+    data = {"title": "Render", "description": "", "type": "other", "agent": "faketool"}
+    assert "add hub to its can_drive" in client.post("/projects/1/tasks", data=data).text
+
+    fake_tool.write_text("faketool:\n  can_drive: [hub]\n", encoding="utf-8")
+    monkeypatch.setattr(main, "tool_health", {"faketool": False})
+    assert "Faketool is unavailable" in client.post("/projects/1/tasks", data=data).text
+    assert client.get("/runs/1").status_code == 404

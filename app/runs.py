@@ -14,8 +14,10 @@ from pathlib import Path
 from app.adapters.base import Adapter, RunResult
 from app.db import connect
 from app.packer import fenced
+from app.settings import ROOT
 
 EXIT_HUB_ERROR = 125    # the hub itself failed (git, files), not the agent
+DIFF_ATTRIBUTES = ROOT / "config" / "gitattributes"    # file types whose text never goes in a diff
 
 
 class RunError(Exception):
@@ -135,6 +137,9 @@ def execute_run(
 ) -> None:
     """Do one run from start to finish. Meant for a background thread.
 
+    `adapter` is an agent adapter or a hub tool (app/tools/): both have
+    run(text, workdir). For a tool, `brief` is the task's parameters.
+
     Brief file, snapshot commit, agent, diff, runs/<id>.md, run commit, then
     the result is saved. Never raises: a hub failure is recorded on the run.
     """
@@ -155,7 +160,9 @@ def execute_run(
             result = adapter.run(brief, folder)
 
             _git(git, folder, "add", "-A")
-            result.diff = _git(git, folder, "diff", "--cached", base)
+            # Generated machine files (STL, G-code...) show as one line, not their text.
+            result.diff = _git(git, folder, "-c", f"core.attributesFile={DIFF_ATTRIBUTES.as_posix()}",
+                               "diff", "--cached", base)
             names = _git(git, folder, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", base)
             result.files_changed = names.splitlines()
             report = run_markdown(run, result, brief_path, route_note)
@@ -177,16 +184,21 @@ def execute_run(
 def run_markdown(run: sqlite3.Row, result: RunResult, brief_path: str, route_note: str = "") -> str:
     """The text of runs/<id>.md."""
     agent = f"{result.agent} ({route_note})" if route_note else result.agent
+    if result.command:      # a tool run: no agent, no model
+        commands = "".join(f"\n  - `{line}`" for line in result.command.splitlines())
+        who = [f"- Tool: {agent}", f"- Commands:{commands}"]
+    else:
+        who = [f"- Agent: {agent}", f"- Model: {run['model'] or 'the CLI default'}"]
     lines = [
         f"# Run {run['id']}: {run['title']}",
         "",
-        f"- Agent: {agent}",
+        who[0],
         *([f"- Follows: run {run['follows_run_id']}"] if run["follows_run_id"] else []),
-        f"- Model: {run['model'] or 'the CLI default'}",
+        who[1],
         f"- Started: {run['started_at']}",
         f"- Duration: {result.duration_s} s",
         f"- Exit code: {result.exit_code}",
-        f"- Brief sent: `{brief_path}`",
+        f"- {'Parameters' if result.command else 'Brief sent'}: `{brief_path}`",
         f"- Files changed: {', '.join(result.files_changed) or 'none'}",
         "",
         "## Output",
@@ -203,13 +215,14 @@ def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, 
     conn.execute(
         """
         UPDATE runs SET finished_at = ?, duration_s = ?, exit_code = ?, stdout = ?, stderr = ?,
-                        brief_path = ?, diff = ?, files_changed = ?, tokens_in = ?, tokens_out = ?
+                        brief_path = ?, diff = ?, files_changed = ?, tokens_in = ?, tokens_out = ?,
+                        command = ?
         WHERE id = ?
         """,
         (
             _now(), result.duration_s, result.exit_code, result.stdout, result.stderr,
             brief_path, result.diff, json.dumps(result.files_changed),
-            result.tokens_in, result.tokens_out, run["id"],
+            result.tokens_in, result.tokens_out, result.command or None, run["id"],
         ),
     )
     status = "done" if result.exit_code == 0 else "failed"

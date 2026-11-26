@@ -39,7 +39,7 @@ from app.projects import (
     set_pinned,
     sidebar_projects,
 )
-from app.router import AUTO, load_routing, pick_agent
+from app.router import AUTO, load_routing, pick_agent, pick_tool
 from app.runs import (
     any_run_in_progress,
     create_task,
@@ -54,6 +54,8 @@ from app.runs import (
 )
 from app.usage import read_usage, write_usage
 from app.settings import ROOT, SETTINGS_FILE, ensure_folders, load_settings, save_theme
+from app.tools import can_drive, check_tools, load_tools
+from app.tools.base import ParamError
 
 WEB_DIR = ROOT / "web"
 THEMES_DIR = ROOT / "themes"
@@ -98,6 +100,8 @@ def short_tokens(count: int | None) -> str:
 templates.env.filters["short_tokens"] = short_tokens
 adapters = load_adapters()
 health: dict[str, bool] = {}    # adapter name -> available; filled at startup
+tools = load_tools(CAPABILITIES_FILE)   # v0.3: programs the hub runs itself (app/tools/)
+tool_health: dict[str, bool] = {}   # tool name -> available; filled at startup
 presence = autoclose.Presence()  # which hub pages are open in the browser
 # Added to CSS and JS links, so a restarted hub never runs on cached files.
 ASSET_VERSION = str(int(time.time()))
@@ -125,6 +129,7 @@ async def lifespan(app: FastAPI):
         init_db(conn)
         fail_unfinished_runs(conn)
     health.update(check_health(adapters))
+    tool_health.update(check_tools(tools))
     if settings.close_with_browser:
         autoclose.watch(presence, _run_in_progress)
     yield
@@ -282,17 +287,20 @@ def send_task(
         if plan["error"]:
             context = {"project": project, **plan, "brief": None, **_task_context(form)}
             return templates.TemplateResponse(request, "_task.html", context)
-        route, brief = plan["route"], plan["brief"]
+        route = plan["route"]
+        # A tool gets the task's parameters, not a packed brief.
+        text = plan["brief"].text if plan["brief"] is not None else description
         follows = plan["followed"]["id"] if plan["followed"] is not None else None
         task_id = create_task(conn, project_id, title, description, type, agent, follows)
         run_id = start_run(conn, task_id, route.agent, plan["model"])
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"]])
     # A copy, so the settings for this run never leak into another.
-    adapter = copy.copy(adapters[route.agent])
+    adapter = copy.copy(tools.get(route.agent) or adapters[route.agent])
     adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
-    adapter.model = plan["model"]
+    if route.agent in adapters:
+        adapter.model = plan["model"]
     background.add_task(
-        _run_and_rescan, run_id, project_id, adapter, brief.text, Path(project["path"]), note
+        _run_and_rescan, run_id, project_id, adapter, text, Path(project["path"]), note
     )
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
@@ -423,9 +431,11 @@ def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
 
 @app.post("/health/recheck", response_class=HTMLResponse)
 def recheck_health(request: Request) -> HTMLResponse:
-    """Run the adapter checks again, then return the header list for htmx."""
+    """Run the adapter and tool checks again, then return the header list for htmx."""
     health.update(check_health(adapters))
-    return templates.TemplateResponse(request, "_health.html", {"health": health})
+    tool_health.update(check_tools(tools))
+    context = {"health": health, "tool_health": tool_health}
+    return templates.TemplateResponse(request, "_health.html", context)
 
 
 @app.post("/settings/theme")
@@ -467,6 +477,7 @@ def _page(request: Request, template: str, context: dict) -> HTMLResponse:
     context["themes"] = _themes()
     context["close_with_browser"] = settings.close_with_browser
     context["health"] = health
+    context["tool_health"] = tool_health
     context |= _sidebar_context(context.get("current_project_id"))
     return templates.TemplateResponse(request, template, context)
 
@@ -507,6 +518,7 @@ def _task_context(form: dict) -> dict:
         "form": form,
         "task_types": TASK_TYPES,
         "agents": [AUTO, *adapters],
+        "tools": list(tools),
         **_model_field_context(form.get("agent", AUTO), form.get("model", "")),
     }
 
@@ -562,7 +574,7 @@ def _plan_task(conn, project, form: dict) -> dict:
     """
     plan = {
         "route": None, "brief": None, "model": None, "model_notes": [], "error": None,
-        "followed": None,
+        "followed": None, "command": None,
     }
     followed, error = _followed_run(conn, project["id"], form.get("follows", ""))
     plan["followed"] = followed
@@ -577,6 +589,8 @@ def _plan_task(conn, project, form: dict) -> dict:
         return plan | {"error": "Pick a task type."}
     if not folder.is_dir():
         return plan | {"error": f"The project folder is missing: {folder}"}
+    if form["agent"] in tools:
+        return plan | _plan_tool(form, folder)
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     route = pick_agent(form["agent"], form["type"], project_type, load_routing(ROUTING_FILE),
                        health, _quota())
@@ -596,6 +610,20 @@ def _plan_task(conn, project, form: dict) -> dict:
         adapters[route.agent].output_rules or OUTPUT_RULES,
     )
     return plan | {"brief": brief, "model": model, "model_notes": notes}
+
+
+def _plan_tool(form: dict, folder: Path) -> dict:
+    """The plan for a task sent to a hub tool: no brief, no model, just the
+    command it would run (the description holds name=value parameters)."""
+    name = form["agent"]
+    route = pick_tool(name, tool_health, can_drive(name, CAPABILITIES_FILE))
+    if route.agent is None:
+        return {"route": route, "error": route.reason[0].upper() + route.reason[1:] + "."}
+    try:
+        command = tools[name].command_line(form["description"], folder)
+    except ParamError as exc:
+        return {"route": route, "error": f"{exc}. Write one name=value per line in the description."}
+    return {"route": route, "command": command}
 
 
 def _followed_run(conn, project_id: int, value: str):
@@ -629,5 +657,6 @@ def _run_context(run_id: int) -> dict:
     return {
         "run": run,
         "brief": brief,
+        "is_tool": run["agent"] in tools or bool(run["command"]),
         "files_changed": json.loads(run["files_changed"] or "[]"),
     }

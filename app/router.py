@@ -97,3 +97,20 @@ def pick_agent(
         return Route(agent=name, reason=f"{reason}; every available agent is low on quota, "
                      "so the least used one runs", skipped=skipped)
     return Route(agent=None, reason="no agent is available", skipped=skipped)
+
+
+def pick_tool(name: str, tool_health: Mapping[str, bool], drivers: list[str]) -> Route:
+    """Route a task to a tool the hub runs itself (v0.3). `drivers` is the
+    tool's `can_drive` from capabilities.yaml.
+
+    There is no fallback: a tool run is a fixed command, and handing it to an
+    agent instead would spend tokens the user did not ask to spend.
+    """
+    if name not in tool_health:
+        return Route(agent=None, reason=f"{name} has no tool adapter")
+    if "hub" not in drivers:
+        return Route(agent=None, reason=f"{name} is not set up to be run by the hub "
+                     "(add hub to its can_drive in config/capabilities.yaml)")
+    if not tool_health[name]:
+        return Route(agent=None, reason=f"{name} is unavailable: install it or put it on PATH, then press Recheck")
+    return Route(agent=name, reason="a tool the hub runs itself, no agent")

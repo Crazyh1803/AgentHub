@@ -61,6 +61,12 @@ agent-hub/
       codex.py
       gemini.py      # (added, v0.3) Gemini via the Antigravity CLI (`agy`)
       ollama.py      # (added, v0.2) local model via `ollama run`; answers only
+    tools/           # (added, v0.3) programs the hub runs itself, no agent
+      __init__.py    # finds every Tool subclass here; reads can_drive
+      base.py        # the Tool interface + name=value parameter parsing
+      openscad.py    # (v0.3 step 3) scad/*.scad -> stl/<name>.stl + .png
+      stl_preview.py # (v0.3 step 3) draws a PNG from an STL, no GPU; not a Tool
+      creality_print.py # (v0.3 step 4) slicer: stl/*.stl -> gcode/<name>.gcode
   types/             # project type templates
     game.yaml
     utility.yaml
@@ -72,6 +78,7 @@ agent-hub/
     routing.yaml
     capabilities.yaml
     settings.yaml    # (added) projects_root, db_path, default_theme, close_with_browser
+    gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
@@ -80,7 +87,7 @@ agent-hub/
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
       _assets.html   # asset table + Rescan button; htmx swaps it
-      _health.html   # adapter availability in the header + Recheck button
+      _health.html   # adapter and tool availability in the header + Recheck button
       _task.html     # task form, brief preview and Send button; htmx swaps it
       _runs.html     # run log table on the project page
       run.html       # one run
@@ -124,8 +131,8 @@ run in progress cannot be deleted.
 | Table | Columns |
 | --- | --- |
 | `projects` | `id`, `name` (unique), `type`, `status` (default `active`), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at` |
-| `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter name or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
-| `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out` |
+| `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
+| `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `command` (tool runs: the command line the hub ran; NULL for agents) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
 
 A run row is inserted when the run starts, so its id exists for the snapshot
@@ -384,7 +391,10 @@ sending a task creates one task and one run.
 3. `execute_run()`: write the brief to `runs/<id>-brief.md`; commit
    `hub: snapshot before run <id>` (always, because the brief file is new);
    run the adapter; `git add -A` and record the diff and changed files
-   against the snapshot commit; write `runs/<id>.md` (agent and routing
+   against the snapshot commit (*(v0.3)* with `config/gitattributes` as
+   git's `core.attributesFile`, so STL, G-code, 3MF, OBJ, GLB and .blend
+   files show as "Binary files ... differ" instead of their text; they are
+   still committed); write `runs/<id>.md` (agent and routing
    reason, times, exit code, output, stderr, diff); commit
    `hub: run <id> - <task title>`; save the result on the run row.
    `brief_path` is the brief file, relative to the project.
@@ -395,6 +405,121 @@ sending a task creates one task and one run.
 5. After the run the asset index is rescanned.
 6. The run page polls `GET /runs/<id>/status` every 2 seconds until the run
    has finished. The project page lists its runs, newest first.
+
+## Tool runs *(added, v0.3 step 2)*
+
+A tool is a program the hub runs itself, with no agent, so it spends no
+tokens (spec: `can_drive: [hub]`). A tool run is still a Run: same tables,
+same git snapshot and run commit, same `runs/<id>.md`. No sixth concept.
+
+- **Where:** `app/tools/`, one file per tool, beside (not inside)
+  `app/adapters/`. `app/tools/__init__.py` finds every `Tool` subclass, as
+  `app/adapters/__init__.py` does for agents. Deleting the folder and its
+  imports in `main.py` removes tools without touching agents. Process
+  launching is shared: `run_command()` and `check_command()` in
+  `app/adapters/base.py`, used by `Adapter` and `Tool` alike.
+- **Interface:** the same shape as an adapter, `available()` and
+  `run(text, workdir) -> RunResult`, so `execute_run()` takes either. A tool
+  sets `name` and `executable` and builds its arguments in
+  `command_args(params, workdir)`, or several argument lists in
+  `commands(params, workdir)`; they run in order and the run stops at the
+  first that fails (with several, each one's output is headed `$ <command>`).
+  The time limit applies to each command. Its `check_args` default to
+  `--version` (a tool has no login).
+- **Input:** no packed brief. The task's description is read as parameters,
+  one `name=value` per line (`parse_params()`; blank lines and `#` lines are
+  skipped). The text is saved as `runs/<id>-brief.md`, which the run page and
+  log call "Parameters". Bad input (a line that is not `name=value`, or
+  files the tool needs that are missing: `ParamError`) is refused in the form
+  before a run is created; if it reaches `run()` anyway it returns exit code
+  126 and runs nothing.
+- **Config:** the tool's `capabilities.yaml` entry. `can_drive` lists who may
+  run it: `hub` and/or agent names (agents use it through MCP, step 9). The
+  hub runs a tool only when `can_drive` includes `hub`. `run_timeout_minutes`
+  works as for agents. `executable` is the program's full path when it is
+  not on PATH; empty means the tool's own name on PATH. `load_tools()` hands
+  each tool its entry through `Tool.configure(entry)`; a tool with settings
+  of its own (Creality Print's presets) extends it.
+- **Input files:** `source_files()` in `app/tools/base.py` gives the files a
+  tool works on: the one named by the `file` parameter (must be inside the
+  project, with the right extension) or every matching file in the tool's
+  input folder.
+- **Routing:** a tool is picked only when it is named on the task (the Agent
+  list has a "Tools" group). `pick_tool()` in `app/router.py` refuses a tool
+  that has no adapter, is not `can_drive: [hub]`, or is unavailable. There is
+  no fallback to an agent: that would spend tokens the user did not ask to
+  spend.
+- **Preview and log:** the preview shows the exact command instead of a
+  brief. `RunResult.command` and the `runs.command` column hold the command
+  lines the hub ran, one per line, quoted as Windows passes them
+  (`subprocess.list2cmdline`); the run page and `runs/<id>.md` show Tool and Command
+  instead of Agent and Model.
+- **Health:** every tool's `available()` runs at startup and on Recheck,
+  shown in the header after the agents.
+- Hub exit codes now: 124 timed out, 125 hub error, 126 bad tool input,
+  127 not found.
+
+### OpenSCAD *(v0.3 step 3)*
+
+`app/tools/openscad.py`. For each `scad/<name>.scad` (or only the one named
+by the parameter `file=scad/<name>.scad`) it runs one command from the
+project folder, creating `stl/` first:
+
+```
+openscad -o stl/<name>.stl -D width=40 scad/<name>.scad
+```
+
+Every other parameter becomes `-D name=value`. Numbers, `true`, `false`,
+`undef`, `[vectors]` and `"quoted"` values pass as they are; other text is
+quoted as an OpenSCAD string (`scad_value()`). No `.scad` files, or a `file`
+outside the project, is bad input (126).
+
+The preview PNG is not OpenSCAD's: its PNG export needs an OpenGL offscreen
+view, which neither OpenSCAD 2021.01 nor the Nightly gets on Dan's laptop
+("Framebuffer Objects not supported", likely the virtual display adapter).
+After the STLs are made, `app/tools/stl_preview.py` draws
+`stl/<name>.png` from each one in plain Python (standard library only):
+512×512, a fixed three-quarter view from above, flat shading, a depth
+buffer, transparent background. It reads ASCII and binary STL. About half a
+second for a 2,000-face part; pure Python, so very large meshes are slower.
+A preview that fails is noted in stderr and does not fail the run. The hub
+uses the Nightly (`executable` in `capabilities.yaml`), which is much faster
+than 2021.01 for real parts.
+
+### Creality Print (slicer) *(v0.3 step 4)*
+
+`app/tools/creality_print.py`. Creality Print 7.3 (an OrcaSlicer fork) is
+the slicer; Dan chose it over PrusaSlicer and OrcaSlicer because it is
+installed and has his presets. Started plainly it opens the GUI, even with
+`--slice`; its headless mode is a hidden `--cli` switch. For each
+`stl/<name>.stl` (or only `file=stl/<name>.stl`):
+
+```
+CrealityPrint --cli --slice 0 --need-gcode-file
+    --load-settings "<machine>.json;<process>.json" --load-filaments <filament>.json
+    --outputdir gcode/<name> stl/<name>.stl
+```
+
+Without `--need-gcode-file` the G-code stays in Creality's temp folder. The
+hub then moves `gcode/<name>/plate_1.gcode` to `gcode/<name>.gcode` and
+removes `gcode/<name>/`, even when the slice fails; no G-code with exit code
+0 is a failure (exit 1). The health check is `--cli --help` (`--version`
+would open the GUI). CLI mode makes no Creality Cloud calls; it leaves
+scratch files in `%TEMP%\crealityprint_model`, as the GUI does.
+
+- **Presets** are Creality Print's own, by name (the file name without
+  `.json`). The entry in `capabilities.yaml` sets `profiles` (the system
+  presets folder, with `machine/`, `process/`, `filament/`), `user_profiles`
+  (presets saved in Creality Print) and the default `machine`, `process` and
+  `filament`. A task can pick others with `machine=`, `process=` and
+  `filament=`; any other parameter is refused, so a typo never slices with
+  the wrong settings.
+- **User presets** are looked up first. The CLI refuses them as saved (no
+  `"type"`, and it does not resolve their `inherits`, so it calls them
+  incompatible), so the hub merges each one onto its parents, user presets
+  first, down to the first system preset, and passes the merged copy from
+  `%TEMP%\agent-hub\creality_print\`. The merged copy keeps the system
+  preset's own `inherits`, which the CLI does resolve.
 
 ## Themes
 
