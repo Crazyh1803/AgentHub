@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.adapters.base import RunResult
-from app.tools.base import ParamError, Tool, parse_params
+from app.tools.base import ParamError, Tool, parse_params, source_files
 from app.tools.stl_preview import render_png
 
 SOURCE_DIR = "scad"
@@ -33,7 +33,7 @@ class OpenSCAD(Tool):
 
     def commands(self, params: dict[str, str], workdir: Path) -> list[list[str]]:
         params = dict(params)
-        sources = _sources(params.pop("file", ""), workdir)
+        sources = source_files(params.pop("file", ""), workdir, SOURCE_DIR, ".scad")
         defines = [arg for name, value in params.items() for arg in ("-D", f"{name}={scad_value(value)}")]
         return [
             ["-o", f"{OUTPUT_DIR}/{source.stem}.stl", *defines, source.relative_to(workdir).as_posix()]
@@ -48,7 +48,7 @@ class OpenSCAD(Tool):
         if result.exit_code != 0:
             return result
         notes, problems = [], []
-        for source in _sources(parse_params(text).get("file", ""), workdir):
+        for source in source_files(parse_params(text).get("file", ""), workdir, SOURCE_DIR, ".scad"):
             stl = workdir / OUTPUT_DIR / f"{source.stem}.stl"
             png = stl.with_suffix(".png")
             try:
@@ -74,18 +74,3 @@ def scad_value(value: str) -> str:
     if _LITERAL.fullmatch(value):
         return value
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-def _sources(chosen: str, workdir: Path) -> list[Path]:
-    """The .scad files to render: the one named by `file`, or all in scad/."""
-    if chosen:
-        source = (workdir / chosen).resolve()
-        if source.suffix != ".scad" or not source.is_relative_to(workdir.resolve()):
-            raise ParamError(f"file={chosen} must be a .scad file inside the project")
-        if not source.is_file():
-            raise ParamError(f"file={chosen} does not exist")
-        return [workdir / source.relative_to(workdir.resolve())]
-    sources = sorted((workdir / SOURCE_DIR).glob("*.scad"))
-    if not sources:
-        raise ParamError(f"There are no .scad files in {SOURCE_DIR}/")
-    return sources

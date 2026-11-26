@@ -71,6 +71,24 @@ openscad:                       # v0.3: a tool the hub runs itself (app/tools/op
   can_drive: [hub]              # agents join in v0.3 step 9 (MCP)
   good_for: [render_stl, render_png, set_parameters]
 
+creality_print:                 # v0.3: the slicer the hub runs itself (app/tools/creality_print.py)
+  route: cli
+  command: CrealityPrint --cli  # hidden headless mode; without --cli it opens the GUI
+  executable: C:/Program Files/Creality/Creality Print 7.3/CrealityPrint.exe
+  check: CrealityPrint --cli --help   # --version would open the GUI
+  auth: none
+  cost: free
+  run_timeout_minutes: 15       # per STL
+  can_drive: [hub]
+  # Presets by Creality Print's own names. A task can pick others with
+  # machine=, process= and filament=. User presets are looked up first.
+  profiles: C:/Program Files/Creality/Creality Print 7.3/resources/profiles/Creality
+  user_profiles: ~/AppData/Roaming/Creality/Creality Print/7.3/user/4798671848
+  machine: Creality K1 SE 0.4 nozzle
+  process: "0.20mm  Standard @Creality K1 SE 0.4 nozzle"   # two spaces: Creality's own name
+  filament: Generic PLA @Creality K1 SE 0.4 nozzle
+  good_for: [slice]
+
 ollama:                         # v0.2: a local model, free and offline
   route: cli
   command: ollama run <model>

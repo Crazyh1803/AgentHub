@@ -97,10 +97,20 @@ runner, then each tool on top of it. Every tool is one adapter file plus one
        - [x] Checked end to end on a throwaway hub: `width=50` and
              `hole=5` on a bracket gave `stl/bracket.stl` and
              `stl/bracket.png` in one run commit, no agent
-- [ ] 4. Slicer: `stl/*.stl` to `gcode/` with a profile from `config/`.
-       - [ ] Decide PrusaSlicer or OrcaSlicer first: the spec says
-             PrusaSlicer with Orca as fallback, the `3d-print` type says
-             `orcaslicer` and `config/creality.ini`
+- [x] 4. Slicer: `stl/*.stl` to `gcode/` with a profile from `config/`.
+       - [x] Decided (Dan, 2026-11-26): Creality Print 7.3, already
+             installed, instead of PrusaSlicer or OrcaSlicer. Its headless
+             mode is the hidden `--cli` switch (plus `--need-gcode-file`).
+             Presets are Creality Print's own, by name, set in
+             `capabilities.yaml`; the `3d-print` type now names
+             `creality_print` (no `config/creality.ini`)
+       - [x] Dan's own presets work: the hub merges them onto their parent,
+             because the CLI can't read them as saved
+       - [x] Checked end to end on a throwaway hub: OpenSCAD, then a slice
+             with "Quality Trees - Matte PLA" and "Soleyin Grey PLA" gave
+             `gcode/bracket.gcode` (tree supports, about 8 min)
+       - [x] Run logs no longer carry the text of STL or G-code files in
+             their diff (`config/gitattributes`): 425 KB to 4 KB per run
 - [ ] 5. 3D-print pipeline: one button on a `3d-print` project runs the
        type's `pipeline` (OpenSCAD, then slicer) as tool runs, stopping
        at the first failure

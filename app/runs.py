@@ -14,8 +14,10 @@ from pathlib import Path
 from app.adapters.base import Adapter, RunResult
 from app.db import connect
 from app.packer import fenced
+from app.settings import ROOT
 
 EXIT_HUB_ERROR = 125    # the hub itself failed (git, files), not the agent
+DIFF_ATTRIBUTES = ROOT / "config" / "gitattributes"    # file types whose text never goes in a diff
 
 
 class RunError(Exception):
@@ -158,7 +160,9 @@ def execute_run(
             result = adapter.run(brief, folder)
 
             _git(git, folder, "add", "-A")
-            result.diff = _git(git, folder, "diff", "--cached", base)
+            # Generated machine files (STL, G-code...) show as one line, not their text.
+            result.diff = _git(git, folder, "-c", f"core.attributesFile={DIFF_ATTRIBUTES.as_posix()}",
+                               "diff", "--cached", base)
             names = _git(git, folder, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", base)
             result.files_changed = names.splitlines()
             report = run_markdown(run, result, brief_path, route_note)

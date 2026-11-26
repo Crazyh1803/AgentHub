@@ -39,12 +39,37 @@ def parse_params(text: str) -> dict[str, str]:
     return params
 
 
+def source_files(chosen: str, workdir: Path, folder: str, suffix: str, hint: str = "") -> list[Path]:
+    """The files a tool works on: the one named by the `file` parameter
+    (inside the project, with this suffix), or every *<suffix> in folder/.
+    Raises ParamError when there are none."""
+    if chosen:
+        source = (workdir / chosen).resolve()
+        if source.suffix.lower() != suffix or not source.is_relative_to(workdir.resolve()):
+            raise ParamError(f"file={chosen} must be a {suffix} file inside the project")
+        if not source.is_file():
+            raise ParamError(f"file={chosen} does not exist")
+        return [workdir / source.relative_to(workdir.resolve())]
+    sources = sorted((workdir / folder).glob(f"*{suffix}"))
+    if not sources:
+        raise ParamError(f"There are no {suffix} files in {folder}/{hint}")
+    return sources
+
+
 class Tool:
     name: str
     executable: str                 # a name on PATH, or a full path (capabilities.yaml)
     check_args: list[str] = ["--version"]
     check_timeout_s: float = 30
     run_timeout_s: float = 600      # per command; the hub sets it from capabilities.yaml
+
+    def configure(self, entry: dict) -> None:
+        """Take settings from the tool's capabilities.yaml entry. `executable`
+        is a full path, for a program that isn't on PATH. A tool with
+        settings of its own extends this."""
+        path = entry.get("executable")
+        if isinstance(path, str) and path.strip():
+            self.executable = str(Path(path.strip()).expanduser())
 
     def command_args(self, params: dict[str, str], workdir: Path) -> list[str]:
         """Everything after the executable, built from the parameters. A tool

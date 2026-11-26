@@ -4,10 +4,10 @@ folders: [scad, stl, gcode, photos, notes, runs]
 default_agents:
   model: claude_code          # writes .scad
   cheap: ollama
-tools: [openscad, orcaslicer, printer]
+tools: [openscad, creality_print, printer]
 pipeline:                      # deterministic, no agent tokens
   - openscad: scad/*.scad -> stl/
-  - slicer:   "stl/*.stl -> gcode/ (profile: config/creality.ini)"
+  - creality_print: "stl/*.stl -> gcode/ (presets: config/capabilities.yaml)"
   - printer:  upload gcode, do not auto-start
 checklist:
   - Parameters exposed at top of .scad

@@ -17,9 +17,9 @@ HUB = "hub"
 
 
 def load_tools(capabilities_file: Path | None = None) -> dict[str, Tool]:
-    """One instance of each tool, keyed by its name. A tool's `executable` in
-    capabilities.yaml (a full path, for a program that isn't on PATH)
-    replaces the name the tool looks up."""
+    """One instance of each tool, keyed by its name, configured from its
+    capabilities.yaml entry (Tool.configure: `executable` and any settings
+    of the tool's own)."""
     tools = {}
     for module_info in pkgutil.iter_modules(__path__):
         if module_info.name == "base":
@@ -28,9 +28,8 @@ def load_tools(capabilities_file: Path | None = None) -> dict[str, Tool]:
         for value in vars(module).values():
             if isinstance(value, type) and issubclass(value, Tool) and value is not Tool:
                 tool = value()
-                path = _entry(value.name, capabilities_file).get("executable") if capabilities_file else None
-                if isinstance(path, str) and path.strip():
-                    tool.executable = str(Path(path.strip()).expanduser())
+                if capabilities_file is not None:
+                    tool.configure(_entry(value.name, capabilities_file))
                 tools[value.name] = tool
     return dict(sorted(tools.items()))
 

@@ -1,0 +1,11 @@
+# Files the hub never shows as text in a run's diff (runs/<id>.md, the run
+# page, the database). They are still committed; the diff just says
+# "Binary files ... differ". Used by app/runs.py as git's core.attributesFile,
+# so it applies to every project without changing the project.
+# One git attribute pattern per line; add your own.
+*.stl   -diff
+*.gcode -diff
+*.3mf   -diff
+*.obj   -diff
+*.glb   -diff
+*.blend -diff

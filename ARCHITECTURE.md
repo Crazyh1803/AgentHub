@@ -66,6 +66,7 @@ agent-hub/
       base.py        # the Tool interface + name=value parameter parsing
       openscad.py    # (v0.3 step 3) scad/*.scad -> stl/<name>.stl + .png
       stl_preview.py # (v0.3 step 3) draws a PNG from an STL, no GPU; not a Tool
+      creality_print.py # (v0.3 step 4) slicer: stl/*.stl -> gcode/<name>.gcode
   types/             # project type templates
     game.yaml
     utility.yaml
@@ -77,6 +78,7 @@ agent-hub/
     routing.yaml
     capabilities.yaml
     settings.yaml    # (added) projects_root, db_path, default_theme, close_with_browser
+    gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
@@ -389,7 +391,10 @@ sending a task creates one task and one run.
 3. `execute_run()`: write the brief to `runs/<id>-brief.md`; commit
    `hub: snapshot before run <id>` (always, because the brief file is new);
    run the adapter; `git add -A` and record the diff and changed files
-   against the snapshot commit; write `runs/<id>.md` (agent and routing
+   against the snapshot commit (*(v0.3)* with `config/gitattributes` as
+   git's `core.attributesFile`, so STL, G-code, 3MF, OBJ, GLB and .blend
+   files show as "Binary files ... differ" instead of their text; they are
+   still committed); write `runs/<id>.md` (agent and routing
    reason, times, exit code, output, stderr, diff); commit
    `hub: run <id> - <task title>`; save the result on the run row.
    `brief_path` is the brief file, relative to the project.
@@ -432,7 +437,13 @@ same git snapshot and run commit, same `runs/<id>.md`. No sixth concept.
   run it: `hub` and/or agent names (agents use it through MCP, step 9). The
   hub runs a tool only when `can_drive` includes `hub`. `run_timeout_minutes`
   works as for agents. `executable` is the program's full path when it is
-  not on PATH; empty means the tool's own name on PATH.
+  not on PATH; empty means the tool's own name on PATH. `load_tools()` hands
+  each tool its entry through `Tool.configure(entry)`; a tool with settings
+  of its own (Creality Print's presets) extends it.
+- **Input files:** `source_files()` in `app/tools/base.py` gives the files a
+  tool works on: the one named by the `file` parameter (must be inside the
+  project, with the right extension) or every matching file in the tool's
+  input folder.
 - **Routing:** a tool is picked only when it is named on the task (the Agent
   list has a "Tools" group). `pick_tool()` in `app/router.py` refuses a tool
   that has no adapter, is not `can_drive: [hub]`, or is unavailable. There is
@@ -474,6 +485,41 @@ second for a 2,000-face part; pure Python, so very large meshes are slower.
 A preview that fails is noted in stderr and does not fail the run. The hub
 uses the Nightly (`executable` in `capabilities.yaml`), which is much faster
 than 2021.01 for real parts.
+
+### Creality Print (slicer) *(v0.3 step 4)*
+
+`app/tools/creality_print.py`. Creality Print 7.3 (an OrcaSlicer fork) is
+the slicer; Dan chose it over PrusaSlicer and OrcaSlicer because it is
+installed and has his presets. Started plainly it opens the GUI, even with
+`--slice`; its headless mode is a hidden `--cli` switch. For each
+`stl/<name>.stl` (or only `file=stl/<name>.stl`):
+
+```
+CrealityPrint --cli --slice 0 --need-gcode-file
+    --load-settings "<machine>.json;<process>.json" --load-filaments <filament>.json
+    --outputdir gcode/<name> stl/<name>.stl
+```
+
+Without `--need-gcode-file` the G-code stays in Creality's temp folder. The
+hub then moves `gcode/<name>/plate_1.gcode` to `gcode/<name>.gcode` and
+removes `gcode/<name>/`, even when the slice fails; no G-code with exit code
+0 is a failure (exit 1). The health check is `--cli --help` (`--version`
+would open the GUI). CLI mode makes no Creality Cloud calls; it leaves
+scratch files in `%TEMP%\crealityprint_model`, as the GUI does.
+
+- **Presets** are Creality Print's own, by name (the file name without
+  `.json`). The entry in `capabilities.yaml` sets `profiles` (the system
+  presets folder, with `machine/`, `process/`, `filament/`), `user_profiles`
+  (presets saved in Creality Print) and the default `machine`, `process` and
+  `filament`. A task can pick others with `machine=`, `process=` and
+  `filament=`; any other parameter is refused, so a typo never slices with
+  the wrong settings.
+- **User presets** are looked up first. The CLI refuses them as saved (no
+  `"type"`, and it does not resolve their `inherits`, so it calls them
+  incompatible), so the hub merges each one onto its parents, user presets
+  first, down to the first system preset, and passes the merged copy from
+  `%TEMP%\agent-hub\creality_print\`. The merged copy keeps the system
+  preset's own `inherits`, which the CLI does resolve.
 
 ## Themes
 
