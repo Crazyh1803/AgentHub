@@ -16,8 +16,10 @@ from app.tools.base import Tool
 HUB = "hub"
 
 
-def load_tools() -> dict[str, Tool]:
-    """One instance of each tool, keyed by its name."""
+def load_tools(capabilities_file: Path | None = None) -> dict[str, Tool]:
+    """One instance of each tool, keyed by its name. A tool's `executable` in
+    capabilities.yaml (a full path, for a program that isn't on PATH)
+    replaces the name the tool looks up."""
     tools = {}
     for module_info in pkgutil.iter_modules(__path__):
         if module_info.name == "base":
@@ -25,7 +27,11 @@ def load_tools() -> dict[str, Tool]:
         module = importlib.import_module(f"{__name__}.{module_info.name}")
         for value in vars(module).values():
             if isinstance(value, type) and issubclass(value, Tool) and value is not Tool:
-                tools[value.name] = value()
+                tool = value()
+                path = _entry(value.name, capabilities_file).get("executable") if capabilities_file else None
+                if isinstance(path, str) and path.strip():
+                    tool.executable = str(Path(path.strip()).expanduser())
+                tools[value.name] = tool
     return dict(sorted(tools.items()))
 
 
@@ -37,10 +43,15 @@ def check_tools(tools: dict[str, Tool]) -> dict[str, bool]:
 def can_drive(name: str, capabilities_file: Path) -> list[str]:
     """Who may run the tool, from its `can_drive` in capabilities.yaml:
     `hub` (the hub itself, no agent) and/or agent names. [] if not set."""
+    drivers = _entry(name, capabilities_file).get("can_drive")
+    return [str(item) for item in drivers] if isinstance(drivers, list) else []
+
+
+def _entry(name: str, capabilities_file: Path) -> dict:
+    """The tool's entry in capabilities.yaml; {} if missing or unreadable."""
     try:
         data = yaml.safe_load(capabilities_file.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
-        return []
+        return {}
     entry = data.get(name) if isinstance(data, dict) else None
-    drivers = entry.get("can_drive") if isinstance(entry, dict) else None
-    return [str(item) for item in drivers] if isinstance(drivers, list) else []
+    return entry if isinstance(entry, dict) else {}

@@ -10,7 +10,7 @@
       <dt>Status</dt><dd>{% include "_run_status.html" %}</dd>
       {% if is_tool %}
       <dt>Tool</dt><dd>{{ run.agent }} <span class="muted">(run by the hub, no agent)</span></dd>
-      <dt>Command</dt><dd>{% if run.command %}<code>{{ run.command }}</code>{% else %}not run yet{% endif %}</dd>
+      <dt>Command</dt><dd>{% if run.command %}{% for line in run.command.splitlines() %}<code>{{ line }}</code>{{ "<br>"|safe if not loop.last }}{% endfor %}{% else %}not run yet{% endif %}</dd>
       {% else %}
       <dt>Agent</dt><dd>{{ run.agent }}{% if run.asked_agent != run.agent %} <span class="muted">(the task asked for {{ run.asked_agent }})</span>{% endif %}</dd>
       <dt>Model</dt><dd>{{ run.model or "the CLI's default" }}</dd>

@@ -100,7 +100,7 @@ def short_tokens(count: int | None) -> str:
 templates.env.filters["short_tokens"] = short_tokens
 adapters = load_adapters()
 health: dict[str, bool] = {}    # adapter name -> available; filled at startup
-tools = load_tools()            # v0.3: programs the hub runs itself (app/tools/)
+tools = load_tools(CAPABILITIES_FILE)   # v0.3: programs the hub runs itself (app/tools/)
 tool_health: dict[str, bool] = {}   # tool name -> available; filled at startup
 presence = autoclose.Presence()  # which hub pages are open in the browser
 # Added to CSS and JS links, so a restarted hub never runs on cached files.

@@ -181,7 +181,8 @@ def run_markdown(run: sqlite3.Row, result: RunResult, brief_path: str, route_not
     """The text of runs/<id>.md."""
     agent = f"{result.agent} ({route_note})" if route_note else result.agent
     if result.command:      # a tool run: no agent, no model
-        who = [f"- Tool: {agent}", f"- Command: `{result.command}`"]
+        commands = "".join(f"\n  - `{line}`" for line in result.command.splitlines())
+        who = [f"- Tool: {agent}", f"- Commands:{commands}"]
     else:
         who = [f"- Agent: {agent}", f"- Model: {run['model'] or 'the CLI default'}"]
     lines = [

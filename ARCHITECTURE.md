@@ -64,6 +64,8 @@ agent-hub/
     tools/           # (added, v0.3) programs the hub runs itself, no agent
       __init__.py    # finds every Tool subclass here; reads can_drive
       base.py        # the Tool interface + name=value parameter parsing
+      openscad.py    # (v0.3 step 3) scad/*.scad -> stl/<name>.stl + .png
+      stl_preview.py # (v0.3 step 3) draws a PNG from an STL, no GPU; not a Tool
   types/             # project type templates
     game.yaml
     utility.yaml
@@ -414,18 +416,23 @@ same git snapshot and run commit, same `runs/<id>.md`. No sixth concept.
 - **Interface:** the same shape as an adapter, `available()` and
   `run(text, workdir) -> RunResult`, so `execute_run()` takes either. A tool
   sets `name` and `executable` and builds its arguments in
-  `command_args(params, workdir)`. Its `check_args` default to `--version`
-  (a tool has no login).
+  `command_args(params, workdir)`, or several argument lists in
+  `commands(params, workdir)`; they run in order and the run stops at the
+  first that fails (with several, each one's output is headed `$ <command>`).
+  The time limit applies to each command. Its `check_args` default to
+  `--version` (a tool has no login).
 - **Input:** no packed brief. The task's description is read as parameters,
   one `name=value` per line (`parse_params()`; blank lines and `#` lines are
   skipped). The text is saved as `runs/<id>-brief.md`, which the run page and
-  log call "Parameters". Bad parameters are refused in the form before a run
-  is created; if they reach `run()` anyway it returns exit code 126 and runs
-  nothing.
+  log call "Parameters". Bad input (a line that is not `name=value`, or
+  files the tool needs that are missing: `ParamError`) is refused in the form
+  before a run is created; if it reaches `run()` anyway it returns exit code
+  126 and runs nothing.
 - **Config:** the tool's `capabilities.yaml` entry. `can_drive` lists who may
   run it: `hub` and/or agent names (agents use it through MCP, step 9). The
   hub runs a tool only when `can_drive` includes `hub`. `run_timeout_minutes`
-  works as for agents.
+  works as for agents. `executable` is the program's full path when it is
+  not on PATH; empty means the tool's own name on PATH.
 - **Routing:** a tool is picked only when it is named on the task (the Agent
   list has a "Tools" group). `pick_tool()` in `app/router.py` refuses a tool
   that has no adapter, is not `can_drive: [hub]`, or is unavailable. There is
@@ -433,12 +440,40 @@ same git snapshot and run commit, same `runs/<id>.md`. No sixth concept.
   spend.
 - **Preview and log:** the preview shows the exact command instead of a
   brief. `RunResult.command` and the `runs.command` column hold the command
-  line the hub ran; the run page and `runs/<id>.md` show Tool and Command
+  lines the hub ran, one per line, quoted as Windows passes them
+  (`subprocess.list2cmdline`); the run page and `runs/<id>.md` show Tool and Command
   instead of Agent and Model.
 - **Health:** every tool's `available()` runs at startup and on Recheck,
   shown in the header after the agents.
-- Hub exit codes now: 124 timed out, 125 hub error, 126 bad tool parameters,
+- Hub exit codes now: 124 timed out, 125 hub error, 126 bad tool input,
   127 not found.
+
+### OpenSCAD *(v0.3 step 3)*
+
+`app/tools/openscad.py`. For each `scad/<name>.scad` (or only the one named
+by the parameter `file=scad/<name>.scad`) it runs one command from the
+project folder, creating `stl/` first:
+
+```
+openscad -o stl/<name>.stl -D width=40 scad/<name>.scad
+```
+
+Every other parameter becomes `-D name=value`. Numbers, `true`, `false`,
+`undef`, `[vectors]` and `"quoted"` values pass as they are; other text is
+quoted as an OpenSCAD string (`scad_value()`). No `.scad` files, or a `file`
+outside the project, is bad input (126).
+
+The preview PNG is not OpenSCAD's: its PNG export needs an OpenGL offscreen
+view, which neither OpenSCAD 2021.01 nor the Nightly gets on Dan's laptop
+("Framebuffer Objects not supported", likely the virtual display adapter).
+After the STLs are made, `app/tools/stl_preview.py` draws
+`stl/<name>.png` from each one in plain Python (standard library only):
+512×512, a fixed three-quarter view from above, flat shading, a depth
+buffer, transparent background. It reads ASCII and binary STL. About half a
+second for a 2,000-face part; pure Python, so very large meshes are slower.
+A preview that fails is noted in stderr and does not fail the run. The hub
+uses the Nightly (`executable` in `capabilities.yaml`), which is much faster
+than 2021.01 for real parts.
 
 ## Themes
 

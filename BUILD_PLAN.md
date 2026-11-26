@@ -87,9 +87,16 @@ runner, then each tool on top of it. Every tool is one adapter file plus one
              `run()` shape; parameters are `name=value` lines in the task
              description; no fallback from a tool to an agent. No real
              tool yet: tested with a stand-in that runs Python
-- [ ] 3. OpenSCAD: render `scad/*.scad` to `stl/` and a preview PNG,
+- [x] 3. OpenSCAD: render `scad/*.scad` to `stl/` and a preview PNG,
        with `-D name=value` parameter overrides from the task form, so a
        dimension change costs zero tokens. Test with a tiny `.scad`.
+       - [x] OpenSCAD Nightly (2026.11.26), path in `capabilities.yaml`.
+             Neither it nor 2021.01 can export PNG on this laptop (no
+             OpenGL offscreen view), so the hub draws the preview from the
+             STL in plain Python (Dan's choice, 2026-11-26)
+       - [x] Checked end to end on a throwaway hub: `width=50` and
+             `hole=5` on a bracket gave `stl/bracket.stl` and
+             `stl/bracket.png` in one run commit, no agent
 - [ ] 4. Slicer: `stl/*.stl` to `gcode/` with a profile from `config/`.
        - [ ] Decide PrusaSlicer or OrcaSlicer first: the spec says
              PrusaSlicer with Orca as fallback, the `3d-print` type says

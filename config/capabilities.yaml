@@ -60,6 +60,17 @@ gemini:                         # v0.3: Antigravity CLI (`agy`), Google AI Pro l
     refresh_minutes: 5          # how often the hub asks agy again
   good_for: [code, review, docs]
 
+openscad:                       # v0.3: a tool the hub runs itself (app/tools/openscad.py)
+  route: cli
+  command: openscad
+  executable: C:/Program Files/OpenSCAD (Nightly)/openscad.com   # empty: `openscad` on PATH
+  check: openscad --version
+  auth: none
+  cost: free
+  run_timeout_minutes: 10       # per command: one STL (the hub draws the PNG)
+  can_drive: [hub]              # agents join in v0.3 step 9 (MCP)
+  good_for: [render_stl, render_png, set_parameters]
+
 ollama:                         # v0.2: a local model, free and offline
   route: cli
   command: ollama run <model>

@@ -5,19 +5,22 @@ A tool has the same shape as an agent adapter (`available()` and
 any other Run. The difference is the input: a tool gets no packed brief, only
 the task's description read as `name=value` parameters, and it spends no
 agent tokens. A tool is one subclass in its own file that sets `name` and
-`executable` and builds its command line in `command_args()`.
+`executable` and builds its command line in `command_args()`, or several
+command lines in `commands()`.
 """
 
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
 from app.adapters.base import RunResult, check_command, make_result, run_command
 
-EXIT_BAD_INPUT = 126    # the hub could not read the parameters; nothing was run
+EXIT_BAD_INPUT = 126    # the hub could not use the task's input; nothing was run
 
 
 class ParamError(ValueError):
-    """A line of the task's parameters is not `name=value`."""
+    """The task's input can't be used: a line is not `name=value`, or the
+    files the tool needs are missing."""
 
 
 def parse_params(text: str) -> dict[str, str]:
@@ -38,39 +41,59 @@ def parse_params(text: str) -> dict[str, str]:
 
 class Tool:
     name: str
-    executable: str                 # looked up on PATH with shutil.which
+    executable: str                 # a name on PATH, or a full path (capabilities.yaml)
     check_args: list[str] = ["--version"]
     check_timeout_s: float = 30
-    run_timeout_s: float = 600      # the hub sets it from capabilities.yaml
+    run_timeout_s: float = 600      # per command; the hub sets it from capabilities.yaml
 
     def command_args(self, params: dict[str, str], workdir: Path) -> list[str]:
-        """Everything after the executable, built from the parameters."""
+        """Everything after the executable, built from the parameters. A tool
+        that runs one command sets this; one that runs several sets commands()."""
         raise NotImplementedError
 
+    def commands(self, params: dict[str, str], workdir: Path) -> list[list[str]]:
+        """The argument lists to run, in order; the run stops at the first
+        that fails. Raises ParamError when the input can't be used."""
+        return [self.command_args(params, workdir)]
+
     def command_line(self, text: str, workdir: Path) -> str:
-        """The command as text, for the preview and the run log. Raises
-        ParamError for bad parameters."""
-        return _joined(self.executable, self.command_args(parse_params(text), workdir))
+        """The commands as text, one per line, for the preview and the run
+        log. Raises ParamError for bad input."""
+        commands = self.commands(parse_params(text), workdir)
+        return "\n".join(_joined(self.executable, args) for args in commands)
 
     def available(self) -> bool:
-        """True if the program is on PATH and its check (--version) passes."""
+        """True if the program is found and its check (--version) passes."""
         return check_command(self.executable, self.check_args, self.check_timeout_s)
 
     def run(self, text: str, workdir: Path) -> RunResult:
-        """Read the parameters from text, run the program, wait."""
+        """Read the parameters from text, run each command, wait."""
+        started = datetime.now(timezone.utc)
         try:
-            params = parse_params(text)
-            args = self.command_args(params, workdir)
+            commands = self.commands(parse_params(text), workdir)
         except ParamError as exc:
-            result = make_result(self.name, datetime.now(timezone.utc), EXIT_BAD_INPUT, "", str(exc))
-            result.command = f"{self.executable} (not run: bad parameters)"
+            result = make_result(self.name, started, EXIT_BAD_INPUT, "", str(exc))
+            result.command = f"{self.executable} (not run: bad input)"
             return result
-        result = run_command(self.name, self.executable, args, workdir, self.run_timeout_s)
-        result.command = _joined(self.executable, args)
+        lines = [_joined(self.executable, args) for args in commands]
+        several = len(commands) > 1
+        out, err, exit_code = [], [], 0
+        for line, args in zip(lines, commands):
+            one = run_command(self.name, self.executable, args, workdir, self.run_timeout_s)
+            # With several commands, each one's output is headed by its command line.
+            head = f"$ {line}\n" if several else ""
+            if one.stdout.strip() or several:
+                out.append(f"{head}{one.stdout}".rstrip())
+            if one.stderr.strip():
+                err.append(f"{head}{one.stderr}".rstrip())
+            exit_code = one.exit_code
+            if exit_code != 0:
+                break
+        result = make_result(self.name, started, exit_code, "\n\n".join(out), "\n\n".join(err))
+        result.command = "\n".join(lines)
         return result
 
 
 def _joined(executable: str, args: list[str]) -> str:
-    """The command line as text; arguments with spaces are quoted."""
-    quoted = (f'"{arg}"' if not arg or any(c.isspace() for c in arg) else arg for arg in args)
-    return " ".join([executable, *quoted])
+    """The command line as text, quoted the way Windows passes it."""
+    return subprocess.list2cmdline([executable, *args])
