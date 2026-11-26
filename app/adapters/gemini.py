@@ -37,7 +37,7 @@ class Gemini(Adapter):
 def read_events(result: RunResult) -> RunResult:
     """Replace the raw event stream with the final reply, its token counts
     and, on failure, the CLI's error. Output with no result event is kept
-    as it is, so nothing the CLI wrote is lost."""
+    as it is, so nothing the CLI wrote is lost, and is a failure."""
     final = None
     for line in result.stdout.splitlines():
         try:
@@ -47,6 +47,12 @@ def read_events(result: RunResult) -> RunResult:
         if isinstance(event, dict) and event.get("event") == "result":
             final = event.get("result") or {}
     if final is None:
+        # A finished turn always ends with a result event. agy can still exit
+        # 0 without one (a permission headless mode can't ask for was
+        # denied): the run did nothing, so it failed.
+        if result.exit_code == 0:
+            result.exit_code = 1
+            result.stderr = result.stderr.strip() or "agy finished without a reply"
         return result
 
     result.stdout = str(final.get("response") or "")

@@ -925,9 +925,11 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   events back. The run's output is the final `result` event's reply; its
   `usage` fills `tokens_in` / `tokens_out`. A result that isn't `SUCCESS`
   makes the run fail with the CLI's error. Output with no result event is
-  kept as it is.
+  kept as it is, and the run fails even if agy exited 0 (it does when
+  headless mode denies a permission it can't ask for).
 - `--mode accept-edits --sandbox`: edits files without asking; terminal
-  commands are restricted.
+  commands are restricted, and in headless mode denied (open question in
+  `BUILD_PLAN.md`, v0.3 done criteria).
 - Health check: `agy models`, which lists the account's models.
 - Routing: last in `routing.yaml`'s `fallback`, after Claude Code and Codex.
   No task type defaults to it; you can also pick it on the task.
