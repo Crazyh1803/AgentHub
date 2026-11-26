@@ -41,8 +41,9 @@ v0.1 is done when Dan can create a project, send a task to Claude Code or Codex 
 
 - Usage tracking and quota-aware routing (v0.2)
 - Local Qwen/Ollama worker (v0.2)
-- Gemini, Grok, Blender, ComfyUI, OpenSCAD, printer adapters (v0.3)
+- Gemini, Blender, ComfyUI, OpenSCAD, printer adapters (v0.3)
 - Local AI installer wizard, MCP server, theme sharing (later)
+- Grok adapter (last, before going public; no per-token spend until then)
 - Multi-user, cloud sync, auth
 
 **Done criteria**
@@ -248,7 +249,7 @@ Every service the hub can reach, and how, lives in one file the router reads. Ro
 | Ollama (local Qwen) | REST API `localhost:11434` | `ollama run` CLI | Free | v0.2 |
 | Usage stats | ccusage (reads local logs) | Own parser of `~/.claude/projects` and `~/.codex/sessions` | Free | v0.2 |
 | Gemini | Gemini CLI | Gemini API | Subscription (Google AI Pro) | v0.3 |
-| Grok | xAI API | Browser | Per-token | v0.3 |
+| Grok | xAI API | Browser | Per-token | Last (before going public) |
 | OpenSCAD | CLI `openscad -o out.stl -D w=40 part.scad` | OpenSCAD MCP server | Free | v0.3 |
 | Slicer | PrusaSlicer CLI `--export-gcode` | OrcaSlicer CLI | Free | v0.3 |
 | Creality printer | Moonraker REST API, port 7125 | Manual upload | Free | v0.3 (see next section) |
@@ -340,6 +341,6 @@ Ship the core first, then the token savings, then the creative and printing tool
 
 - [ ] Root the K1 SE and install Moonraker (see Creality printer section)
 - [ ] Does your Google AI Pro plan include Gemini CLI quota, and how much?
-- [ ] Grok: worth paying per token, or drop it until there's a clear job for it?
+- [x] Grok: deferred to the very end, before going public; no per-token spend until then (Dan, 2026-11-26)
 - [ ] Name for the app ("Agent Hub" is a placeholder)
 - [ ] Open source it from day one, or keep it private until v0.3?
