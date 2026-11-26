@@ -55,3 +55,67 @@ Known gaps, left for Dan to decide:
   projects folder and database path are edited in `config/settings.yaml`.
 - `CLAUDE.md` refers to `SPEC.md`, but the file is named
   `Agent Hub — v0.1 Spec.md`.
+
+# Build plan, v0.3 (draft, written 2026-11-26)
+
+Not started. `CLAUDE.md` still puts v0.3 out of scope until Dan says go.
+Same working style as v0.1: one step at a time, tests after each step, stop
+for review. Grok moved to the very end of all production (Dan, 2026-11-26):
+no paid-per-token work until the hub is ready to share publicly.
+
+Order: the free, subscription-backed agent first, then the hub's own tool
+runner, then each tool on top of it. Every tool is one adapter file plus one
+`capabilities.yaml` entry, and is deletable on its own.
+
+- [ ] 1. Gemini adapter: `adapters/gemini.py` running Gemini CLI headless
+       (`gemini -p`, brief on stdin), `available()` via a login/version
+       check, an entry in `capabilities.yaml` and an optional row in
+       `routing.yaml`; tests like `test_adapters.py`
+       - [ ] Answer first: does Google AI Pro include Gemini CLI quota,
+             and how much? (open question in the spec)
+       - [ ] Usage gauge only if the CLI's local logs expose usage
+             (or ccusage reads them); otherwise no gauge, not a guess
+- [ ] 2. Tool runs (the foundation for steps 3-7): the router can send a
+       task to a tool the hub runs with no agent (`can_drive: [hub]`).
+       A tool run is still a Run (command, output, files made, duration,
+       exit code, `runs/<id>.md`), so no sixth concept. Decide with Dan:
+       tool adapters live in `adapters/` beside the agents, or in a
+       `tools/` folder with the same `available()` / `run()` shape.
+       Update `ARCHITECTURE.md` in the same change.
+- [ ] 3. OpenSCAD: render `scad/*.scad` to `stl/` and a preview PNG,
+       with `-D name=value` parameter overrides from the task form, so a
+       dimension change costs zero tokens. Test with a tiny `.scad`.
+- [ ] 4. Slicer: `stl/*.stl` to `gcode/` with a profile from `config/`.
+       - [ ] Decide PrusaSlicer or OrcaSlicer first: the spec says
+             PrusaSlicer with Orca as fallback, the `3d-print` type says
+             `orcaslicer` and `config/creality.ini`
+- [ ] 5. 3D-print pipeline: one button on a `3d-print` project runs the
+       type's `pipeline` (OpenSCAD, then slicer) as tool runs, stopping
+       at the first failure
+- [ ] 6. Printer (Creality K1 SE via Moonraker, port 7125): show state,
+       temperatures and progress; upload G-code; never start a print
+       automatically; log each print to `runs/` with the settings used.
+       Printer address goes in `config/`.
+       - [ ] Blocked until Dan roots the K1 SE and installs Moonraker
+             (Guilouz helper script); until then, manual upload only
+- [ ] 7. Blender: run `blender --background --python <script>` as a tool
+       run (scene info, preview PNG, GLB export), output into the
+       project's `assets/`
+- [ ] 8. ComfyUI: queue an API-format workflow JSON on
+       `localhost:8188`, poll for the result, save images to `assets/`
+       with a sidecar `.json` (workflow, prompt, seed)
+- [ ] 9. MCP config for agents: the hub writes (never proxies) the MCP
+       entries that let Claude Code / Codex / Gemini drive Blender,
+       OpenSCAD and ComfyUI themselves (blender-mcp, openscad-mcp,
+       comfyui-mcp-server). Opt-in per project; blender-mcp can run
+       arbitrary code, so local only and off by default.
+- [ ] 10. Walk through v0.3 done criteria (to be written with Dan before
+        step 1), update `ARCHITECTURE.md` and the README
+
+## After v0.3
+
+- Later items from the spec: local AI installer wizard, MCP server,
+  theme sharing
+- **Last, before going public:** Grok adapter (xAI API, paid per token).
+  Only once Dan decides to spend on it; the browser fallback in the spec
+  stays out (official APIs and CLIs only, rule 7).
