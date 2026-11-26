@@ -1,10 +1,15 @@
-{# While the run is going this section reloads itself every 2 seconds. #}
-<div id="run" {% if run.finished_at is none %}hx-get="/runs/{{ run.id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+{# While the run (or its pipeline) is going this section reloads itself every 2 seconds. #}
+<div id="run" {% if run.finished_at is none or pipeline_running %}hx-get="/runs/{{ run.id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   <section class="panel">
     <h2>Run #{{ run.id }}: {{ run.title }}</h2>
     <dl>
       {% if run.follows_run_id %}
       <dt>Follows</dt><dd><a href="/runs/{{ run.follows_run_id }}">run #{{ run.follows_run_id }}</a></dd>
+      {% endif %}
+      {% if next_runs %}
+      <dt>Next</dt><dd>{% for next in next_runs %}<a href="/runs/{{ next.id }}">run #{{ next.id }}: {{ next.title }}</a>{{ "<br>"|safe if not loop.last }}{% endfor %}</dd>
+      {% elif pipeline_running and run.finished_at is not none %}
+      <dt>Next</dt><dd class="muted">the pipeline is starting the next step…</dd>
       {% endif %}
       <dt>Project</dt><dd><a href="/projects/{{ run.project_id }}">{{ run.project_name }}</a></dd>
       <dt>Status</dt><dd>{% include "_run_status.html" %}</dd>

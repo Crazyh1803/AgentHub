@@ -52,6 +52,7 @@ agent-hub/
     runs.py          # (added) tasks and runs: records them, executes one run around git
     autoclose.py     # (added) stops the server when the last hub page is closed
     router.py        # reads routing.yaml, picks the agent for a task
+    pipeline.py      # (added, v0.3 step 5) runs a project type's pipeline as chained tool runs
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
     usage_tap.py     # (added, v0.2) Claude Code status-line command: saves Claude's quota
     adapters/
@@ -89,6 +90,7 @@ agent-hub/
       _assets.html   # asset table + Rescan button; htmx swaps it
       _health.html   # adapter and tool availability in the header + Recheck button
       _task.html     # task form, brief preview and Send button; htmx swaps it
+      _pipeline.html # (added, v0.3) the type's pipeline: steps, parameters, Run button
       _runs.html     # run log table on the project page
       run.html       # one run
       _run.html      # the run's details; reloads itself every 2 s while running
@@ -520,6 +522,39 @@ scratch files in `%TEMP%\crealityprint_model`, as the GUI does.
   first, down to the first system preset, and passes the merged copy from
   `%TEMP%\agent-hub\creality_print\`. The merged copy keeps the system
   preset's own `inherits`, which the CLI does resolve.
+
+## Pipeline *(added, v0.3 step 5)*
+
+`app/pipeline.py`. A project type may list a `pipeline`: tool names in
+order, each with a short description (`3d-print`: `openscad`, then
+`creality_print`, then `printer`). A project of that type shows a Pipeline
+panel (`_pipeline.html`) above the task form, with one parameter box per
+step and a Run pipeline button (`POST /projects/<id>/pipeline`).
+
+- **Steps** (`load_steps()`): `ready` (the tool exists and `pick_tool()`
+  allows it), `blocked` (it exists but is unavailable or not
+  `can_drive: [hub]`; the pipeline will not start) or `missing` (no tool
+  yet, e.g. `printer` until step 6; shown as "not built yet" and skipped).
+- **Checks before anything runs:** no blocked step, the project not busy,
+  every step's parameters are `name=value` lines, and the first step can
+  build its commands now. Later steps work on what earlier ones make (the
+  slicer needs the STLs), so their full check happens when they run; bad
+  input there is exit code 126 and stops the pipeline.
+- **Running:** each ready step is an ordinary tool run: its own task
+  (title `<title>: step i of n, <tool>`, type `other`, the step's
+  parameters as its description), run, snapshot and run commit, and
+  `runs/<id>.md` noting `step i of n of the pipeline`. Each step's task
+  follows the run before it (`follows_run_id`), so the run page links
+  "Follows" and "Next" (`followed_by()` in `app/runs.py`). `start()` makes
+  the first run before the redirect to its page; `finish()` runs the steps
+  in a background task, rescans the assets after each, and stops at the
+  first non-zero exit code. Still five concepts: a pipeline is not stored,
+  only its tasks and runs are.
+- **Busy:** from `start()` until `finish()` returns (even if a step
+  crashes) the project is in `pipeline._active`. Sending a task, starting
+  another pipeline or deleting the project is refused meanwhile, and the
+  hub does not close with the browser. A run page keeps polling while its
+  pipeline runs, so the "Next" link appears without a reload.
 
 ## Themes
 

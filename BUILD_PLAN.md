@@ -111,9 +111,15 @@ runner, then each tool on top of it. Every tool is one adapter file plus one
              `gcode/bracket.gcode` (tree supports, about 8 min)
        - [x] Run logs no longer carry the text of STL or G-code files in
              their diff (`config/gitattributes`): 425 KB to 4 KB per run
-- [ ] 5. 3D-print pipeline: one button on a `3d-print` project runs the
+- [x] 5. 3D-print pipeline: one button on a `3d-print` project runs the
        type's `pipeline` (OpenSCAD, then slicer) as tool runs, stopping
        at the first failure
+       - [x] One parameter box per step; each step is its own task and run,
+             following the one before. `printer` shows as "not built yet"
+             and is skipped until step 6
+       - [x] Checked end to end on a throwaway hub: `width=60`, `hole=5`,
+             then Trees + Soleyin presets gave the STL, preview PNG and
+             G-code in two run commits from one button press
 - [ ] 6. Printer (Creality K1 SE via Moonraker, port 7125): show state,
        temperatures and progress; upload G-code; never start a print
        automatically; log each print to `runs/` with the settings used.

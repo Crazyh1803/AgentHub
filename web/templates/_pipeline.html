@@ -1,0 +1,34 @@
+{# The project type's one-button pipeline (v0.3 step 5); htmx swaps it on an error. #}
+<section id="pipeline" class="panel">
+  <h2>Pipeline</h2>
+  <p class="muted">Runs each step below in order as a tool run (no agent, no tokens) and stops at the first that fails. Each step's parameters are one <code>name=value</code> per line; leave them empty for the defaults.</p>
+  {% if pipeline_error %}
+  <p class="error" role="alert">{{ pipeline_error }}</p>
+  {% endif %}
+  <form hx-post="/projects/{{ project.id }}/pipeline" hx-target="#pipeline" hx-swap="outerHTML">
+    <label>
+      Title
+      <input type="text" name="title" value="{{ pipeline_form.title or 'Print pipeline' }}">
+    </label>
+    <ol class="pipeline">
+      {% for step in pipeline_steps %}
+      <li>
+        <strong>{{ step.tool }}</strong>{% if step.note %} <span class="muted">{{ step.note }}</span>{% endif %}
+        {% if step.state == "ready" %}
+        <label>
+          Parameters for {{ step.tool }}
+          <textarea name="params_{{ step.tool }}" rows="2">{{ pipeline_form["params_" ~ step.tool] or "" }}</textarea>
+        </label>
+        {% elif step.state == "missing" %}
+        <p class="muted">Not built yet: skipped.</p>
+        {% else %}
+        <p class="error">{{ step.reason }}</p>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    <div class="actions">
+      <button type="submit" hx-disabled-elt="this">Run pipeline</button>
+    </div>
+  </form>
+</section>
