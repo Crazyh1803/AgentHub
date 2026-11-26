@@ -1,0 +1,19 @@
+{# The printer's live state (v0.3 step 6), read-only; polls itself. #}
+<section id="printer" class="panel" hx-get="/projects/{{ project.id }}/printer" hx-trigger="{{ 'load delay:10s' if printer is defined else 'load' }}" hx-swap="outerHTML">
+  <h2>Printer</h2>
+  {% if printer is not defined %}
+  <p class="muted">Asking the printer...</p>
+  {% elif printer.error %}
+  <p class="muted">{{ printer.error }}</p>
+  {% else %}
+  <dl>
+    <dt>State</dt><dd>{{ printer.state }}{% if printer.filename %}: <code>{{ printer.filename }}</code>{% endif %}</dd>
+    {% if printer.state in ("printing", "paused") %}
+    <dt>Progress</dt><dd><progress max="100" value="{{ printer.progress }}">{{ printer.progress }}%</progress> {{ printer.progress }}%, {{ (printer.print_duration_s // 60) }} min</dd>
+    {% endif %}
+    <dt>Extruder</dt><dd>{{ printer.extruder }}</dd>
+    <dt>Bed</dt><dd>{{ printer.bed }}</dd>
+  </dl>
+  {% endif %}
+  <p class="muted">The hub only uploads G-code (the printer step); start prints on the printer.</p>
+</section>

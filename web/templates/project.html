@@ -11,6 +11,7 @@
 </section>
 {% include "_assets.html" %}
 {% if pipeline_steps %}{% include "_pipeline.html" %}{% endif %}
+{% if has_printer %}{% include "_printer.html" %}{% endif %}
 {% include "_agent_tools.html" %}
 {% include "_task.html" %}
 {% include "_runs.html" %}

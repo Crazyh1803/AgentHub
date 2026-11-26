@@ -120,12 +120,17 @@ runner, then each tool on top of it. Every tool is one adapter file plus one
        - [x] Checked end to end on a throwaway hub: `width=60`, `hole=5`,
              then Trees + Soleyin presets gave the STL, preview PNG and
              G-code in two run commits from one button press
-- [ ] 6. Printer (Creality K1 SE via Moonraker, port 7125): show state,
+- [x] 6. Printer (Creality K1 SE via Moonraker, port 7125): show state,
        temperatures and progress; upload G-code; never start a print
        automatically; log each print to `runs/` with the settings used.
        Printer address goes in `config/`.
-       - [ ] Blocked until Dan roots the K1 SE and installs Moonraker
-             (Guilouz helper script); until then, manual upload only
+       - [x] Built ahead of the printer (Dan, 2026-11-26) and tested
+             against a stand-in Moonraker: upload with `print=false` only,
+             slicer settings in the run log, status panel, the pipeline
+             skips it while the printer is off
+       - [ ] Real check: once Dan roots the K1 SE and installs Moonraker
+             (Guilouz helper script), set `url` under `printer` in
+             `capabilities.yaml` and upload one G-code
 - [x] 7. Blender: run `blender --background --python <script>` as a tool
        run (scene info, preview PNG, GLB export), output into the
        project's `assets/`

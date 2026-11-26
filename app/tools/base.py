@@ -62,6 +62,7 @@ class Tool:
     check_args: list[str] = ["--version"]
     check_timeout_s: float = 30
     run_timeout_s: float = 600      # per command; the hub sets it from capabilities.yaml
+    optional: bool = False          # a pipeline skips it, instead of refusing to start, while it can't run
 
     def configure(self, entry: dict) -> None:
         """Take settings from the tool's capabilities.yaml entry. `executable`

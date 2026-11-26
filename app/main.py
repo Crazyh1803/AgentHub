@@ -238,8 +238,20 @@ def project_page(request: Request, project_id: int, follow: int | None = None) -
             **_task_context(form),
             **_pipeline_context(project),
             **_agent_tools_context(project),
+            "has_printer": _has_printer(project),
         }
     return _page(request, "project.html", context)
+
+
+@app.get("/projects/{project_id}/printer", response_class=HTMLResponse)
+def printer_status(request: Request, project_id: int) -> HTMLResponse:
+    """The printer's live state for the project page (read-only, polled)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if not _has_printer(project):
+        raise HTTPException(status_code=404)
+    context = {"project": project, "printer": tools["printer"].status()}
+    return templates.TemplateResponse(request, "_printer.html", context)
 
 
 @app.post("/projects/{project_id}/agent-tools", response_class=HTMLResponse)
@@ -686,6 +698,11 @@ def _pipeline_context(project, form: dict | None = None) -> dict:
     steps = pipeline.load_steps(project_type, tools, tool_health,
                                 lambda tool: can_drive(tool, CAPABILITIES_FILE))
     return {"pipeline_steps": steps, "pipeline_form": form or {}, "pipeline_error": None}
+
+
+def _has_printer(project) -> bool:
+    """A project whose type lists the printer, and the printer tool exists."""
+    return "printer" in tools and "printer" in (load_types(TYPES_DIR).get(project["type"], {}).get("tools") or [])
 
 
 def _agent_tools_on(folder: Path) -> bool:

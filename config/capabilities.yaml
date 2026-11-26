@@ -115,6 +115,16 @@ comfyui:                        # v0.3: a tool the hub runs itself (app/tools/co
   out: assets/generated         # where images go, inside the project
   good_for: [images, textures, concept_art]
 
+printer:                        # v0.3: Klipper/Moonraker printer (app/tools/printer.py)
+  route: http
+  url:                          # e.g. http://192.168.1.50:7125 once the K1 SE runs Moonraker; empty: unavailable
+  check: GET /server/info
+  auth: none
+  cost: free
+  run_timeout_minutes: 10
+  can_drive: [hub]              # uploads only, never starts a print; agents don't get it
+  good_for: [upload_gcode, printer_status]
+
 ollama:                         # v0.2: a local model, free and offline
   route: cli
   command: ollama run <model>
