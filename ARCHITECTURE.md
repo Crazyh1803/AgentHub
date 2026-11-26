@@ -927,9 +927,11 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   makes the run fail with the CLI's error. Output with no result event is
   kept as it is, and the run fails even if agy exited 0 (it does when
   headless mode denies a permission it can't ask for).
-- `--mode accept-edits --sandbox`: edits files without asking; terminal
-  commands are restricted, and in headless mode denied (open question in
-  `BUILD_PLAN.md`, v0.3 done criteria).
+- `--mode accept-edits --sandbox`: edits files without asking. Headless
+  mode denies any terminal command no rule allows, so the run also passes
+  `--settings {"permissions": {"allow": ["command(*)"]}}` (this run only,
+  never saved); the sandbox keeps commands from writing outside the
+  project, temp folders excepted, like Codex's `workspace-write`.
 - Health check: `agy models`, which lists the account's models.
 - Routing: last in `routing.yaml`'s `fallback`, after Claude Code and Codex.
   No task type defaults to it; you can also pick it on the task.

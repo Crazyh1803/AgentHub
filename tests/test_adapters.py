@@ -1,3 +1,4 @@
+import json
 """Adapter tests use the Python interpreter as a stand-in CLI, so they need
 neither claude nor codex installed and spend no quota."""
 
@@ -259,4 +260,6 @@ def test_gemini_runs_agy_headless_with_edits_and_a_sandbox():
     assert args[args.index("--input-format") + 1] == "stream-json"
     assert args[args.index("--mode") + 1] == "accept-edits"
     assert "--sandbox" in args
+    # Terminal commands are allowed, for this run only, inside the sandbox.
+    assert json.loads(args[args.index("--settings") + 1]) == {"permissions": {"allow": ["command(*)"]}}
     assert args[-2:] == ["--model", "gemini-4-neon-low"]
