@@ -59,6 +59,7 @@ agent-hub/
       base.py        # the Adapter interface + RunResult
       claude_code.py
       codex.py
+      gemini.py      # (added, v0.3) Gemini via the Antigravity CLI (`agy`)
       ollama.py      # (added, v0.2) local model via `ollama run`; answers only
   types/             # project type templates
     game.yaml
@@ -627,3 +628,32 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   No usage reader (it is free), so the router never skips it for quota.
 - Known gap: the hub doesn't share agent-kit's one-heavy-job lock, so a
   Qwen run started from the hub can overlap an `ak-comfy`/`ak-blender` job.
+
+*(added)* v0.3 step 1, Gemini (`app/adapters/gemini.py`):
+
+- Google retired the old `gemini` CLI for individual accounts ("no longer
+  supported for Gemini Code Assist for individuals"), so the adapter runs the
+  Antigravity CLI, `agy`, signed in with the Google account.
+- `agy --print` takes the prompt only as an argument, which would break the
+  "brief on stdin" rule. The adapter sends the brief as one stream-json
+  message on stdin (`--input-format stream-json`) and reads stream-json
+  events back. The run's output is the final `result` event's reply; its
+  `usage` fills `tokens_in` / `tokens_out`. A result that isn't `SUCCESS`
+  makes the run fail with the CLI's error. Output with no result event is
+  kept as it is.
+- `--mode accept-edits --sandbox`: edits files without asking; terminal
+  commands are restricted.
+- Health check: `agy models`, which lists the account's models.
+- Routing: last in `routing.yaml`'s `fallback`, after Claude Code and Codex.
+  No task type defaults to it; you can also pick it on the task.
+- Usage (`agy_usage` reader in `app/usage.py`): `agy` keeps no quota on disk,
+  but `agy -p /usage --output-format stream-json` is a local command (no
+  model turn, no tokens) that fetches the real 5-hour and weekly limits per
+  model group. The reader takes the group named in `capabilities.yaml`
+  (`group: Gemini Models`), turns "remaining" into "used", and is
+  "measured". It asks `agy` at most every `refresh_minutes` (default 5) and
+  reuses the last reading in between, since a call takes a few seconds.
+  The router's quota check then covers Gemini like the others.
+- Known gaps: when the cached reading expires, the page that triggers the
+  refresh waits for `agy` (a few seconds). Its gauges show quota only: no
+  burn rate or token totals, since agy's logs aren't read.

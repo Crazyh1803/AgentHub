@@ -184,3 +184,59 @@ def test_claude_note_explains_a_snapshot_without_quota(tmp_path):
     assert "sent no rate_limits" in note and "cwd, model" in note
     note = read_usage(snapshot_config(tmp_path, {"rate_limits": None, "error": "JSONDecodeError: x"}), NOW)["claude_code"].note
     assert note == "The status-line tap failed: JSONDecodeError: x"
+
+
+# Trimmed from a real `agy -p /usage --output-format stream-json` reply.
+AGY_GROUPS = [
+    {"name": "Gemini Models", "buckets": [
+        {"window": "weekly", "remaining_fraction": 0.75, "reset_time": "2026-12-03T08:07:50Z"},
+        {"window": "5h", "remaining_fraction": 0.05, "reset_time": "2026-11-23T13:07:50Z"},
+    ]},
+    {"name": "Claude and GPT models", "buckets": [
+        {"window": "5h", "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"},
+    ]},
+]
+
+
+def test_agy_quota_becomes_measured_windows():
+    from app.usage import usage_from_agy
+
+    usage = usage_from_agy("gemini", AGY_GROUPS, "Gemini Models", NOW)
+    windows = {w.name: w for w in usage.windows}
+    assert usage.confidence == "measured"
+    assert round(windows["5h"].pct_used, 2) == 0.95
+    assert round(windows["week"].pct_used, 2) == 0.25
+    assert windows["week"].resets_at == "2026-12-03T08:07:50+00:00"
+    assert usage.near_limit is True             # the 5-hour window is 95% used
+
+
+def test_agy_unused_group_has_no_reset_time():
+    from app.usage import usage_from_agy
+
+    usage = usage_from_agy("gemini", AGY_GROUPS, "Claude and GPT models", NOW)
+    window = next(w for w in usage.windows if w.name == "5h")
+    assert (window.pct_used, window.resets_at) == (0.0, None)
+
+
+def test_agy_without_the_group_is_unknown_with_a_reason():
+    from app.usage import usage_from_agy
+
+    usage = usage_from_agy("gemini", [], "Gemini Models", NOW)
+    assert usage.confidence == "unknown"
+    assert usage.tightest is None
+    assert "Gemini Models" in usage.note
+
+
+def test_agy_is_asked_at_most_once_per_refresh_interval(monkeypatch, tmp_path):
+    from app import usage as usage_module
+
+    calls = []
+    monkeypatch.setattr(usage_module, "_ask_agy", lambda command: calls.append(command) or AGY_GROUPS)
+    monkeypatch.setattr(usage_module, "_agy_last", {"at": None, "usage": None})
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("gemini:\n  usage:\n    reader: agy_usage\n    command: agy\n", encoding="utf-8")
+
+    first = read_usage(caps, NOW)["gemini"]
+    second = read_usage(caps, NOW)["gemini"]
+    assert calls == ["agy"]
+    assert first is second and first.confidence == "measured"

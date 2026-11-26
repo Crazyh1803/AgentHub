@@ -58,7 +58,7 @@ Known gaps, left for Dan to decide:
 
 # Build plan, v0.3 (draft, written 2026-11-26)
 
-Not started. `CLAUDE.md` still puts v0.3 out of scope until Dan says go.
+Started 2026-11-26 (Dan: "let's begin building the gemini integration").
 Same working style as v0.1: one step at a time, tests after each step, stop
 for review. Grok moved to the very end of all production (Dan, 2026-11-26):
 no paid-per-token work until the hub is ready to share publicly.
@@ -67,14 +67,15 @@ Order: the free, subscription-backed agent first, then the hub's own tool
 runner, then each tool on top of it. Every tool is one adapter file plus one
 `capabilities.yaml` entry, and is deletable on its own.
 
-- [ ] 1. Gemini adapter: `adapters/gemini.py` running Gemini CLI headless
-       (`gemini -p`, brief on stdin), `available()` via a login/version
-       check, an entry in `capabilities.yaml` and an optional row in
-       `routing.yaml`; tests like `test_adapters.py`
-       - [ ] Answer first: does Google AI Pro include Gemini CLI quota,
-             and how much? (open question in the spec)
-       - [ ] Usage gauge only if the CLI's local logs expose usage
-             (or ccusage reads them); otherwise no gauge, not a guess
+- [x] 1. Gemini adapter: `adapters/gemini.py`, an entry in
+       `capabilities.yaml`, tests in `test_adapters.py`
+       - [x] Quota: Dan's AI Pro plan, signed in with Google. The old
+             `gemini` CLI (0.66) is refused for individual accounts, so
+             the adapter runs the Antigravity CLI `agy` (1.5.18) instead
+       - [x] Usage gauge: real quota from `agy -p /usage` (no tokens
+             spent), re-asked at most every 5 minutes. Token counts per
+             run come from its output
+       - [x] Routing: last in the fallback, after Claude Code and Codex
 - [ ] 2. Tool runs (the foundation for steps 3-7): the router can send a
        task to a tool the hub runs with no agent (`can_drive: [hub]`).
        A tool run is still a Run (command, output, files made, duration,
