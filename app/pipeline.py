@@ -33,7 +33,9 @@ _lock = threading.Lock()
 class Step:
     tool: str
     note: str           # the type's description of the step
-    state: str          # "ready", "blocked" (exists but can't run) or "missing" (not built yet)
+    # "ready", "blocked" (exists but can't run), "missing" (not built yet) or
+    # "skipped" (an optional tool, such as the printer, that can't run now)
+    state: str
     reason: str = ""
 
 
@@ -51,7 +53,9 @@ def load_steps(project_type: Mapping, tools: Mapping, tool_health: Mapping[str, 
             steps.append(Step(tool, note, "missing", "not built yet, skipped"))
             continue
         route = pick_tool(tool, tool_health, drivers(tool))
-        if route.agent is None:
+        if route.agent is None and getattr(tools[tool], "optional", False):
+            steps.append(Step(tool, note, "skipped", route.reason + "; skipped"))
+        elif route.agent is None:
             steps.append(Step(tool, note, "blocked", route.reason))
         else:
             steps.append(Step(tool, note, "ready"))

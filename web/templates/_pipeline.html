@@ -21,6 +21,8 @@
         </label>
         {% elif step.state == "missing" %}
         <p class="muted">Not built yet: skipped.</p>
+        {% elif step.state == "skipped" %}
+        <p class="muted">{{ step.reason }}.</p>
         {% else %}
         <p class="error">{{ step.reason }}</p>
         {% endif %}

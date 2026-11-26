@@ -661,3 +661,14 @@ def test_turning_agent_tools_on_gives_agent_runs_the_hub_server(client, fake_age
 
     client.post("/projects/1/agent-tools", data={"on": "0"})
     assert not (folder / ".mcp.json").exists()
+
+
+def test_a_3d_print_project_shows_the_printer_panel(client, monkeypatch):
+    from app.tools.printer import Printer
+    monkeypatch.setattr(main, "tools", {"printer": Printer()})      # no address set
+    client.post("/projects", data={"name": "Bracket", "type": "3d-print"})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    assert 'id="printer"' in client.get("/projects/1").text
+    assert "set `url`" in client.get("/projects/1/printer").text
+    assert 'id="printer"' not in client.get("/projects/2").text
+    assert client.get("/projects/2/printer").status_code == 404

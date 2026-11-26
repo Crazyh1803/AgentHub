@@ -72,6 +72,7 @@ agent-hub/
       creality_print.py # (v0.3 step 4) slicer: stl/*.stl -> gcode/<name>.gcode
       blender.py     # (v0.3 step 7) .blend -> scene info, preview PNG, GLB
       comfyui.py     # (v0.3 step 8) queues a workflow on ComfyUI over HTTP, saves images + sidecars
+      printer.py     # (v0.3 step 6) uploads G-code to Moonraker (never prints); live status
       scripts/       # run inside other programs, never imported by the hub (no __init__.py)
         blender_hub.py # the Blender side of blender.py
   types/             # project type templates
@@ -590,6 +591,29 @@ a run says to start it (agent-kit's `ak-comfy` does) and press Recheck.
   by `ak-qwen`, `ak-comfy`, `ak-blender`). Hub tool runs don't take that
   lock, so a hub Blender or ComfyUI run can overlap an agent-kit job.
 
+### Printer (Moonraker) *(v0.3 step 6)*
+
+`app/tools/printer.py`, for the Creality K1 SE once it runs Moonraker (any
+Klipper/Moonraker printer works). `url` under `printer` in
+`capabilities.yaml`; empty means unavailable.
+
+- **Run**: uploads each `gcode/*.gcode` (or `file=`) with
+  `POST /server/files/upload` (`root=gcodes`, `path=<project folder name>`,
+  `print=false`). **It never starts a print**: there is no parameter for
+  it, `print=` is refused, and only the upload is ever POSTed. The log
+  records the printer's state and temperatures and the slicer settings
+  read from the G-code's `; name = value` comments (presets, layer height,
+  temperatures, infill, supports, filament used), so `runs/<id>.md` keeps
+  what was sent with which settings. Nothing to upload is 126 ("slice
+  first"); unreachable is 127.
+- **Pipeline**: the last step of `3d-print`. `optional = True`, so while
+  the printer is off the pipeline skips it instead of refusing to start.
+- **Status panel** (`_printer.html`, `GET /projects/<id>/printer`) on
+  projects whose type lists `printer`: state, file, progress and
+  temperatures from `/printer/objects/query`, read-only, refreshed every
+  10 s.
+- **Agents** don't get it (`can_drive: [hub]`).
+
 ## Pipeline *(added, v0.3 step 5)*
 
 `app/pipeline.py`. A project type may list a `pipeline`: tool names in
@@ -600,8 +624,9 @@ step and a Run pipeline button (`POST /projects/<id>/pipeline`).
 
 - **Steps** (`load_steps()`): `ready` (the tool exists and `pick_tool()`
   allows it), `blocked` (it exists but is unavailable or not
-  `can_drive: [hub]`; the pipeline will not start) or `missing` (no tool
-  yet, e.g. `printer` until step 6; shown as "not built yet" and skipped).
+  `can_drive: [hub]`; the pipeline will not start), `skipped` (an
+  `optional` tool, the printer, that can't run now: the rest still runs)
+  or `missing` (no such tool; shown as "not built yet" and skipped).
 - **Checks before anything runs:** no blocked step, the project not busy,
   every step's parameters are `name=value` lines, and the first step can
   build its commands now. Later steps work on what earlier ones make (the
