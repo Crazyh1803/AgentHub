@@ -100,6 +100,21 @@ blender:                        # v0.3: a tool the hub runs itself (app/tools/bl
   can_drive: [hub]              # agents join in v0.3 step 9 (blender-mcp)
   good_for: [scene_info, render_preview, export_glb]
 
+comfyui:                        # v0.3: a tool the hub runs itself (app/tools/comfyui.py)
+  route: http
+  url: http://127.0.0.1:8188    # the hub never starts ComfyUI; ak-comfy does
+  check: GET /system_stats      # unavailable while the server isn't running
+  auth: none
+  cost: free
+  run_timeout_minutes: 10       # per image
+  can_drive: [hub]              # agents join in v0.3 step 9 (comfyui-mcp-server)
+  # API-format workflows (Workflow > Export (API)). A project's own
+  # workflows/ folder is searched first, then these.
+  workflows: [~/agent-kit/workflows]
+  workflow: z-image-turbo       # the default
+  out: assets/generated         # where images go, inside the project
+  good_for: [images, textures, concept_art]
+
 ollama:                         # v0.2: a local model, free and offline
   route: cli
   command: ollama run <model>

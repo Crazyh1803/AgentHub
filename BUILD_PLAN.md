@@ -135,9 +135,18 @@ runner, then each tool on top of it. Every tool is one adapter file plus one
              headless on the GPU), `assets/models/<name>.glb`
        - [x] Checked end to end on a throwaway hub: a `game` project's
              `.blend` gave info, preview and GLB in one run, all indexed
-- [ ] 8. ComfyUI: queue an API-format workflow JSON on
+- [x] 8. ComfyUI: queue an API-format workflow JSON on
        `localhost:8188`, poll for the result, save images to `assets/`
        with a sidecar `.json` (workflow, prompt, seed)
+       - [x] HTTP with urllib; the hub never starts ComfyUI (unavailable
+             while it's down). Parameters: prompt, workflow, seed, count,
+             out. Prompt and seed go where `ak-comfy` puts them
+       - [x] Checked end to end on a throwaway hub with ComfyUI 0.42.1
+             (started by `ak-comfy`): two 1024x1024 textures with
+             z-image-turbo, seeds 11 and 12, in 44 s, saved to
+             `assets/textures/` with sidecars and indexed
+       - [ ] Known gap: hub tool runs don't take agent-kit's one-heavy-job
+             lock
 - [ ] 9. MCP config for agents: the hub writes (never proxies) the MCP
        entries that let Claude Code / Codex / Gemini drive Blender,
        OpenSCAD and ComfyUI themselves (blender-mcp, openscad-mcp,

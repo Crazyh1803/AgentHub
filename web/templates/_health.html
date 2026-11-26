@@ -5,7 +5,7 @@
   </span>
   {% endfor %}
   {% for name, available in (tool_health or {}).items() %}
-  <span class="agent tool {{ 'up' if available else 'down' }}" title="{{ name }} (a tool the hub runs): {{ 'installed' if available else 'not found on PATH; install it, then press Recheck' }}">
+  <span class="agent tool {{ 'up' if available else 'down' }}" title="{{ name }} (a tool the hub runs): {{ 'ready' if available else 'not installed, or not running; fix that, then press Recheck' }}">
     {{ name }}: {{ "available" if available else "unavailable" }}
   </span>
   {% endfor %}
