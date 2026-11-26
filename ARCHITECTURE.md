@@ -61,6 +61,9 @@ agent-hub/
       codex.py
       gemini.py      # (added, v0.3) Gemini via the Antigravity CLI (`agy`)
       ollama.py      # (added, v0.2) local model via `ollama run`; answers only
+    tools/           # (added, v0.3) programs the hub runs itself, no agent
+      __init__.py    # finds every Tool subclass here; reads can_drive
+      base.py        # the Tool interface + name=value parameter parsing
   types/             # project type templates
     game.yaml
     utility.yaml
@@ -80,7 +83,7 @@ agent-hub/
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
       _assets.html   # asset table + Rescan button; htmx swaps it
-      _health.html   # adapter availability in the header + Recheck button
+      _health.html   # adapter and tool availability in the header + Recheck button
       _task.html     # task form, brief preview and Send button; htmx swaps it
       _runs.html     # run log table on the project page
       run.html       # one run
@@ -124,8 +127,8 @@ run in progress cannot be deleted.
 | Table | Columns |
 | --- | --- |
 | `projects` | `id`, `name` (unique), `type`, `status` (default `active`), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at` |
-| `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter name or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
-| `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out` |
+| `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
+| `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `command` (tool runs: the command line the hub ran; NULL for agents) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
 
 A run row is inserted when the run starts, so its id exists for the snapshot
@@ -395,6 +398,47 @@ sending a task creates one task and one run.
 5. After the run the asset index is rescanned.
 6. The run page polls `GET /runs/<id>/status` every 2 seconds until the run
    has finished. The project page lists its runs, newest first.
+
+## Tool runs *(added, v0.3 step 2)*
+
+A tool is a program the hub runs itself, with no agent, so it spends no
+tokens (spec: `can_drive: [hub]`). A tool run is still a Run: same tables,
+same git snapshot and run commit, same `runs/<id>.md`. No sixth concept.
+
+- **Where:** `app/tools/`, one file per tool, beside (not inside)
+  `app/adapters/`. `app/tools/__init__.py` finds every `Tool` subclass, as
+  `app/adapters/__init__.py` does for agents. Deleting the folder and its
+  imports in `main.py` removes tools without touching agents. Process
+  launching is shared: `run_command()` and `check_command()` in
+  `app/adapters/base.py`, used by `Adapter` and `Tool` alike.
+- **Interface:** the same shape as an adapter, `available()` and
+  `run(text, workdir) -> RunResult`, so `execute_run()` takes either. A tool
+  sets `name` and `executable` and builds its arguments in
+  `command_args(params, workdir)`. Its `check_args` default to `--version`
+  (a tool has no login).
+- **Input:** no packed brief. The task's description is read as parameters,
+  one `name=value` per line (`parse_params()`; blank lines and `#` lines are
+  skipped). The text is saved as `runs/<id>-brief.md`, which the run page and
+  log call "Parameters". Bad parameters are refused in the form before a run
+  is created; if they reach `run()` anyway it returns exit code 126 and runs
+  nothing.
+- **Config:** the tool's `capabilities.yaml` entry. `can_drive` lists who may
+  run it: `hub` and/or agent names (agents use it through MCP, step 9). The
+  hub runs a tool only when `can_drive` includes `hub`. `run_timeout_minutes`
+  works as for agents.
+- **Routing:** a tool is picked only when it is named on the task (the Agent
+  list has a "Tools" group). `pick_tool()` in `app/router.py` refuses a tool
+  that has no adapter, is not `can_drive: [hub]`, or is unavailable. There is
+  no fallback to an agent: that would spend tokens the user did not ask to
+  spend.
+- **Preview and log:** the preview shows the exact command instead of a
+  brief. `RunResult.command` and the `runs.command` column hold the command
+  line the hub ran; the run page and `runs/<id>.md` show Tool and Command
+  instead of Agent and Model.
+- **Health:** every tool's `available()` runs at startup and on Recheck,
+  shown in the header after the agents.
+- Hub exit codes now: 124 timed out, 125 hub error, 126 bad tool parameters,
+  127 not found.
 
 ## Themes
 

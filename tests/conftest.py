@@ -1,3 +1,4 @@
+import sys
 from contextlib import closing
 from datetime import datetime, timezone
 
@@ -8,6 +9,7 @@ from app import main
 from app.adapters.base import Adapter, RunResult
 from app.db import connect, init_db
 from app.settings import Settings
+from app.tools.base import Tool
 
 
 class FakeAgent(Adapter):
@@ -27,6 +29,21 @@ class FakeAgent(Adapter):
             agent=self.name, started_at=now, finished_at=now, duration_s=1.5,
             exit_code=self.exit_code, stdout=f"got {len(brief)} characters", stderr="",
         )
+
+
+class FakeTool(Tool):
+    """Stands in for a program like openscad: Python writes the parameters it
+    was given to out/params.txt."""
+
+    name = "faketool"
+    executable = sys.executable
+    script = (
+        "import pathlib, sys; out = pathlib.Path('out'); out.mkdir(exist_ok=True); "
+        "(out / 'params.txt').write_text(' '.join(sys.argv[1:])); print('rendered')"
+    )
+
+    def command_args(self, params, workdir):
+        return ["-c", self.script, *(f"{name}={value}" for name, value in sorted(params.items()))]
 
 
 @pytest.fixture

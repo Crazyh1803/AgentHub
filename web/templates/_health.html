@@ -4,5 +4,10 @@
     {{ name }}: {{ "available" if available else "unavailable" }}
   </span>
   {% endfor %}
+  {% for name, available in (tool_health or {}).items() %}
+  <span class="agent tool {{ 'up' if available else 'down' }}" title="{{ name }} (a tool the hub runs): {{ 'installed' if available else 'not found on PATH; install it, then press Recheck' }}">
+    {{ name }}: {{ "available" if available else "unavailable" }}
+  </span>
+  {% endfor %}
   <button class="quiet" hx-post="/health/recheck" hx-target="#health" hx-swap="outerHTML">Recheck</button>
 </div>

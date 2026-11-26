@@ -76,13 +76,17 @@ runner, then each tool on top of it. Every tool is one adapter file plus one
              spent), re-asked at most every 5 minutes. Token counts per
              run come from its output
        - [x] Routing: last in the fallback, after Claude Code and Codex
-- [ ] 2. Tool runs (the foundation for steps 3-7): the router can send a
+- [x] 2. Tool runs (the foundation for steps 3-7): the router can send a
        task to a tool the hub runs with no agent (`can_drive: [hub]`).
        A tool run is still a Run (command, output, files made, duration,
        exit code, `runs/<id>.md`), so no sixth concept. Decide with Dan:
        tool adapters live in `adapters/` beside the agents, or in a
        `tools/` folder with the same `available()` / `run()` shape.
        Update `ARCHITECTURE.md` in the same change.
+       - [x] Dan chose `app/tools/` (2026-11-26). Same `available()` /
+             `run()` shape; parameters are `name=value` lines in the task
+             description; no fallback from a tool to an agent. No real
+             tool yet: tested with a stand-in that runs Python
 - [ ] 3. OpenSCAD: render `scad/*.scad` to `stl/` and a preview PNG,
        with `-D name=value` parameter overrides from the task form, so a
        dimension change costs zero tokens. Test with a tiny `.scad`.
