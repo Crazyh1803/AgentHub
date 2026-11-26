@@ -1,0 +1,38 @@
+<nav id="sidebar" class="sidebar" aria-label="Projects"
+     hx-get="/sidebar{% if current_project_id %}?current={{ current_project_id }}{% endif %}"
+     hx-trigger="every 10s [document.visibilityState === 'visible'], projects-changed from:body"
+     hx-swap="outerHTML">
+  <div class="sidebar-head">
+    <a class="sidebar-title" href="/">Projects</a>
+    <a class="sidebar-add" href="/#new-project" title="New project" aria-label="New project"></a>
+    <button type="button" class="sidebar-toggle" onclick="toggleSidebar()"
+            aria-controls="sidebar-list" aria-label="Collapse or expand the projects sidebar"
+            title="Collapse or expand"></button>
+  </div>
+  {% if sidebar %}
+  <ul id="sidebar-list" class="sidebar-list">
+    {% for item in sidebar %}
+    <li class="sidebar-item{% if item.id == current_project_id %} current{% endif %}{% if item.pinned %} pinned{% endif %}">
+      <a href="/projects/{{ item.id }}" title="{{ item.name }}"
+         {% if item.id == current_project_id %}aria-current="page"{% endif %}>
+        <span class="side-initial" aria-hidden="true">{{ item.name[:1] }}</span>
+        <span class="side-name">{{ item.name }}</span>
+        {% if item.state in ("running", "failed") %}
+        <span class="dot {{ item.state }}" role="img"
+              aria-label="{{ 'Run in progress' if item.state == 'running' else 'Last run failed' }}"
+              title="{{ 'Run in progress' if item.state == 'running' else 'Last run failed' }}"></span>
+        {% endif %}
+      </a>
+      <button type="button" class="pin{% if item.pinned %} on{% endif %}"
+              hx-post="/projects/{{ item.id }}/pin" hx-target="#sidebar" hx-swap="outerHTML"
+              hx-vals='{"pinned": "{{ 0 if item.pinned else 1 }}", "current": "{{ current_project_id or '' }}"}'
+              aria-pressed="{{ 'true' if item.pinned else 'false' }}"
+              aria-label="{{ 'Unpin' if item.pinned else 'Pin' }} {{ item.name }}"
+              title="{{ 'Unpin' if item.pinned else 'Pin to top' }}"></button>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p id="sidebar-list" class="sidebar-empty muted">No projects yet.</p>
+  {% endif %}
+</nav>

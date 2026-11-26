@@ -11,4 +11,7 @@
   --radius: 12px;
   /* Which gauges draw the usage strip: a file in web/gauges/. */
   --gauge-style: dial;
+  /* Sidebar: a soft card; the defaults in base.css cover the rest. */
+  --sidebar-width: 16rem;
+  --sidebar-current-bg: #f4ede4;
 }

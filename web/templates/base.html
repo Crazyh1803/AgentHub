@@ -4,9 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Agent Hub{% endblock %}</title>
+  <script>try { if (localStorage.getItem("agenthub.sidebar") === "collapsed") document.documentElement.classList.add("sidebar-collapsed"); } catch (e) {}</script>
   <link id="theme" rel="stylesheet" href="/themes/{{ theme }}.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/static/base.css?v={{ asset_version }}">
   <script src="/static/vendor/htmx.min.js" defer></script>
+  <script src="/static/sidebar.js?v={{ asset_version }}" defer></script>
+  <script src="/static/dialogs.js?v={{ asset_version }}" defer></script>
   <script src="/static/gauges/gauges.js?v={{ asset_version }}" defer></script>
   <script src="/static/gauges/dial.js?v={{ asset_version }}" defer></script>
   <script src="/static/gauges/terminal.js?v={{ asset_version }}" defer></script>
@@ -24,9 +27,14 @@
       {% endfor %}
     </select>
   </header>
-  <div id="usage" hx-get="/usage" hx-trigger="load" hx-swap="outerHTML"></div>
-  <main>
-    {% block content %}{% endblock %}
-  </main>
+  <div class="layout">
+    {% include "_sidebar.html" %}
+    <div class="content">
+      <div id="usage" hx-get="/usage" hx-trigger="load" hx-swap="outerHTML"></div>
+      <main>
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
 </body>
 </html>

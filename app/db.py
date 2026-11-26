@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS projects (
     name        TEXT NOT NULL UNIQUE,
     type        TEXT NOT NULL,              -- a file name in types/, without .yaml
     status      TEXT NOT NULL DEFAULT 'active',
+    pinned      INTEGER NOT NULL DEFAULT 0,   -- 1: kept at the top of the sidebar
     path        TEXT NOT NULL UNIQUE,       -- the project folder
     created_at  TEXT NOT NULL
 );
@@ -81,6 +82,7 @@ def init_db(conn: sqlite3.Connection) -> None:
 ADDED_COLUMNS = [
     ("runs", "model", "TEXT"),
     ("tasks", "follows_run_id", "INTEGER REFERENCES runs(id) ON DELETE SET NULL"),
+    ("projects", "pinned", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 

@@ -36,6 +36,8 @@ from app.projects import (
     import_project,
     list_projects,
     load_types,
+    set_pinned,
+    sidebar_projects,
 )
 from app.router import AUTO, load_routing, pick_agent
 from app.runs import (
@@ -46,6 +48,7 @@ from app.runs import (
     get_run,
     list_runs,
     project_is_busy,
+    recent_runs,
     start_run,
     thread_for,
 )
@@ -134,9 +137,18 @@ app.mount("/themes", StaticFiles(directory=THEMES_DIR), name="themes")
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request) -> HTMLResponse:
+    """Home: the latest runs across all projects, then the forms to add one."""
     with closing(connect(settings.db_path)) as conn:
-        context = _projects_context(conn)
+        context = _projects_context(conn) | {"recent": recent_runs(conn)}
     return _page(request, "index.html", context)
+
+
+@app.get("/runs/recent", response_class=HTMLResponse)
+def recent_runs_panel(request: Request) -> HTMLResponse:
+    """The home page's run list alone; it polls this while a run is going."""
+    with closing(connect(settings.db_path)) as conn:
+        context = {"recent": recent_runs(conn), "has_projects": bool(list_projects(conn))}
+    return templates.TemplateResponse(request, "_recent_runs.html", context)
 
 
 @app.post("/projects", response_class=HTMLResponse)
@@ -149,7 +161,7 @@ def new_project(
     """Create a project, then return the projects section for htmx to swap in."""
     types = load_types(TYPES_DIR)
     form = {"name": name, "type": type, "goal": goal}
-    error = None
+    error = created = None
     with closing(connect(settings.db_path)) as conn:
         try:
             if type not in types:
@@ -158,10 +170,11 @@ def new_project(
             project_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
             scan_project(conn, project_id, folder)
             form = {}
+            created = {"id": project_id, "name": name.strip()}
         except ProjectError as exc:
             error = str(exc)
-        context = _projects_context(conn, form=form, error=error)
-    return templates.TemplateResponse(request, "_projects.html", context)
+        context = _projects_context(conn, form=form, error=error) | {"created": created}
+    return _projects_fragment(request, context)
 
 
 @app.post("/projects/import", response_class=HTMLResponse)
@@ -175,7 +188,7 @@ def add_existing_folder(
     """Add a folder that already exists, then return the projects section."""
     types = load_types(TYPES_DIR)
     import_form = {"folder": folder, "type": type, "name": name, "goal": goal}
-    import_error = None
+    import_error = created = None
     with closing(connect(settings.db_path)) as conn:
         try:
             if type not in types:
@@ -184,10 +197,12 @@ def add_existing_folder(
             project_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
             scan_project(conn, project_id, path)
             import_form = {}
+            created = {"id": project_id, "name": get_project(conn, project_id)["name"]}
         except ProjectError as exc:
             import_error = str(exc)
-        context = _projects_context(conn) | {"import_form": import_form, "import_error": import_error}
-    return templates.TemplateResponse(request, "_projects.html", context)
+        context = _projects_context(conn) | {
+            "import_form": import_form, "import_error": import_error, "created": created}
+    return _projects_fragment(request, context)
 
 
 @app.get("/projects/{project_id}", response_class=HTMLResponse)
@@ -211,6 +226,7 @@ def project_page(request: Request, project_id: int, follow: int | None = None) -
             }
         context = {
             "project": project,
+            "current_project_id": project_id,
             "assets": list_assets(conn, project_id),
             "runs": list_runs(conn, project_id),
             **_task_context(form),
@@ -289,7 +305,9 @@ def model_field(request: Request, agent: str = AUTO) -> HTMLResponse:
 
 @app.get("/runs/{run_id}", response_class=HTMLResponse)
 def run_page(request: Request, run_id: int) -> HTMLResponse:
-    return _page(request, "run.html", _run_context(run_id))
+    context = _run_context(run_id)
+    context["current_project_id"] = context["run"]["project_id"]
+    return _page(request, "run.html", context)
 
 
 @app.get("/runs/{run_id}/status", response_class=HTMLResponse)
@@ -372,6 +390,24 @@ def remove_project(request: Request, project_id: int, delete_folder: str = Form(
     return Response(headers={"HX-Redirect": "/"})
 
 
+@app.get("/sidebar", response_class=HTMLResponse)
+def sidebar(request: Request, current: int | None = None) -> HTMLResponse:
+    """The projects sidebar alone; every page refreshes it now and then."""
+    return templates.TemplateResponse(request, "_sidebar.html", _sidebar_context(current))
+
+
+@app.post("/projects/{project_id}/pin", response_class=HTMLResponse)
+def pin_project(
+    request: Request, project_id: int, pinned: str = Form(""), current: str = Form("")
+) -> HTMLResponse:
+    """Pin or unpin a project, then return the sidebar."""
+    with closing(connect(settings.db_path)) as conn:
+        _project_or_404(conn, project_id)
+        set_pinned(conn, project_id, pinned == "1")
+    context = _sidebar_context(int(current) if current.isdigit() else None)
+    return templates.TemplateResponse(request, "_sidebar.html", context)
+
+
 @app.get("/usage", response_class=HTMLResponse)
 def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
     """The usage strip under the header; it reloads itself every minute."""
@@ -431,7 +467,20 @@ def _page(request: Request, template: str, context: dict) -> HTMLResponse:
     context["themes"] = _themes()
     context["close_with_browser"] = settings.close_with_browser
     context["health"] = health
+    context |= _sidebar_context(context.get("current_project_id"))
     return templates.TemplateResponse(request, template, context)
+
+
+def _sidebar_context(current: int | None) -> dict:
+    with closing(connect(settings.db_path)) as conn:
+        return {"sidebar": sidebar_projects(conn), "current_project_id": current}
+
+
+def _projects_fragment(request: Request, context: dict) -> HTMLResponse:
+    """The projects section, plus an htmx event that refreshes the sidebar."""
+    response = templates.TemplateResponse(request, "_projects.html", context)
+    response.headers["HX-Trigger"] = "projects-changed"
+    return response
 
 
 def _project_or_404(conn, project_id: int):
@@ -443,7 +492,8 @@ def _project_or_404(conn, project_id: int):
 
 def _projects_context(conn, form: dict | None = None, error: str | None = None) -> dict:
     return {
-        "projects": list_projects(conn),
+        "has_projects": bool(list_projects(conn)),
+        "created": None,
         "types": load_types(TYPES_DIR).values(),
         "form": form or {},
         "error": error,
