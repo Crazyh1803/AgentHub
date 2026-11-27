@@ -112,7 +112,10 @@ model files in ComfyUI (ARCHITECTURE.md lists them).
 **Plans (v0.4).** On a project page, **Plans > Make plan** asks a cheap
 agent to split what you describe into at most 12 steps, each for the
 cheapest worker: these tools and Qwen cost no tokens. Check and edit the
-steps on the plan page; nothing runs until **Approve and run**.
+steps on the plan page; nothing runs until **Approve and run**. Every plan
+with agent steps ends with an **Independent review** by an agent that
+worked on none of its steps; if every agent did, the plan stops and asks
+you who reviews it.
 
 **Quality (v0.4).** The header's quality list (fast, balanced, best) sets
 tool parameters (model detail, triangle budget, texture and sprite size)

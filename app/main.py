@@ -457,19 +457,30 @@ async def save_plan(request: Request, project_id: int, plan_id: int) -> HTMLResp
 
 
 @app.post("/projects/{project_id}/plans/{plan_id}/steps/{number}/{action}", response_class=HTMLResponse)
-def plan_step_action(request: Request, background: BackgroundTasks, project_id: int, plan_id: int,
-                     number: int, action: str) -> HTMLResponse:
+async def plan_step_action(request: Request, background: BackgroundTasks, project_id: int, plan_id: int,
+                           number: int, action: str) -> HTMLResponse:
     """Give a step to an agent (draft or failed), or Retry or Skip a failed
-    step; on a failed step all three carry on running the plan."""
+    step; on a failed step all three carry on running the plan. `reviewer`
+    (form: agent) picks who does a final review that found no free agent."""
+    form = {key: str(value) for key, value in (await request.form()).items()}
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
     folder = Path(project["path"])
     plan = _plan_or_404(project, plan_id)
     step = next((s for s in plan["steps"] if s["number"] == number), None)
-    if step is None or action not in ("agent", "retry", "skip"):
+    if step is None or action not in ("agent", "retry", "skip", "reviewer"):
         raise HTTPException(status_code=404)
     error = None
-    if plan["status"] == plans.DRAFT and action == "agent":
+    if action == "reviewer":
+        if not (plan["status"] == plans.ATTENTION and step["status"] == plans.FAILED and step.get("final")):
+            error = "That step can't be changed now."
+        elif form.get("agent") not in _agents_up():
+            error = "That agent is not available. Check the CLIs, then press Recheck."
+        else:
+            step["reviewer"], step["status"] = form["agent"], plans.PENDING
+            step["note"] = f"{form['agent']} picked on the plan page, though it worked on this plan"
+            error = _start_plan(background, project, plan_id, plan)
+    elif plan["status"] == plans.DRAFT and action == "agent":
         step["worker"] = "agent"
         try:
             plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
@@ -1060,6 +1071,32 @@ def _plan_agents(conn, plan: dict) -> dict[str, int]:
     return given
 
 
+NO_REVIEWER = "Every available agent worked on this plan"
+
+
+def _agents_up() -> list[str]:
+    """Agents that can take a step now (never Ollama)."""
+    return [name for name, ok in health.items() if ok and name != "ollama" and name in adapters]
+
+
+def _chosen_reviewer(name: str):
+    """The reviewer picked on the plan page, if it is still available."""
+    up = set(_agents_up())
+    return pick_agent(name, "review", {}, {"defaults": {}, "fallback": []}, {n: n in up for n in health})
+
+
+def _final_review_input(step: dict, plan: dict, given: dict) -> str:
+    """The final review's instructions plus what the plan did, so the
+    reviewer knows where to look (each run is its own commit)."""
+    lines = [step["input"], "", f"The plan: {plan['description']}", "", "Its steps (hub run commits):"]
+    for other in plan["steps"]:
+        if other is step or other["status"] not in ("done", plans.SKIPPED):
+            continue
+        run = f", run {other['run_id']}" if other.get("run_id") else ""
+        lines.append(f"- {other['number']}. {other['title']} ({other['worker']}{run}, {other['status']})")
+    return "\n".join(lines)
+
+
 def _rows_from_form(form: dict) -> list[dict]:
     """The plan page's step rows (field_<n>) plus the empty new row (field_new)."""
     keys = sorted({key.rsplit("_", 1)[1] for key in form if key.startswith("title_")},
@@ -1079,6 +1116,7 @@ def _rows_from_form(form: dict) -> list[dict]:
             "after": after,
             "file": form.get(f"file_{key}", ""),
             "task_type": form.get(f"task_type_{key}", ""),
+            "final": form.get(f"final_{key}") == "1",
             "delete": bool(form.get(f"delete_{key}")),
         })
     return rows
@@ -1117,20 +1155,31 @@ def _prepare_step(project, step: dict, plan: dict):
         if worker == "ollama":
             return _prepare_qwen_step(step, folder, assets)
         given = _plan_agents(conn, plan)
-        # A review never goes to the agent that wrote what it reviews.
+        # A review never goes to the agent that wrote what it reviews; the
+        # plan's final review, to none that worked on the plan (W2).
         authors = set()
-        if step["task_type"] == "review":
+        if step.get("final"):
+            authors = set(given)
+        elif step["task_type"] == "review":
             for other in plan["steps"]:
                 if other["number"] in step["after"] and other.get("run_id"):
                     run = get_run(conn, other["run_id"])
                     if run is not None:
                         authors.add(run["agent"])
-    route = _route_agent_step(project, step["task_type"], authors, given)
+    if step.get("final") and step.get("reviewer"):
+        route = _chosen_reviewer(step["reviewer"])
+        authors = set()                 # you picked it, knowing it worked on the plan
+    else:
+        route = _route_agent_step(project, step["task_type"], authors, given)
     if route.agent is None:
+        if step.get("final") and authors and _agents_up():
+            raise plans.StepError(f"{NO_REVIEWER} ({', '.join(sorted(authors))}). "
+                                  "Pick who reviews it below.")
         extra = f" other than {', '.join(sorted(authors))}" if authors else ""
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
     model = _quality_model(route.agent, position)
-    brief = build_brief(step["title"], step["input"], folder, assets,
+    text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
+    brief = build_brief(step["title"], text, folder, assets,
                         budget_for(route.agent, CAPABILITIES_FILE), (),
                         adapters[route.agent].output_rules or OUTPUT_RULES)
     adapter = copy.copy(adapters[route.agent])
@@ -1140,8 +1189,12 @@ def _prepare_step(project, step: dict, plan: dict):
         mcp_config.refresh(folder)
         adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, folder)]
     notes = [route.reason, *route.skipped, f"quality: {position}"]
-    if authors:
+    if authors and step.get("final"):
+        notes.append(f"not {', '.join(sorted(authors))}: they worked on this plan")
+    elif authors:
         notes.append(f"not {', '.join(sorted(authors))}: it wrote what this reviews")
+    elif step.get("final") and step.get("reviewer"):
+        notes.append("reviewer picked on the plan page")
     return adapter, brief.text, AUTO, route.agent, model, "; ".join(notes)
 
 
@@ -1178,17 +1231,31 @@ def _plan_page_context(project, plan_id: int) -> dict:
             continue                    # already ran: counted in `given`
         # What the router would pick now, counting earlier steps' picks,
         # so the page shows how the plan spreads.
-        route = _route_agent_step(project, step["task_type"], given=given)
+        if step.get("final"):
+            if step.get("reviewer"):
+                route = _chosen_reviewer(step["reviewer"])
+            else:
+                route = _route_agent_step(project, "review", set(given))
+                if route.agent is None and given and _agents_up():
+                    costs[step["number"]] = ("uses tokens: every available agent will have worked on "
+                                             "this plan, so it will stop and ask you who reviews it")
+                    continue
+        else:
+            route = _route_agent_step(project, step["task_type"], given=given)
         if route.agent:
             given[route.agent] = given.get(route.agent, 0) + 1
         model = _quality_model(route.agent, position) if route.agent else None
         costs[step["number"]] = (f"uses tokens: {route.agent} ({model or 'its default model'})"
                                  if route.agent else "uses tokens: no agent is available now")
+    finals = [s for s in plan["steps"] if s.get("final") and s["status"] != plans.DROPPED]
     return {
         "project": project,
         "plan_id": plan_id,
         "plan": plan,
         "costs": costs,
+        "agents_up": _agents_up(),
+        "no_reviewer": NO_REVIEWER,
+        "review_warning": (finals and plan["status"] == plans.DRAFT and len(_agents_up()) < 2),
         "waiting": {s["number"]: plans.waiting_on(plan, s) for s in plan["steps"]
                     if s["status"] == plans.PENDING},
         "workers": ["agent", "ollama", *(name for name, d in _hub_tools().items() if "hub" in d)],

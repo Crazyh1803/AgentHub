@@ -833,6 +833,26 @@ lets the running step finish and cancels the rest. The page polls
 pipeline (`plans.is_active()`), and one left `running` by a hub restart
 reads as `attention`, its running step failed.
 
+**The independent review** *(added, v0.4 W2, Dan 2026-11-27: "whoever is
+left")*: `check_plan()` ends every plan that has an agent step with one
+review step marked `final` (`planner._final_review()`), titled
+"Independent review", waiting for every agent step. A review step the
+planner wrote that already waits for all of them counts as it instead; a
+deleted one comes back on the next check; extra ones are dropped; with no
+agent step left it is dropped. It doesn't count toward `max_plan_steps`,
+and the planner is told not to add its own. `final` travels through the
+plan file, `raw_steps()` and a hidden `final_<n>` field on the page. When
+it runs, `_prepare_step()` excludes every agent that ran any step of the
+plan, and its brief lists the plan's description and finished steps with
+their run numbers (`_final_review_input()`). If every available agent
+worked on the plan, the step fails with "Every available agent worked on
+this plan (...)" and the page offers "Review with <agent>" for each
+available one (`.../steps/<n>/reviewer`, form `agent`), which stores
+`reviewer` on the step and carries on. Before Approve, the cost column
+says when that will happen, and the draft shows a warning when fewer than
+two agents are available. Single tasks outside plans get no automatic
+review.
+
 ## Agent tools (MCP) *(added, v0.3 step 9)*
 
 Lets an agent run the hub's tools itself during its own run, through the

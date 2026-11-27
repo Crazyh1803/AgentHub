@@ -58,6 +58,7 @@
     </label>
     <label>File <span class="muted">(Qwen steps: where the answer is written)</span> <input type="text" name="file_{{ n }}" value="{{ step.file or '' }}"></label>
     <input type="hidden" name="reason_{{ n }}" value="{{ step.reason }}">
+    {% if step.final %}<input type="hidden" name="final_{{ n }}" value="1">{% endif %}
     {% if step.reason %}<p class="muted">Why: {{ step.reason }}</p>{% endif %}
     <div class="actions">
       <label class="inline"><input type="checkbox" name="delete_{{ n }}" value="1"> Delete this step</label>
@@ -84,6 +85,10 @@
     </label>
     <label>File <input type="text" name="file_new"></label>
   </fieldset>
+  {% if review_warning %}
+  <p class="panel failed">Fewer than two agents are available, so the independent review at the end will
+    have no agent that didn't work on this plan. It will stop and ask you who reviews it.</p>
+  {% endif %}
   <div class="panel actions">
     <button type="submit" hx-disabled-elt="this">Save and check</button>
     <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/run" hx-target="#plan" hx-swap="outerHTML"
@@ -118,6 +123,11 @@
             <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ step.number }}/skip" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Skip it (steps waiting for it run anyway)</button>
             {% if step.worker != "agent" %}
             <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ step.number }}/agent" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Give to an agent (uses tokens)</button>
+            {% endif %}
+            {% if step.final and step.note.startswith(no_reviewer) %}
+            {% for name in agents_up %}
+            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ step.number }}/reviewer" hx-vals='{"agent": "{{ name }}"}' hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Review with {{ name }}</button>
+            {% endfor %}
             {% endif %}
           </div>
         </td>

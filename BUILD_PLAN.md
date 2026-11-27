@@ -543,7 +543,7 @@ Walkthrough fixes (decided by Dan, 2026-11-27; steps W1-W4):
             the plan page's cost preview), `plan_spread` in routing.yaml.
             8 new tests (7 router, 1 plan). Not yet seen with real
             gauges: Gemini's usage may read as unknown (50%)
-- [ ] W2. **Independent review of every plan.** Decided: "whoever is
+- [x] W2. **Independent review of every plan.** Decided: "whoever is
       left". The hub adds a final review step to every plan that has an
       agent step (added again on Save if it was deleted), waiting for
       every agent step. When it runs, it goes to an agent that ran none
@@ -554,6 +554,13 @@ Walkthrough fixes (decided by Dan, 2026-11-27; steps W1-W4):
       covered: single tasks outside plans.
       Done when: tests for the added step, for the exclusion of every
       author, and for the stop when none is left
+      - [x] Built 2026-11-27: `planner._final_review()`, `final` on steps,
+            `_prepare_step()` and the `reviewer` action in `main.py`,
+            "Review with <agent>" buttons and the warning on the plan
+            page. 7 new tests (5 checker, 2 plan). Not browser-checked
+            yet (W4 rebuilds that page). Note: with W1 spreading work,
+            a plan with 3+ agent steps can use all three agents, and
+            then the review always stops to ask
 - [ ] W3. **Opening the game.** Seen: double-clicking the Test project's
       `index.html` showed nothing; browsers block `<script type="module">`
       and `fetch()` from `file://`. Served over HTTP it works (the farm

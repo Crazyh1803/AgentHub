@@ -130,7 +130,7 @@ def test_a_plan_runs_at_its_own_quality(hub, settings, monkeypatch):
     folder = next(settings.projects_root.glob("*"))
     plan = plans.read_plan(folder, plan_id, 1)
     assert plan["quality"] == "best"
-    assert plan["status"] == "done"
+    assert [s["status"] for s in plan["steps"]] == ["done", "done", "failed"]   # one agent: no independent reviewer
     tool_brief = (folder / "runs" / f"{plan['steps'][0]['run_id']}-brief.md").read_text(encoding="utf-8")
     assert tool_brief == "x=1\nres=1536"
     assert "quality: best" in (folder / "runs" / f"{plan['steps'][1]['run_id']}.md").read_text(encoding="utf-8")

@@ -69,7 +69,8 @@ def test_save_new_plan_writes_the_checked_plan(tmp_path):
     assert plan["status"] == "draft"
     assert plan["planned_by"]["model"] == "haiku"
     assert [(s["number"], s["worker"], s["status"], s["after"]) for s in plan["steps"]] == [
-        (1, "faketool", "pending", []), (2, "agent", "pending", [1])]
+        (1, "faketool", "pending", []), (2, "agent", "pending", [1]), (3, "agent", "pending", [2])]
+    assert plan["steps"][2]["final"]                    # the hub's independent review
     assert plans.list_plans(tmp_path) == [(7, plan)]
 
 
@@ -130,6 +131,8 @@ class Planner(FakeAgent):
         return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1,
                          exit_code=0, stdout=self.answer, stderr="")
 
+
+DEFAULT_ANSWER = Planner.answer
 
 class Qwen(FakeAgent):
     name = "ollama"
@@ -196,7 +199,8 @@ def test_saving_edits_renumbers_and_rechecks(hub):
     page = hub.post(f"/projects/1/plans/{plan_id}/save", data=form).text
     plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
     assert [(s["number"], s["title"], s["after"]) for s in plan["steps"]] == [
-        (1, "Crop sprites", []), (2, "Inventory code", [1]), (3, "Shop screen", [2])]
+        (1, "Crop sprites", []), (2, "Inventory code", [1]), (3, "Shop screen", [2]),
+        (4, "Independent review", [2, 3])]
     assert plan["steps"][2]["verdict"] == "moved to agent"
     assert "Moved to an agent: suggested maya" in page
 
@@ -222,11 +226,11 @@ def test_approving_runs_every_step_in_order_with_the_right_worker(hub, settings)
     folder = next(settings.projects_root.glob("*"))
     plan = plans.read_plan(folder, plan_id, 1)
     assert plan["status"] == "done"
-    assert [s["status"] for s in plan["steps"]] == ["done", "done", "done"]
+    assert [s["status"] for s in plan["steps"]] == ["done", "done", "done", "done"]
     assert (folder / "notes" / "items.md").read_text(encoding="utf-8") == "- wheat\n- corn\n"
     with closing(connect(settings.db_path)) as conn:
         runs = [get_run(conn, s["run_id"]) for s in plan["steps"]]
-    assert [r["agent"] for r in runs] == ["faketool", "ollama", "codex"]     # codex: game type's code default
+    assert [r["agent"] for r in runs] == ["faketool", "ollama", "codex", "claude_code"]   # the review: not codex
     assert runs[1]["follows_run_id"] == runs[0]["id"]
     assert runs[2]["follows_run_id"] == runs[1]["id"]
     assert runs[2]["title"] == f"Plan {plan_id}, step 3: Inventory code"
@@ -242,13 +246,13 @@ def test_a_failed_step_holds_its_dependants_and_the_rest_keep_going(hub, monkeyp
     folder = next(settings.projects_root.glob("*"))
     plan = plans.read_plan(folder, plan_id, 1)
     assert plan["status"] == "attention"
-    assert [s["status"] for s in plan["steps"]] == ["failed", "done", "pending"]
+    assert [s["status"] for s in plan["steps"]] == ["failed", "done", "pending", "pending"]
     assert "waiting for step 1" in page
     assert "Retry step 1" in page
 
     hub.post(f"/projects/1/plans/{plan_id}/steps/1/skip")
     plan = plans.read_plan(folder, plan_id, 1)
-    assert [s["status"] for s in plan["steps"]] == ["skipped", "done", "done"]
+    assert [s["status"] for s in plan["steps"]] == ["skipped", "done", "done", "done"]
     assert plan["status"] == "done"
 
 
@@ -259,7 +263,7 @@ def test_stop_cancels_what_has_not_run(hub, monkeypatch, settings):
     hub.post(f"/projects/1/plans/{plan_id}/stop")
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
     assert plan["status"] == "stopped"
-    assert [s["status"] for s in plan["steps"]] == ["cancelled", "done", "cancelled"]
+    assert [s["status"] for s in plan["steps"]] == ["cancelled", "done", "cancelled", "cancelled"]
 
 
 def test_a_review_step_never_goes_to_the_agent_that_wrote_the_change(hub, settings):
@@ -271,14 +275,17 @@ def test_a_review_step_never_goes_to_the_agent_that_wrote_the_change(hub, settin
         plan_id = make_plan(hub)
         hub.post(f"/projects/1/plans/{plan_id}/run")
     finally:
-        del Planner.answer
+        Planner.answer = DEFAULT_ANSWER
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
     with closing(connect(settings.db_path)) as conn:
         code, review = (get_run(conn, s["run_id"]) for s in plan["steps"])
     assert code["agent"] == "codex"
     assert review["agent"] == "claude_code"     # the game type's review default anyway, but never codex
+    assert plan["steps"][1]["final"]            # it waits for every agent step, so it is the plan's review
     log = next(settings.projects_root.glob(f"*/runs/{review['id']}.md")).read_text(encoding="utf-8")
-    assert "not codex: it wrote what this reviews" in log
+    assert "not codex: they worked on this plan" in log
+    brief = next(settings.projects_root.glob(f"*/runs/{review['id']}-brief.md")).read_text(encoding="utf-8")
+    assert "1. Inventory code (agent, run" in brief
 
 
 def test_a_plan_spreads_its_agent_steps_across_agents(hub, settings, monkeypatch):
@@ -295,11 +302,51 @@ def test_a_plan_spreads_its_agent_steps_across_agents(hub, settings, monkeypatch
         page = hub.get(f"/projects/1/plans/{plan_id}").text
         hub.post(f"/projects/1/plans/{plan_id}/run")
     finally:
-        del Planner.answer
+        Planner.answer = DEFAULT_ANSWER
     assert "uses tokens: codex" in page and "uses tokens: claude_code" in page     # the preview spreads too
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
     with closing(connect(settings.db_path)) as conn:
-        agents = [get_run(conn, s["run_id"])["agent"] for s in plan["steps"]]
+        agents = [get_run(conn, s["run_id"])["agent"] for s in plan["steps"][:3]]
     assert agents == ["codex", "claude_code", "codex"]
     log = next(settings.projects_root.glob(f"*/runs/{plan['steps'][1]['run_id']}.md")).read_text(encoding="utf-8")
     assert "most quota left: claude_code ~50% (unknown), codex ~50% (unknown) +1 step in this plan" in log
+
+
+def test_with_no_agent_left_the_review_stops_and_asks_who_reviews(hub, settings, monkeypatch):
+    """v0.4 W2: both agents wrote code, so the final review has nobody
+    independent; the page warns before Approve and the step asks."""
+    monkeypatch.setattr(main, "_quota", lambda: {})
+    Planner.answer = json.dumps([
+        {"title": "Crops", "worker": "agent", "task_type": "code"},
+        {"title": "Shop", "worker": "agent", "task_type": "code", "after": [1]},
+    ])
+    try:
+        plan_id = make_plan(hub)
+        draft = hub.get(f"/projects/1/plans/{plan_id}").text
+        hub.post(f"/projects/1/plans/{plan_id}/run")
+    finally:
+        Planner.answer = DEFAULT_ANSWER
+    assert "it will stop and ask you who reviews it" in draft
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "attention"
+    assert [s["status"] for s in plan["steps"]] == ["done", "done", "failed"]
+    assert plan["steps"][2]["note"].startswith(main.NO_REVIEWER)
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    assert "Review with codex" in page and "Review with claude_code" in page
+    assert "not available" in hub.post(f"/projects/1/plans/{plan_id}/steps/3/reviewer", data={"agent": "gemini"}).text
+    assert plans.read_plan(folder, plan_id, 1)["steps"][2]["status"] == "failed"   # not available
+    hub.post(f"/projects/1/plans/{plan_id}/steps/3/reviewer", data={"agent": "codex"})
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "done"
+    with closing(connect(settings.db_path)) as conn:
+        review = get_run(conn, plan["steps"][2]["run_id"])
+    assert review["agent"] == "codex"
+    log = (folder / "runs" / f"{review['id']}.md").read_text(encoding="utf-8")
+    assert "reviewer picked on the plan page" in log
+
+
+def test_the_warning_shows_when_fewer_than_two_agents_are_up(hub, monkeypatch):
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": False, "ollama": True})
+    plan_id = make_plan(hub)
+    assert "Fewer than two agents are available" in hub.get(f"/projects/1/plans/{plan_id}").text

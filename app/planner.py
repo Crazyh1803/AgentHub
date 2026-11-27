@@ -118,6 +118,14 @@ class Step:
     verdict: str                # OK, MOVED, BLOCKED or DROPPED
     note: str = ""              # why, when the verdict is not OK
     hint: str = ""              # a keyword rule's suggestion for an agent step
+    final: bool = False         # the hub's independent review of the whole plan (W2)
+
+
+FINAL_TITLE = "Independent review"
+FINAL_INPUT = ("Review everything this plan built, as a reviewer who wrote none of it. Check that "
+               "it works, matches what each step asked for, and has no bugs. List each problem "
+               "as HIGH, MED or LOW with the file and line. Do not change any files.")
+FINAL_NOTE = "added by the hub: an agent that worked on none of this plan's steps reviews it"
 
 
 def parse_plan(text: str) -> list[dict]:
@@ -157,15 +165,49 @@ def check_plan(raw: list[dict], tool_health: Mapping[str, bool], drivers: Mappin
     `can_drive`, `rules` the keyword rules for the project's type. Raises
     PlanError for problems with the plan as a whole.
     """
-    if len(raw) > max_steps:
-        raise PlanError(f"The plan has {len(raw)} steps; the most is {max_steps}. "
+    counted = [data for data in raw if not data.get("final")]     # the hub's review is extra
+    if len(counted) > max_steps:
+        raise PlanError(f"The plan has {len(counted)} steps; the most is {max_steps}. "
                         "Split this into milestones")
     steps = [_step(number, data, tool_health, drivers, ollama_available, rules)
              for number, data in enumerate(raw, start=1)]
     _drop_duplicates(steps)
+    _final_review(steps)
     _clean_after(steps)
     _refuse_loops(steps)
     return steps
+
+
+def _final_review(steps: list[Step]) -> None:
+    """Every plan with agent steps ends with one independent review that
+    waits for all of them (Dan, 2026-11-27). A review step that already
+    waits for every other agent step counts as it; otherwise the hub adds
+    one, also after it was deleted. Its `after` is worked out again on each
+    check, so steps added later are reviewed too."""
+    kept = [s for s in steps if s.verdict != DROPPED]
+    finals = [s for s in kept if s.final]
+    if not finals:
+        for step in reversed(kept):
+            others = {s.number for s in kept if s.worker == AGENT and s is not step}
+            if step.worker == AGENT and step.task_type == "review" and others and others <= set(step.after):
+                step.final = True
+                finals = [step]
+                break
+    for extra in finals[:-1]:
+        extra.verdict, extra.note = DROPPED, "the plan has one independent review already"
+    final = finals[-1] if finals else None
+    work = [s.number for s in kept if s.worker == AGENT and s is not final and not s.final]
+    if not work:
+        if final is not None:
+            final.verdict, final.note = DROPPED, "no agent step for an independent review to check"
+        return
+    if final is None:
+        final = Step(number=len(steps) + 1, title=FINAL_TITLE, worker=AGENT, input=FINAL_INPUT,
+                     reason="every plan is reviewed by an agent that did none of it", after=(),
+                     file=None, task_type="review", verdict=OK, note=FINAL_NOTE, final=True)
+        steps.append(final)
+    final.worker, final.task_type = AGENT, "review"
+    final.after = tuple(sorted(set(final.after) | set(work)))
 
 
 def _text(data: dict, name: str) -> str:
@@ -190,6 +232,7 @@ def _step(number: int, data: dict, tool_health, drivers, ollama_available, rules
         file=_text(data, "file") or None,
         task_type=task_type if task_type in TASK_TYPES else "other",
         verdict=OK,
+        final=bool(data.get("final")),
     )
     if not step.title:
         step.verdict, step.note = DROPPED, "no title"
@@ -323,6 +366,7 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
         "Give each step to the cheapest worker that can do it well: a tool or \"ollama\" costs",
         "no tokens; \"agent\" (a coding agent) costs tokens, so use it for code, game logic,",
         "build setup and anything the free workers can't do.",
+        "Don't add a final review of the whole milestone: the hub adds one itself.",
         "",
         "## What to build",
         description.strip(),

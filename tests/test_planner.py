@@ -1,6 +1,10 @@
+import dataclasses
+
 import pytest
 
-from app.planner import BLOCKED, DROPPED, MOVED, OK, PlanError, check_plan, parse_plan
+from app.planner import (BLOCKED, DROPPED, FINAL_NOTE, FINAL_TITLE, MOVED, OK, PlanError, check_plan,
+                         parse_plan, planner_brief)
+from app.plans import raw_steps
 
 HEALTH = {"comfyui": True, "blender": True, "printer": False}
 DRIVERS = {"comfyui": ["hub", "claude_code"], "blender": ["hub"], "printer": ["hub"]}
@@ -17,8 +21,8 @@ def test_a_good_plan_passes_as_written():
         {"title": "Shop text", "worker": "ollama", "input": "Write 5 item names", "file": "notes/shop.md"},
         {"title": "Shop screen", "worker": "agent", "task_type": "code", "after": [1, 2]},
     ])
-    assert [s.verdict for s in steps] == [OK, OK, OK]
-    assert [s.worker for s in steps] == ["comfyui", "ollama", "agent"]
+    assert [s.verdict for s in steps] == [OK, OK, OK, OK]
+    assert [s.worker for s in steps] == ["comfyui", "ollama", "agent", "agent"]    # + the hub's review
     assert steps[2].after == (1, 2)
     assert steps[2].task_type == "code"
     assert steps[1].file == "notes/shop.md"
@@ -104,7 +108,59 @@ def test_a_loop_is_refused():
 def test_more_than_the_limit_is_refused_with_a_hint_to_split():
     with pytest.raises(PlanError, match="13 steps; the most is 12. Split this into milestones"):
         check([{"title": f"Step {n}"} for n in range(13)])
-    assert len(check([{"title": f"Step {n}"} for n in range(12)])) == 12
+    steps = check([{"title": f"Step {n}"} for n in range(12)])
+    assert len(steps) == 13 and steps[-1].final          # the hub's review doesn't count
+    assert len(check(raw_steps({"steps": [dataclasses.asdict(s) | {"status": "pending"} for s in steps]}))) == 13
+
+
+# --- the independent review (v0.4 W2) --------------------------------------------------
+
+def test_a_plan_with_agent_steps_gets_one_final_review_after_all_of_them():
+    steps = check([
+        {"title": "Crop sprites", "worker": "comfyui", "input": "prompt=crops"},
+        {"title": "Farm code", "worker": "agent", "task_type": "code"},
+        {"title": "Shop code", "worker": "agent", "task_type": "code", "after": [2]},
+    ])
+    final = steps[-1]
+    assert (final.number, final.title, final.task_type, final.final) == (4, FINAL_TITLE, "review", True)
+    assert final.after == (2, 3)
+    assert final.note == FINAL_NOTE
+
+
+def test_no_agent_steps_means_no_review_and_a_stale_one_is_dropped():
+    assert len(check([{"title": "Crop sprites", "worker": "comfyui", "input": "prompt=crops"}])) == 1
+    steps = check([{"title": "Crop sprites", "worker": "comfyui", "input": "prompt=crops"},
+                   {"title": FINAL_TITLE, "worker": "agent", "task_type": "review", "final": True}])
+    assert steps[1].verdict == DROPPED
+
+
+def test_a_review_that_already_waits_for_every_agent_step_counts():
+    steps = check([
+        {"title": "Farm code", "worker": "agent", "task_type": "code"},
+        {"title": "Review it", "worker": "agent", "task_type": "review", "after": [1]},
+    ])
+    assert len(steps) == 2 and steps[1].final
+    partial = check([
+        {"title": "Farm code", "worker": "agent", "task_type": "code"},
+        {"title": "Review the farm", "worker": "agent", "task_type": "review", "after": [1]},
+        {"title": "Shop code", "worker": "agent", "task_type": "code"},
+    ])
+    assert len(partial) == 4 and partial[3].final and partial[3].after == (1, 2, 3)
+
+
+def test_the_final_review_follows_new_steps_and_only_one_is_kept():
+    steps = check([
+        {"title": "Farm code", "worker": "agent", "task_type": "code"},
+        {"title": FINAL_TITLE, "worker": "agent", "task_type": "review", "after": [1], "final": True},
+        {"title": "Shop code", "worker": "agent", "task_type": "code"},
+        {"title": "Another", "worker": "comfyui", "task_type": "review", "final": True, "input": "prompt=x"},
+    ])
+    assert steps[1].verdict == DROPPED and "one independent review" in steps[1].note
+    assert steps[3].final and steps[3].worker == "agent" and steps[3].after == (1, 3)
+
+
+def test_the_planner_is_told_the_hub_adds_the_review():
+    assert "the hub adds one itself" in planner_brief("x", {"name": "Farm"}, {}, (), 12)
 
 
 def test_parse_plan_reads_a_list_an_object_or_a_fenced_answer():
