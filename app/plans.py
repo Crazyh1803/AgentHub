@@ -17,6 +17,11 @@ Retry, Skip or Give to agent for it, or Stop.
 
 While a plan runs its project counts as busy (`is_active()`), as with a
 pipeline.
+
+One step of a draft (v0.4 W4): `plan["single"]` names it while the plan is
+`running`; once that step ends the plan is a draft again. Steps that ran
+keep their status and run through edits (matched on title, worker and
+input), and Approve runs only what is left.
 """
 
 import dataclasses
@@ -59,7 +64,7 @@ def read_plan(folder: Path, plan_id: int, project_id: int | None = None) -> dict
     except (OSError, ValueError):
         return None
     if plan.get("status") == RUNNING and project_id is not None and not is_active(project_id):
-        plan["status"] = ATTENTION
+        plan["status"] = DRAFT if plan.pop("single", None) else ATTENTION
         for step in plan["steps"]:
             if step["status"] == RUNNING:
                 step["status"], step["note"] = FAILED, "the hub stopped while this step ran"
@@ -119,12 +124,28 @@ def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step
     check_plan."""
     noted = {step["title"]: step for step in plan["steps"]
              if step["worker"] == "agent" and step["note"] and step["verdict"] in ("ok", "moved to agent")}
+    ran = {_same(step): step for step in plan["steps"] if step["status"] in RAN}
     steps = check(raw)
+    plan["steps"] = []
     for step in steps:
         old = noted.get(step.title)
         if old and step.worker == "agent" and step.verdict == "ok" and not step.note:
             step.verdict, step.note = old["verdict"], old["note"]
-    plan["steps"] = [step_dict(step) for step in steps]
+        done = ran.get(_same(dataclasses.asdict(step)))
+        if done and step.verdict != DROPPED:
+            data = step_dict(step, done["status"], done["run_id"])
+            data["note"] = done["note"] if done["status"] == FAILED else data["note"]
+            plan["steps"].append(data)
+        else:
+            plan["steps"].append(step_dict(step))
+
+
+RAN = ("done", "failed")       # statuses a draft's step keeps through a recheck
+
+
+def _same(step: dict) -> tuple:
+    """What makes an edited step the same step that ran."""
+    return step["title"], step["worker"], step["input"]
 
 
 # --- a run that does something with its result --------------------------------
@@ -202,17 +223,33 @@ def claim(project_id: int) -> bool:
 
 
 def next_step(plan: dict) -> dict | None:
-    """The first pending step whose `after` steps all finished well."""
+    """The first pending step whose `after` steps all finished well (only
+    `plan["single"]` when one step of a draft runs)."""
     status = {step["number"]: step["status"] for step in plan["steps"]}
     for step in plan["steps"]:
+        if plan.get("single") not in (None, step["number"]):
+            continue
         if step["status"] == PENDING and all(status.get(n) in FINISHED_OK for n in step["after"]):
             return step
     return None
 
 
+def can_run_alone(plan: dict, step: dict) -> list[int] | None:
+    """For one step of a draft: None if it can run now, else the steps it
+    still waits for (empty if it can't run for another reason)."""
+    if step["status"] not in (PENDING, FAILED) or step["verdict"] == "blocked":
+        return []
+    status = {s["number"]: s["status"] for s in plan["steps"]}
+    waits = [n for n in step["after"] if status.get(n) not in FINISHED_OK]
+    return waits or None
+
+
 def settle(plan: dict) -> None:
     """The plan's status once nothing more can run."""
     if plan["status"] == STOPPED:
+        return
+    if plan.pop("single", None):
+        plan["status"] = DRAFT
         return
     live = [s for s in plan["steps"] if s["status"] not in (DROPPED, CANCELLED)]
     plan["status"] = DONE if all(s["status"] in FINISHED_OK for s in live) else ATTENTION
@@ -283,8 +320,8 @@ def stop(folder: Path, plan_id: int) -> None:
     finishes, every step not run yet is cancelled."""
     with _lock:
         plan = read_plan(folder, plan_id)
-        if plan is None or plan["status"] not in (RUNNING, ATTENTION):
-            return
+        if plan is None or plan["status"] not in (RUNNING, ATTENTION) or plan.get("single"):
+            return      # one step of a draft: it finishes, nothing follows it
         plan["status"] = STOPPED
         for step in plan["steps"]:
             if step["status"] in (PENDING, FAILED):

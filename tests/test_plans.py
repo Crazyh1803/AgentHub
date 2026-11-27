@@ -202,7 +202,7 @@ def test_saving_edits_renumbers_and_rechecks(hub):
         (1, "Crop sprites", []), (2, "Inventory code", [1]), (3, "Shop screen", [2]),
         (4, "Independent review", [2, 3])]
     assert plan["steps"][2]["verdict"] == "moved to agent"
-    assert "Moved to an agent: suggested maya" in page
+    assert "moved to an agent: suggested maya" in page
 
 
 def test_a_blocked_step_stops_approval_until_given_to_an_agent(hub, monkeypatch):
@@ -350,3 +350,64 @@ def test_the_warning_shows_when_fewer_than_two_agents_are_up(hub, monkeypatch):
     monkeypatch.setattr(main, "health", {"claude_code": True, "codex": False, "ollama": True})
     plan_id = make_plan(hub)
     assert "Fewer than two agents are available" in hub.get(f"/projects/1/plans/{plan_id}").text
+
+
+# --- one table, one step at a time (v0.4 W4) -------------------------------------
+
+def test_one_step_of_a_draft_runs_alone_and_the_plan_stays_a_draft(hub, settings):
+    plan_id = make_plan(hub)
+    folder = next(settings.projects_root.glob("*"))
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    assert f'/plans/{plan_id}/steps/1/run"' in page
+    assert "waits for 1, 2" in page                      # step 3's Run says what it waits for
+
+    page = hub.post(f"/projects/1/plans/{plan_id}/steps/3/run").text
+    assert "Step 3 waits for step 1, 2. Run that first." in page
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "draft" and "single" not in plan
+    assert [s["status"] for s in plan["steps"]] == ["done", "pending", "pending", "pending"]
+    assert plan["steps"][0]["run_id"]
+
+
+def test_edits_keep_a_step_that_ran_and_approve_runs_only_the_rest(hub, settings):
+    plan_id = make_plan(hub)
+    folder = next(settings.projects_root.glob("*"))
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
+    first_run = plans.read_plan(folder, plan_id, 1)["steps"][0]["run_id"]
+    form = {
+        "title_1": "Crop sprites", "worker_1": "faketool", "input_1": "prompt=crops", "after_1": "",
+        "title_2": "Item names", "worker_2": "ollama", "input_2": "Six crop names", "after_2": "",
+        "file_2": "notes/items.md",
+        "title_3": "Inventory code", "worker_3": "agent", "input_3": "", "after_3": "1, 2", "task_type_3": "code",
+    }
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert (plan["steps"][0]["status"], plan["steps"][0]["run_id"]) == ("done", first_run)
+
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "done"
+    assert plan["steps"][0]["run_id"] == first_run           # not run again
+    assert [s["status"] for s in plan["steps"]] == ["done", "done", "done", "done"]
+
+
+def test_a_step_run_alone_that_fails_stays_in_the_draft_and_can_run_again(hub, monkeypatch, settings):
+    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+    plan_id = make_plan(hub)
+    folder = next(settings.projects_root.glob("*"))
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "draft"
+    assert plan["steps"][0]["status"] == "failed"
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
+    assert plans.read_plan(folder, plan_id, 1)["steps"][0]["status"] == "done"
+
+
+def test_a_draft_left_running_one_step_by_a_restart_reads_as_a_draft(tmp_path):
+    plans.write_plan(tmp_path, 3, {"status": "running", "single": 1,
+                                   "steps": [{"number": 1, "status": "running", "note": ""}]})
+    plan = plans.read_plan(tmp_path, 3, project_id=99)
+    assert plan["status"] == "draft" and "single" not in plan
+    assert plan["steps"][0]["status"] == "failed"

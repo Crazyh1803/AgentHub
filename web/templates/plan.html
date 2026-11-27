@@ -2,4 +2,5 @@
 {% block title %}Plan #{{ plan_id }} · {{ project.name }} · Agent Hub{% endblock %}
 {% block content %}
 {% include "_plan.html" %}
+<script src="/static/plan.js?v={{ asset_version }}" defer></script>
 {% endblock %}

@@ -115,7 +115,9 @@ model files in ComfyUI (ARCHITECTURE.md lists them).
 **Plans (v0.4).** On a project page, **Plans > Make plan** asks a cheap
 agent to split what you describe into at most 12 steps, each for the
 cheapest worker: these tools and Qwen cost no tokens. Check and edit the
-steps on the plan page; nothing runs until **Approve and run**. Every plan
+steps on the plan page: ▸ opens a step to edit it, and **Run** tries one
+step on its own (once the steps it waits for are done). **Approve and run**
+runs the rest. Every plan
 with agent steps ends with an **Independent review** by an agent that
 worked on none of its steps; if every agent did, the plan stops and asks
 you who reviews it.

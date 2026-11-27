@@ -151,6 +151,13 @@ button {
   cursor: pointer;
 }
 
+button:disabled {
+  border-color: var(--muted);
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+}
+
 form.upload {
   display: flex;
   flex-wrap: wrap;
@@ -690,19 +697,37 @@ p.created {
   display: none;
 }
 
-/* Plans (v0.4): one block per step while the plan is a draft. */
-.plan-step legend {
-  font-weight: bold;
+/* Plans (v0.4 W4): one table; a row opens in place to edit the step. */
+form.plan-form {
+  max-width: none;
+  display: block;
 }
 
-.plan-step.dropped {
+.plan-table tr.dropped {
   opacity: 0.6;
 }
 
-.plan-verdict {
-  display: flex;
-  flex-wrap: wrap;
+.plan-table td {
+  vertical-align: top;
+}
+
+.plan-table tr.plan-detail > td {
+  background: var(--bg);
+}
+
+.plan-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
   gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.plan-fields .wide {
+  grid-column: 1 / -1;
+}
+
+.row-toggle {
+  padding: 0 0.4rem;
 }
 
 label.inline {

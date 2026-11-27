@@ -1,11 +1,13 @@
-{# A plan (v0.4): edit and approve while it is a draft; follow it while it runs. #}
+{# A plan (v0.4): one table, a draft or running (W4). ▸ opens a row in place:
+   to edit it in a draft, to read its input once approved. #}
 {% set running = plan.status == "running" %}
+{% set draft = plan.status == "draft" %}
 <div id="plan" {% if running %}hx-get="/projects/{{ project.id }}/plans/{{ plan_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
 <section class="panel">
   <h2>Plan #{{ plan_id }}</h2>
   <dl>
     <dt>Project</dt><dd><a href="/projects/{{ project.id }}">{{ project.name }}</a></dd>
-    <dt>Status</dt><dd>{% if plan.status == "attention" %}<span class="failed">needs attention: a step failed</span>{% elif running %}running…{% else %}{{ plan.status }}{% endif %}</dd>
+    <dt>Status</dt><dd>{% if plan.status == "attention" %}<span class="failed">needs attention: a step failed</span>{% elif running and plan.single %}draft, running step {{ plan.single }}…{% elif running %}running…{% else %}{{ plan.status }}{% endif %}</dd>
     <dt>Planned by</dt><dd>{{ plan.planned_by.agent }}{% if plan.planned_by.model %} · {{ plan.planned_by.model }}{% endif %} <span class="muted">(<a href="/runs/{{ plan.planned_by.run_id }}">run #{{ plan.planned_by.run_id }}</a>)</span></dd>
     <dt>What to build</dt><dd><pre class="block">{{ plan.description }}</pre></dd>
     <dt>Quality</dt><dd>{{ quality_position }}{% if not plan.quality %} <span class="muted">(the setting)</span>{% endif %}</dd>
@@ -13,120 +15,124 @@
   {% if plan_error %}
   <p class="error" role="alert">{{ plan_error }}</p>
   {% endif %}
-  {% if plan.status == "draft" %}
-  <p class="muted">Check each step: who does it, what it gets, and what it waits for (step numbers). Tools and Qwen cost no tokens. Save checks the plan again; nothing runs until you press Approve and run.</p>
+  {% if draft %}
+  <p class="muted">Check each step: who does it, what it gets, and what it waits for. ▸ opens a step to edit it. Tools and Qwen cost no tokens. Run tries one step now; Approve and run does the rest.</p>
   {% endif %}
 </section>
 
-{% if plan.status == "draft" %}
-<form hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/save" hx-target="#plan" hx-swap="outerHTML">
-  <div class="panel">
-    <label>Quality for this plan <span class="muted">(tool settings and agent models)</span>
-      <select name="quality">
-        <option value="">the setting ({{ quality_default }})</option>
-        {% for name in quality_positions %}<option value="{{ name }}" {% if plan.quality == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
-      </select>
-    </label>
-  </div>
-  {% for step in plan.steps %}
-  {% set n = step.number %}
-  <fieldset class="panel plan-step{% if step.status == 'dropped' %} dropped{% endif %}">
-    <legend>Step {{ n }}{% if step.status == "dropped" %}: dropped ({{ step.note }}){% endif %}</legend>
-    {% if step.status != "dropped" %}
-    <p class="plan-verdict">
-      {% if step.verdict == "blocked" %}<span class="failed">Can't run now: {{ step.note }}</span>
-      {% elif step.verdict == "moved to agent" %}<span class="failed">Moved to an agent: {{ step.note }}</span>
-      {% elif step.note %}<span class="muted">{{ step.note }}</span>{% endif %}
-      {% if step.hint %}<span class="muted">Hint: {{ step.hint }}.</span>{% endif %}
-      <strong>{{ costs[n] }}</strong>
-    </p>
-    <label>Title <input type="text" name="title_{{ n }}" value="{{ step.title }}"></label>
-    <label>Worker
-      <select name="worker_{{ n }}">
-        {% for name in workers %}<option value="{{ name }}" {% if step.worker == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
-        {% if step.worker not in workers %}<option value="{{ step.worker }}" selected>{{ step.worker }}</option>{% endif %}
-      </select>
-    </label>
-    <label>Input <span class="muted">(a tool: one name=value per line; Qwen or an agent: the instructions)</span>
-      <textarea name="input_{{ n }}" rows="3">{{ step.input }}</textarea>
-    </label>
-    <label>Waits for steps <input type="text" name="after_{{ n }}" value="{{ step.after|join(', ') }}" placeholder="e.g. 1, 2"></label>
-    <label>Task type <span class="muted">(agent steps)</span>
-      <select name="task_type_{{ n }}">
-        {% for name in task_types %}<option value="{{ name }}" {% if step.task_type == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
-      </select>
-    </label>
-    <label>File <span class="muted">(Qwen steps: where the answer is written)</span> <input type="text" name="file_{{ n }}" value="{{ step.file or '' }}"></label>
-    <input type="hidden" name="reason_{{ n }}" value="{{ step.reason }}">
-    {% if step.final %}<input type="hidden" name="final_{{ n }}" value="1">{% endif %}
-    {% if step.reason %}<p class="muted">Why: {{ step.reason }}</p>{% endif %}
-    <div class="actions">
-      <label class="inline"><input type="checkbox" name="delete_{{ n }}" value="1"> Delete this step</label>
-      {% if step.worker != "agent" %}
-      <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/agent" hx-target="#plan" hx-swap="outerHTML">Give to an agent (uses tokens)</button>
-      {% endif %}
-    </div>
-    {% endif %}
-  </fieldset>
-  {% endfor %}
-  <fieldset class="panel plan-step">
-    <legend>Add a step</legend>
-    <label>Title <input type="text" name="title_new" placeholder="leave empty to add nothing"></label>
-    <label>Worker
-      <select name="worker_new">
-        <option value="">pick from the title (keyword rules)</option>
-        {% for name in workers %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
-      </select>
-    </label>
-    <label>Input <textarea name="input_new" rows="2"></textarea></label>
-    <label>Waits for steps <input type="text" name="after_new" placeholder="e.g. 1, 2"></label>
-    <label>Task type
-      <select name="task_type_new">{% for name in task_types %}<option value="{{ name }}" {% if name == "other" %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
-    </label>
-    <label>File <input type="text" name="file_new"></label>
-  </fieldset>
-  {% if review_warning %}
-  <p class="panel failed">Fewer than two agents are available, so the independent review at the end will
-    have no agent that didn't work on this plan. It will stop and ask you who reviews it.</p>
-  {% endif %}
-  <div class="panel actions">
-    <button type="submit" hx-disabled-elt="this">Save and check</button>
-    <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/run" hx-target="#plan" hx-swap="outerHTML"
-            hx-confirm="Run this plan now? Agent steps use tokens." hx-disabled-elt="this">Approve and run</button>
-    <span class="muted">Save first if you changed anything: Approve runs the saved plan.</span>
-  </div>
-</form>
-{% else %}
+{% macro row_toggle(key, label) %}<button type="button" class="quiet row-toggle" aria-expanded="false" aria-controls="plan-detail-{{ key }}" data-row="{{ key }}" title="Open {{ label }}">▸</button>{% endmacro %}
+
+{% if draft %}<form class="plan-form" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/save" hx-target="#plan" hx-swap="outerHTML">{% endif %}
 <section class="panel">
   <h2>Steps</h2>
-  <table>
-    <thead><tr><th>Step</th><th>Worker</th><th>Waits for</th><th>Status</th><th>Run</th></tr></thead>
+  {% if draft %}
+  <label class="inline">Quality for this plan <span class="muted">(tool settings and agent models)</span>
+    <select name="quality">
+      <option value="">the setting ({{ quality_default }})</option>
+      {% for name in quality_positions %}<option value="{{ name }}" {% if plan.quality == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select>
+  </label>
+  {% endif %}
+  <table class="plan-table">
+    <thead><tr><th></th><th>Step</th><th>Worker</th><th>Waits for</th><th>Check</th><th>Status</th><th></th></tr></thead>
     <tbody>
       {% for step in plan.steps %}
-      <tr>
-        <td>{{ step.number }}. {{ step.title }}{% if step.note %}<br><span class="muted">{{ step.note }}</span>{% endif %}</td>
-        <td>{{ step.worker }}<br><span class="muted">{{ costs[step.number] }}</span></td>
+      {% set n = step.number %}
+      {% set ran = step.status in ("done", "failed", "running", "skipped", "cancelled") %}
+      <tr class="{% if step.status == 'dropped' %}dropped{% endif %}">
+        <td>{% if step.status != "dropped" %}{{ row_toggle(n, "step " ~ n) }}{% endif %}</td>
+        <td>{{ n }}. {{ step.title }}</td>
+        <td>{{ step.worker }}<br><span class="muted">{{ costs[n] }}</span></td>
         <td class="muted">{{ step.after|join(", ") or "—" }}</td>
         <td>
+          {% if step.status == "dropped" %}<span class="muted">dropped: {{ step.note }}</span>
+          {% elif step.verdict == "blocked" and not ran %}<span class="failed">can't run now: {{ step.note }}</span>
+          {% elif step.verdict == "moved to agent" and not ran %}<span class="failed">moved to an agent: {{ step.note }}</span>
+          {% elif step.note %}<span class="muted">{{ step.note }}</span>
+          {% else %}<span class="muted">ok</span>{% endif %}
+        </td>
+        <td>
           {% if step.status == "failed" %}<span class="failed">failed</span>
-          {% elif step.status == "pending" and waiting.get(step.number) and not running %}<span class="muted">waiting for step {{ waiting[step.number]|join(", ") }}</span>
+          {% elif step.status == "pending" and waiting.get(step.number) and not running and not draft %}<span class="muted">waiting for step {{ waiting[step.number]|join(", ") }}</span>
           {% elif step.status == "running" %}running…
           {% else %}{{ step.status }}{% endif %}
+          {% if step.run_id %}<a href="/runs/{{ step.run_id }}">#{{ step.run_id }}</a>{% endif %}
         </td>
-        <td>{% if step.run_id %}<a href="/runs/{{ step.run_id }}">#{{ step.run_id }}</a>{% endif %}</td>
+        <td>
+          {% if draft and step.status in ("pending", "failed") %}
+          {% set waits = run_alone[n] %}
+          {% if waits is none %}
+          <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/run" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
+                  {% if step.worker == "agent" %}hx-confirm="Run step {{ n }} now? It uses tokens."{% endif %}>Run</button>
+          {% elif waits %}<button type="button" disabled title="Run the steps it waits for first">waits for {{ waits|join(", ") }}</button>
+          {% else %}<button type="button" disabled>can't run</button>{% endif %}
+          {% endif %}
+        </td>
       </tr>
+      {% if step.status != "dropped" %}
+      <tr class="plan-detail" id="plan-detail-{{ n }}" hidden>
+        <td></td>
+        <td colspan="6">
+          {% if step.reason %}<p class="muted">Why this worker: {{ step.reason }}</p>{% endif %}
+          {% if step.hint %}<p class="muted">Hint: {{ step.hint }}.</p>{% endif %}
+          {% if draft and step.status != "done" %}
+          <div class="plan-fields">
+            <label>Title <input type="text" name="title_{{ n }}" value="{{ step.title }}"></label>
+            <label>Worker
+              <select name="worker_{{ n }}">
+                {% for name in workers %}<option value="{{ name }}" {% if step.worker == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+                {% if step.worker not in workers %}<option value="{{ step.worker }}" selected>{{ step.worker }}</option>{% endif %}
+              </select>
+            </label>
+            <label>Waits for steps <input type="text" name="after_{{ n }}" value="{{ step.after|join(', ') }}" placeholder="e.g. 1, 2"></label>
+            <label>Task type <span class="muted">(agent steps)</span>
+              <select name="task_type_{{ n }}">
+                {% for name in task_types %}<option value="{{ name }}" {% if step.task_type == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+              </select>
+            </label>
+            <label>File <span class="muted">(Qwen steps: where the answer is written)</span> <input type="text" name="file_{{ n }}" value="{{ step.file or '' }}"></label>
+            <label class="wide">Input <span class="muted">(a tool: one name=value per line; Qwen or an agent: the instructions)</span>
+              <textarea name="input_{{ n }}" rows="4">{{ step.input }}</textarea>
+            </label>
+          </div>
+          <div class="actions">
+            <label class="inline"><input type="checkbox" name="delete_{{ n }}" value="1"> Delete this step</label>
+            {% if step.worker != "agent" %}
+            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/agent" hx-target="#plan" hx-swap="outerHTML">Give to an agent (uses tokens)</button>
+            {% endif %}
+          </div>
+          {% else %}
+          {% if draft %}{# done: kept as it is, so the save matches it to its run #}
+          <input type="hidden" name="title_{{ n }}" value="{{ step.title }}">
+          <input type="hidden" name="worker_{{ n }}" value="{{ step.worker }}">
+          <input type="hidden" name="after_{{ n }}" value="{{ step.after|join(', ') }}">
+          <input type="hidden" name="task_type_{{ n }}" value="{{ step.task_type }}">
+          <input type="hidden" name="file_{{ n }}" value="{{ step.file or '' }}">
+          <input type="hidden" name="input_{{ n }}" value="{{ step.input }}">
+          <p class="muted">Done, so it can't be edited. Its run has what it changed.</p>
+          {% endif %}
+          <pre class="block">{{ step.input or "(no input)" }}</pre>
+          {% endif %}
+          {% if draft %}
+          <input type="hidden" name="reason_{{ n }}" value="{{ step.reason }}">
+          {% if step.final %}<input type="hidden" name="final_{{ n }}" value="1">{% endif %}
+          {% endif %}
+        </td>
+      </tr>
+      {% endif %}
       {% if step.status == "failed" and plan.status == "attention" %}
       <tr>
-        <td colspan="5">
+        <td></td>
+        <td colspan="6">
           <div class="actions">
-            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ step.number }}/retry" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Retry step {{ step.number }}</button>
-            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ step.number }}/skip" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Skip it (steps waiting for it run anyway)</button>
+            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/retry" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Retry step {{ n }}</button>
+            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/skip" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Skip it (steps waiting for it run anyway)</button>
             {% if step.worker != "agent" %}
-            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ step.number }}/agent" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Give to an agent (uses tokens)</button>
+            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/agent" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Give to an agent (uses tokens)</button>
             {% endif %}
             {% if step.final and step.note.startswith(no_reviewer) %}
             {% for name in agents_up %}
-            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ step.number }}/reviewer" hx-vals='{"agent": "{{ name }}"}' hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Review with {{ name }}</button>
+            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/reviewer" hx-vals='{"agent": "{{ name }}"}' hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Review with {{ name }}</button>
             {% endfor %}
             {% endif %}
           </div>
@@ -134,14 +140,51 @@
       </tr>
       {% endif %}
       {% endfor %}
+      {% if draft %}
+      <tr>
+        <td>{{ row_toggle("new", "a new step") }}</td>
+        <td colspan="6" class="muted">Add a step</td>
+      </tr>
+      <tr class="plan-detail" id="plan-detail-new" hidden>
+        <td></td>
+        <td colspan="6">
+          <div class="plan-fields">
+            <label>Title <input type="text" name="title_new" placeholder="leave empty to add nothing"></label>
+            <label>Worker
+              <select name="worker_new">
+                <option value="">pick from the title (keyword rules)</option>
+                {% for name in workers %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+              </select>
+            </label>
+            <label>Waits for steps <input type="text" name="after_new" placeholder="e.g. 1, 2"></label>
+            <label>Task type
+              <select name="task_type_new">{% for name in task_types %}<option value="{{ name }}" {% if name == "other" %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+            </label>
+            <label>File <input type="text" name="file_new"></label>
+            <label class="wide">Input <textarea name="input_new" rows="3"></textarea></label>
+          </div>
+        </td>
+      </tr>
+      {% endif %}
     </tbody>
   </table>
-  {% if plan.status in ("running", "attention") %}
+  {% if review_warning %}
+  <p class="failed">Fewer than two agents are available, so the independent review at the end will
+    have no agent that didn't work on this plan. It will stop and ask you who reviews it.</p>
+  {% endif %}
+  {% if draft %}
+  <div class="actions">
+    <button type="submit" hx-disabled-elt="this">Save and check</button>
+    <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/run" hx-target="#plan" hx-swap="outerHTML"
+            hx-confirm="Run the rest of this plan now? Agent steps use tokens." hx-disabled-elt="this">Approve and run</button>
+    <span class="muted">Save first if you changed anything: Run and Approve use the saved plan.</span>
+  </div>
+  {% elif plan.status in ("running", "attention") and not plan.single %}
   <div class="actions">
     <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/stop" hx-target="#plan" hx-swap="outerHTML"
             hx-confirm="Stop this plan? The step running now finishes; nothing after it starts.">Stop the plan</button>
   </div>
   {% endif %}
 </section>
-{% endif %}
+{% if draft %}</form>{% endif %}
 </div>

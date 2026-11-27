@@ -580,7 +580,7 @@ Walkthrough fixes (decided by Dan, 2026-11-27; steps W1-W4):
             `types/game.yaml`. 5 tests in `tests/test_play.py`. Only a
             top-level `index.html` gets the button. Existing projects
             (like Test) don't get the convention by themselves
-- [ ] W4. **Plan page as one table.** Seen: the table of a running plan
+- [x] W4. **Plan page as one table.** Seen: the table of a running plan
       reads well; the draft's long list of step boxes is tedious.
       Proposed (defaults, Dan to confirm):
       - drafts use the same table as running plans: number, title,
@@ -598,6 +598,12 @@ Walkthrough fixes (decided by Dan, 2026-11-27; steps W1-W4):
       Done when: tests for running one step of a draft (refused while
       it waits, the rest stays draft, Approve skips steps already done),
       and a browser check of the table
+      - [x] Built 2026-11-27 (Dan: "Start W4", taking the defaults):
+            `_plan.html` rewritten as one table, `web/plan.js` for the
+            ▸ rows, `single` in `plans.py`, `.../steps/<n>/run`. A step
+            that ran is matched through edits on title, worker and input;
+            a done step can't be edited in a draft. 4 tests in
+            `tests/test_plans.py`
 
 ## After v0.3
 

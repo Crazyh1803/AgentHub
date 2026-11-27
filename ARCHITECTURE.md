@@ -814,6 +814,21 @@ step offers "Give to an agent (uses tokens)" (`.../steps/<n>/agent`); the
 note on the step records it. Approve and run (`.../run`) checks again, as
 tools may have stopped since, and refuses while any step is blocked.
 
+*(changed, v0.4 W4, Dan 2026-11-27)* A draft and a running plan share one
+table (step, worker and cost, waits for, check, status, an action). The
+▸ on a row opens a detail row below it, a click and not hover: in a draft
+it holds the step's fields (the form posts every row, open or not, so Save
+and check stays one button), once approved it shows the input. `web/plan.js`
+remembers which rows are open across htmx swaps. In a draft each row has
+**Run** (`.../steps/<n>/run`): it checks the plan again and runs only that
+step, once the steps it waits for are `done`, else the button says what
+it waits for. The plan file then holds `single: <n>` while `running`;
+`plans.settle()` turns it back into a draft (as does `read_plan()` after a
+restart, with the step `failed`), and Stop does nothing to it. A step that
+ran keeps its status and run through Save, matched on title, worker and
+input (`plans.recheck()`); a done step's fields are read-only. Approve
+turns failed steps back to `pending` and runs only what is left.
+
 **Running** (step 5, `plans.finish()` in a background task): the first
 `pending` step whose `after` steps are all `done` or `skipped` runs next, as
 its own task (`Plan <id>, step <n>: <title>`) and run, following the run

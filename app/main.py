@@ -475,17 +475,20 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
                            number: int, action: str) -> HTMLResponse:
     """Give a step to an agent (draft or failed), or Retry or Skip a failed
     step; on a failed step all three carry on running the plan. `reviewer`
-    (form: agent) picks who does a final review that found no free agent."""
+    (form: agent) picks who does a final review that found no free agent.
+    `run` runs one step of a draft (v0.4 W4); the plan stays a draft."""
     form = {key: str(value) for key, value in (await request.form()).items()}
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
     folder = Path(project["path"])
     plan = _plan_or_404(project, plan_id)
     step = next((s for s in plan["steps"] if s["number"] == number), None)
-    if step is None or action not in ("agent", "retry", "skip", "reviewer"):
+    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run"):
         raise HTTPException(status_code=404)
     error = None
-    if action == "reviewer":
+    if action == "run":
+        error = _run_one_step(background, project, plan_id, plan, number)
+    elif action == "reviewer":
         if not (plan["status"] == plans.ATTENTION and step["status"] == plans.FAILED and step.get("final")):
             error = "That step can't be changed now."
         elif form.get("agent") not in _agents_up():
@@ -536,7 +539,10 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
             error = ("Some steps can't run now: "
                      + "; ".join(f"step {s['number']}: {s['note']}" for s in blocked)
                      + ". Fix that and press Recheck, or give them to an agent.")
-        elif not error and not any(s["status"] == plans.PENDING for s in plan["steps"]):
+        for step in plan["steps"]:      # a step run alone that failed runs again
+            if step["status"] == plans.FAILED:
+                step["status"] = plans.PENDING
+        if not error and not any(s["status"] == plans.PENDING for s in plan["steps"]):
             error = "The plan has no steps to run."
         if error:
             plans.write_plan(folder, plan_id, plan)
@@ -1136,8 +1142,32 @@ def _rows_from_form(form: dict) -> list[dict]:
     return rows
 
 
-def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict) -> str | None:
-    """Mark the plan running and start it in the background; why not, or None."""
+def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict,
+                  number: int) -> str | None:
+    """Run one step of a draft (v0.4 W4): checked again first, and only
+    once the steps it waits for are done. Why not, or None."""
+    if plan["status"] != plans.DRAFT:
+        return "Only a step of a draft runs on its own; this plan is approved."
+    try:   # tools may have stopped or started since the plan was saved
+        plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
+    except planner.PlanError as exc:
+        return str(exc)
+    plans.write_plan(Path(project["path"]), plan_id, plan)
+    step = next((s for s in plan["steps"] if s["number"] == number), None)
+    waits = plans.can_run_alone(plan, step) if step else []
+    if waits:
+        return f"Step {number} waits for step {', '.join(map(str, waits))}. Run that first."
+    if waits is not None:
+        note = f": {step['note']}" if step and step["verdict"] == planner.BLOCKED else ""
+        return f"Step {number} can't run now{note}."
+    step["status"] = plans.PENDING
+    return _start_plan(background, project, plan_id, plan, single=number)
+
+
+def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
+                single: int | None = None) -> str | None:
+    """Mark the plan running and start it in the background; why not, or
+    None. With `single`, only that step runs and the plan stays a draft."""
     folder = Path(project["path"])
     with closing(connect(settings.db_path)) as conn:
         if project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"]):
@@ -1145,6 +1175,8 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict) 
     if not plans.claim(project["id"]):
         return "This project is already running a plan."
     plan["status"] = plans.RUNNING
+    if single is not None:
+        plan["single"] = single
     plans.write_plan(folder, plan_id, plan)
     background.add_task(plans.finish, settings.db_path, project["id"], folder, plan_id,
                         lambda step, plan: _prepare_step(project, step, plan),
@@ -1272,6 +1304,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "review_warning": (finals and plan["status"] == plans.DRAFT and len(_agents_up()) < 2),
         "waiting": {s["number"]: plans.waiting_on(plan, s) for s in plan["steps"]
                     if s["status"] == plans.PENDING},
+        "run_alone": {s["number"]: plans.can_run_alone(plan, s) for s in plan["steps"]},
         "workers": ["agent", "ollama", *(name for name, d in _hub_tools().items() if "hub" in d)],
         "task_types": TASK_TYPES,
         "quality_positions": quality.POSITIONS,
