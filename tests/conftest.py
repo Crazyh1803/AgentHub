@@ -48,6 +48,16 @@ class FakeTool(Tool):
         return ["-c", self.script, *(f"{name}={value}" for name, value in sorted(params.items()))]
 
 
+@pytest.fixture(autouse=True)
+def private_heavy_lock(tmp_path, monkeypatch):
+    """Tests never touch the machine's real GPU lock or ask local tools to
+    unload their models."""
+    from app import heavy_lock
+    monkeypatch.setattr(heavy_lock, "load_config",
+                        lambda *a, **k: heavy_lock.LockConfig(lock_dir=tmp_path / "agent-kit-lock"))
+    monkeypatch.setattr(heavy_lock, "free_others", lambda job, config: None)
+
+
 @pytest.fixture
 def git_identity(monkeypatch):
     """Let git commit in tests even where no global user is configured."""

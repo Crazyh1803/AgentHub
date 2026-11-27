@@ -26,6 +26,7 @@ TEXT_ONLY_RULES = """\
 class Ollama(Adapter):
     name = "ollama"
     executable = "ollama"
+    heavy_job = "qwen"              # one heavy local job at a time (app/heavy_lock.py)
     run_args = ["run"]
     # Fails when the Ollama server isn't running.
     check_args = ["list"]

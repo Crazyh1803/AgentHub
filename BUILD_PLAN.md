@@ -150,8 +150,8 @@ runner, then each tool on top of it. Every tool is one adapter file plus one
              (started by `ak-comfy`): two 1024x1024 textures with
              z-image-turbo, seeds 11 and 12, in 44 s, saved to
              `assets/textures/` with sidecars and indexed
-       - [ ] Known gap: hub tool runs don't take agent-kit's one-heavy-job
-             lock
+       - [x] Known gap closed (2026-11-27): ComfyUI, Blender and Ollama
+             runs take agent-kit's one-heavy-job lock (`app/heavy_lock.py`)
 - [x] 9. MCP config for agents: the hub writes (never proxies) the MCP
        entries that let Claude Code / Codex / Gemini drive Blender,
        OpenSCAD and ComfyUI themselves (blender-mcp, openscad-mcp,
@@ -213,7 +213,8 @@ Known gaps, left for Dan to decide:
 - The printer has only been tested against a stand-in Moonraker.
 - Gemini runs don't get Agent tools (agy reads MCP servers only from the
   user's global config).
-- Hub tool runs don't take agent-kit's one-heavy-job lock.
+- ~~Hub tool runs don't take agent-kit's one-heavy-job lock.~~ Closed
+  2026-11-27 (`app/heavy_lock.py`).
 
 ## After v0.3
 

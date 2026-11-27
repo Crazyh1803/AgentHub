@@ -19,6 +19,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.heavy_lock import run_with_lock
 from app.settings import ROOT
 from app.tools import can_drive, load_tools
 from app.tools.base import Tool
@@ -64,7 +65,7 @@ class Server:
         if tool is None:
             return _text(f"No tool named {name}: use {', '.join(self.tools) or 'none'}", error=True)
         text = str(arguments.get("params") or "")
-        result = tool.run(text, self.folder)
+        result = run_with_lock(tool, text, self.folder)
         log_call(self.folder, name, text, result.exit_code, result.command)
         body = "\n\n".join(part for part in (
             f"exit code: {result.exit_code}",

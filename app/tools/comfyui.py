@@ -43,6 +43,7 @@ MODEL_INPUTS = ("ckpt_name", "unet_name")
 class ComfyUI(Tool):
     name = "comfyui"
     executable = "ComfyUI"          # shown in the log; nothing is started
+    heavy_job = "comfy"             # one heavy local job at a time (app/heavy_lock.py)
     check_timeout_s = 3
 
     def __init__(self):

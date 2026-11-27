@@ -26,6 +26,7 @@ SCRIPT = Path(__file__).parent / "scripts" / "blender_hub.py"
 class Blender(Tool):
     name = "blender"
     executable = "blender"          # capabilities.yaml `executable` can give a full path
+    heavy_job = "blender"           # one heavy local job at a time (app/heavy_lock.py)
 
     def commands(self, params: dict[str, str], workdir: Path) -> list[list[str]]:
         params = dict(params)
