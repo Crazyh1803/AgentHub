@@ -8,6 +8,12 @@ default_agents:
   images: comfyui
   cheap: ollama
 tools: [git, blender, comfyui, model3d, mesh_finish, sprites, blender_make, blender_script]   # v0.4: the 3D chain and sprites
+# v0.4 W3: new game projects copy this into project.yaml, so every brief
+# carries it. Browsers block modules and fetch() on a double-clicked page.
+conventions: >-
+  A web game must also work when index.html is opened by double-click
+  (file://): use classic <script src> tags in order, no type="module", no
+  import/export, and no fetch() of local files; keep data in .js files.
 checklist:
   - Game design doc in notes/
   - Playable build runs

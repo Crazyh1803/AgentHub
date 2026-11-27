@@ -56,6 +56,7 @@ agent-hub/
     planner.py       # (added, v0.4 steps 1-3) reads and checks a plan, keyword rules, the planner's brief; runs nothing
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
     quality.py       # (added, v0.4 step 6b) the speed/quality setting
+    play.py          # (added, v0.4 W3) which project files the Play button may serve
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
@@ -182,7 +183,8 @@ MyGame/
 2. The type's `folders` are created, plus `notes/`, `assets/` and `runs/`
    for every type. Each empty folder gets a `.gitkeep` so git tracks it.
 3. `project.yaml` is written with `name`, `type`, `status`, `created`,
-   `goal`, `stack`, `conventions`. `decisions.md` starts empty (no heading,
+   `goal`, `stack`, `conventions` (*changed, v0.4 W3:* `conventions`
+   starts as the type's own `conventions`, if it has one). `decisions.md` starts empty (no heading,
    so the packer's "first 10 lines" are all decisions).
 4. `git init`, then one commit: `hub: create project <name>`.
 5. The `projects` row is inserted last.
@@ -852,6 +854,26 @@ available one (`.../steps/<n>/reviewer`, form `agent`), which stores
 says when that will happen, and the draft shows a warning when fewer than
 two agents are available. Single tasks outside plans get no automatic
 review.
+
+## Play *(added, v0.4 W3, Dan 2026-11-27)*
+
+Browsers block `<script type="module">` and `fetch()` on a page opened by
+double-click, so a web game that uses them shows nothing from `file://`.
+Two fixes, both decided by Dan:
+
+- **Play button.** The project page shows **Play** when the project has
+  an `index.html` at its top. It opens `/projects/<id>/play/` in a new
+  tab: `app/play.py` maps the rest of the URL to a file inside the project
+  folder and refuses `..`, `.git` anywhere and `runs/` at the top (in any
+  case, as Windows ignores it). Responses are `no-store`, and `.js`,
+  `.css`, `.html`, `.json`, `.svg` and `.wasm` get fixed media types
+  (Windows' registry can map `.js` to `text/plain`, which browsers refuse
+  for modules). Local only, like the rest of the hub.
+- **The double-click rule.** `types/game.yaml` has `conventions`, which a
+  new game project copies into `project.yaml`, so every brief carries it:
+  classic scripts, no modules, no `fetch()` of local files, data in `.js`
+  files. Existing projects keep their own `conventions`; add the line by
+  hand if wanted.
 
 ## Agent tools (MCP) *(added, v0.3 step 9)*
 

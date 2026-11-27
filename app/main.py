@@ -20,11 +20,11 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, mcp_config, pipeline, planner, plans, quality
+from app import autoclose, mcp_config, pipeline, planner, play, plans, quality
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -242,8 +242,22 @@ def project_page(request: Request, project_id: int, follow: int | None = None) -
             **_plans_context(project),
             **_agent_tools_context(project),
             "has_printer": _has_printer(project),
+            "can_play": play.can_play(Path(project["path"])),
         }
     return _page(request, "project.html", context)
+
+
+@app.get("/projects/{project_id}/play/{rel:path}")
+def play_game(project_id: int, rel: str = "") -> FileResponse:
+    """The project's web game over localhost (v0.4 W3): only files inside
+    the project folder, never .git or runs/. Not cached, so a run's
+    changes show on reload."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    path = play.play_file(Path(project["path"]), rel)
+    if path is None:
+        raise HTTPException(status_code=404, detail="No such file in the game")
+    return FileResponse(path, media_type=play.media_type(path), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/projects/{project_id}/printer", response_class=HTMLResponse)

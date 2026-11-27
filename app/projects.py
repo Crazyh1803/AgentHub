@@ -96,7 +96,7 @@ def create_project(
         for sub in dict.fromkeys([*project_type.get("folders", []), *ALWAYS_FOLDERS]):
             (folder / sub).mkdir(parents=True, exist_ok=True)
         _keep_empty_folders(folder)
-        _write_project_yaml(folder, name, project_type["name"], goal.strip(), created_at)
+        _write_project_yaml(folder, name, project_type, goal.strip(), created_at)
         (folder / "decisions.md").write_text("", encoding="utf-8")
 
         _git(git, folder, "init")
@@ -173,7 +173,7 @@ def import_project(
                 (folder / sub / ".gitkeep").write_text("", encoding="utf-8")
                 added.append(folder / sub)
         if not (folder / "project.yaml").exists():
-            _write_project_yaml(folder, name, project_type["name"], goal.strip(), created_at)
+            _write_project_yaml(folder, name, project_type, goal.strip(), created_at)
             added.append(folder / "project.yaml")
         if not (folder / "decisions.md").exists():
             (folder / "decisions.md").write_text("", encoding="utf-8")
@@ -254,15 +254,16 @@ def _remove_folder(folder: Path) -> None:
     shutil.rmtree(folder, onexc=clear_read_only)
 
 
-def _write_project_yaml(folder: Path, name: str, type_name: str, goal: str, created_at: str) -> None:
+def _write_project_yaml(folder: Path, name: str, project_type: dict, goal: str, created_at: str) -> None:
+    """`conventions` starts as the type's own (every brief carries it)."""
     data = {
         "name": name,
-        "type": type_name,
+        "type": project_type["name"],
         "status": "active",
         "created": created_at,
         "goal": goal,
         "stack": "",
-        "conventions": "",
+        "conventions": str(project_type.get("conventions") or "").strip(),
     }
     text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
     (folder / "project.yaml").write_text(text, encoding="utf-8")

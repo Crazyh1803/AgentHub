@@ -561,7 +561,7 @@ Walkthrough fixes (decided by Dan, 2026-11-27; steps W1-W4):
             yet (W4 rebuilds that page). Note: with W1 spreading work,
             a plan with 3+ agent steps can use all three agents, and
             then the review always stops to ask
-- [ ] W3. **Opening the game.** Seen: double-clicking the Test project's
+- [x] W3. **Opening the game.** Seen: double-clicking the Test project's
       `index.html` showed nothing; browsers block `<script type="module">`
       and `fetch()` from `file://`. Served over HTTP it works (the farm
       draws and the keys work). Decided: both:
@@ -575,6 +575,11 @@ Walkthrough fixes (decided by Dan, 2026-11-27; steps W1-W4):
       Done when: tests for the play route (serves a file, refuses `..`,
       `.git` and `runs/`) and for the convention in a new game project's
       brief
+      - [x] Built 2026-11-27: `app/play.py`, the route and button in
+            `main.py` and `project.html`, `conventions` in
+            `types/game.yaml`. 5 tests in `tests/test_play.py`. Only a
+            top-level `index.html` gets the button. Existing projects
+            (like Test) don't get the convention by themselves
 - [ ] W4. **Plan page as one table.** Seen: the table of a running plan
       reads well; the draft's long list of step boxes is tedious.
       Proposed (defaults, Dan to confirm):

@@ -55,7 +55,10 @@ To use another port, set `HUB_PORT` before starting `run.bat`.
    if there is none) and changes nothing else. Runs commit everything in the
    folder, so commit your own work in progress first.
 2. **Open the project.** The page shows the indexed files (Assets), the task
-   form and the run log. Press Rescan after adding files by hand.
+   form and the run log. Press Rescan after adding files by hand. If the
+   project has an `index.html`, **Play** opens it from the hub in a new tab
+   (a web game may show nothing when its file is double-clicked). New game
+   projects also tell agents to keep games working from a double-click.
 3. **Write a task.** Give it a title, a description, a type and an agent.
    `auto` lets the hub choose. To include a file in the brief, write its path
    as shown under Assets, for example `src/main.py`.
