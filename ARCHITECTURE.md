@@ -863,6 +863,16 @@ ran keeps its status and run through Save, matched on title, worker and
 input (`plans.recheck()`); a done step's fields are read-only. Approve
 turns failed steps back to `pending` and runs only what is left.
 
+*(changed, v0.4 L5, Dan 2026-11-27)* The page opens on its steps. The
+title is "Plan #<id>: <one line>", from `plans.summary()` (the
+description's first line that isn't empty, a leading `#` dropped, cut to
+80 characters; no tokens; the `plan_summary` Jinja filter), also in the
+browser tab and the project's Plans tab. Under it the status and the
+project; Planned by, the full description and Quality fold under a closed
+**Details** (`#plan-details`), which `web/plan.js` keeps open or closed
+across the 2-second refresh. The draft's instructions moved into the
+Steps panel.
+
 **Running** (step 5, `plans.finish()` in a background task): the first
 `pending` step whose `after` steps are all `done` or `skipped` runs next, as
 its own task (`Plan <id>, step <n>: <title>`) and run, following the run

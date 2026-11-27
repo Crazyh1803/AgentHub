@@ -103,6 +103,7 @@ def short_tokens(count: int | None) -> str:
 
 
 templates.env.filters["short_tokens"] = short_tokens
+templates.env.filters["plan_summary"] = plans.summary
 adapters = load_adapters()
 health: dict[str, bool] = {}    # adapter name -> available; filled at startup
 tools = load_tools(CAPABILITIES_FILE)   # v0.3: programs the hub runs itself (app/tools/)

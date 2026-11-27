@@ -8,7 +8,7 @@
       {% for plan_id, plan in plans %}
       <tr>
         <td><a href="/projects/{{ project.id }}/plans/{{ plan_id }}">#{{ plan_id }}</a></td>
-        <td>{{ plan.description.splitlines()[0][:80] }}</td>
+        <td>{{ plan|plan_summary }}</td>
         <td class="muted">{{ plan.steps|rejectattr("status", "equalto", "dropped")|list|length }}</td>
         <td>{% if plan.status == "attention" %}<span class="failed">needs attention</span>{% else %}{{ plan.status }}{% endif %}</td>
       </tr>

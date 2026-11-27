@@ -667,11 +667,13 @@ from the hub yet), then L3-L6.
       - [x] Built 2026-11-27: `project.html` rewritten, `_plan_form.html`
             split from `_plans.html`, `web/tabs.js`. A follow-up opens on
             One task. 3 new tests in `tests/test_main.py`
-- [ ] L5. **Plan page opens on its steps.** The title reads "Plan #42:
+- [x] L5. **Plan page opens on its steps.** The title reads "Plan #42:
       <one line>" (the description's first line, at most 80 characters,
       no tokens), in the Plans list too. Project, planned by, the full
       description and quality fold under **Details**, closed. Done when:
       a test for the one-line summary; browser check
+      - [x] Built 2026-11-27: `plans.summary()`, the `plan_summary`
+            filter, `_plan.html`'s head. 2 tests in `tests/test_plans.py`
 - [ ] L6. **See what a step made.** A **Show** button on each step that
       has a run opens it in the table with the files the run changed:
       images inline, a `.glb` or `.blend` as its rendered preview PNG when

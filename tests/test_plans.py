@@ -411,3 +411,22 @@ def test_a_draft_left_running_one_step_by_a_restart_reads_as_a_draft(tmp_path):
     plan = plans.read_plan(tmp_path, 3, project_id=99)
     assert plan["status"] == "draft" and "single" not in plan
     assert plan["steps"][0]["status"] == "failed"
+
+
+# --- the plan page opens on its steps (v0.4 L5) ------------------------------------
+
+def test_summary_is_the_first_line_cut_to_80_characters():
+    assert plans.summary({"description": "\n  # A farming game  \nwith crops"}) == "A farming game"
+    long = plans.summary({"description": "x" * 120})
+    assert len(long) == 80 and long.endswith("…")
+    assert plans.summary({"description": ""}) == ""
+
+
+def test_the_plan_page_shows_its_one_line_and_folds_the_details(hub):
+    plan_id = make_plan(hub)
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    assert f"<h2>Plan #{plan_id}: A farming game</h2>" in page
+    assert f"<title>Plan #{plan_id}: A farming game · Farm" in page
+    assert '<details id="plan-details">' in page                  # closed
+    assert page.index('id="plan-details"') < page.index("Planned by")
+    assert f'>#{plan_id}</a></td>\n        <td>A farming game</td>' in hub.get("/projects/1").text

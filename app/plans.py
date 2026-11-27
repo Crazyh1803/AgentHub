@@ -148,6 +148,17 @@ def _same(step: dict) -> tuple:
     return step["title"], step["worker"], step["input"]
 
 
+SUMMARY_CHARS = 80
+
+
+def summary(plan: dict) -> str:
+    """The plan in one line (v0.4 L5): its description's first line that
+    isn't empty, cut to 80 characters. No tokens."""
+    line = next((l.strip() for l in plan.get("description", "").splitlines() if l.strip()), "")
+    line = line.lstrip("#").strip()
+    return line if len(line) <= SUMMARY_CHARS else line[:SUMMARY_CHARS - 1].rstrip() + "…"
+
+
 # --- a run that does something with its result --------------------------------
 
 class AfterRun:

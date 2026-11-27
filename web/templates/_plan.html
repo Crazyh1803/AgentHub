@@ -3,20 +3,23 @@
 {% set running = plan.status == "running" %}
 {% set draft = plan.status == "draft" %}
 <div id="plan" {% if running %}hx-get="/projects/{{ project.id }}/plans/{{ plan_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
-<section class="panel">
-  <h2>Plan #{{ plan_id }}</h2>
-  <dl>
-    <dt>Project</dt><dd><a href="/projects/{{ project.id }}">{{ project.name }}</a></dd>
-    <dt>Status</dt><dd>{% if plan.status == "attention" %}<span class="failed">needs attention: a step failed</span>{% elif running and plan.single %}draft, running step {{ plan.single }}…{% elif running %}running…{% else %}{{ plan.status }}{% endif %}</dd>
-    <dt>Planned by</dt><dd>{{ plan.planned_by.agent }}{% if plan.planned_by.model %} · {{ plan.planned_by.model }}{% endif %} <span class="muted">(<a href="/runs/{{ plan.planned_by.run_id }}">run #{{ plan.planned_by.run_id }}</a>)</span></dd>
-    <dt>What to build</dt><dd><pre class="block">{{ plan.description }}</pre></dd>
-    <dt>Quality</dt><dd>{{ quality_position }}{% if not plan.quality %} <span class="muted">(the setting)</span>{% endif %}</dd>
-  </dl>
+<section class="panel plan-head">
+  {# v0.4 L5: the one line and the status show; the rest folds under Details. #}
+  <h2>Plan #{{ plan_id }}: {{ plan|plan_summary }}</h2>
+  <p class="plan-status">
+    {% if plan.status == "attention" %}<span class="failed">needs attention: a step failed</span>{% elif running and plan.single %}draft, running step {{ plan.single }}…{% elif running %}running…{% else %}{{ plan.status }}{% endif %}
+    <span class="muted">· <a href="/projects/{{ project.id }}">{{ project.name }}</a></span>
+  </p>
+  <details id="plan-details">
+    <summary>Details</summary>
+    <dl>
+      <dt>Planned by</dt><dd>{{ plan.planned_by.agent }}{% if plan.planned_by.model %} · {{ plan.planned_by.model }}{% endif %} <span class="muted">(<a href="/runs/{{ plan.planned_by.run_id }}">run #{{ plan.planned_by.run_id }}</a>)</span></dd>
+      <dt>What to build</dt><dd><pre class="block">{{ plan.description }}</pre></dd>
+      <dt>Quality</dt><dd>{{ quality_position }}{% if not plan.quality %} <span class="muted">(the setting)</span>{% endif %}</dd>
+    </dl>
+  </details>
   {% if plan_error %}
   <p class="error" role="alert">{{ plan_error }}</p>
-  {% endif %}
-  {% if draft %}
-  <p class="muted">Check each step: who does it, what it gets, and what it waits for. ▸ opens a step to edit it. Tools and Qwen cost no tokens. Run tries one step now; Approve and run does the rest.</p>
   {% endif %}
 </section>
 
@@ -26,6 +29,7 @@
 <section class="panel">
   <h2>Steps</h2>
   {% if draft %}
+  <p class="muted">Check each step: who does it, what it gets, and what it waits for. ▸ opens a step to edit it. Tools and Qwen cost no tokens. Run tries one step now; Approve and run does the rest.</p>
   <label class="inline">Quality for this plan <span class="muted">(tool settings and agent models)</span>
     <select name="quality">
       <option value="">the setting ({{ quality_default }})</option>

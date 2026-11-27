@@ -20,9 +20,17 @@
     show(button, on);
   });
 
+  // L5: the plan's Details stay as you left them while the page refreshes.
+  let detailsOpen = false;
+  document.addEventListener("toggle", function (event) {
+    if (event.target.id === "plan-details") detailsOpen = event.target.open;
+  }, true);
+
   document.addEventListener("htmx:afterSwap", function () {
     document.querySelectorAll(".row-toggle").forEach(function (button) {
       if (open.has(button.dataset.row)) show(button, true);
     });
+    const details = document.getElementById("plan-details");
+    if (details) details.open = detailsOpen;
   });
 })();

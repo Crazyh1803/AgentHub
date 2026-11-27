@@ -865,3 +865,17 @@ nav.tabs button[aria-selected="true"] {
   margin-top: 0;
   border-top-left-radius: 0;
 }
+
+/* The plan page (v0.4 L5): the one line and status; details fold. */
+.plan-head h2 {
+  margin-bottom: 0.25rem;
+}
+
+.plan-status {
+  margin: 0 0 0.5rem;
+}
+
+#plan-details summary {
+  cursor: pointer;
+  color: var(--muted);
+}
