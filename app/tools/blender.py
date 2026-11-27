@@ -43,12 +43,16 @@ class Blender(Tool):
 
     def run(self, text: str, workdir: Path) -> RunResult:
         (workdir / PREVIEW_DIR).mkdir(parents=True, exist_ok=True)
-        result = super().run(text, workdir)
-        # Blender's own chatter is long; keep the hub's result lines first.
-        hub_lines = [line for line in result.stdout.splitlines() if line.startswith(("HUB ", "$ "))]
-        if hub_lines:
-            result.stdout = "\n".join(hub_lines) + "\n\n--- Blender output ---\n" + result.stdout
-        return result
+        return hub_lines_first(super().run(text, workdir))
+
+
+def hub_lines_first(result: RunResult) -> RunResult:
+    """Blender's own chatter is long; put the hub's result lines first. Shared
+    by every tool that runs a hub script inside Blender."""
+    hub_lines = [line for line in result.stdout.splitlines() if line.startswith(("HUB ", "$ "))]
+    if hub_lines:
+        result.stdout = "\n".join(hub_lines) + "\n\n--- Blender output ---\n" + result.stdout
+    return result
 
 
 def _actions(value: str) -> list[str]:

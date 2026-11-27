@@ -338,6 +338,14 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
               "  dialogue, descriptions) into one file. No code."]
     for name, doc in workers.items():
         lines.append(f"- {name}: " + " ".join(doc.split())[:900])
+    if "model3d" in workers and "mesh_finish" in workers:
+        lines += ["", "## Recipe: a 3D model with no agent",
+                  "1. comfyui: a concept image of ONE object on a plain white background,",
+                  "   three-quarter view; set name=<model> and out=assets/concepts.",
+                  "2. model3d: image=assets/concepts/<model>.png (after step 1).",
+                  "3. mesh_finish: file=assets/models/raw/<model>.glb (after step 2).",
+                  "Then sprites: file=assets/models/<model>.glb for a 2D game. For quick filler",
+                  "(crate, rock, tree, terrain) use blender_make instead."]
     if rules:
         lines += ["", "## Usual choices"]
         for rule in rules:

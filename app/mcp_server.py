@@ -93,9 +93,11 @@ def describe(name: str, tool: Tool) -> dict:
 
 
 def tools_for(agent: str, capabilities_file: Path = CAPABILITIES_FILE) -> dict[str, Tool]:
-    """The tools this agent may drive, configured as the hub's own."""
+    """The tools this agent may drive, configured as the hub's own. A
+    `hub_only` tool (one that runs any code, e.g. blender_script) is never
+    offered, whatever capabilities.yaml says."""
     return {name: tool for name, tool in load_tools(capabilities_file).items()
-            if agent in can_drive(name, capabilities_file)}
+            if agent in can_drive(name, capabilities_file) and not getattr(tool, "hub_only", False)}
 
 
 def log_call(folder: Path, name: str, text: str, exit_code: int, command: str) -> None:

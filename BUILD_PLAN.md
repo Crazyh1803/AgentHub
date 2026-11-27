@@ -311,7 +311,7 @@ Steps:
              missing worker; a step that can't start (no agent) fails
              without a run; agent steps use the default model until the
              quality setting (6b). Not yet checked with the real CLIs
-- [ ] 6. Blender models with no agent. Today the Blender tool only
+- [x] 6. Blender models with no agent. Today the Blender tool only
        inspects, previews and exports existing `.blend` files. Pick one
        or more with Dan:
        - [ ] a. Hub-owned generators: a few parametric `bpy` scripts in
@@ -431,10 +431,22 @@ Steps:
              Possible later: Blender's auto-rigging (Rigify plus automatic
              weights) on a TRELLIS.2 humanoid, as an agent-written script
              (option b). Out of v0.4 unless Dan asks
-       - [ ] Blender also renders 3D models to 2D sprites (fixed camera,
+       - [x] Blender also renders 3D models to 2D sprites (fixed camera,
              8 directions, transparent background), so 2D games can use
              the same chain. Proposed as a Blender tool action
-- [ ] 6b. Speed/quality setting (Dan, 2026-11-27). One setting with three
+       - [x] Built 2026-11-27 (Dan: "finish the rest of the steps"): five
+             tools, `model3d` (c), `mesh_finish` (c), `sprites`,
+             `blender_make` (a: crate, rock, tree, terrain) and
+             `blender_script` (b, hub only, never offered over MCP);
+             `comfyui` gained `name=`; the `game` type lists them and the
+             planner's brief has the 3D recipe. 26 tests in
+             `tests/test_model_tools.py`. Real run on a throwaway folder
+             with the crate concept image: four generators 7 s each;
+             model3d (res 1024) 390 s, 21.2M-triangle raw mesh; mesh_finish
+             124 s, 546k after remesh, 5,000 triangles, 1024 px texture,
+             1.1 MB GLB, wood and metal corners kept; sprites 8 x 128 px in
+             8 s. Not yet run from a plan with real agents
+- [x] 6b. Speed/quality setting (Dan, 2026-11-27). One setting with three
        positions, `fast`, `balanced`, `best`, in Settings with an
        override per plan or task. `config/quality.yaml` maps each position
        to each tool's own parameters, so tools stay unaware of the
@@ -447,6 +459,11 @@ Steps:
              The models per position go in `config/quality.yaml`; the
              router still picks the agent, and the run page shows the
              model so the cost is visible
+       - [x] Built 2026-11-27: `app/quality.py`, `config/quality.yaml`,
+             a Quality list in the header (saves `default`), on the task
+             form and on the plan page. 9 tests in `tests/test_quality.py`.
+             Only the balanced values have been tried for real; res 512
+             and 1536 (TRELLIS.2) are untested on the 8 GB GPU
 - [ ] 7. Walk through the v0.4 done criteria (approved 2026-11-27) on a throwaway hub with a small game description, e.g. "a
        top-down farming game with 5 crops, a shop and a day/night cycle".
        Expect: textures and crop sprites from ComfyUI, item and shop text

@@ -92,7 +92,7 @@ creality_print:                 # v0.3: the slicer the hub runs itself (app/tool
 blender:                        # v0.3: a tool the hub runs itself (app/tools/blender.py)
   route: cli
   command: blender --background
-  executable: C:/Program Files/Blender Foundation/Blender 5.2/blender.exe   # empty: `blender` on PATH
+  executable: &blender C:/Program Files/Blender Foundation/Blender 5.2/blender.exe   # empty: `blender` on PATH
   check: blender --version
   auth: none
   cost: free
@@ -136,3 +136,51 @@ ollama:                         # v0.2: a local model, free and offline
   model: qwen2.5-coder:14b-16k  # required: `ollama list` shows what you have
   models: [qwen2.5-coder:14b-16k, ak-qwen, gemma4:12b]
   good_for: [docs]              # answers only: it cannot edit files
+
+# v0.4 step 6: models and sprites with no agent. The Blender ones share the
+# blender entry's executable (&blender above).
+model3d:                        # app/tools/model3d.py: image -> 3D model, TRELLIS.2 on ComfyUI
+  route: http
+  url: http://127.0.0.1:8188    # the same ComfyUI server; the hub never starts it
+  check: GET /system_stats
+  auth: none
+  cost: free
+  run_timeout_minutes: 20       # one model; ~6 min at res=1024 on an 8 GB laptop GPU
+  can_drive: [hub, claude_code, codex, gemini]
+  out: assets/models/raw
+
+mesh_finish:                    # app/tools/mesh_finish.py: raw mesh -> game model (remesh, reduce, bake)
+  route: cli
+  executable: *blender
+  check: blender --version
+  auth: none
+  cost: free
+  run_timeout_minutes: 15       # per mesh
+  can_drive: [hub, claude_code, codex, gemini]
+
+sprites:                        # app/tools/sprites.py: a model rendered from 8 angles for 2D games
+  route: cli
+  executable: *blender
+  check: blender --version
+  auth: none
+  cost: free
+  run_timeout_minutes: 10       # per model
+  can_drive: [hub, claude_code, codex, gemini]
+
+blender_make:                   # app/tools/blender_make.py: crate, rock, tree, terrain generators
+  route: cli
+  executable: *blender
+  check: blender --version
+  auth: none
+  cost: free
+  run_timeout_minutes: 5
+  can_drive: [hub, claude_code, codex, gemini]
+
+blender_script:                 # app/tools/blender_script.py: rerun a project's own Blender script
+  route: cli
+  executable: *blender
+  check: blender --version
+  auth: none
+  cost: free
+  run_timeout_minutes: 15
+  can_drive: [hub]              # hub only: it runs any code (never offered over MCP anyway)

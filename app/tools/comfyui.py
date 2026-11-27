@@ -14,10 +14,12 @@ Parameters (one name=value per line):
             images use seed, seed+1, ...
   count=    how many images, 1-16 (default 1)
   out=      the project folder for the images (default assets/generated)
+  name=     the file name (v0.4), so a later step can name the image; with
+            count, name_1, name_2, ... Default: the prompt's words and the seed
 
 Everything else in the workflow runs as saved. Each image is written as
-<out>/<prompt words>_<seed>.png with a sidecar .json: workflow, prompt,
-seed, model and the full graph that was queued.
+<out>/<prompt words>_<seed>.png (or <name>.png) with a sidecar .json:
+workflow, prompt, seed, model and the full graph that was queued.
 """
 
 import copy
@@ -35,7 +37,7 @@ from pathlib import Path
 from app.adapters.base import EXIT_NOT_FOUND, EXIT_TIMED_OUT, RunResult, make_result
 from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, parse_params
 
-PARAMS = ("prompt", "workflow", "seed", "count", "out")
+PARAMS = ("prompt", "workflow", "seed", "count", "out", "name")
 MAX_COUNT = 16
 MODEL_INPUTS = ("ckpt_name", "unet_name")
 
@@ -117,9 +119,14 @@ class ComfyUI(Tool):
         out = params.get("out", "").strip() or self.out_dir
         if not (workdir / out).resolve().is_relative_to(workdir.resolve()):
             raise ParamError(f"out={out} must be a folder inside the project")
+        stem = params.get("name", "").strip()
+        if stem and not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", stem):
+            raise ParamError(f"name={stem}: use letters, digits, _ and - only")
+        seeds = [seed + i for i in range(count)]
+        stems = {s: (f"{stem}_{i + 1}" if count > 1 else stem) if stem else f"{_slug(prompt)}_{s}"
+                 for i, s in enumerate(seeds)}
         return {"name": name, "graph": graph, "sampler": sampler, "text_node": text_node,
-                "prompt": prompt, "seeds": [seed + i for i in range(count)],
-                "out": Path(out).as_posix()}
+                "prompt": prompt, "seeds": seeds, "stems": stems, "out": Path(out).as_posix()}
 
     def _workflow_file(self, name: str, workdir: Path) -> Path:
         for folder in [workdir / "workflows", *self.workflow_dirs]:
@@ -146,7 +153,7 @@ class ComfyUI(Tool):
         if not images:
             raise _Failed("ComfyUI finished but made no images (does the workflow have a SaveImage node?)")
         saved = []
-        stem = f"{_slug(job['prompt'])}_{seed}"
+        stem = job["stems"][seed]
         for index, image in enumerate(images):
             name = f"{stem}.png" if len(images) == 1 else f"{stem}_{index + 1}.png"
             (out / name).write_bytes(self._get_bytes("/view?" + urllib.parse.urlencode(
@@ -254,4 +261,4 @@ def _slug(text: str, limit: int = 40) -> str:
 
 
 def _describe(url: str, job: dict, seed: int) -> str:
-    return f"POST {url}/prompt workflow={job['name']} seed={seed} -> {job['out']}/{_slug(job['prompt'])}_{seed}.png"
+    return f"POST {url}/prompt workflow={job['name']} seed={seed} -> {job['out']}/{job['stems'][seed]}.png"

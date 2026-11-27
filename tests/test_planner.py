@@ -176,3 +176,20 @@ def test_a_missing_or_broken_config_gives_defaults(tmp_path):
     bad.write_text("max_plan_steps: lots\nrules: [1, 2]\nplanner_task_type: dance\n", encoding="utf-8")
     config = load_config(bad)
     assert (config.max_steps, config.task_type, config.rules) == (12, "docs", {})
+
+
+def test_the_brief_gives_the_3d_recipe_when_the_tools_are_there():
+    from app.planner import planner_brief
+    workers = {"comfyui": "images", "model3d": "image to 3D", "mesh_finish": "game model"}
+    brief = planner_brief("A barn", {"name": "Farm"}, workers, [], 12)
+    assert "## Recipe: a 3D model with no agent" in brief
+    assert "image=assets/concepts/<model>.png" in brief
+    assert "Recipe" not in planner_brief("A barn", {"name": "Farm"}, {"comfyui": "images"}, [], 12)
+
+
+def test_the_shipped_rules_send_3d_models_and_directional_sprites_to_tools():
+    config = load_config(ROOT / "config" / "planner.yaml")
+    rules = config.rules_for("game")
+    assert suggest_worker("Barn 3D model", rules)[0] == "model3d"
+    assert suggest_worker("Farmer directional sprites", rules)[0] == "sprites"
+    assert suggest_worker("Crop sprite", rules)[0] == "comfyui"

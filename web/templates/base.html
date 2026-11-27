@@ -26,6 +26,12 @@
       <option value="{{ name }}" {% if name == theme %}selected{% endif %}>{{ name }}</option>
       {% endfor %}
     </select>
+    <select class="theme-picker" name="position" aria-label="Quality" title="Speed/quality: fast, balanced or best"
+            hx-post="/settings/quality" hx-trigger="change" hx-swap="none">
+      {% for name in quality_positions %}
+      <option value="{{ name }}" {% if name == quality_default %}selected{% endif %}>quality: {{ name }}</option>
+      {% endfor %}
+    </select>
   </header>
   <div class="layout">
     {% include "_sidebar.html" %}

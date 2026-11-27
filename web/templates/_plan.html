@@ -8,6 +8,7 @@
     <dt>Status</dt><dd>{% if plan.status == "attention" %}<span class="failed">needs attention: a step failed</span>{% elif running %}running…{% else %}{{ plan.status }}{% endif %}</dd>
     <dt>Planned by</dt><dd>{{ plan.planned_by.agent }}{% if plan.planned_by.model %} · {{ plan.planned_by.model }}{% endif %} <span class="muted">(<a href="/runs/{{ plan.planned_by.run_id }}">run #{{ plan.planned_by.run_id }}</a>)</span></dd>
     <dt>What to build</dt><dd><pre class="block">{{ plan.description }}</pre></dd>
+    <dt>Quality</dt><dd>{{ quality_position }}{% if not plan.quality %} <span class="muted">(the setting)</span>{% endif %}</dd>
   </dl>
   {% if plan_error %}
   <p class="error" role="alert">{{ plan_error }}</p>
@@ -19,6 +20,14 @@
 
 {% if plan.status == "draft" %}
 <form hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/save" hx-target="#plan" hx-swap="outerHTML">
+  <div class="panel">
+    <label>Quality for this plan <span class="muted">(tool settings and agent models)</span>
+      <select name="quality">
+        <option value="">the setting ({{ quality_default }})</option>
+        {% for name in quality_positions %}<option value="{{ name }}" {% if plan.quality == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
   {% for step in plan.steps %}
   {% set n = step.number %}
   <fieldset class="panel plan-step{% if step.status == 'dropped' %} dropped{% endif %}">

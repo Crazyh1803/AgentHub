@@ -45,6 +45,15 @@
       </select>
     </label>
     {% include "_model_field.html" %}
+    <label>
+      Quality <span class="muted">(tool settings, and the model when none is picked)</span>
+      <select name="quality">
+        <option value="">the setting ({{ quality_default }})</option>
+        {% for name in quality_positions %}
+        <option value="{{ name }}" {% if form.quality == name %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
     <div class="actions">
       <button type="submit" class="quiet">Preview brief</button>
       <button type="button" hx-post="/projects/{{ project.id }}/tasks" hx-disabled-elt="this">Send to agent</button>

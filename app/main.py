@@ -24,7 +24,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, mcp_config, pipeline, planner, plans
+from app import autoclose, mcp_config, pipeline, planner, plans, quality
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -64,6 +64,7 @@ THEMES_DIR = ROOT / "themes"
 TYPES_DIR = ROOT / "types"
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
 ROUTING_FILE = ROOT / "config" / "routing.yaml"
+QUALITY_FILE = quality.CONFIG_FILE      # v0.4 step 6b
 THREAD_RUNS = 3     # how many earlier runs a follow-up's brief includes
 
 settings = load_settings()
@@ -283,11 +284,12 @@ def preview_brief(
     agent: str = Form(AUTO),
     model: str = Form(""),
     follows_run_id: str = Form(""),
+    quality: str = Form(""),
 ) -> HTMLResponse:
     """Route and pack a task without sending it; htmx swaps in the preview."""
     form = {
         "title": title, "description": description, "type": type,
-        "agent": agent, "model": model, "follows": follows_run_id,
+        "agent": agent, "model": model, "follows": follows_run_id, "quality": quality,
     }
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
@@ -307,11 +309,12 @@ def send_task(
     agent: str = Form(AUTO),
     model: str = Form(""),
     follows_run_id: str = Form(""),
+    quality: str = Form(""),
 ) -> Response:
     """Create the task, start its run in the background, go to the run page."""
     form = {
         "title": title, "description": description, "type": type,
-        "agent": agent, "model": model, "follows": follows_run_id,
+        "agent": agent, "model": model, "follows": follows_run_id, "quality": quality,
     }
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
@@ -322,12 +325,12 @@ def send_task(
             context = {"project": project, **plan, "brief": None, **_task_context(form)}
             return templates.TemplateResponse(request, "_task.html", context)
         route = plan["route"]
-        # A tool gets the task's parameters, not a packed brief.
-        text = plan["brief"].text if plan["brief"] is not None else description
+        # A tool gets the task's parameters (with the quality setting's), not a packed brief.
+        text = plan["brief"].text if plan["brief"] is not None else plan["params"]
         follows = plan["followed"]["id"] if plan["followed"] is not None else None
         task_id = create_task(conn, project_id, title, description, type, agent, follows)
         run_id = start_run(conn, task_id, route.agent, plan["model"])
-    note = "; ".join([route.reason, *route.skipped, *plan["model_notes"]])
+    note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     # A copy, so the settings for this run never leak into another.
     adapter = copy.copy(tools.get(route.agent) or adapters[route.agent])
     adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
@@ -351,8 +354,10 @@ async def run_pipeline(request: Request, background: BackgroundTasks, project_id
         project = _project_or_404(conn, project_id)
         context = _pipeline_context(project, form)
         title = form.get("title", "").strip() or "Pipeline"
-        steps = [(step.tool, form.get(f"params_{step.tool}", "")) for step in context["pipeline_steps"]
-                 if step.state == "ready"]
+        settings_quality = quality.load(QUALITY_FILE)
+        position = settings_quality.pick(None)
+        steps = [(step.tool, settings_quality.tool_params(step.tool, form.get(f"params_{step.tool}", ""), position))
+                 for step in context["pipeline_steps"] if step.state == "ready"]
         error = _pipeline_error(conn, project, context["pipeline_steps"], steps)
         if error:
             context = {"project": project, **context, "pipeline_error": error}
@@ -441,6 +446,7 @@ async def save_plan(request: Request, project_id: int, plan_id: int) -> HTMLResp
     if plan["status"] != plans.DRAFT:
         error = "Only a plan that has not started can be edited."
     else:
+        plan["quality"] = form.get("quality") if form.get("quality") in quality.POSITIONS else None
         try:
             plans.recheck(plan, planner.renumber(_rows_from_form(form)), _plan_checker(project))
             plans.write_plan(folder, plan_id, plan)
@@ -669,6 +675,15 @@ def set_theme(theme: str = Form("")) -> Response:
     return Response(status_code=204)
 
 
+@app.post("/settings/quality")
+def set_quality(position: str = Form("")) -> Response:
+    """Save the Quality picked in the header (v0.4 step 6b)."""
+    if position not in quality.POSITIONS:
+        raise HTTPException(status_code=400, detail="Unknown quality position")
+    quality.save_default(position, QUALITY_FILE)
+    return Response(status_code=204)
+
+
 @app.post("/window/open")
 def window_opened() -> Response:
     """A hub page was opened in the browser (web/autoclose.js)."""
@@ -706,6 +721,8 @@ def _page(request: Request, template: str, context: dict) -> HTMLResponse:
     context["close_with_browser"] = settings.close_with_browser
     context["health"] = health
     context["tool_health"] = tool_health
+    context["quality_positions"] = quality.POSITIONS
+    context["quality_default"] = quality.load(QUALITY_FILE).default
     context |= _sidebar_context(context.get("current_project_id"))
     return templates.TemplateResponse(request, template, context)
 
@@ -747,6 +764,8 @@ def _task_context(form: dict) -> dict:
         "task_types": TASK_TYPES,
         "agents": [AUTO, *adapters],
         "tools": list(tools),
+        "quality_positions": quality.POSITIONS,
+        "quality_default": quality.load(QUALITY_FILE).default,
         **_model_field_context(form.get("agent", AUTO), form.get("model", "")),
     }
 
@@ -763,15 +782,25 @@ def _model_field_context(agent: str, chosen: str) -> dict:
     }
 
 
+def _quality_model(agent: str, position: str) -> str | None:
+    """The model an agent uses at this quality position: the position's
+    model when it is in the agent's list, else the agent's default."""
+    model = quality.load(QUALITY_FILE).model(agent, position)
+    if model and model in model_choices(agent, CAPABILITIES_FILE):
+        return model
+    return run_model(agent, CAPABILITIES_FILE)
+
+
 def _pick_model(form: dict, route) -> tuple[str | None, list[str], str | None]:
     """The model for the run: (model or None for the CLI default, notes, error).
 
     A model picked on the form belongs to the agent picked on the form. If the
     router had to fall back to another agent, that agent uses its own default.
+    With none picked, the quality setting picks (v0.4 step 6b).
     """
     chosen = form.get("model", "").strip()
     if not chosen:
-        return run_model(route.agent, CAPABILITIES_FILE), [], None
+        return _quality_model(route.agent, quality.load(QUALITY_FILE).pick(form.get("quality"))), [], None
     asked = form["agent"]
     if asked not in adapters:
         return None, [], "Pick an agent to choose its model."
@@ -802,7 +831,8 @@ def _plan_task(conn, project, form: dict) -> dict:
     """
     plan = {
         "route": None, "brief": None, "model": None, "model_notes": [], "error": None,
-        "followed": None, "command": None,
+        "followed": None, "command": None, "params": "",
+        "quality": quality.load(QUALITY_FILE).pick(form.get("quality")),
     }
     followed, error = _followed_run(conn, project["id"], form.get("follows", ""))
     plan["followed"] = followed
@@ -818,7 +848,7 @@ def _plan_task(conn, project, form: dict) -> dict:
     if not folder.is_dir():
         return plan | {"error": f"The project folder is missing: {folder}"}
     if form["agent"] in tools:
-        return plan | _plan_tool(form, folder)
+        return plan | _plan_tool(form, folder, plan["quality"])
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     route = pick_agent(form["agent"], form["type"], project_type, load_routing(ROUTING_FILE),
                        health, _quota())
@@ -840,18 +870,20 @@ def _plan_task(conn, project, form: dict) -> dict:
     return plan | {"brief": brief, "model": model, "model_notes": notes}
 
 
-def _plan_tool(form: dict, folder: Path) -> dict:
+def _plan_tool(form: dict, folder: Path, position: str) -> dict:
     """The plan for a task sent to a hub tool: no brief, no model, just the
-    command it would run (the description holds name=value parameters)."""
+    command it would run (the description holds name=value parameters, and
+    the quality setting adds its own for names the description leaves out)."""
     name = form["agent"]
     route = pick_tool(name, tool_health, can_drive(name, CAPABILITIES_FILE))
     if route.agent is None:
         return {"route": route, "error": route.reason[0].upper() + route.reason[1:] + "."}
+    params = quality.load(QUALITY_FILE).tool_params(name, form["description"], position)
     try:
-        command = tools[name].command_line(form["description"], folder)
+        command = tools[name].command_line(params, folder)
     except ParamError as exc:
         return {"route": route, "error": f"{exc}. Write one name=value per line in the description."}
-    return {"route": route, "command": command}
+    return {"route": route, "command": command, "params": params}
 
 
 def _pipeline_context(project, form: dict | None = None) -> dict:
@@ -1060,11 +1092,14 @@ def _prepare_step(project, step: dict, plan: dict):
     """What runs a plan step: (runner, text, asked, agent, model, note)."""
     folder = Path(project["path"])
     worker = step["worker"]
+    settings_quality = quality.load(QUALITY_FILE)
+    position = settings_quality.pick(plan.get("quality"))
     if worker in tools:
         route = pick_tool(worker, tool_health, can_drive(worker, CAPABILITIES_FILE))
         if route.agent is None:
             raise plans.StepError(route.reason)
-        return _tool_for_run(worker), step["input"], worker, worker, None, route.reason
+        params = settings_quality.tool_params(worker, step["input"], position)
+        return _tool_for_run(worker), params, worker, worker, None, f"{route.reason}; quality: {position}"
     with closing(connect(settings.db_path)) as conn:
         assets = list_assets(conn, project["id"])
         if worker == "ollama":
@@ -1081,7 +1116,7 @@ def _prepare_step(project, step: dict, plan: dict):
     if route.agent is None:
         extra = f" other than {', '.join(sorted(authors))}" if authors else ""
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
-    model = run_model(route.agent, CAPABILITIES_FILE)
+    model = _quality_model(route.agent, position)
     brief = build_brief(step["title"], step["input"], folder, assets,
                         budget_for(route.agent, CAPABILITIES_FILE), (),
                         adapters[route.agent].output_rules or OUTPUT_RULES)
@@ -1091,7 +1126,7 @@ def _prepare_step(project, step: dict, plan: dict):
     if _agent_tools_on(folder):
         mcp_config.refresh(folder)
         adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, folder)]
-    notes = [route.reason, *route.skipped]
+    notes = [route.reason, *route.skipped, f"quality: {position}"]
     if authors:
         notes.append(f"not {', '.join(sorted(authors))}: it wrote what this reviews")
     return adapter, brief.text, AUTO, route.agent, model, "; ".join(notes)
@@ -1116,13 +1151,15 @@ def _prepare_qwen_step(step: dict, folder: Path, assets):
 def _plan_page_context(project, plan_id: int) -> dict:
     """The plan page: its steps, what each will cost, and what can be done."""
     plan = _plan_or_404(project, plan_id)
+    settings_quality = quality.load(QUALITY_FILE)
+    position = settings_quality.pick(plan.get("quality"))
     costs = {}
     for step in plan["steps"]:
         if step["worker"] != "agent":
             costs[step["number"]] = "no tokens"
             continue
         route = _route_agent_step(project, step["task_type"])
-        model = run_model(route.agent, CAPABILITIES_FILE) if route.agent else None
+        model = _quality_model(route.agent, position) if route.agent else None
         costs[step["number"]] = (f"uses tokens: {route.agent} ({model or 'its default model'})"
                                  if route.agent else "uses tokens: no agent is available now")
     return {
@@ -1134,5 +1171,8 @@ def _plan_page_context(project, plan_id: int) -> dict:
                     if s["status"] == plans.PENDING},
         "workers": ["agent", "ollama", *(name for name, d in _hub_tools().items() if "hub" in d)],
         "task_types": TASK_TYPES,
+        "quality_positions": quality.POSITIONS,
+        "quality_position": position,
+        "quality_default": settings_quality.default,
         "plan_error": None,
     }

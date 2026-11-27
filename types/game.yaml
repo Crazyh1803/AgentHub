@@ -7,7 +7,7 @@ default_agents:
   assets_3d: claude_code      # drives Blender via MCP
   images: comfyui
   cheap: ollama
-tools: [git, blender, comfyui]
+tools: [git, blender, comfyui, model3d, mesh_finish, sprites, blender_make, blender_script]   # v0.4: the 3D chain and sprites
 checklist:
   - Game design doc in notes/
   - Playable build runs

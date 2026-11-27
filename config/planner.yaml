@@ -18,6 +18,12 @@ planner_models:
 # `default` applies to every project type; a type's own list is tried first.
 rules:
   default:
+    - worker: sprites
+      words: [directional sprites, 8-direction sprites, rotation sprites, sprites from the model]
+    - worker: model3d
+      words: [3d model, 3d models, 3d prop, 3d props, 3d asset, 3d assets]
+    - worker: blender_make
+      words: [placeholder model, placeholder models, blockout, rock model, rock models, terrain mesh]
     - worker: comfyui
       words: [sprite, sprites, texture, textures, concept art, icon, icons, portrait,
               background art, tileset, splash, illustration, ui art]

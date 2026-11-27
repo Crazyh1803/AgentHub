@@ -55,6 +55,7 @@ agent-hub/
     pipeline.py      # (added, v0.3 step 5) runs a project type's pipeline as chained tool runs
     planner.py       # (added, v0.4 steps 1-3) reads and checks a plan, keyword rules, the planner's brief; runs nothing
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
+    quality.py       # (added, v0.4 step 6b) the speed/quality setting
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
@@ -76,8 +77,14 @@ agent-hub/
       blender.py     # (v0.3 step 7) .blend -> scene info, preview PNG, GLB
       comfyui.py     # (v0.3 step 8) queues a workflow on ComfyUI over HTTP, saves images + sidecars
       printer.py     # (v0.3 step 6) uploads G-code to Moonraker (never prints); live status
+      model3d.py     # (v0.4 step 6) image -> raw 3D model, TRELLIS.2 on ComfyUI
+      mesh_finish.py # (v0.4 step 6) raw mesh -> game model: remesh, reduce, bake colours (Blender)
+      sprites.py     # (v0.4 step 6) model -> sprites from N angles (Blender)
+      blender_make.py # (v0.4 step 6) crate, rock, tree, terrain generators (Blender)
+      blender_script.py # (v0.4 step 6) reruns a project's own Blender script; hub only
       scripts/       # run inside other programs, never imported by the hub (no __init__.py)
         blender_hub.py # the Blender side of blender.py
+        mesh_finish.py, sprites.py, generators.py # the Blender side of the v0.4 tools
   types/             # project type templates
     game.yaml
     utility.yaml
@@ -91,6 +98,7 @@ agent-hub/
     settings.yaml    # (added) projects_root, db_path, default_theme, close_with_browser, heavy_jobs
     gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
+    quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
@@ -595,6 +603,77 @@ a run says to start it (agent-kit's `ak-comfy` does) and press Recheck.
   (the job may still be running in ComfyUI).
 - **Heavy-job lock:** a ComfyUI run takes the one-heavy-job lock (see
   "Heavy-job lock" below), so it never overlaps a Qwen or Blender job.
+
+### Models and sprites with no agent *(v0.4 step 6)*
+
+Five tools, each its own file and `capabilities.yaml` entry (the Blender
+ones share the `blender` entry's executable through a YAML anchor), each
+taking the one-heavy-job lock. Their Blender halves live in
+`app/tools/scripts/` and print `HUB ` result lines, which
+`hub_lines_first()` (in `blender.py`) puts above Blender's own output.
+
+- **model3d** (`model3d.py`, HTTP to the same ComfyUI): `image=` (a picture
+  in the project) is uploaded to ComfyUI's input folder (`hub/`), then
+  `trellis_graph()` queues ComfyUI's own "Pixal3D & TRELLIS.2: Image to
+  Model" template as an API graph with TRELLIS.2 on: BiRefNet background
+  removal, structure, shape and texture stages, ending at `PaintMesh`
+  (vertex colours) and `SaveGLB` instead of the template's remesh/bake tail.
+  The GLB is fetched with `/view` into `assets/models/raw/<name>.glb` with a
+  sidecar `.json` (image, seed, res, models, graph). `res=` 512/1024/1536
+  is the upsample stage's resolution. Subclasses `ComfyUI` for its HTTP
+  code. Needs four model files in ComfyUI (Dan approved the 8.1 GB download
+  on 2026-11-27): `diffusion_models/trellis_2_int8_convrot`,
+  `vae/trellis_2_shape_vae_bf16`, `vae/trellis_2_texture_vae_bf16`,
+  `clip_vision/dino_v3_L_naf_fp32`, plus `background_removal/birefnet`.
+- **mesh_finish** (`mesh_finish.py`): each raw GLB is imported, its meshes
+  joined; a copy is voxel-remeshed (`voxels=` across the longest side) and
+  decimated to `tris=`, smart-UV-unwrapped, and the raw mesh's vertex
+  colours are baked onto it (Cycles, selected to active, emission, GPU when
+  there is one) as a `tex=` px image packed into `assets/models/<name>.glb`;
+  then an EEVEE preview in `assets/previews/`. The raw mesh is often
+  millions of triangles in many loose pieces, which Decimate alone can't
+  reduce (tested: it stalls near 1M), hence the remesh. A mesh with no
+  colours is only reduced.
+- **sprites** (`sprites.py`): a `.glb` (imported) or `.blend` (opened)
+  rendered from `dirs=` angles (0 is the front, -Y) by one orthographic
+  camera fitted to the whole model, `elevation=` degrees up, `size=` px,
+  transparent: `<out>/<name>/<name>_<degrees>.png`.
+- **blender_make** (`blender_make.py`, option a): `make=crate|rock|tree|
+  terrain` builds a plain-coloured low-poly model from `seed=`, `size=`
+  (and `height=` for terrain) in `assets/models/<name>.glb` with a preview.
+- **blender_script** (`blender_script.py`, option b): runs a project's own
+  script (`script=`, a `.py` inside the project, e.g. `.ai/blender/`),
+  optionally opening `file=` (a `.blend`), passing every other parameter as
+  `--name=value`. It runs any code, so it is `hub_only`: `tools_for()` in
+  the MCP server never offers it to an agent, whatever `can_drive` says.
+- `comfyui` gained `name=` (the file name, `name_1`... with `count`), so a
+  plan can say which image a later `model3d` step uses.
+- The `game` type lists all five; the planner's brief gives the recipe
+  (concept image → model3d → mesh_finish, then sprites) when those tools
+  are there, and `planner.yaml` has rules for 3D models, directional
+  sprites and placeholder models.
+
+### Speed/quality setting *(v0.4 step 6b)*
+
+`app/quality.py`, `config/quality.yaml` (read at each use). Positions
+`fast`, `balanced`, `best`; `default` is the one in use, changed by the
+header's Quality list (`POST /settings/quality`, comments kept). Each
+position has `models` (agent -> model) and `tools` (tool -> parameters).
+
+- **Tool runs** (task form, pipeline, plan steps): `tool_params()` adds the
+  position's parameters for names the task leaves out; the task's own
+  always win. The added lines are in the run's parameters file, so the run
+  page shows what ran.
+- **Agent runs** with no model picked (task form, plan steps):
+  `_quality_model()` in `main.py` uses the position's model when it is in
+  the agent's `models` list, else the agent's default. A model picked on
+  the task wins. The planner's own run keeps `planner_models`.
+- **Overrides:** the task form's Quality list and a plan's own (`quality`
+  in the plan file, set on the plan page); empty means the setting.
+- Run notes (`runs/<id>.md`) say `quality: <position>`.
+- Shipped values: res 512/1024/1536, tris 2000/5000/15000, tex
+  512/1024/2048, sprite size 64/128/256; Claude Code haiku/sonnet/opus.
+  Only res 1024 and tris 5000 / tex 1024 have been tried for real.
 
 ### Printer (Moonraker) *(v0.3 step 6)*
 

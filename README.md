@@ -89,13 +89,35 @@ Preview shows the exact command. A tool run is recorded like any run.
 | `creality_print` | `stl/*.stl` to `gcode/*.gcode` (Creality Print, headless) | `machine=`, `process=`, `filament=` (preset names), `file=` |
 | `printer` | uploads `gcode/*.gcode` to the printer (Moonraker); never starts a print | `file=` |
 | `blender` | for `assets/models/*.blend`: scene info, preview PNG, GLB | `do=info,preview,glb`, `file=` |
-| `comfyui` | an image from a ComfyUI workflow, with a sidecar `.json` | `prompt=` (required), `workflow=`, `seed=`, `count=`, `out=` |
+| `comfyui` | an image from a ComfyUI workflow, with a sidecar `.json` | `prompt=` (required), `workflow=`, `seed=`, `count=`, `out=`, `name=` |
+| `model3d` | a 3D model from one image (TRELLIS.2 on ComfyUI) into `assets/models/raw/` | `image=` (required), `res=512/1024/1536`, `seed=`, `name=`, `out=` |
+| `mesh_finish` | a raw model to a game model: about 5,000 triangles, one baked texture, in `assets/models/` | `file=`, `tris=`, `tex=`, `voxels=` |
+| `sprites` | a model rendered from 8 angles, for 2D games, into `assets/sprites/<name>/` | `file=`, `dirs=`, `size=`, `elevation=`, `out=` |
+| `blender_make` | a quick low-poly crate, rock, tree or terrain | `make=` (required), `name=`, `seed=`, `size=`, `height=` |
+| `blender_script` | runs a project's own Blender script again (hub only, never agents) | `script=` (required), `file=`, anything else is passed on |
 
 Paths and default presets are in `config/capabilities.yaml`. A tool shows
 as unavailable until its program is installed (or, for ComfyUI and the
 printer, running); press Recheck after fixing that. The hub never starts
 ComfyUI (`ak-comfy` does) and needs the printer's address (`url` under
 `printer`) before it can reach it.
+
+**A 3D model with no agent (v0.4).** `comfyui` (a concept image of one
+object on a plain background, `name=barn`, `out=assets/concepts`), then
+`model3d` (`image=assets/concepts/barn.png`, about 6 minutes on an 8 GB
+GPU), then `mesh_finish` (`file=assets/models/raw/barn.glb`, about 2
+minutes), then `sprites` if the game is 2D. `model3d` needs the TRELLIS.2
+model files in ComfyUI (ARCHITECTURE.md lists them).
+
+**Plans (v0.4).** On a project page, **Plans > Make plan** asks a cheap
+agent to split what you describe into at most 12 steps, each for the
+cheapest worker: these tools and Qwen cost no tokens. Check and edit the
+steps on the plan page; nothing runs until **Approve and run**.
+
+**Quality (v0.4).** The header's quality list (fast, balanced, best) sets
+tool parameters (model detail, triangle budget, texture and sprite size)
+and the model agent tasks use when none is picked; `config/quality.yaml`
+holds the values. A task or a plan can pick its own.
 
 **3D-print pipeline.** A 3D print project has a **Run pipeline** button:
 OpenSCAD, then the slicer, then the printer upload, each as its own run,

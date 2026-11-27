@@ -56,6 +56,22 @@ def source_files(chosen: str, workdir: Path, folder: str, suffix: str, hint: str
     return sources
 
 
+def number_param(params: dict[str, str], name: str, default: float, low: float, high: float,
+                 whole: bool = True) -> float:
+    """params[name] (removed from params) as a number from low to high, or
+    the default when it isn't given. Raises ParamError."""
+    value = params.pop(name, "").strip()
+    if not value:
+        return default
+    try:
+        number = int(value) if whole else float(value)
+    except ValueError:
+        raise ParamError(f"{name}={value} is not a {'whole ' if whole else ''}number") from None
+    if not low <= number <= high:
+        raise ParamError(f"{name} must be {low:g} to {high:g}")
+    return number
+
+
 class Tool:
     name: str
     executable: str                 # a name on PATH, or a full path (capabilities.yaml)

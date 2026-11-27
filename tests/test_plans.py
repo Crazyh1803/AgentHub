@@ -279,3 +279,4 @@ def test_a_review_step_never_goes_to_the_agent_that_wrote_the_change(hub, settin
     assert review["agent"] == "claude_code"     # the game type's review default anyway, but never codex
     log = next(settings.projects_root.glob(f"*/runs/{review['id']}.md")).read_text(encoding="utf-8")
     assert "not codex: it wrote what this reviews" in log
+

@@ -1,0 +1,35 @@
+# Speed/quality setting (v0.4 step 6b). Read at each use, so edits apply
+# without a restart. The header's Quality list changes `default`; a plan or
+# a task can pick another position for itself.
+#
+# Each position gives:
+#   models: the model an agent step uses when none is picked on the task
+#           (an agent missing here uses its default from capabilities.yaml;
+#           a model not in that agent's `models` list is ignored)
+#   tools:  parameters added to a tool run, per tool. A parameter the task
+#           already sets always wins.
+default: balanced
+
+positions:
+  fast:
+    models:
+      claude_code: haiku
+    tools:
+      model3d: {res: "512"}
+      mesh_finish: {tris: "2000", tex: "512", voxels: "120"}
+      sprites: {size: "64"}
+  balanced:
+    models:
+      claude_code: sonnet
+    tools:
+      model3d: {res: "1024"}
+      mesh_finish: {tris: "5000", tex: "1024", voxels: "200"}
+      sprites: {size: "128"}
+  best:
+    models:
+      claude_code: opus
+      # codex: pick its strongest model from capabilities.yaml's list
+    tools:
+      model3d: {res: "1536"}
+      mesh_finish: {tris: "15000", tex: "2048", voxels: "300"}
+      sprites: {size: "256"}
