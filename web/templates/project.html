@@ -8,10 +8,7 @@
     <dt>Status</dt><dd>{{ project.status }}</dd>
     <dt>Folder</dt><dd><code>{{ project.path }}</code></dd>
   </dl>
-  {% if can_play %}
-  <p><a class="button" href="/projects/{{ project.id }}/play/" target="_blank" rel="noopener">Play</a>
-    <span class="muted">opens the game's <code>index.html</code> from the hub, in a new tab</span></p>
-  {% endif %}
+  {% if play_choices %}{% include "_play_menu.html" %}{% endif %}
 </section>
 {% include "_assets.html" %}
 {% if pipeline_steps %}{% include "_pipeline.html" %}{% endif %}

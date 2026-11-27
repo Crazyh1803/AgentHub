@@ -100,6 +100,10 @@ blender:                        # v0.3: a tool the hub runs itself (app/tools/bl
   can_drive: [hub, claude_code, codex, gemini]   # agents via MCP when a project turns on Agent tools
   good_for: [scene_info, render_preview, export_glb]
 
+godot:                          # v0.4 L2: the project Play menu runs Godot games (app/launch.py)
+  executable: C:/Users/dwhit/AppData/Local/Microsoft/WinGet/Packages/GodotEngine.GodotEngine_Microsoft.Winget.Source_8wekyb3d8bbwe/Godot_v4.7.2-stable_win64.exe   # empty: `godot` on PATH
+  can_drive: [hub]              # started for you from the Play menu; agents never get it
+
 comfyui:                        # v0.3: a tool the hub runs itself (app/tools/comfyui.py)
   route: http
   url: http://127.0.0.1:8188    # the hub never starts ComfyUI; ak-comfy does

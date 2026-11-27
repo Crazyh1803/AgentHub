@@ -605,6 +605,76 @@ Walkthrough fixes (decided by Dan, 2026-11-27; steps W1-W4):
             a done step can't be edited in a draft. 4 tests in
             `tests/test_plans.py`
 
+## Layout and launching (decided by Dan, 2026-11-27; steps L1-L6)
+
+Seen on the Super Sammy project: the project page is about 13,000 px tall
+(the header's gauges and agent list, then Assets alone about 3,400 px),
+Agent tools and Delete sit in the middle of daily work, a plan page opens
+on its details instead of its steps, and a finished Godot game gave no
+way to open it. Dan's answers: tabs, one plan/task box with a switch,
+rendered pictures for 3D (no model-viewer download), and one Settings page
+with tabs. Proposed order: L1 and L2 first (the game can't be opened
+from the hub yet), then L3-L6.
+
+- [x] L1. **The game rule fits the game.** W3's double-click rule is for
+      plain HTML/JS games; a Godot web export can't follow it (run 52
+      said so). `types/game.yaml` words it "a plain HTML/JS web game (no
+      engine)", and engine games are told nothing about `file://`.
+      Super Sammy's `project.yaml` gets the same wording, with Dan's OK.
+      Done when: the test for the brief rule checks the new wording
+      - [x] Built 2026-11-27 (Dan: "Start L1 and L2"); Super Sammy's
+            `project.yaml` updated (not committed there; its next run's
+            snapshot commits it)
+- [x] L2. **Play ▾ on the project's title bar.** A menu of what the hub
+      finds in the folder:
+      - `index.html` at the top: **In the browser** (the W3 route)
+      - `project.godot`: **Run in Godot** and **Open in the Godot
+        editor**. The hub starts Godot detached (`--path <folder>`,
+        `-e` for the editor), never waits for it and never runs it
+        headless for the user. Godot's path goes in
+        `config/capabilities.yaml` (a `godot` entry), never hardcoded
+      - exported builds under `build/` (`.exe`, `build/web/index.html`):
+        one item each
+      With nothing found, no Play. Local only, like the rest of the hub.
+      Done when: tests for what the menu offers for each kind of folder,
+      and that a launch starts the configured program with the right
+      arguments (a fake program, nothing real started)
+      - [x] Built 2026-11-27: `app/launch.py`, `_play_menu.html`, POST
+            `.../launch`, a `godot` entry in `capabilities.yaml` (the
+            winget install, the windowless exe). 7 tests in
+            `tests/test_launch.py`. Sits where W3's button was until L4
+            builds the title bar
+- [ ] L3. **Settings page with tabs.** The header's gear opens
+      `/settings`:
+      - **General**: theme, quality default, close with the browser
+      - **Agents and tools**: what is available, why not, and Recheck
+        (moved out of the header, so the header is the gauges and the
+        gear)
+      - **This project** (when opened from a project): Agent tools and
+        Delete project
+      Done when: tests that each tab shows its parts and that Delete and
+      Agent tools still work from there; browser check
+- [ ] L4. **The project page with tabs.** A one-line title bar (name,
+      type, Play ▾, gear); a **What next?** box with Make a plan
+      (default) and One task, where One task shows the task's extra
+      fields; then tabs **Plans**, **Run log**, **Assets** (the last tab
+      is remembered). Done when: tests that each tab's content and both
+      forms still post as before; browser check of the height
+- [ ] L5. **Plan page opens on its steps.** The title reads "Plan #42:
+      <one line>" (the description's first line, at most 80 characters,
+      no tokens), in the Plans list too. Project, planned by, the full
+      description and quality fold under **Details**, closed. Done when:
+      a test for the one-line summary; browser check
+- [ ] L6. **See what a step made.** A **Show** button on each step that
+      has a run opens it in the table with the files the run changed:
+      images inline, a `.glb` or `.blend` as its rendered preview PNG when
+      there is one (`sprites`, `blender preview`), sounds (`.wav`, `.ogg`,
+      `.mp3`) with a player, text and Markdown as their first lines,
+      anything else as its name. Files come from the W3 route (inside the
+      project only, never `.git` or `runs/`). Done when: tests for which
+      preview each file type gets and that run files are refused; browser
+      check
+
 ## After v0.3
 
 - Later items from the spec: local AI installer wizard, MCP server,

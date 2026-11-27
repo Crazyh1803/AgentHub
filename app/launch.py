@@ -1,0 +1,113 @@
+"""The project's Play menu (v0.4 L2): what can be opened, and starting it.
+
+The hub looks in the project folder for:
+- `index.html` at the top: opened in the browser through the Play route
+  (app/play.py)
+- `project.godot`: run in Godot, or open in the Godot editor
+- exported builds: the `export_path`s in `export_presets.cfg` that exist,
+  plus any `.exe` or `index.html` under `build/`
+
+A program is started detached: the hub never waits for it or reads its
+output. Godot's path is `godot.executable` in config/capabilities.yaml
+(empty: `godot` on PATH). Only files inside the project folder are run.
+"""
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+BUILD_DIR = "build"
+MAX_BUILDS = 10
+EXPORT_PATH = re.compile(r'^export_path="([^"]+)"', re.MULTILINE)
+
+
+@dataclass
+class Choice:
+    key: str            # "browser", "godot", "godot_editor", "build:<path>"
+    label: str
+    url: str | None = None      # opened in a new tab; else the hub starts a program
+    problem: str = ""           # why it can't be used now (shown, not offered)
+
+
+def godot_program(capabilities_file: Path) -> str | None:
+    """Godot's executable: the configured path if it exists, else `godot`
+    on PATH, else None."""
+    try:
+        data = yaml.safe_load(capabilities_file.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        data = {}
+    configured = str((data.get("godot") or {}).get("executable") or "").strip()
+    if configured:
+        path = Path(configured).expanduser()
+        return str(path) if path.is_file() else None
+    return shutil.which("godot")
+
+
+def choices(folder: Path, project_id: int, godot: str | None) -> list[Choice]:
+    """What the Play menu offers for this folder, in menu order."""
+    found = []
+    if (folder / "index.html").is_file():
+        found.append(Choice("browser", "In the browser", url=f"/projects/{project_id}/play/"))
+    if (folder / "project.godot").is_file():
+        problem = "" if godot else ("Godot was not found: set godot.executable in "
+                                    "config/capabilities.yaml, then restart the hub")
+        found.append(Choice("godot", "Run in Godot", problem=problem))
+        found.append(Choice("godot_editor", "Open in the Godot editor", problem=problem))
+    for rel in builds(folder):
+        if rel.endswith(".html"):
+            found.append(Choice(f"build:{rel}", f"Web build: {rel}", url=f"/projects/{project_id}/play/{rel}"))
+        else:
+            found.append(Choice(f"build:{rel}", f"Build: {rel}"))
+    return found
+
+
+def builds(folder: Path) -> list[str]:
+    """Exported builds that exist, as paths relative to the folder."""
+    found: list[str] = []
+    try:
+        presets = (folder / "export_presets.cfg").read_text(encoding="utf-8")
+    except OSError:
+        presets = ""
+    candidates = [folder / p for p in EXPORT_PATH.findall(presets)]
+    build = folder / BUILD_DIR
+    if build.is_dir():
+        candidates += sorted(build.rglob("*.exe")) + sorted(build.rglob("index.html"))
+    root = folder.resolve()
+    for path in candidates:
+        path = path.resolve()
+        if not path.is_file() or not path.is_relative_to(root):
+            continue
+        if path.suffix.lower() not in (".exe", ".html", ".x86_64"):
+            continue
+        rel = path.relative_to(root).as_posix()
+        if rel not in found:
+            found.append(rel)
+    return found[:MAX_BUILDS]
+
+
+def command(folder: Path, key: str, godot: str | None) -> list[str] | None:
+    """The program to start for a menu choice, or None if it isn't one."""
+    if key in ("godot", "godot_editor"):
+        if godot is None or not (folder / "project.godot").is_file():
+            return None
+        return [godot, *(["-e"] if key == "godot_editor" else []), "--path", str(folder)]
+    if key.startswith("build:"):
+        rel = key.removeprefix("build:")
+        if rel in builds(folder) and not rel.endswith(".html"):
+            return [str(folder.resolve() / rel)]
+    return None
+
+
+def start(args: list[str], cwd: Path) -> None:
+    """Start a program and let it go: no waiting, no output kept."""
+    options = {"cwd": cwd, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+               "stderr": subprocess.DEVNULL, "close_fds": True}
+    if sys.platform == "win32":
+        options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        options["start_new_session"] = True
+    subprocess.Popen(args, **options)

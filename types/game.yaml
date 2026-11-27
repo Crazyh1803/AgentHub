@@ -10,10 +10,13 @@ default_agents:
 tools: [git, blender, comfyui, model3d, mesh_finish, sprites, blender_make, blender_script]   # v0.4: the 3D chain and sprites
 # v0.4 W3: new game projects copy this into project.yaml, so every brief
 # carries it. Browsers block modules and fetch() on a double-clicked page.
+# L1: only plain HTML/JS games; an engine's web export can't follow it.
 conventions: >-
-  A web game must also work when index.html is opened by double-click
-  (file://): use classic <script src> tags in order, no type="module", no
-  import/export, and no fetch() of local files; keep data in .js files.
+  If this is a plain HTML/JS web game (no engine), it must also work when
+  index.html is opened by double-click (file://): use classic <script src>
+  tags in order, no type="module", no import/export, and no fetch() of
+  local files; keep data in .js files. Games made with an engine (Godot,
+  Unity...) don't follow this rule; the hub's Play menu runs them.
 checklist:
   - Game design doc in notes/
   - Playable build runs

@@ -1,6 +1,7 @@
 """FastAPI routes."""
 
 import copy
+from html import escape
 import dataclasses
 import json
 import sys
@@ -24,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, mcp_config, pipeline, planner, play, plans, quality
+from app import autoclose, launch, mcp_config, pipeline, planner, play, plans, quality
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -242,9 +243,29 @@ def project_page(request: Request, project_id: int, follow: int | None = None) -
             **_plans_context(project),
             **_agent_tools_context(project),
             "has_printer": _has_printer(project),
-            "can_play": play.can_play(Path(project["path"])),
+            "play_choices": launch.choices(Path(project["path"]), project_id,
+                                           launch.godot_program(CAPABILITIES_FILE)),
         }
     return _page(request, "project.html", context)
+
+
+@app.post("/projects/{project_id}/launch", response_class=HTMLResponse)
+def launch_game(project_id: int, key: str = Form("")) -> HTMLResponse:
+    """Start what the Play menu offers (v0.4 L2): Godot, its editor, or a
+    build, detached. Only a choice the menu offers for this folder runs."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    folder = Path(project["path"])
+    offered = {c.key: c for c in launch.choices(folder, project_id, launch.godot_program(CAPABILITIES_FILE))}
+    args = launch.command(folder, key, launch.godot_program(CAPABILITIES_FILE)) if key in offered else None
+    if args is None:
+        return HTMLResponse('<span class="error" role="alert">That can&#39;t be started now.</span>')
+    try:
+        launch.start(args, folder)
+    except OSError as exc:
+        return HTMLResponse(f'<span class="error" role="alert">Could not start it: {escape(str(exc))}</span>')
+    return HTMLResponse(f'<span class="muted">Started: {escape(offered[key].label)}. '
+                        'It opens in its own window.</span>')
 
 
 @app.get("/projects/{project_id}/play/{rel:path}")

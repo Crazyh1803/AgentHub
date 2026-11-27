@@ -37,7 +37,7 @@ def test_play_file_refuses_paths_leaving_the_folder(tmp_path):
     (folder / "index.html").write_text("hi", encoding="utf-8")
     (tmp_path / "outside.txt").write_text("no", encoding="utf-8")
     assert play_file(folder, "") == (folder / "index.html").resolve()
-    for rel in ("../outside.txt", "src/../../outside.txt", "src\..\..\outside.txt", "runs"):
+    for rel in ("../outside.txt", "src/../../outside.txt", r"src\..\..\outside.txt", "runs"):
         assert play_file(folder, rel) is None, rel
 
 
@@ -45,13 +45,15 @@ def test_play_button_shows_only_with_an_index(client, settings):
     client.post("/projects", data={"name": "Tool", "type": "utility"})
     assert "/projects/1/play/" not in client.get("/projects/1").text
     folder = make_game(client, settings)
-    assert ">Play</a>" in client.get("/projects/2").text
+    assert 'href="/projects/2/play/"' in client.get("/projects/2").text
     (folder / "index.html").unlink()
-    assert ">Play</a>" not in client.get("/projects/2").text
+    assert "Play</summary>" not in client.get("/projects/2").text
 
 
 def test_a_new_game_project_s_briefs_carry_the_double_click_rule(client, settings):
     folder = make_game(client, settings)
     text = build_brief("Add a barn", "", folder, []).text
+    assert "If this is a plain HTML/JS web game (no engine)" in text
     assert "opened by double-click" in text
     assert "no fetch() of local files" in text
+    assert "Games made with an engine (Godot" in text

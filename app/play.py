@@ -16,11 +16,6 @@ MEDIA_TYPES = {
 HIDDEN_TOP = {"runs"}       # run records and briefs, not part of the game
 
 
-def can_play(folder: Path) -> bool:
-    """True when the project has an `index.html` at its top."""
-    return (folder / "index.html").is_file()
-
-
 def play_file(folder: Path, rel: str) -> Path | None:
     """The file to serve for `rel` (empty means index.html), or None."""
     parts = [p for p in rel.replace("\\", "/").split("/") if p]

@@ -1,0 +1,21 @@
+{# The project's Play menu (v0.4 L2): what the hub found in the folder. #}
+<div class="play-menu">
+  <details>
+    <summary class="button">&#9654; Play</summary>
+    <ul>
+      {% for choice in play_choices %}
+      <li>
+        {% if choice.problem %}
+        <span class="muted">{{ choice.label }}: {{ choice.problem }}</span>
+        {% elif choice.url %}
+        <a href="{{ choice.url }}" target="_blank" rel="noopener">{{ choice.label }}</a>
+        {% else %}
+        <button type="button" class="quiet" hx-post="/projects/{{ project.id }}/launch" hx-vals='{"key": {{ choice.key|tojson }}}'
+                hx-target="#play-status" hx-swap="innerHTML">{{ choice.label }}</button>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  <span id="play-status" aria-live="polite"></span>
+</div>

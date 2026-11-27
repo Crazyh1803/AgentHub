@@ -57,6 +57,7 @@ agent-hub/
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
     quality.py       # (added, v0.4 step 6b) the speed/quality setting
     play.py          # (added, v0.4 W3) which project files the Play button may serve
+    launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
@@ -888,7 +889,22 @@ Two fixes, both decided by Dan:
   new game project copies into `project.yaml`, so every brief carries it:
   classic scripts, no modules, no `fetch()` of local files, data in `.js`
   files. Existing projects keep their own `conventions`; add the line by
-  hand if wanted.
+  hand if wanted. *(changed, v0.4 L1)* Only for a plain HTML/JS game: an
+  engine's web export (Godot) can't follow it, so engine games are told
+  the Play menu runs them instead.
+
+**The Play menu** *(changed, v0.4 L2, Dan 2026-11-27)*. The single Play
+button became a menu (`_play_menu.html`, a `<details>`), built by
+`app/launch.py` from what the folder holds: `index.html` (In the browser,
+the route above), `project.godot` (Run in Godot, Open in the Godot
+editor), and exported builds (the `export_path`s in `export_presets.cfg`
+that exist, plus `.exe` and `index.html` under `build/`, at most 10; a web
+build is a link through the Play route, an `.exe` is started). POST
+`/projects/<id>/launch` (form `key`) starts only a key the menu offers for
+that folder, detached (`DETACHED_PROCESS` on Windows), never waiting or
+keeping output. Godot's path is `godot.executable` in
+`config/capabilities.yaml` (empty: `godot` on PATH); while it can't be
+found the menu shows why instead of the two Godot items.
 
 ## Agent tools (MCP) *(added, v0.3 step 9)*
 
