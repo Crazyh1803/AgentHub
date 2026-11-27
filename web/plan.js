@@ -8,11 +8,16 @@
     if (!row) return;
     row.hidden = !on;
     button.setAttribute("aria-expanded", on ? "true" : "false");
-    button.textContent = on ? "▾" : "▸";
+    if (button.classList.contains("show-toggle")) {      // L6: load what the step made the first time
+      button.textContent = on ? "Hide" : "Show";
+      const loader = row.querySelector(".output-loader");
+      if (on && loader && window.htmx) window.htmx.trigger(loader, "show-output");
+    }
+    else button.textContent = on ? "▾" : "▸";
   }
 
   document.addEventListener("click", function (event) {
-    const button = event.target.closest(".row-toggle");
+    const button = event.target.closest(".row-toggle, .show-toggle");
     if (!button) return;
     const key = button.dataset.row;
     const on = !open.has(key);
@@ -27,7 +32,7 @@
   }, true);
 
   document.addEventListener("htmx:afterSwap", function () {
-    document.querySelectorAll(".row-toggle").forEach(function (button) {
+    document.querySelectorAll(".row-toggle, .show-toggle").forEach(function (button) {
       if (open.has(button.dataset.row)) show(button, true);
     });
     const details = document.getElementById("plan-details");

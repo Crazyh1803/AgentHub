@@ -121,7 +121,9 @@ model files in ComfyUI (ARCHITECTURE.md lists them).
 agent to split what you describe into at most 12 steps, each for the
 cheapest worker: these tools and Qwen cost no tokens. Check and edit the
 steps on the plan page: ▸ opens a step to edit it, and **Run** tries one
-step on its own (once the steps it waits for are done). **Approve and run**
+step on its own (once the steps it waits for are done). Once a step has
+run, **Show** displays what it made: images, a model's preview picture,
+sounds with a player, and the first lines of text files. **Approve and run**
 runs the rest. Every plan
 with agent steps ends with an **Independent review** by an agent that
 worked on none of its steps; if every agent did, the plan stops and asks

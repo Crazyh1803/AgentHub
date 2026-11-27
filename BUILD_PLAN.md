@@ -674,7 +674,7 @@ from the hub yet), then L3-L6.
       a test for the one-line summary; browser check
       - [x] Built 2026-11-27: `plans.summary()`, the `plan_summary`
             filter, `_plan.html`'s head. 2 tests in `tests/test_plans.py`
-- [ ] L6. **See what a step made.** A **Show** button on each step that
+- [x] L6. **See what a step made.** A **Show** button on each step that
       has a run opens it in the table with the files the run changed:
       images inline, a `.glb` or `.blend` as its rendered preview PNG when
       there is one (`sprites`, `blender preview`), sounds (`.wav`, `.ogg`,
@@ -683,6 +683,10 @@ from the hub yet), then L3-L6.
       project only, never `.git` or `runs/`). Done when: tests for which
       preview each file type gets and that run files are refused; browser
       check
+      - [x] Built 2026-11-27: `app/outputs.py`, `GET /runs/<id>/outputs`,
+            `_outputs.html`, Show in `_plan.html`. 3 tests in
+            `tests/test_outputs.py`, 1 in `tests/test_plans.py`. Godot's
+            `.import`/`.uid` files are counted, not listed
 
 ## After v0.3
 

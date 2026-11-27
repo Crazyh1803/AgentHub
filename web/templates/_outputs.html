@@ -1,0 +1,32 @@
+{# What a run made (v0.4 L6), loaded in place under a plan step. #}
+<div class="outputs">
+  {% if not outputs.files %}
+  <p class="muted">This run changed no files to show{% if outputs.hidden %} ({{ outputs.hidden }} import files){% endif %}. Its report is on <a href="/runs/{{ run.id }}">run #{{ run.id }}</a>.</p>
+  {% else %}
+  <ul class="output-list">
+    {% for item in outputs.files %}
+    {% set url = base ~ (item.path|urlencode) %}
+    <li class="output output-{{ item.kind }}">
+      {% if item.kind == "image" %}
+      <a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="{{ item.path }}" loading="lazy"></a>
+      {% elif item.kind == "model" and item.picture %}
+      <a href="{{ base ~ (item.picture|urlencode) }}" target="_blank" rel="noopener"><img src="{{ base ~ (item.picture|urlencode) }}" alt="Preview of {{ item.path }}" loading="lazy"></a>
+      {% elif item.kind == "model" %}
+      <p class="muted">No preview picture yet (Blender's preview action makes one).</p>
+      {% elif item.kind == "sound" %}
+      <audio controls preload="none" src="{{ url }}"></audio>
+      {% elif item.kind == "text" %}
+      <pre class="block">{% for line in item.lines %}{{ line }}
+{% endfor %}</pre>
+      {% endif %}
+      <p class="output-name"><code>{{ item.path }}</code>{% if item.kind == "removed" %} <span class="muted">removed</span>{% elif item.kind != "image" %} <a href="{{ url }}" target="_blank" rel="noopener">open</a>{% endif %}</p>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="muted">
+    {% if outputs.more %}And {{ outputs.more }} more. {% endif %}
+    {% if outputs.hidden %}{{ outputs.hidden }} import files not shown. {% endif %}
+    All of it on <a href="/runs/{{ run.id }}">run #{{ run.id }}</a>.
+  </p>
+  {% endif %}
+</div>

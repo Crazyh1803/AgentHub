@@ -63,6 +63,9 @@
           {% if step.run_id %}<a href="/runs/{{ step.run_id }}">#{{ step.run_id }}</a>{% endif %}
         </td>
         <td>
+          {% if step.run_id and step.status != "running" %}
+          <button type="button" class="quiet show-toggle" aria-expanded="false" aria-controls="plan-detail-out-{{ n }}" data-row="out-{{ n }}" title="What step {{ n }} made">Show</button>
+          {% endif %}
           {% if draft and step.status in ("pending", "failed") %}
           {% set waits = run_alone[n] %}
           {% if waits is none %}
@@ -73,6 +76,14 @@
           {% endif %}
         </td>
       </tr>
+      {% if step.run_id and step.status != "running" %}
+      <tr class="plan-detail" id="plan-detail-out-{{ n }}" hidden>
+        <td></td>
+        <td colspan="6">
+          <div hx-get="/runs/{{ step.run_id }}/outputs" hx-trigger="show-output once" class="output-loader" hx-swap="outerHTML"><p class="muted">Loading what step {{ n }} made…</p></div>
+        </td>
+      </tr>
+      {% endif %}
       {% if step.status != "dropped" %}
       <tr class="plan-detail" id="plan-detail-{{ n }}" hidden>
         <td></td>

@@ -879,3 +879,41 @@ nav.tabs button[aria-selected="true"] {
   cursor: pointer;
   color: var(--muted);
 }
+
+/* What a step made (v0.4 L6). */
+.output-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.output img {
+  display: block;
+  max-width: 100%;
+  max-height: 14rem;
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.output-text {
+  grid-column: span 2;
+}
+
+.output pre.block {
+  max-height: 14rem;
+  overflow: auto;
+  font-size: 0.85em;
+}
+
+.output audio {
+  width: 100%;
+}
+
+.output-name {
+  margin: 0.25rem 0 0;
+  overflow-wrap: anywhere;
+  font-size: 0.85em;
+}

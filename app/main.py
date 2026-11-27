@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, launch, mcp_config, pipeline, planner, play, plans, quality
+from app import autoclose, launch, mcp_config, outputs, pipeline, planner, play, plans, quality
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -595,6 +595,19 @@ def run_page(request: Request, run_id: int) -> HTMLResponse:
     context = _run_context(run_id)
     context["current_project_id"] = context["run"]["project_id"]
     return _page(request, "run.html", context)
+
+
+@app.get("/runs/{run_id}/outputs", response_class=HTMLResponse)
+def run_outputs(request: Request, run_id: int) -> HTMLResponse:
+    """What the run made, to show in place (v0.4 L6): images, model
+    previews, sounds with a player, the first lines of text."""
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    found = outputs.outputs(Path(run["project_path"]), json.loads(run["files_changed"] or "[]"))
+    context = {"outputs": found, "run": run, "base": f"/projects/{run['project_id']}/play/"}
+    return templates.TemplateResponse(request, "_outputs.html", context)
 
 
 @app.get("/runs/{run_id}/status", response_class=HTMLResponse)

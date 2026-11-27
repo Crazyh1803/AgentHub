@@ -58,6 +58,7 @@ agent-hub/
     quality.py       # (added, v0.4 step 6b) the speed/quality setting
     play.py          # (added, v0.4 W3) which project files the Play button may serve
     launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
+    outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
@@ -116,6 +117,7 @@ agent-hub/
       _pipeline.html # (added, v0.3) the type's pipeline: steps, parameters, Run button
       _plans.html    # (added, v0.4) the project's plans (the Plans tab since L4)
       _plan_form.html # (added, v0.4 L4) the Make a plan form, in What next?
+      _outputs.html  # (added, v0.4 L6) what a run made, loaded under a plan step
       plan.html      # (added, v0.4) one plan; _plan.html is its section (edit, approve, follow)
       _runs.html     # run log table on the project page
       run.html       # one run
@@ -872,6 +874,19 @@ project; Planned by, the full description and Quality fold under a closed
 **Details** (`#plan-details`), which `web/plan.js` keeps open or closed
 across the 2-second refresh. The draft's instructions moved into the
 Steps panel.
+
+*(added, v0.4 L6, Dan 2026-11-27)* **What a step made.** A step with a
+run (not while it runs) has **Show**, which opens a row under it (the same
+toggle as ▸, `web/plan.js`) that loads `GET /runs/<id>/outputs` the first
+time it opens (`plan.js` sends the `show-output` event; `hx-trigger="show-output once"`). `app/outputs.py` turns the
+run's `files_changed` into: images shown; a model (`.glb`, `.blend`,
+`.stl`...) as its preview PNG (next to it, `assets/previews/<name>.png`,
+or its first sprite), or a note that it has none; sounds with an
+`<audio>` player; text as its first 12 lines; a deleted file as removed;
+anything else by name. At most 40 files; `runs/` and `.git` are left
+out, and Godot's `.import`/`.uid` sidecars are only counted. Every file
+is served by the Play route, so the same limits apply. No 3D viewer is
+loaded (Dan chose pictures only).
 
 **Running** (step 5, `plans.finish()` in a background task): the first
 `pending` step whose `after` steps are all `done` or `skipped` runs next, as

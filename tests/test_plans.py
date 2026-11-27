@@ -430,3 +430,19 @@ def test_the_plan_page_shows_its_one_line_and_folds_the_details(hub):
     assert '<details id="plan-details">' in page                  # closed
     assert page.index('id="plan-details"') < page.index("Planned by")
     assert f'>#{plan_id}</a></td>\n        <td>A farming game</td>' in hub.get("/projects/1").text
+
+
+def test_a_step_that_ran_can_show_what_it_made(hub, settings):
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    qwen_run = plan["steps"][1]["run_id"]
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    assert f'hx-get="/runs/{qwen_run}/outputs"' in page
+    assert 'class="quiet show-toggle"' in page
+    shown = hub.get(f"/runs/{qwen_run}/outputs").text
+    assert "notes/items.md" in shown and "- wheat" in shown
+    assert 'href="/projects/1/play/notes/items.md"' in shown
+    assert "runs/" not in shown.replace(f"/runs/{qwen_run}", "")     # its run record isn't listed
+    assert hub.get("/runs/999/outputs").status_code == 404
