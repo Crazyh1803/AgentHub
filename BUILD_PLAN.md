@@ -658,12 +658,15 @@ from the hub yet), then L3-L6.
             `/settings/close-with-browser`; the header keeps a Settings
             link that counts agents down; the project page links to
             Project settings until L4's title bar. 3 new tests, 6 moved
-- [ ] L4. **The project page with tabs.** A one-line title bar (name,
+- [x] L4. **The project page with tabs.** A one-line title bar (name,
       type, Play ▾, gear); a **What next?** box with Make a plan
       (default) and One task, where One task shows the task's extra
       fields; then tabs **Plans**, **Run log**, **Assets** (the last tab
       is remembered). Done when: tests that each tab's content and both
       forms still post as before; browser check of the height
+      - [x] Built 2026-11-27: `project.html` rewritten, `_plan_form.html`
+            split from `_plans.html`, `web/tabs.js`. A follow-up opens on
+            One task. 3 new tests in `tests/test_main.py`
 - [ ] L5. **Plan page opens on its steps.** The title reads "Plan #42:
       <one line>" (the description's first line, at most 80 characters,
       no tokens), in the Plans list too. Project, planned by, the full

@@ -429,7 +429,7 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
         if error:
             context = {"project": project, **_plans_context(project), "plan_error": error,
                        "plan_description": description}
-            return templates.TemplateResponse(request, "_plans.html", context)
+            return templates.TemplateResponse(request, "_plan_form.html", context)
         model = config.models.get(route.agent)
         if model not in model_choices(route.agent, CAPABILITIES_FILE):
             model = run_model(route.agent, CAPABILITIES_FILE)
@@ -1089,7 +1089,7 @@ def _run_context(run_id: int) -> dict:
 # --- plans (v0.4) -------------------------------------------------------------
 
 def _plans_context(project) -> dict:
-    """The Plans panel: the form and the project's plans, newest first."""
+    """The Plans tab and the Make a plan form: the project's plans, newest first."""
     folder = Path(project["path"])
     found = plans.list_plans(folder, project["id"]) if folder.is_dir() else []
     return {"plans": found, "plan_error": None, "plan_description": ""}

@@ -1,0 +1,16 @@
+{# Make a plan (v0.4; the What next? box since L4). htmx swaps it on an error. #}
+<section id="plan-form" class="panel">
+  <p class="muted">Describe what to build. A cheap agent splits it into at most 12 steps, each given to the cheapest worker that can do it: ComfyUI, Blender and Qwen cost no tokens. Nothing runs until you approve the plan.</p>
+  {% if plan_error %}
+  <p class="error" role="alert">{{ plan_error }}</p>
+  {% endif %}
+  <form hx-post="/projects/{{ project.id }}/plans" hx-target="#plan-form" hx-swap="outerHTML">
+    <label>
+      What to build
+      <textarea name="description" rows="5" placeholder="e.g. a top-down farming game with 5 crops, a shop and a day/night cycle">{{ plan_description }}</textarea>
+    </label>
+    <div class="actions">
+      <button type="submit" hx-disabled-elt="this">Make plan</button>
+    </div>
+  </form>
+</section>

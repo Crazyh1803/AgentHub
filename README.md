@@ -54,8 +54,10 @@ To use another port, set `HUB_PORT` before starting `run.bat`.
    page with its full path. The hub adds only what is missing (and a git repo
    if there is none) and changes nothing else. Runs commit everything in the
    folder, so commit your own work in progress first.
-2. **Open the project.** The page shows the indexed files (Assets), the task
-   form and the run log. Press Rescan after adding files by hand. If the
+2. **Open the project.** Under its title bar, **What next?** has Make a plan
+   (the default) and One task. Below that, tabs show the Plans, the Run log
+   and the indexed files (Assets); the hub remembers the tab you used last.
+   Press Rescan under Assets after adding files by hand. If the
    project has something to play, **Play** lists it: `index.html` in the
    browser (a web game may show nothing when its file is double-clicked),
    a Godot project run in Godot or opened in its editor, and exported

@@ -1,22 +1,39 @@
 {% extends "base.html" %}
 {% block title %}{{ project.name }} · Agent Hub{% endblock %}
 {% block content %}
-<section class="panel">
-  <h2>{{ project.name }}</h2>
-  <dl>
-    <dt>Type</dt><dd>{{ project.type }}</dd>
-    <dt>Status</dt><dd>{{ project.status }}</dd>
-    <dt>Folder</dt><dd><code>{{ project.path }}</code></dd>
-  </dl>
+{# The project page (v0.4 L4): a title bar, What next?, then tabs. #}
+<section class="panel title-bar">
+  <h2>{{ project.name }} <span class="muted">{{ project.type }}{% if project.status != "active" %} · {{ project.status }}{% endif %}</span></h2>
   <div class="actions">
     {% if play_choices %}{% include "_play_menu.html" %}{% endif %}
-    <a class="button quiet" href="/settings?tab=project&amp;project={{ project.id }}">&#9881; Project settings</a>
+    <a class="button quiet" href="/settings?tab=project&amp;project={{ project.id }}" title="Agent tools, delete project">&#9881;</a>
   </div>
+  <p class="muted folder"><code>{{ project.path }}</code></p>
 </section>
-{% include "_assets.html" %}
+
+{% set next = "task" if form.follows else "plan" %}
+<div class="tab-group" data-tabs="next">
+  <nav class="tabs" role="tablist" aria-label="What next?">
+    <strong class="tabs-label">What next?</strong>
+    <button type="button" role="tab" data-tab="plan" aria-selected="{{ 'true' if next == 'plan' else 'false' }}">Make a plan</button>
+    <button type="button" role="tab" data-tab="task" aria-selected="{{ 'true' if next == 'task' else 'false' }}">{% if form.follows %}Follow-up task{% else %}One task{% endif %}</button>
+  </nav>
+  <div data-panel="plan" {% if next != "plan" %}hidden{% endif %}>{% include "_plan_form.html" %}</div>
+  <div data-panel="task" {% if next != "task" %}hidden{% endif %}>{% include "_task.html" %}</div>
+</div>
+
 {% if pipeline_steps %}{% include "_pipeline.html" %}{% endif %}
 {% if has_printer %}{% include "_printer.html" %}{% endif %}
-{% include "_plans.html" %}
-{% include "_task.html" %}
-{% include "_runs.html" %}
+
+<div class="tab-group" data-tabs="project" data-remember="agenthub.projectTab">
+  <nav class="tabs" role="tablist" aria-label="Project">
+    <button type="button" role="tab" data-tab="plans" aria-selected="true">Plans <span class="muted">{{ plans|length }}</span></button>
+    <button type="button" role="tab" data-tab="runs" aria-selected="false">Run log <span class="muted">{{ runs|length }}</span></button>
+    <button type="button" role="tab" data-tab="assets" aria-selected="false">Assets <span class="muted">{{ assets|length }}</span></button>
+  </nav>
+  <div data-panel="plans">{% include "_plans.html" %}</div>
+  <div data-panel="runs" hidden>{% include "_runs.html" %}</div>
+  <div data-panel="assets" hidden>{% include "_assets.html" %}</div>
+</div>
+<script src="/static/tabs.js?v={{ asset_version }}" defer></script>
 {% endblock %}

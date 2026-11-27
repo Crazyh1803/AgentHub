@@ -707,3 +707,34 @@ def test_close_with_browser_is_saved_for_the_next_start(client):
     assert "close_with_browser: false" in text and "# keep me" in text
     client.post("/settings/close-with-browser", data={"on": "1"})
     assert "close_with_browser: true" in main.SETTINGS_FILE.read_text(encoding="utf-8")
+
+
+# --- the project page (v0.4 L4) ----------------------------------------------------
+
+def test_what_next_starts_on_make_a_plan_and_the_tabs_count_their_items(client):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    page = client.get("/projects/1").text
+    assert 'data-tab="plan" aria-selected="true"' in page
+    assert '<div data-panel="task" hidden>' in page
+    assert 'hx-post="/projects/1/plans"' in page and 'hx-post="/projects/1/brief"' in page
+    for tab in ("plans", "runs", "assets"):
+        assert f'data-tab="{tab}"' in page
+    assert 'data-remember="agenthub.projectTab"' in page
+    assert "No plans yet." in page
+    assert "<dt>Folder</dt>" not in page                    # the title bar is one line now
+
+
+def test_a_follow_up_opens_on_the_task(client, fake_agent):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
+    page = client.get("/projects/1?follow=1").text
+    assert 'data-tab="task" aria-selected="true"' in page
+    assert '<div data-panel="plan" hidden>' in page
+    assert ">Follow-up task</button>" in page
+
+
+def test_a_plan_error_comes_back_in_the_plan_form(client):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    response = client.post("/projects/1/plans", data={"description": " "})
+    assert 'id="plan-form"' in response.text
+    assert "Describe what to build first." in response.text

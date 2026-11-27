@@ -105,7 +105,7 @@ agent-hub/
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
       index.html     # home page: recent runs, then the add-project forms
-      project.html   # one project
+      project.html   # one project: title bar, What next? (plan or task), tabs Plans/Run log/Assets (L4)
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
       _assets.html   # asset table + Rescan button; htmx swaps it
@@ -114,7 +114,8 @@ agent-hub/
       _play_menu.html # (added, v0.4 L2) the project's Play menu
       _task.html     # task form, brief preview and Send button; htmx swaps it
       _pipeline.html # (added, v0.3) the type's pipeline: steps, parameters, Run button
-      _plans.html    # (added, v0.4) Make plan form and the project's plans
+      _plans.html    # (added, v0.4) the project's plans (the Plans tab since L4)
+      _plan_form.html # (added, v0.4 L4) the Make a plan form, in What next?
       plan.html      # (added, v0.4) one plan; _plan.html is its section (edit, approve, follow)
       _runs.html     # run log table on the project page
       run.html       # one run
@@ -129,6 +130,8 @@ agent-hub/
     autoclose.js     # (added) reports page open/close to the server
     sidebar.js       # (added) collapses the sidebar; remembered in the browser
     dialogs.js       # (added) opens the pop-up forms (<dialog>)
+    tabs.js          # (added, v0.4 L4) [data-tabs] groups; data-remember keeps the last tab
+    plan.js          # (added, v0.4 W4) the plan table's rows that open in place
   tests/             # (added) pytest tests, one file per core module
 ```
 
@@ -156,6 +159,19 @@ links (`?tab=general|agents|project`, no script):
   the header's link adds it on project pages, and the project page links
   straight to it): `_agent_tools.html` and `_delete.html`, moved off the
   project page; their routes are unchanged
+
+*(changed, v0.4 L4, Dan 2026-11-27)* **The project page.** One title bar
+(name, type, Play menu, a gear to This project's settings, the folder in
+small type), then **What next?**: two tabs, Make a plan (the default) and
+One task (the default when following up a run, `?follow=`). Then the 3D
+print pipeline and printer, when the type has them, and three tabs:
+Plans, Run log and Assets, each with its count. Tabs are `[data-tabs]`
+groups with `[data-tab]` buttons and `[data-panel]` sections; the server
+renders the default with `hidden`, and `web/tabs.js` switches them and,
+with `data-remember`, keeps the last one picked in `localStorage`
+(`agenthub.projectTab`). Every form and htmx target is unchanged, except
+that the Make plan form is its own `_plan_form.html` (`#plan-form`, what
+`POST .../plans` returns on an error) and `_plans.html` is only the list.
 
 ## Database *(added)*
 

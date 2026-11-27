@@ -812,3 +812,56 @@ a.button.quiet {
   gap: 1rem;
   max-width: 32rem;
 }
+
+/* The project page (v0.4 L4): a one-line title bar, then tab groups. */
+.title-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.title-bar h2 {
+  margin: 0;
+  flex: 1 1 auto;
+}
+
+.title-bar h2 .muted {
+  font-size: 0.8em;
+  font-weight: normal;
+}
+
+.title-bar .folder {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.85em;
+}
+
+.tab-group > nav.tabs {
+  align-items: center;
+  margin-bottom: 0;
+}
+
+.tabs-label {
+  margin-right: 0.5rem;
+}
+
+nav.tabs button[role="tab"] {
+  padding: 0.4rem 0.8rem;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+nav.tabs button[aria-selected="true"] {
+  border-color: var(--muted);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.tab-group > [data-panel] > .panel {
+  margin-top: 0;
+  border-top-left-radius: 0;
+}

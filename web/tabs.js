@@ -1,0 +1,40 @@
+// Tabs (v0.4 L4): a [data-tabs] group of [data-tab] buttons and
+// [data-panel] sections. With data-remember, the last tab picked is kept
+// in the browser and shown again next time.
+(function () {
+  function pick(group, key) {
+    let found = false;
+    group.querySelectorAll(":scope > nav [data-tab]").forEach(function (button) {
+      const on = button.dataset.tab === key;
+      found = found || on;
+      button.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    if (!found) return false;
+    group.querySelectorAll(":scope > [data-panel]").forEach(function (panel) {
+      panel.hidden = panel.dataset.panel !== key;
+    });
+    return true;
+  }
+
+  function remember(group, key) {
+    if (!group.dataset.remember) return;
+    try { localStorage.setItem(group.dataset.remember, key); } catch (e) {}
+  }
+
+  document.addEventListener("click", function (event) {
+    const button = event.target.closest("[data-tabs] > nav [data-tab]");
+    if (!button) return;
+    const group = button.closest("[data-tabs]");
+    if (pick(group, button.dataset.tab)) remember(group, button.dataset.tab);
+  });
+
+  function restore() {
+    document.querySelectorAll("[data-tabs][data-remember]").forEach(function (group) {
+      let key = null;
+      try { key = localStorage.getItem(group.dataset.remember); } catch (e) {}
+      if (key) pick(group, key);
+    });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", restore);
+  else restore();
+})();

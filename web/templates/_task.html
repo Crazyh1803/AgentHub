@@ -1,5 +1,5 @@
 <section id="task" class="panel">
-  <h2>{% if form.follows %}Follow-up task{% else %}New task{% endif %}</h2>
+  {% if form.follows %}<h2>Follow-up task</h2>{% endif %}
   {% if form.follows %}
   <p class="thread">
     Following up on <a href="/runs/{{ form.follows }}">run #{{ form.follows }}: {{ form.follows_title }}</a>.
