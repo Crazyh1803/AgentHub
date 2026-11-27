@@ -219,7 +219,10 @@ Known gaps, left for Dan to decide:
 - ~~Hub tool runs don't take agent-kit's one-heavy-job lock.~~ Closed
   2026-11-27 (`app/heavy_lock.py`).
 
-# Build plan, v0.4 (draft, written 2026-11-27, not started)
+# Build plan, v0.4 (draft, written 2026-11-27)
+
+Dan, 2026-11-27: start v0.4 now. The printer's real check waits until
+Dan is ready to root the K1 SE.
 
 Goal: describe a project (a game, say) once and let the hub split it into
 steps, giving each step to the cheapest worker that can do it: a hub tool
@@ -262,20 +265,20 @@ Steps:
        type, so `3d-print` can add its own. Tests for the matcher.
 - [ ] 3. Planner run: a "Plan" box on the project page (a big text area
        plus Make plan). The hub sends the description, the project type's
-       tools and each tool's parameter docstring to Qwen, asking for JSON
-       only. It is an ordinary Ollama run (heavy-job lock, run log); its
-       output is parsed, checked (step 1) and saved as
-       `runs/<id>-plan.json`. If Qwen's output can't be parsed, the run
-       fails with the raw text in the log and Dan can retry or edit by
-       hand. Test with a stand-in Qwen that returns fixed JSON.
-       - [x] Decided (Dan, 2026-11-27): if Ollama is down, Make plan
-             refuses and says why, and offers a "Plan with <cheap agent>
-             instead (uses tokens)" button. Never a silent fallback: a plan
-             made that way says so on the plan page and in its run log
-             ("Planned by haiku: Ollama was down")
-       - [ ] Open (2026-11-27): is Qwen good enough to plan? Compare it
-             with a cheap agent on 3 sample descriptions before building
-             step 3 (see the step 6 discussion)
+       tools and each tool's parameter docstring to a cheap agent, asking
+       for JSON only. It is an ordinary agent run through the router
+       (quota-aware, run log); its output is parsed, checked (step 1) and
+       saved as `runs/<id>-plan.json`. If the output can't be parsed, the
+       run fails with the raw text in the log and Dan can retry or edit by
+       hand. Test with a stand-in agent that returns fixed JSON.
+       - [x] Decided (Dan, 2026-11-27): a cheap agent writes the plan, not
+             Qwen. A plan is made once per milestone, so it is where a few
+             thousand tokens pay off most; Qwen does the high-volume text
+             steps instead
+       - [x] Decided (Dan, 2026-11-27): when Ollama is down, a Qwen step
+             is not silently given to an agent. The plan page says so and
+             offers "Give this step to <cheap agent> instead (uses
+             tokens)"; a step run that way says so in its run log
 - [ ] 4. Plan page: one row per step showing worker, parameters, reason
        and the checker's verdict. Dan can change a step's worker or
        parameters, delete steps, or add one, then Approve. Saving rechecks
@@ -287,8 +290,13 @@ Steps:
        router as usual (quota-aware); Qwen text steps write their answer to
        the file the step names (e.g. `notes/items.md`). On a failed step
        the plan stops and the plan page offers Retry step / Skip step /
-       Stop. Decide with Dan whether steps that don't depend on the failed
-       one (`after`) keep going.
+       Stop. Steps that don't depend on the failed one (through `after`)
+       keep running (Dan, 2026-11-27); only its dependants wait.
+       - [x] Agent steps always go through the router (Dan, 2026-11-27).
+             A plan step names `agent`, never a specific one. The one
+             exception, proposed: a review step must not go to the agent
+             that wrote the change it reviews (the router skips it), as
+             agent-kit's `ak-review` already does
 - [ ] 6. Blender models with no agent. Today the Blender tool only
        inspects, previews and exports existing `.blend` files. Pick one
        or more with Dan:
@@ -401,9 +409,17 @@ Steps:
                Hub chain: ComfyUI concept image → TRELLIS.2 (shape +
                colours) → Blender remesh, reduce, bake → GLB. Settings
                for 6b: upsample resolution, triangle budget, texture size
-       - [ ] Still to answer: the game's art style, and whether it needs
-             rigged or animated characters (none of a, b or c does those
-             well)
+       - [x] Dan (2026-11-27): makes all kinds of games and apps, so
+             style varies. Keep a and b too: a for quick filler and
+             prototypes, b when an exact shape matters, c for most models.
+             The planner picks the route; Dan can change it per step
+       - [ ] Rigged or animated characters: none of a, b or c does them.
+             Possible later: Blender's auto-rigging (Rigify plus automatic
+             weights) on a TRELLIS.2 humanoid, as an agent-written script
+             (option b). Out of v0.4 unless Dan asks
+       - [ ] Blender also renders 3D models to 2D sprites (fixed camera,
+             8 directions, transparent background), so 2D games can use
+             the same chain. Proposed as a Blender tool action
 - [ ] 6b. Speed/quality setting (Dan, 2026-11-27). One setting with three
        positions, `fast`, `balanced`, `best`, in Settings with an
        override per plan or task. `config/quality.yaml` maps each position
@@ -411,24 +427,64 @@ Steps:
        setting: e.g. ComfyUI's workflow, steps and size; image-to-3D's
        mesh resolution and whether to texture; Blender's preview samples.
        A task's own `name=value` lines always win. The run log records
-       the position used. Tests for the mapping. Decide with Dan: does
-       `best` also pick a stronger agent model for agent steps, or only
-       change the tools?
-- [ ] 7. Walk through v0.4 done criteria (to be written with Dan before
-       step 1) on a throwaway hub with a small game description, e.g. "a
+       the position used. Tests for the mapping.
+       - [x] Dan (2026-11-27): the setting also picks the agent model for
+             agent steps, e.g. `fast` a small model, `best` the strongest.
+             The models per position go in `config/quality.yaml`; the
+             router still picks the agent, and the run page shows the
+             model so the cost is visible
+- [ ] 7. Walk through the v0.4 done criteria (approved 2026-11-27) on a throwaway hub with a small game description, e.g. "a
        top-down farming game with 5 crops, a shop and a day/night cycle".
        Expect: textures and crop sprites from ComfyUI, item and shop text
        from Qwen, code steps for an agent, all from one approved plan.
        Update `ARCHITECTURE.md` and the README.
 
+## v0.4 done criteria (approved by Dan, 2026-11-27, sprite action included)
+
+Checked on a throwaway hub with the real programs, like v0.3.
+
+- [ ] Make plan on the farming-game description gives at most 12 steps,
+      each with a worker, parameters and a reason; the checker's verdict
+      shows on every row. A plan of 13+ steps is refused with "split this
+      into milestones".
+- [ ] A step naming a tool that doesn't exist, or with bad parameters, is
+      shown as "moved to agent" with the reason, never run as a broken
+      tool run.
+- [ ] Nothing runs before Approve. Agent steps are marked as using tokens,
+      with the model the quality setting will pick.
+- [ ] After Approve: ComfyUI makes the textures and sprites, Qwen writes
+      the item and shop text to the files the steps name, and agent steps
+      go through the router. Each step is its own task and run, linked
+      "Follows" / "Next".
+- [ ] With one step made to fail, steps that don't depend on it still
+      run; its dependants wait, and the plan page offers Retry / Skip /
+      Stop.
+- [ ] With Ollama stopped, a Qwen step says so and offers the cheap-agent
+      button; used, its run log says "Ollama was down".
+- [ ] A review step never goes to the agent that wrote the change.
+- [ ] Image to 3D, no agent: a concept image becomes a GLB through
+      TRELLIS.2 and the Blender clean-up, within the quality setting's
+      triangle budget and texture size, coloured on every side.
+- [ ] `fast` and `best` give visibly different results (TRELLIS.2
+      resolution, triangle budget, texture size, agent model), and each
+      run log records the position used.
+- [ ] Blender renders one model to 8-direction sprites on a transparent
+      background (if the sprite action is kept in v0.4).
+- [ ] Tests pass for the checker, the keyword rules, the quality mapping
+      and the plan runner. `ARCHITECTURE.md` and the README describe
+      plans, the quality setting and the 3D chain.
+
 Open questions for Dan:
 
-- Is the planner worth it now, or after the printer is checked for real?
-- Should a plan be able to name a specific agent per step (e.g. Claude Code
-  for assets, Codex for code, as `types/game.yaml` already says), or always
-  go through the router?
-- How big may a plan get before the hub asks Dan to split it (say, 20
-  steps)?
+- None right now.
+
+Decided:
+
+- Plan size (Dan, 2026-11-27): one milestone at a time, at most 12 steps
+  (`max_plan_steps: 12` in `config/planner.yaml`). The planner is asked to
+  stay within it; a longer plan is refused by the checker (step 1) with
+  "split this into milestones". Later milestones are planned after earlier
+  ones finish, from what was actually built
 
 ## After v0.3
 
