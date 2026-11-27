@@ -133,17 +133,19 @@ each call is logged in `runs/tool-calls.md`. Agents never get the printer.
 
 ## Which agent gets a task
 
-In this order, skipping any agent that is unavailable:
+An agent you choose on the task always runs (if it is available).
+Otherwise the hub picks the available agent with the most quota left (the
+gauges; an agent whose usage isn't known counts as 50% used). In a plan,
+each step an agent already has counts as 5% more used, so the work
+spreads (`plan_spread` in `config/routing.yaml`). Ties go to this order:
 
-1. The agent chosen on the task
-2. The project type's default for that task type (`types/<type>.yaml`)
-3. The default in `config/routing.yaml`
-4. The fallback list in `config/routing.yaml`
+1. The project type's default for that task type (`types/<type>.yaml`)
+2. The default in `config/routing.yaml`
+3. The fallback list in `config/routing.yaml`
 
-When picking automatically, an agent that has used more than 90% of a usage
-window (the gauges) is skipped too, unless every available agent has. Change
-the 10% reserve with `quota_reserve` in `config/routing.yaml`. An agent you
-choose on the task always runs.
+An agent that has used more than 90% of a usage window is skipped, unless
+every available agent has. Change the 10% reserve with `quota_reserve` in
+`config/routing.yaml`. The run log says why the agent was picked.
 
 The header shows which CLIs were found at startup; press Recheck after
 installing, fixing or logging in to one. "Available" means the CLI is

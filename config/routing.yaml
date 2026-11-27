@@ -2,8 +2,13 @@
 # Order for any task: the agent set on the task, then the project type's
 # default_agents, then `defaults` below, then `fallback` in the order listed.
 # An agent that is unavailable or has no adapter is skipped.
-# When picking automatically, an agent past 1 - quota_reserve of any usage
-# window (the gauges) is skipped too, unless every available agent is.
+# An agent chosen on the task always runs when it is available. Otherwise
+# (v0.4 W1) the available candidate with the most quota left wins: score =
+# its fullest usage window's percent used (unknown counts as 50%), plus
+# plan_spread for each step of the same plan it already has. Ties keep the
+# order above, so the defaults still decide when nothing tells agents apart.
+# An agent past 1 - quota_reserve of any usage window (the gauges) is
+# skipped too, unless every available agent is.
 
 defaults:           # task type -> agent
   code: codex
@@ -14,3 +19,4 @@ defaults:           # task type -> agent
 fallback: [claude_code, codex, gemini]
 
 quota_reserve: 0.1  # 0..1; 0.1 skips an agent once a window is 90% used
+plan_spread: 0.05   # 0..1; each step an agent already has in a plan counts as 5% more used

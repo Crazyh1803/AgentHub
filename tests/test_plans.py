@@ -280,3 +280,26 @@ def test_a_review_step_never_goes_to_the_agent_that_wrote_the_change(hub, settin
     log = next(settings.projects_root.glob(f"*/runs/{review['id']}.md")).read_text(encoding="utf-8")
     assert "not codex: it wrote what this reviews" in log
 
+
+def test_a_plan_spreads_its_agent_steps_across_agents(hub, settings, monkeypatch):
+    """v0.4 W1: with nothing else to tell them apart, each step an agent
+    already has in the plan counts against it."""
+    monkeypatch.setattr(main, "_quota", lambda: {})
+    Planner.answer = json.dumps([
+        {"title": "Crops", "worker": "agent", "task_type": "code"},
+        {"title": "Shop", "worker": "agent", "task_type": "code", "after": [1]},
+        {"title": "Clock", "worker": "agent", "task_type": "code", "after": [2]},
+    ])
+    try:
+        plan_id = make_plan(hub)
+        page = hub.get(f"/projects/1/plans/{plan_id}").text
+        hub.post(f"/projects/1/plans/{plan_id}/run")
+    finally:
+        del Planner.answer
+    assert "uses tokens: codex" in page and "uses tokens: claude_code" in page     # the preview spreads too
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    with closing(connect(settings.db_path)) as conn:
+        agents = [get_run(conn, s["run_id"])["agent"] for s in plan["steps"]]
+    assert agents == ["codex", "claude_code", "codex"]
+    log = next(settings.projects_root.glob(f"*/runs/{plan['steps'][1]['run_id']}.md")).read_text(encoding="utf-8")
+    assert "most quota left: claude_code ~50% (unknown), codex ~50% (unknown) +1 step in this plan" in log

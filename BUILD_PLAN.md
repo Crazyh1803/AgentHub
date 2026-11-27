@@ -517,6 +517,76 @@ Decided:
   "split this into milestones". Later milestones are planned after earlier
   ones finish, from what was actually built
 
+Walkthrough fixes (decided by Dan, 2026-11-27; steps W1-W4):
+
+- [x] W1. **Balance agents.** Seen: plan 30 in the Test project gave all
+      7 code steps to Codex and the 2 text steps to Claude Code; Gemini
+      got nothing, because the router takes the type's or routing.yaml's
+      default and quota only skips an agent past 90% of a window.
+      Decided: "most quota left". When the agent is picked automatically
+      (plans and the task form's auto), every available agent except
+      Ollama is a candidate and the one with the lowest score wins:
+      - score = its fullest window's percent used; an unknown percent
+        counts as 50%
+      - in a plan, each step already given to that agent adds 5 points
+        (`plan_spread: 0.05` in routing.yaml), so a plan doesn't pile
+        onto one agent while the gauges catch up
+      - ties go to the old order (type default, routing.yaml default,
+        fallback list); an agent chosen on the task always runs; the
+        90% reserve stays as it is
+      - the run log says why, e.g. "most quota left: gemini 20%, codex
+        45%, claude_code 60%"
+      Done when: router tests cover the score, unknown quota, plan spread,
+      ties and a chosen agent; a plan's agent steps spread across agents
+      - [x] Built 2026-11-27: `pick_agent(..., quota, given)` in
+            `app/router.py`, `_plan_agents()` in `main.py` (plan steps and
+            the plan page's cost preview), `plan_spread` in routing.yaml.
+            8 new tests (7 router, 1 plan). Not yet seen with real
+            gauges: Gemini's usage may read as unknown (50%)
+- [ ] W2. **Independent review of every plan.** Decided: "whoever is
+      left". The hub adds a final review step to every plan that has an
+      agent step (added again on Save if it was deleted), waiting for
+      every agent step. When it runs, it goes to an agent that ran none
+      of the plan's steps. If every available agent wrote something, the
+      step stops with "every agent worked on this plan" and you pick
+      who reviews, as with Give to agent. The plan page shows a warning
+      before Approve when fewer than two agents are available. Not
+      covered: single tasks outside plans.
+      Done when: tests for the added step, for the exclusion of every
+      author, and for the stop when none is left
+- [ ] W3. **Opening the game.** Seen: double-clicking the Test project's
+      `index.html` showed nothing; browsers block `<script type="module">`
+      and `fetch()` from `file://`. Served over HTTP it works (the farm
+      draws and the keys work). Decided: both:
+      - a **Play** button on the project page, shown when the project has
+        an `index.html`, opens `/projects/<id>/play/` from the hub itself
+        (localhost; only files inside that project folder, never `.git`
+        or `runs/`)
+      - game projects get a convention that briefs carry: a web game must
+        also work when `index.html` is opened by double-click (classic
+        scripts, data in `.js` files, no `fetch()` of local files)
+      Done when: tests for the play route (serves a file, refuses `..`,
+      `.git` and `runs/`) and for the convention in a new game project's
+      brief
+- [ ] W4. **Plan page as one table.** Seen: the table of a running plan
+      reads well; the draft's long list of step boxes is tedious.
+      Proposed (defaults, Dan to confirm):
+      - drafts use the same table as running plans: number, title,
+        worker, waits for, verdict, cost, status
+      - each row has a ▸ arrow that opens it in place (a click, not
+        hover: hover closes while you type) to edit the input, worker,
+        task type, file and "waits for", with the reason and hint shown;
+        Save and check stays one button for the whole table
+      - each row gets **Run** in a draft: it checks and runs only that
+        step, and only when the steps it waits for are done (else the
+        button says what it waits for). The plan stays a draft;
+        Approve and run later runs only what is left
+      - Retry, Skip and Give to agent move into the row's actions
+        while a plan runs, as now
+      Done when: tests for running one step of a draft (refused while
+      it waits, the rest stays draft, Approve skips steps already done),
+      and a browser check of the table
+
 ## After v0.3
 
 - Later items from the spec: local AI installer wizard, MCP server,

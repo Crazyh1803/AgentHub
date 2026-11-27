@@ -1,13 +1,20 @@
 """Picks the agent for a task (see ARCHITECTURE.md, decision 10).
 
-Order: the agent set on the task, then the project type's default for the
-task type, then routing.yaml's default, then routing.yaml's fallback list.
-The first one that has an adapter and is available wins.
+Candidates, in order: the agent set on the task, then the project type's
+default for the task type, then routing.yaml's default, then routing.yaml's
+fallback list. Those with no adapter or unavailable are passed over.
 
-Quota (v0.2): when picking automatically, an agent whose fullest usage window
-is past 1 - quota_reserve (routing.yaml) is passed over too. If every
-available agent is that low, the least-used one still runs, so a nearly full
-quota never blocks work on its own. An agent chosen on the task always runs.
+An agent chosen on the task always runs when it is available (v0.1).
+
+Otherwise (v0.4 W1, "most quota left"): every remaining candidate gets a
+score, its fullest usage window's fraction used (UNKNOWN_USED when not
+known), plus plan_spread for each step of the same plan already given to
+it, and the lowest score wins. Ties go to the candidate order, so the old
+defaults still decide when nothing tells the agents apart.
+
+Quota reserve (v0.2): an agent past 1 - quota_reserve of a window is passed
+over. If every available agent is that low, the least-used one still runs,
+so a nearly full quota never blocks work on its own.
 """
 
 from collections.abc import Mapping
@@ -18,6 +25,8 @@ import yaml
 
 AUTO = "auto"
 DEFAULT_RESERVE = 0.1       # keep 10% of a window back: skip agents past 90%
+DEFAULT_SPREAD = 0.05       # each step already given in this plan counts as 5% used
+UNKNOWN_USED = 0.5          # an agent whose usage isn't known counts as half used
 
 
 @dataclass
@@ -29,7 +38,7 @@ class Route:
 
 def load_routing(routing_file: Path) -> dict:
     """routing.yaml as {"defaults": {task type: agent}, "fallback": [agents],
-    "quota_reserve": 0..1}."""
+    "quota_reserve": 0..1, "plan_spread": 0..1}."""
     try:
         data = yaml.safe_load(routing_file.read_text(encoding="utf-8")) or {}
     except OSError:
@@ -37,15 +46,16 @@ def load_routing(routing_file: Path) -> dict:
     return {
         "defaults": dict(data.get("defaults") or {}),
         "fallback": list(data.get("fallback") or []),
-        "quota_reserve": _reserve(data.get("quota_reserve", DEFAULT_RESERVE)),
+        "quota_reserve": _fraction(data.get("quota_reserve", DEFAULT_RESERVE), DEFAULT_RESERVE),
+        "plan_spread": _fraction(data.get("plan_spread", DEFAULT_SPREAD), DEFAULT_SPREAD),
     }
 
 
-def _reserve(value) -> float:
+def _fraction(value, default: float) -> float:
     """0..1; anything else (empty, text, out of range) gives the default."""
     if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1:
         return float(value)
-    return DEFAULT_RESERVE
+    return default
 
 
 def pick_agent(
@@ -55,12 +65,16 @@ def pick_agent(
     routing: Mapping,
     health: Mapping[str, bool],
     quota: Mapping[str, tuple[str, float]] | None = None,
+    given: Mapping[str, int] | None = None,
 ) -> Route:
     """Choose an agent. `health` maps every adapter name to its availability;
     `quota` maps an agent to its fullest usage window (name, fraction used),
-    for agents whose quota is known."""
+    for agents whose quota is known; `given` counts the steps of the same
+    plan already given to each agent."""
     quota = quota or {}
+    given = given or {}
     limit = 1 - routing.get("quota_reserve", DEFAULT_RESERVE)
+    spread = routing.get("plan_spread", DEFAULT_SPREAD)
     candidates = []
     if task_agent and task_agent != AUTO:
         candidates.append((task_agent, "chosen on the task"))
@@ -75,6 +89,7 @@ def pick_agent(
 
     skipped = []
     low = []                    # available but past the reserve: (fraction, name, reason)
+    ok = []                     # available and under the reserve: (score, order, name, reason)
     seen = set()
     for name, reason in candidates:
         if name in seen:
@@ -84,19 +99,40 @@ def pick_agent(
             problem = "is unavailable" if name in health else "has no adapter"
             skipped.append(f"{name} ({reason}) {problem}")
             continue
-        window, used = quota.get(name, ("", 0.0))
-        if used < limit:
-            return Route(agent=name, reason=reason, skipped=skipped)
-        state = f"{used:.0%} of its {window} quota used"
+        window, used = quota.get(name, ("", None))
         if reason == "chosen on the task":
-            return Route(agent=name, reason=f"{reason}, though {state}", skipped=skipped)
-        skipped.append(f"{name} ({reason}) has {state}")
-        low.append((used, name, reason))
+            if used is not None and used >= limit:
+                reason = f"{reason}, though {used:.0%} of its {window} quota used"
+            return Route(agent=name, reason=reason, skipped=skipped)
+        if used is not None and used >= limit:
+            skipped.append(f"{name} ({reason}) has {used:.0%} of its {window} quota used")
+            low.append((used, name, reason))
+            continue
+        score = (UNKNOWN_USED if used is None else used) + spread * given.get(name, 0)
+        ok.append((score, len(ok), name, reason))
+    if ok:
+        best = min(ok)
+        if len({score for score, *_ in ok}) == 1:
+            return Route(agent=best[2], reason=best[3], skipped=skipped)
+        return Route(agent=best[2], reason=_balance_reason(sorted(ok), quota, given), skipped=skipped)
     if low:
         used, name, reason = min(low)
         return Route(agent=name, reason=f"{reason}; every available agent is low on quota, "
                      "so the least used one runs", skipped=skipped)
     return Route(agent=None, reason="no agent is available", skipped=skipped)
+
+
+def _balance_reason(ranked, quota, given) -> str:
+    """"most quota left: gemini 20%, codex ~50% (unknown) +2 steps in this plan, ..."."""
+    parts = []
+    for _score, _order, name, _reason in ranked:
+        used = quota.get(name, ("", None))[1]
+        text = f"{name} {used:.0%}" if used is not None else f"{name} ~{UNKNOWN_USED:.0%} (unknown)"
+        if given.get(name):
+            steps = given[name]
+            text += f" +{steps} step{'s' if steps > 1 else ''} in this plan"
+        parts.append(text)
+    return "most quota left: " + ", ".join(parts)
 
 
 def pick_tool(name: str, tool_health: Mapping[str, bool], drivers: list[str]) -> Route:

@@ -397,6 +397,19 @@ agent, the reason, and who was skipped and why (for the UI and the run log).
   full quota never blocks work by itself. An agent chosen on the task always
   runs; the reason says it is low. The router still never reads usage
   itself: the caller passes it in, so it stays a pure function.
+- *(changed, v0.4 W1, Dan 2026-11-27: "most quota left")* The candidate
+  list above is now a set to choose from, not a queue. An agent chosen on
+  the task still runs first when it is available. Otherwise every available
+  candidate under the reserve gets a score: its fullest window's fraction
+  used (`UNKNOWN_USED`, 0.5, when not known) plus `plan_spread`
+  (`routing.yaml`, default 0.05) for each step of the same plan it already
+  ran (`given`, from `main._plan_agents()`). The lowest score wins; ties go
+  to the candidate order, and when every score is equal the reason is the
+  old one ("default for code tasks in the game type"). Otherwise the reason
+  ranks them: "most quota left: gemini 20%, codex ~50% (unknown) +1 step in
+  this plan". The spread keeps a fast plan from piling onto one agent while
+  the gauges catch up. Seen before the change: plan 30 in the Test project
+  gave all 7 code steps to Codex.
 
 ## Tasks and runs *(added)*
 
@@ -790,7 +803,8 @@ stderr). The run page links "Open plan #<id>". The plan's id is that run's id.
 **The plan page** (step 4, `/projects/<id>/plans/<plan id>`, `plan.html`):
 while the plan is a `draft`, one block per step with its verdict, hint and
 cost ("no tokens", or "uses tokens: <agent> (<model>)" from the router as it
-would pick now), editable title, worker, input, waits-for, task type and
+would pick now, counting the picks of the steps above it, so the spread
+shows; a step that already ran says "see its run"), editable title, worker, input, waits-for, task type and
 file, a Delete box, and an Add-a-step block. Save (`.../save`) renumbers
 (`planner.renumber()`: deleted steps go, `after` follows the new numbers)
 and checks again; a step once moved to an agent keeps saying so. A blocked

@@ -58,7 +58,8 @@ def test_load_routing_tolerates_a_missing_or_empty_file(tmp_path):
     empty = tmp_path / "routing.yaml"
     empty.write_text("# nothing yet\n", encoding="utf-8")
     for path in (empty, tmp_path / "missing.yaml"):
-        assert load_routing(path) == {"defaults": {}, "fallback": [], "quota_reserve": 0.1}
+        assert load_routing(path) == {"defaults": {}, "fallback": [], "quota_reserve": 0.1,
+                                      "plan_spread": 0.05}
 
 
 def test_the_shipped_routing_file_covers_every_task_type():
@@ -77,8 +78,63 @@ def test_auto_skips_an_agent_low_on_quota_and_says_why():
 
 
 def test_an_agent_under_the_reserve_or_without_a_reading_still_runs():
-    assert pick_agent("auto", "code", GAME, QUOTA_ROUTING, BOTH_UP, {"codex": ("week", 0.89)}).agent == "codex"
+    quota = {"codex": ("week", 0.89), "claude_code": ("5h", 0.89)}
+    assert pick_agent("auto", "code", GAME, QUOTA_ROUTING, BOTH_UP, quota).agent == "codex"
     assert pick_agent("auto", "code", GAME, QUOTA_ROUTING, BOTH_UP, {}).agent == "codex"
+
+
+# --- most quota left (v0.4 W1) ----------------------------------------------------------
+
+THREE_UP = {"claude_code": True, "codex": True, "gemini": True, "ollama": True}
+THREE = {"defaults": {"code": "claude_code"}, "fallback": ["claude_code", "codex", "gemini"],
+         "quota_reserve": 0.1, "plan_spread": 0.05}
+
+
+def test_auto_picks_the_agent_with_the_most_quota_left_and_says_so():
+    quota = {"codex": ("5h", 0.45), "claude_code": ("week", 0.60), "gemini": ("day", 0.20)}
+    route = pick_agent("auto", "code", GAME, THREE, THREE_UP, quota)
+    assert route.agent == "gemini"
+    assert route.reason == "most quota left: gemini 20%, codex 45%, claude_code 60%"
+
+
+def test_an_unknown_quota_counts_as_half_used():
+    quota = {"codex": ("5h", 0.55), "claude_code": ("week", 0.40)}
+    route = pick_agent("auto", "code", GAME, THREE, THREE_UP, quota)
+    assert route.agent == "claude_code"
+    assert route.reason == "most quota left: claude_code 40%, gemini ~50% (unknown), codex 55%"
+
+
+def test_steps_already_given_in_a_plan_count_against_an_agent():
+    quota = {"codex": ("5h", 0.30), "claude_code": ("week", 0.40), "gemini": ("day", 0.40)}
+    assert pick_agent("auto", "code", GAME, THREE, THREE_UP, quota, {"codex": 1}).agent == "codex"
+    route = pick_agent("auto", "code", GAME, THREE, THREE_UP, quota, {"codex": 3})
+    assert route.agent == "claude_code"            # 30% + 3 x 5% = 45% > 40%; tie with gemini, order wins
+    assert "codex 30% +3 steps in this plan" in route.reason
+
+
+def test_equal_scores_keep_the_default_order_and_its_reason():
+    route = pick_agent("auto", "code", GAME, THREE, THREE_UP, {})
+    assert route.agent == "codex"
+    assert route.reason == "default for code tasks in the game type"
+
+
+def test_ollama_is_never_a_candidate_unless_listed():
+    route = pick_agent("auto", "code", GAME, THREE, THREE_UP, {"codex": ("5h", 0.5), "claude_code": ("5h", 0.5),
+                                                               "gemini": ("5h", 0.5)})
+    assert route.agent != "ollama"
+
+
+def test_a_chosen_agent_runs_even_with_less_quota_left():
+    quota = {"codex": ("5h", 0.80), "gemini": ("day", 0.10)}
+    route = pick_agent("codex", "code", GAME, THREE, THREE_UP, quota)
+    assert (route.agent, route.reason) == ("codex", "chosen on the task")
+
+
+def test_plan_spread_is_read_from_routing_yaml_with_a_safe_default(tmp_path):
+    path = tmp_path / "routing.yaml"
+    for text, expected in (("plan_spread: 0.2\n", 0.2), ("plan_spread: lots\n", 0.05), ("", 0.05)):
+        path.write_text(text, encoding="utf-8")
+        assert load_routing(path)["plan_spread"] == expected
 
 
 def test_an_agent_chosen_on_the_task_runs_even_when_low():

@@ -1040,12 +1040,24 @@ def _plan_checker(project):
     return check
 
 
-def _route_agent_step(project, task_type: str, exclude: frozenset | set = frozenset()):
+def _route_agent_step(project, task_type: str, exclude: frozenset | set = frozenset(),
+                      given: dict | None = None):
     """The router's pick for an agent step: never Ollama (it can't edit
-    files), never an agent in `exclude`."""
+    files), never an agent in `exclude`; `given` counts the plan's steps
+    each agent already has, so a plan spreads its work."""
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     up = {name: ok and name != "ollama" and name not in exclude for name, ok in health.items()}
-    return pick_agent(AUTO, task_type, project_type, load_routing(ROUTING_FILE), up, _quota())
+    return pick_agent(AUTO, task_type, project_type, load_routing(ROUTING_FILE), up, _quota(), given)
+
+
+def _plan_agents(conn, plan: dict) -> dict[str, int]:
+    """How many of the plan's steps each agent has run so far."""
+    given: dict[str, int] = {}
+    for step in plan["steps"]:
+        run = get_run(conn, step["run_id"]) if step.get("run_id") else None
+        if run is not None and run["agent"] in adapters and run["agent"] != "ollama":
+            given[run["agent"]] = given.get(run["agent"], 0) + 1
+    return given
 
 
 def _rows_from_form(form: dict) -> list[dict]:
@@ -1104,6 +1116,7 @@ def _prepare_step(project, step: dict, plan: dict):
         assets = list_assets(conn, project["id"])
         if worker == "ollama":
             return _prepare_qwen_step(step, folder, assets)
+        given = _plan_agents(conn, plan)
         # A review never goes to the agent that wrote what it reviews.
         authors = set()
         if step["task_type"] == "review":
@@ -1112,7 +1125,7 @@ def _prepare_step(project, step: dict, plan: dict):
                     run = get_run(conn, other["run_id"])
                     if run is not None:
                         authors.add(run["agent"])
-    route = _route_agent_step(project, step["task_type"], authors)
+    route = _route_agent_step(project, step["task_type"], authors, given)
     if route.agent is None:
         extra = f" other than {', '.join(sorted(authors))}" if authors else ""
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
@@ -1154,11 +1167,20 @@ def _plan_page_context(project, plan_id: int) -> dict:
     settings_quality = quality.load(QUALITY_FILE)
     position = settings_quality.pick(plan.get("quality"))
     costs = {}
+    with closing(connect(settings.db_path)) as conn:
+        given = _plan_agents(conn, plan)
     for step in plan["steps"]:
         if step["worker"] != "agent":
             costs[step["number"]] = "no tokens"
             continue
-        route = _route_agent_step(project, step["task_type"])
+        if step.get("run_id"):
+            costs[step["number"]] = "uses tokens: see its run"
+            continue                    # already ran: counted in `given`
+        # What the router would pick now, counting earlier steps' picks,
+        # so the page shows how the plan spreads.
+        route = _route_agent_step(project, step["task_type"], given=given)
+        if route.agent:
+            given[route.agent] = given.get(route.agent, 0) + 1
         model = _quality_model(route.agent, position) if route.agent else None
         costs[step["number"]] = (f"uses tokens: {route.agent} ({model or 'its default model'})"
                                  if route.agent else "uses tokens: no agent is available now")
