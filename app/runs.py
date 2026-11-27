@@ -13,6 +13,7 @@ from pathlib import Path
 
 from app.adapters.base import Adapter, RunResult
 from app.db import connect
+from app.heavy_lock import run_with_lock
 from app.packer import fenced
 from app.settings import ROOT
 
@@ -167,7 +168,7 @@ def execute_run(
             _git(git, folder, "commit", "-m", f"hub: snapshot before run {run_id}")
             base = _git(git, folder, "rev-parse", "HEAD").strip()
 
-            result = adapter.run(brief, folder)
+            result = run_with_lock(adapter, brief, folder)
 
             _git(git, folder, "add", "-A")
             # Generated machine files (STL, G-code...) show as one line, not their text.

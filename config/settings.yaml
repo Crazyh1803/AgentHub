@@ -4,3 +4,11 @@ projects_root: ~/AgentHubProjects   # where project folders are created
 db_path: data/hub.db                # relative to the repo root
 default_theme: hackers                # a file name in themes/, without .css
 close_with_browser: true            # stop the server when the last hub page is closed
+# One heavy local job (Qwen, ComfyUI, Blender) at a time, shared with
+# agent-kit's ak-* scripts. Read at each run; no restart needed.
+heavy_jobs:
+  enabled: true
+  lock_dir:                         # empty: <system temp>/agent-kit, agent-kit's folder
+  wait_minutes: 30                  # then the run fails with exit code 4, not run
+  ollama_url: http://localhost:11434    # asked to unload its models before ComfyUI/Blender
+  comfyui_url: http://127.0.0.1:8188    # asked to free its models before Qwen/Blender

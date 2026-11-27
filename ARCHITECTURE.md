@@ -57,6 +57,7 @@ agent-hub/
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
     usage_tap.py     # (added, v0.2) Claude Code status-line command: saves Claude's quota
+    heavy_lock.py    # (added) one heavy local job at a time, shared with agent-kit's lock
     adapters/
       __init__.py    # (added) finds every Adapter subclass in this folder
       base.py        # the Adapter interface + RunResult
@@ -85,7 +86,7 @@ agent-hub/
   config/
     routing.yaml
     capabilities.yaml
-    settings.yaml    # (added) projects_root, db_path, default_theme, close_with_browser
+    settings.yaml    # (added) projects_root, db_path, default_theme, close_with_browser, heavy_jobs
     gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
@@ -587,9 +588,8 @@ a run says to start it (agent-kit's `ak-comfy` does) and press Recheck.
 - **Failures:** ComfyUI's own reason for a refused workflow (HTTP 400 body)
   goes to stderr with exit code 1; not reachable is 127; a timeout is 124
   (the job may still be running in ComfyUI).
-- **Known gap:** agent-kit runs one heavy local job at a time (a lock shared
-  by `ak-qwen`, `ak-comfy`, `ak-blender`). Hub tool runs don't take that
-  lock, so a hub Blender or ComfyUI run can overlap an agent-kit job.
+- **Heavy-job lock:** a ComfyUI run takes the one-heavy-job lock (see
+  "Heavy-job lock" below), so it never overlaps a Qwen or Blender job.
 
 ### Printer (Moonraker) *(v0.3 step 6)*
 
@@ -911,8 +911,8 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   strips them, leaving only real messages.
 - Routing: no default or fallback sends work to it; you pick it on the task.
   No usage reader (it is free), so the router never skips it for quota.
-- Known gap: the hub doesn't share agent-kit's one-heavy-job lock, so a
-  Qwen run started from the hub can overlap an `ak-comfy`/`ak-blender` job.
+- A run takes the one-heavy-job lock (`heavy_job = "qwen"`; see "Heavy-job
+  lock" below).
 
 *(added)* v0.3 step 1, Gemini (`app/adapters/gemini.py`):
 
@@ -946,3 +946,31 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
 - Known gaps: when the cached reading expires, the page that triggers the
   refresh waits for `agy` (a few seconds). Its gauges show quota only: no
   burn rate or token totals, since agy's logs aren't read.
+
+### Heavy-job lock *(added, closes a v0.3 known gap)*
+
+`app/heavy_lock.py`. Qwen (Ollama), ComfyUI and Blender share the laptop's
+GPU and RAM, so only one runs at a time, machine-wide, together with
+agent-kit's `ak-qwen`, `ak-comfy` and `ak-blender`.
+
+- **Who takes it:** an adapter or tool that sets `heavy_job` (`ollama`: qwen,
+  `comfyui`: comfy, `blender`: blender). `runs.execute_run` and the MCP
+  server call `run_with_lock()` around `run()`; others run as before.
+- **The lock:** agent-kit's no-flock form, the folder
+  `<temp>/agent-kit/heavy.lockdir` (created atomically, removed on release),
+  plus `heavy.info` naming the holder. A second job polls every 2 s.
+- **Pids:** Git Bash pids aren't Windows pids, so the hub writes `hub.pid`,
+  never `pid` (an ak-* script would take a Windows pid as dead and steal the
+  lock). A lock left by a dead hub process is cleared by the next hub job; one
+  left by a dead ak-* script is cleared by the next ak-* script, the hub only
+  waits for it.
+- **Waiting:** a run that waited starts its output with "Waited N s for the
+  local GPU lock (held by: ...)". After `wait_minutes` (default 30) it fails
+  with exit code 4 and is not run.
+- **Freeing memory:** like agent-kit, once it has the lock the hub asks
+  Ollama to unload its models (unless the job is qwen) and ComfyUI to free
+  its own (unless the job is comfy). Best effort.
+- **Settings:** `heavy_jobs` in `config/settings.yaml` (`enabled`,
+  `lock_dir`, `wait_minutes`, `ollama_url`, `comfyui_url`), read at each run.
+- **Limit:** on Linux agent-kit uses `flock` on `heavy.lock` instead, which
+  this folder lock doesn't share.
