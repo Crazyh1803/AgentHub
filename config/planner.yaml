@@ -1,0 +1,34 @@
+# Plans (v0.4). Read at each use, so edits apply without a restart.
+
+# Most steps in one plan: one milestone at a time (Dan, 2026-11-27). A longer
+# plan is refused with "split this into milestones".
+max_plan_steps: 12
+
+# Who writes the plan: a cheap agent, chosen by the router like any task of
+# this type, with the model below for that agent (empty or missing: the
+# agent's own default from capabilities.yaml).
+planner_task_type: docs
+planner_models:
+  claude_code: haiku
+
+# Keyword rules: obvious steps and the worker that does them for free. The
+# planner is told them, a step an agent was given that matches a free worker
+# is flagged on the plan page, and a step added by hand with no worker gets
+# the matching one. First match wins; words match whole words, any case.
+# `default` applies to every project type; a type's own list is tried first.
+rules:
+  default:
+    - worker: comfyui
+      words: [sprite, sprites, texture, textures, concept art, icon, icons, portrait,
+              background art, tileset, splash, illustration, ui art]
+    - worker: ollama
+      words: [item list, item names, flavor text, flavour text, dialogue, dialog lines,
+              names, descriptions, lore, quest text, tooltip text, localization draft]
+    - worker: agent
+      words: [code, gameplay, game loop, build, script, refactor, test, tests, ui,
+              save system, physics, network]
+  3d-print:
+    - worker: openscad
+      words: [scad, parametric model, render the model]
+    - worker: creality_print
+      words: [slice, slicing, gcode, g-code]

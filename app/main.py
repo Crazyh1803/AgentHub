@@ -3,6 +3,7 @@
 import copy
 import dataclasses
 import json
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager, closing
@@ -23,7 +24,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, mcp_config, pipeline
+from app import autoclose, mcp_config, pipeline, planner, plans
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -237,6 +238,7 @@ def project_page(request: Request, project_id: int, follow: int | None = None) -
             "runs": list_runs(conn, project_id),
             **_task_context(form),
             **_pipeline_context(project),
+            **_plans_context(project),
             **_agent_tools_context(project),
             "has_printer": _has_printer(project),
         }
@@ -362,6 +364,165 @@ async def run_pipeline(request: Request, background: BackgroundTasks, project_id
         _tool_for_run, lambda: _rescan(project_id, folder),
     )
     return Response(headers={"HX-Redirect": f"/runs/{first_run_id}"})
+
+
+@app.post("/projects/{project_id}/plans", response_class=HTMLResponse)
+def make_plan(request: Request, background: BackgroundTasks, project_id: int,
+              description: str = Form("")) -> Response:
+    """Ask a cheap agent for a plan (v0.4 step 3). Its run writes
+    runs/<run id>-plan.json; the run page links to the plan when it is done."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        folder = Path(project["path"])
+        config = planner.load_config()
+        error = route = None
+        if not description.strip():
+            error = "Describe what to build first."
+        elif not folder.is_dir():
+            error = f"The project folder is missing: {folder}"
+        elif _busy(conn, project_id):
+            error = "This project already has a run in progress. Wait for it to finish."
+        else:
+            route = _route_agent_step(project, config.task_type)
+            if route.agent is None:
+                error = "No agent is available to write the plan. Check the CLIs, then press Recheck."
+        if error:
+            context = {"project": project, **_plans_context(project), "plan_error": error,
+                       "plan_description": description}
+            return templates.TemplateResponse(request, "_plans.html", context)
+        model = config.models.get(route.agent)
+        if model not in model_choices(route.agent, CAPABILITIES_FILE):
+            model = run_model(route.agent, CAPABILITIES_FILE)
+        project_type = load_types(TYPES_DIR).get(project["type"], {})
+        brief = planner.planner_brief(
+            description, dict(project), _plan_workers(project_type),
+            config.rules_for(project["type"]), config.max_steps,
+            [asset["path"] for asset in list_assets(conn, project_id)][:60])
+        first_line = description.strip().splitlines()[0][:60]
+        task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
+                              config.task_type, AUTO)
+        run_id = start_run(conn, task_id, route.agent, model)
+    adapter = copy.copy(adapters[route.agent])
+    adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
+    adapter.model = model
+    planned_by = {"agent": route.agent, "model": model, "run_id": run_id}
+    planner_run = plans.AfterRun(adapter, lambda result, workdir: plans.save_new_plan(
+        result, workdir, run_id, description, planned_by, _plan_checker(project)))
+    note = "; ".join(["writes a plan", route.reason, *route.skipped])
+    background.add_task(_run_and_rescan, run_id, project_id, planner_run, brief, folder, note)
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+@app.get("/projects/{project_id}/plans/{plan_id}", response_class=HTMLResponse)
+def plan_page(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    context = _plan_page_context(project, plan_id) | {"current_project_id": project_id}
+    return _page(request, "plan.html", context)
+
+
+@app.get("/projects/{project_id}/plans/{plan_id}/status", response_class=HTMLResponse)
+def plan_status(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
+    """The plan section alone; the page polls this while the plan runs."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    return templates.TemplateResponse(request, "_plan.html", _plan_page_context(project, plan_id))
+
+
+@app.post("/projects/{project_id}/plans/{plan_id}/save", response_class=HTMLResponse)
+async def save_plan(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
+    """Save the edited steps of a draft plan and check them again."""
+    form = {key: str(value) for key, value in (await request.form()).items()}
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    folder = Path(project["path"])
+    plan = _plan_or_404(project, plan_id)
+    error = None
+    if plan["status"] != plans.DRAFT:
+        error = "Only a plan that has not started can be edited."
+    else:
+        try:
+            plans.recheck(plan, planner.renumber(_rows_from_form(form)), _plan_checker(project))
+            plans.write_plan(folder, plan_id, plan)
+        except planner.PlanError as exc:
+            error = str(exc)
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
+@app.post("/projects/{project_id}/plans/{plan_id}/steps/{number}/{action}", response_class=HTMLResponse)
+def plan_step_action(request: Request, background: BackgroundTasks, project_id: int, plan_id: int,
+                     number: int, action: str) -> HTMLResponse:
+    """Give a step to an agent (draft or failed), or Retry or Skip a failed
+    step; on a failed step all three carry on running the plan."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    folder = Path(project["path"])
+    plan = _plan_or_404(project, plan_id)
+    step = next((s for s in plan["steps"] if s["number"] == number), None)
+    if step is None or action not in ("agent", "retry", "skip"):
+        raise HTTPException(status_code=404)
+    error = None
+    if plan["status"] == plans.DRAFT and action == "agent":
+        step["worker"] = "agent"
+        try:
+            plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
+            for saved in plan["steps"]:
+                if saved["number"] == number:
+                    saved["note"] = "given to an agent on the plan page (uses tokens)"
+            plans.write_plan(folder, plan_id, plan)
+        except planner.PlanError as exc:
+            error = str(exc)
+    elif plan["status"] == plans.ATTENTION and step["status"] == plans.FAILED:
+        if action == "agent":
+            step["worker"], step["verdict"] = "agent", planner.OK
+            step["note"] = "given to an agent after it failed (uses tokens)"
+        step["status"] = plans.SKIPPED if action == "skip" else plans.PENDING
+        error = _start_plan(background, project, plan_id, plan)
+    else:
+        error = "That step can't be changed now."
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
+@app.post("/projects/{project_id}/plans/{plan_id}/run", response_class=HTMLResponse)
+def run_plan(request: Request, background: BackgroundTasks, project_id: int, plan_id: int) -> HTMLResponse:
+    """Approve a draft plan and run it (v0.4 step 5)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    folder = Path(project["path"])
+    plan = _plan_or_404(project, plan_id)
+    error = None
+    if plan["status"] != plans.DRAFT:
+        error = "This plan has already been approved."
+    else:
+        try:   # tools may have stopped or started since the plan was made
+            plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
+        except planner.PlanError as exc:
+            error = str(exc)
+        blocked = [s for s in plan["steps"] if s["verdict"] == planner.BLOCKED]
+        if not error and blocked:
+            error = ("Some steps can't run now: "
+                     + "; ".join(f"step {s['number']}: {s['note']}" for s in blocked)
+                     + ". Fix that and press Recheck, or give them to an agent.")
+        elif not error and not any(s["status"] == plans.PENDING for s in plan["steps"]):
+            error = "The plan has no steps to run."
+        if error:
+            plans.write_plan(folder, plan_id, plan)
+        else:
+            plan["approved_at"] = plans.now()
+            error = _start_plan(background, project, plan_id, plan)
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
+@app.post("/projects/{project_id}/plans/{plan_id}/stop", response_class=HTMLResponse)
+def stop_plan(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
+    """Stop: the step running now finishes; nothing after it starts."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    plans.stop(Path(project["path"]), plan_id)
+    return templates.TemplateResponse(request, "_plan.html", _plan_page_context(project, plan_id))
 
 
 @app.get("/models", response_class=HTMLResponse)
@@ -526,15 +687,16 @@ def _themes() -> list[str]:
 
 
 def _run_in_progress() -> bool:
-    if pipeline.any_active():
+    if pipeline.any_active() or plans.any_active():
         return True
     with closing(connect(settings.db_path)) as conn:
         return any_run_in_progress(conn)
 
 
 def _busy(conn, project_id: int) -> bool:
-    """A run in progress, or a pipeline between two of its steps."""
-    return project_is_busy(conn, project_id) or pipeline.is_active(project_id)
+    """A run in progress, or a pipeline or plan between two of its steps."""
+    return (project_is_busy(conn, project_id) or pipeline.is_active(project_id)
+            or plans.is_active(project_id))
 
 
 def _page(request: Request, template: str, context: dict) -> HTMLResponse:
@@ -798,6 +960,179 @@ def _run_context(run_id: int) -> dict:
         "is_tool": run["agent"] in tools or bool(run["command"]),
         "files_changed": json.loads(run["files_changed"] or "[]"),
         "next_runs": next_runs,
+        "plan_id": run_id if plans.plan_path(Path(run["project_path"]), run_id).is_file() else None,
         # Keep polling after this run ends while its pipeline starts the next step.
         "pipeline_running": pipeline.is_active(run["project_id"]),
+    }
+
+
+# --- plans (v0.4) -------------------------------------------------------------
+
+def _plans_context(project) -> dict:
+    """The Plans panel: the form and the project's plans, newest first."""
+    folder = Path(project["path"])
+    found = plans.list_plans(folder, project["id"]) if folder.is_dir() else []
+    return {"plans": found, "plan_error": None, "plan_description": ""}
+
+
+def _plan_or_404(project, plan_id: int) -> dict:
+    plan = plans.read_plan(Path(project["path"]), plan_id, project["id"])
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    return plan
+
+
+def _hub_tools() -> dict[str, list[str]]:
+    """Each tool's can_drive."""
+    return {name: can_drive(name, CAPABILITIES_FILE) for name in tools}
+
+
+def _plan_workers(project_type: dict) -> dict[str, str]:
+    """The tools a plan may use, with what each does (its module docstring):
+    the hub-run tools the project type lists (all of them when it lists none)."""
+    listed = set(project_type.get("tools") or tools)
+    drivers = _hub_tools()
+    return {name: (sys.modules[type(tool).__module__].__doc__ or name).strip()
+            for name, tool in tools.items() if name in listed and "hub" in drivers[name]}
+
+
+def _plan_checker(project):
+    """check_plan with this hub's tools, health and the type's rules."""
+    config = planner.load_config()
+    rules = config.rules_for(project["type"])
+    drivers = _hub_tools()
+
+    def check(raw: list[dict]) -> list:
+        return planner.check_plan(raw, tool_health, drivers, health.get("ollama", False),
+                                  config.max_steps, rules)
+    return check
+
+
+def _route_agent_step(project, task_type: str, exclude: frozenset | set = frozenset()):
+    """The router's pick for an agent step: never Ollama (it can't edit
+    files), never an agent in `exclude`."""
+    project_type = load_types(TYPES_DIR).get(project["type"], {})
+    up = {name: ok and name != "ollama" and name not in exclude for name, ok in health.items()}
+    return pick_agent(AUTO, task_type, project_type, load_routing(ROUTING_FILE), up, _quota())
+
+
+def _rows_from_form(form: dict) -> list[dict]:
+    """The plan page's step rows (field_<n>) plus the empty new row (field_new)."""
+    keys = sorted({key.rsplit("_", 1)[1] for key in form if key.startswith("title_")},
+                  key=lambda k: (k == "new", int(k) if k.isdigit() else 0))
+    rows = []
+    for key in keys:
+        title = form.get(f"title_{key}", "").strip()
+        if key == "new" and not title:
+            continue
+        after = [int(n) for n in form.get(f"after_{key}", "").replace(",", " ").split() if n.isdigit()]
+        rows.append({
+            "number": int(key) if key.isdigit() else None,
+            "title": title,
+            "worker": form.get(f"worker_{key}", ""),
+            "input": form.get(f"input_{key}", ""),
+            "reason": form.get(f"reason_{key}", ""),
+            "after": after,
+            "file": form.get(f"file_{key}", ""),
+            "task_type": form.get(f"task_type_{key}", ""),
+            "delete": bool(form.get(f"delete_{key}")),
+        })
+    return rows
+
+
+def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict) -> str | None:
+    """Mark the plan running and start it in the background; why not, or None."""
+    folder = Path(project["path"])
+    with closing(connect(settings.db_path)) as conn:
+        if project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"]):
+            return "This project already has a run in progress. Wait for it to finish."
+    if not plans.claim(project["id"]):
+        return "This project is already running a plan."
+    plan["status"] = plans.RUNNING
+    plans.write_plan(folder, plan_id, plan)
+    background.add_task(plans.finish, settings.db_path, project["id"], folder, plan_id,
+                        lambda step, plan: _prepare_step(project, step, plan),
+                        lambda: _rescan(project["id"], folder))
+    return None
+
+
+def _prepare_step(project, step: dict, plan: dict):
+    """What runs a plan step: (runner, text, asked, agent, model, note)."""
+    folder = Path(project["path"])
+    worker = step["worker"]
+    if worker in tools:
+        route = pick_tool(worker, tool_health, can_drive(worker, CAPABILITIES_FILE))
+        if route.agent is None:
+            raise plans.StepError(route.reason)
+        return _tool_for_run(worker), step["input"], worker, worker, None, route.reason
+    with closing(connect(settings.db_path)) as conn:
+        assets = list_assets(conn, project["id"])
+        if worker == "ollama":
+            return _prepare_qwen_step(step, folder, assets)
+        # A review never goes to the agent that wrote what it reviews.
+        authors = set()
+        if step["task_type"] == "review":
+            for other in plan["steps"]:
+                if other["number"] in step["after"] and other.get("run_id"):
+                    run = get_run(conn, other["run_id"])
+                    if run is not None:
+                        authors.add(run["agent"])
+    route = _route_agent_step(project, step["task_type"], authors)
+    if route.agent is None:
+        extra = f" other than {', '.join(sorted(authors))}" if authors else ""
+        raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
+    model = run_model(route.agent, CAPABILITIES_FILE)
+    brief = build_brief(step["title"], step["input"], folder, assets,
+                        budget_for(route.agent, CAPABILITIES_FILE), (),
+                        adapters[route.agent].output_rules or OUTPUT_RULES)
+    adapter = copy.copy(adapters[route.agent])
+    adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
+    adapter.model = model
+    if _agent_tools_on(folder):
+        mcp_config.refresh(folder)
+        adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, folder)]
+    notes = [route.reason, *route.skipped]
+    if authors:
+        notes.append(f"not {', '.join(sorted(authors))}: it wrote what this reviews")
+    return adapter, brief.text, AUTO, route.agent, model, "; ".join(notes)
+
+
+def _prepare_qwen_step(step: dict, folder: Path, assets):
+    """A Qwen step: Ollama answers; with `file`, the answer is written there."""
+    if not health.get("ollama") or "ollama" not in adapters:
+        raise plans.StepError("Ollama is not running; start it, or give this step to an agent (uses tokens)")
+    adapter = copy.copy(adapters["ollama"])
+    adapter.run_timeout_s = run_timeout_s("ollama", CAPABILITIES_FILE)
+    adapter.model = run_model("ollama", CAPABILITIES_FILE)
+    text = step["input"]
+    if step.get("file"):
+        text += f"\n\nReply with only the full text for {step['file']}: no path line, no fence."
+    brief = build_brief(step["title"], text, folder, assets, budget_for("ollama", CAPABILITIES_FILE),
+                        (), adapter.output_rules or OUTPUT_RULES)
+    runner = plans.AfterRun(adapter, plans.write_answer(step["file"])) if step.get("file") else adapter
+    return runner, brief.text, "ollama", "ollama", adapter.model, "Qwen, no tokens"
+
+
+def _plan_page_context(project, plan_id: int) -> dict:
+    """The plan page: its steps, what each will cost, and what can be done."""
+    plan = _plan_or_404(project, plan_id)
+    costs = {}
+    for step in plan["steps"]:
+        if step["worker"] != "agent":
+            costs[step["number"]] = "no tokens"
+            continue
+        route = _route_agent_step(project, step["task_type"])
+        model = run_model(route.agent, CAPABILITIES_FILE) if route.agent else None
+        costs[step["number"]] = (f"uses tokens: {route.agent} ({model or 'its default model'})"
+                                 if route.agent else "uses tokens: no agent is available now")
+    return {
+        "project": project,
+        "plan_id": plan_id,
+        "plan": plan,
+        "costs": costs,
+        "waiting": {s["number"]: plans.waiting_on(plan, s) for s in plan["steps"]
+                    if s["status"] == plans.PENDING},
+        "workers": ["agent", "ollama", *(name for name, d in _hub_tools().items() if "hub" in d)],
+        "task_types": TASK_TYPES,
+        "plan_error": None,
     }

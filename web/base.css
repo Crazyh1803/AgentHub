@@ -689,3 +689,24 @@ p.created {
 .sidebar-collapsed .sidebar-add {
   display: none;
 }
+
+/* Plans (v0.4): one block per step while the plan is a draft. */
+.plan-step legend {
+  font-weight: bold;
+}
+
+.plan-step.dropped {
+  opacity: 0.6;
+}
+
+.plan-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+label.inline {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}

@@ -12,6 +12,9 @@
       <dt>Next</dt><dd class="muted">the pipeline is starting the next step…</dd>
       {% endif %}
       <dt>Project</dt><dd><a href="/projects/{{ run.project_id }}">{{ run.project_name }}</a></dd>
+      {% if plan_id %}
+      <dt>Plan</dt><dd><a class="button" href="/projects/{{ run.project_id }}/plans/{{ plan_id }}">Open plan #{{ plan_id }}</a> <span class="muted">Check the steps, then approve.</span></dd>
+      {% endif %}
       <dt>Status</dt><dd>{% include "_run_status.html" %}</dd>
       {% if is_tool %}
       <dt>Tool</dt><dd>{{ run.agent }} <span class="muted">(run by the hub, no agent)</span></dd>

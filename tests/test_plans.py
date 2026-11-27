@@ -1,0 +1,281 @@
+"""Plans (v0.4 steps 3-5): the plan file, running it, and the plan pages."""
+
+import json
+from contextlib import closing
+from datetime import datetime, timezone
+
+import pytest
+from conftest import FakeAgent, FakeTool
+
+from app import main, planner, plans
+from app.adapters.base import RunResult
+from app.db import connect
+from app.runs import get_run
+
+
+def result(stdout="", exit_code=0):
+    now = datetime.now(timezone.utc)
+    return RunResult(agent="x", started_at=now, finished_at=now, duration_s=0,
+                     exit_code=exit_code, stdout=stdout, stderr="")
+
+
+def check(raw):
+    return planner.check_plan(raw, {"faketool": True}, {"faketool": ["hub"]}, True)
+
+
+# --- pure parts ----------------------------------------------------------------
+
+def test_renumber_drops_deleted_rows_and_follows_their_numbers():
+    rows = [
+        {"number": 1, "title": "A", "after": []},
+        {"number": 2, "title": "B", "after": [1], "delete": True},
+        {"number": 3, "title": "C", "after": [1, 2]},
+        {"number": None, "title": "New", "after": [3]},
+    ]
+    assert planner.renumber(rows) == [
+        {"title": "A", "after": []},
+        {"title": "C", "after": [1]},
+        {"title": "New", "after": [2]},
+    ]
+
+
+def test_the_planner_brief_names_the_workers_rules_limit_and_format():
+    brief = planner.planner_brief(
+        "A farming game", {"name": "Farm", "goal": "Relax", "type": "game"},
+        {"comfyui": "Makes images.\n  Parameters: prompt=..."},
+        [planner.Rule("comfyui", ("sprite",))], 12, ["src/main.py"])
+    assert "at most 12 steps" in brief
+    assert "do not create, edit or run anything" in brief
+    assert "- comfyui: Makes images. Parameters: prompt=..." in brief
+    assert "- sprite: comfyui" in brief
+    assert "- src/main.py" in brief
+    assert "## Project goal\nRelax" in brief
+    assert '"worker"' in brief
+
+
+def test_parse_plan_finds_the_json_inside_a_sentence():
+    assert planner.parse_plan('Here you go:\n[{"title": "A"}]\nGood luck!') == [{"title": "A"}]
+
+
+def test_unfence_takes_the_text_out_of_one_fence():
+    assert plans.unfence("```markdown\n# Items\n- hoe\n```") == "# Items\n- hoe"
+    assert plans.unfence("plain text") == "plain text"
+
+
+def test_save_new_plan_writes_the_checked_plan(tmp_path):
+    answer = result('[{"title": "Sprites", "worker": "faketool", "input": "x=1"}, {"title": "Code", "after": [1]}]')
+    plans.save_new_plan(answer, tmp_path, 7, "A game", {"agent": "claude_code", "model": "haiku", "run_id": 7}, check)
+    plan = plans.read_plan(tmp_path, 7)
+    assert plan["status"] == "draft"
+    assert plan["planned_by"]["model"] == "haiku"
+    assert [(s["number"], s["worker"], s["status"], s["after"]) for s in plan["steps"]] == [
+        (1, "faketool", "pending", []), (2, "agent", "pending", [1])]
+    assert plans.list_plans(tmp_path) == [(7, plan)]
+
+
+def test_an_unusable_answer_fails_the_planner_run(tmp_path):
+    answer = result("Sorry, I can't plan that.")
+    plans.save_new_plan(answer, tmp_path, 7, "A game", {}, check)
+    assert answer.exit_code == 1
+    assert "Plan error: The plan is not valid JSON" in answer.stderr
+    assert plans.read_plan(tmp_path, 7) is None
+
+
+def test_write_answer_writes_a_qwen_step_s_file(tmp_path):
+    plans.write_answer("notes/items.md")(result("```\n- hoe\n- seeds\n```"), tmp_path)
+    assert (tmp_path / "notes" / "items.md").read_text(encoding="utf-8") == "- hoe\n- seeds\n"
+    plans.write_answer("notes/nope.md")(result("x", exit_code=1), tmp_path)
+    assert not (tmp_path / "notes" / "nope.md").exists()
+
+
+def test_next_step_waits_for_finished_steps_and_settle_sums_up():
+    plan = {"status": "running", "steps": [
+        {"number": 1, "after": [], "status": "failed"},
+        {"number": 2, "after": [1], "status": "pending"},
+        {"number": 3, "after": [], "status": "pending"},
+    ]}
+    assert plans.next_step(plan)["number"] == 3
+    plan["steps"][2]["status"] = "done"
+    assert plans.next_step(plan) is None
+    assert plans.waiting_on(plan, plan["steps"][1]) == [1]
+    plans.settle(plan)
+    assert plan["status"] == "attention"
+    plan["steps"][0]["status"] = "skipped"
+    assert plans.next_step(plan)["number"] == 2
+
+
+def test_a_plan_left_running_by_a_restart_reads_as_needing_attention(tmp_path):
+    plans.write_plan(tmp_path, 3, {"status": "running", "steps": [{"number": 1, "status": "running", "note": ""}]})
+    plan = plans.read_plan(tmp_path, 3, project_id=99)
+    assert plan["status"] == "attention"
+    assert plan["steps"][0]["status"] == "failed"
+    assert "the hub stopped" in plan["steps"][0]["note"]
+
+
+# --- through the web pages ------------------------------------------------------
+
+class Planner(FakeAgent):
+    """An agent that answers with a plan (and records the brief it got)."""
+
+    answer = json.dumps([
+        {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops", "reason": "free"},
+        {"title": "Item names", "worker": "ollama", "input": "Five crop names", "file": "notes/items.md"},
+        {"title": "Inventory code", "worker": "agent", "task_type": "code", "after": [1, 2]},
+    ])
+
+    def run(self, brief, workdir):
+        type(self).last_brief = brief
+        type(self).last_model = self.model
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1,
+                         exit_code=0, stdout=self.answer, stderr="")
+
+
+class Qwen(FakeAgent):
+    name = "ollama"
+
+    def run(self, brief, workdir):
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1,
+                         exit_code=0, stdout="- wheat\n- corn", stderr="")
+
+
+class BrokenTool(FakeTool):
+    script = "import sys; sys.exit(3)"
+
+
+@pytest.fixture
+def hub(client, monkeypatch, tmp_path):
+    """A game project, a fake tool, Qwen and two agents: claude_code plans,
+    codex does the agent steps."""
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("faketool:\n  can_drive: [hub]\nclaude_code:\n  models: [haiku, opus]\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
+    monkeypatch.setattr(main, "tool_health", {"faketool": True})
+    monkeypatch.setattr(main, "adapters", {"claude_code": Planner(), "codex": FakeAgent(), "ollama": Qwen()})
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
+    client.post("/projects", data={"name": "Farm", "type": "game"})
+    return client
+
+
+def make_plan(client):
+    response = client.post("/projects/1/plans", data={"description": "A farming game\nwith crops"})
+    return int(response.headers["HX-Redirect"].rsplit("/", 1)[1])
+
+
+def test_make_plan_runs_a_cheap_agent_and_links_the_plan(hub, settings):
+    plan_id = make_plan(hub)
+    assert Planner.last_model == "haiku"
+    assert "Split the work below into at most 12 steps" in Planner.last_brief
+    run_page = hub.get(f"/runs/{plan_id}").text
+    assert f"Open plan #{plan_id}" in run_page
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    assert "Planned by</dt><dd>claude_code · haiku" in page
+    assert 'value="Crop sprites"' in page
+    assert "uses tokens:" in page and "no tokens" in page
+    assert "Approve and run" in page
+    assert f'href="/projects/1/plans/{plan_id}"' in hub.get("/projects/1").text
+    with closing(connect(settings.db_path)) as conn:
+        assert get_run(conn, plan_id)["title"] == "Plan: A farming game"
+
+
+def test_make_plan_needs_a_description(hub):
+    response = hub.post("/projects/1/plans", data={"description": "  "})
+    assert "Describe what to build first." in response.text
+
+
+def test_saving_edits_renumbers_and_rechecks(hub):
+    plan_id = make_plan(hub)
+    form = {
+        "title_1": "Crop sprites", "worker_1": "faketool", "input_1": "prompt=crops", "after_1": "",
+        "title_2": "Item names", "worker_2": "ollama", "input_2": "x", "after_2": "", "delete_2": "1",
+        "title_3": "Inventory code", "worker_3": "agent", "input_3": "", "after_3": "1, 2", "task_type_3": "code",
+        "title_new": "Shop screen", "worker_new": "maya", "input_new": "", "after_new": "3",
+    }
+    page = hub.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    assert [(s["number"], s["title"], s["after"]) for s in plan["steps"]] == [
+        (1, "Crop sprites", []), (2, "Inventory code", [1]), (3, "Shop screen", [2])]
+    assert plan["steps"][2]["verdict"] == "moved to agent"
+    assert "Moved to an agent: suggested maya" in page
+
+
+def test_a_blocked_step_stops_approval_until_given_to_an_agent(hub, monkeypatch):
+    plan_id = make_plan(hub)
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": False})
+    page = hub.post(f"/projects/1/plans/{plan_id}/run").text
+    assert "Some steps can&#39;t run now: step 2: Ollama is not running" in page
+    page = hub.post(f"/projects/1/plans/{plan_id}/steps/2/agent").text
+    assert "given to an agent on the plan page (uses tokens)" in page
+    page = hub.post(f"/projects/1/plans/{plan_id}/run").text        # rechecks, and keeps the note
+    assert 'role="alert"' not in page, page
+    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id, 1)
+    assert plan["steps"][1]["note"] == "given to an agent on the plan page (uses tokens)"
+    assert plan["steps"][1]["status"] == "done"
+
+
+def test_approving_runs_every_step_in_order_with_the_right_worker(hub, settings):
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "done"
+    assert [s["status"] for s in plan["steps"]] == ["done", "done", "done"]
+    assert (folder / "notes" / "items.md").read_text(encoding="utf-8") == "- wheat\n- corn\n"
+    with closing(connect(settings.db_path)) as conn:
+        runs = [get_run(conn, s["run_id"]) for s in plan["steps"]]
+    assert [r["agent"] for r in runs] == ["faketool", "ollama", "codex"]     # codex: game type's code default
+    assert runs[1]["follows_run_id"] == runs[0]["id"]
+    assert runs[2]["follows_run_id"] == runs[1]["id"]
+    assert runs[2]["title"] == f"Plan {plan_id}, step 3: Inventory code"
+    assert "notes/items.md" in json.loads(runs[1]["files_changed"])     # in Qwen's own run commit
+    assert "Approve and run" not in page
+
+
+def test_a_failed_step_holds_its_dependants_and_the_rest_keep_going(hub, monkeypatch, settings):
+    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    page = hub.get(f"/projects/1/plans/{plan_id}").text      # after the background run
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "attention"
+    assert [s["status"] for s in plan["steps"]] == ["failed", "done", "pending"]
+    assert "waiting for step 1" in page
+    assert "Retry step 1" in page
+
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/skip")
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert [s["status"] for s in plan["steps"]] == ["skipped", "done", "done"]
+    assert plan["status"] == "done"
+
+
+def test_stop_cancels_what_has_not_run(hub, monkeypatch, settings):
+    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    hub.post(f"/projects/1/plans/{plan_id}/stop")
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert plan["status"] == "stopped"
+    assert [s["status"] for s in plan["steps"]] == ["cancelled", "done", "cancelled"]
+
+
+def test_a_review_step_never_goes_to_the_agent_that_wrote_the_change(hub, settings):
+    Planner.answer = json.dumps([
+        {"title": "Inventory code", "worker": "agent", "task_type": "code"},
+        {"title": "Review the inventory", "worker": "agent", "task_type": "review", "after": [1]},
+    ])
+    try:
+        plan_id = make_plan(hub)
+        hub.post(f"/projects/1/plans/{plan_id}/run")
+    finally:
+        del Planner.answer
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    with closing(connect(settings.db_path)) as conn:
+        code, review = (get_run(conn, s["run_id"]) for s in plan["steps"])
+    assert code["agent"] == "codex"
+    assert review["agent"] == "claude_code"     # the game type's review default anyway, but never codex
+    log = next(settings.projects_root.glob(f"*/runs/{review['id']}.md")).read_text(encoding="utf-8")
+    assert "not codex: it wrote what this reviews" in log

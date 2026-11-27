@@ -1,0 +1,292 @@
+"""Plans on disk and running them (v0.4 steps 3-5).
+
+A plan is a file, `runs/<id>-plan.json`, where <id> is the run of the agent
+that wrote it (so still five concepts: the plan's steps become ordinary
+tasks and runs). The file holds the description, who planned it, a status
+and the steps, each with its verdict (app/planner.py) plus a run status:
+
+    plan status   draft -> running -> done | attention | stopped
+    step status   pending, running, done, failed, skipped, cancelled, dropped
+
+Running (`finish()`, in a background thread): the first pending step whose
+`after` steps are all done or skipped runs next, as its own task and run,
+following the run before it. A failed step stops only the steps that wait
+for it; the rest keep going (Dan, 2026-11-27). When nothing more can run the
+plan is `done`, or `attention` if a step failed: the plan page then offers
+Retry, Skip or Give to agent for it, or Stop.
+
+While a plan runs its project counts as busy (`is_active()`), as with a
+pipeline.
+"""
+
+import dataclasses
+import json
+import os
+import threading
+from collections.abc import Callable
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+from app.adapters.base import RunResult
+from app.db import connect
+from app.planner import DROPPED, PlanError, Step, check_plan, parse_plan
+from app.runs import create_task, execute_run, get_run, start_run
+
+DRAFT, RUNNING, DONE, ATTENTION, STOPPED = "draft", "running", "done", "attention", "stopped"
+PENDING, FAILED, SKIPPED, CANCELLED = "pending", "failed", "skipped", "cancelled"
+FINISHED_OK = ("done", SKIPPED)     # a step that waits for these may run
+
+_active: set[int] = set()       # project ids with a plan running
+_lock = threading.RLock()       # guards _active and every plan file write
+
+
+class StepError(Exception):
+    """A step can't start (no agent available, the tool is gone...)."""
+
+
+# --- the file ---------------------------------------------------------------
+
+def plan_path(folder: Path, plan_id: int) -> Path:
+    return folder / "runs" / f"{plan_id}-plan.json"
+
+
+def read_plan(folder: Path, plan_id: int, project_id: int | None = None) -> dict | None:
+    """The plan, or None. A plan left `running` by a hub restart (its project
+    is not active) reads as `attention`, its running step as failed."""
+    try:
+        plan = json.loads(plan_path(folder, plan_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if plan.get("status") == RUNNING and project_id is not None and not is_active(project_id):
+        plan["status"] = ATTENTION
+        for step in plan["steps"]:
+            if step["status"] == RUNNING:
+                step["status"], step["note"] = FAILED, "the hub stopped while this step ran"
+    return plan
+
+
+def write_plan(folder: Path, plan_id: int, plan: dict) -> None:
+    """Write the file whole, then swap it in, so a reader never sees half."""
+    path = plan_path(folder, plan_id)
+    path.parent.mkdir(exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    with _lock:
+        temp.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+        os.replace(temp, path)
+
+
+def list_plans(folder: Path, project_id: int | None = None) -> list[tuple[int, dict]]:
+    """(id, plan) for every plan in the project, newest first."""
+    plans = []
+    for path in (folder / "runs").glob("*-plan.json"):
+        number = path.name.removesuffix("-plan.json")
+        if number.isdigit():
+            plan = read_plan(folder, int(number), project_id)
+            if plan is not None:
+                plans.append((int(number), plan))
+    return sorted(plans, key=lambda item: item[0], reverse=True)
+
+
+def new_plan(description: str, steps: list[Step], planned_by: dict) -> dict:
+    return {
+        "description": description.strip(),
+        "planned_by": planned_by,
+        "status": DRAFT,
+        "created_at": now(),
+        "last_run_id": None,
+        "steps": [step_dict(step) for step in steps],
+    }
+
+
+def step_dict(step: Step, status: str | None = None, run_id: int | None = None) -> dict:
+    data = dataclasses.asdict(step)
+    data["after"] = list(step.after)
+    data["status"] = status or (DROPPED if step.verdict == DROPPED else PENDING)
+    data["run_id"] = run_id
+    return data
+
+
+def raw_steps(plan: dict) -> list[dict]:
+    """The plan's kept steps as the checker reads them, for a recheck."""
+    keys = ("title", "worker", "input", "reason", "after", "file", "task_type")
+    return [{key: step.get(key) for key in keys} for step in plan["steps"] if step["status"] != DROPPED]
+
+
+def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step]]) -> None:
+    """Replace the plan's steps with `raw`, checked again. An agent step that
+    was moved or given to an agent keeps saying so. Raises PlanError like
+    check_plan."""
+    noted = {step["title"]: step for step in plan["steps"]
+             if step["worker"] == "agent" and step["note"] and step["verdict"] in ("ok", "moved to agent")}
+    steps = check(raw)
+    for step in steps:
+        old = noted.get(step.title)
+        if old and step.worker == "agent" and step.verdict == "ok" and not step.note:
+            step.verdict, step.note = old["verdict"], old["note"]
+    plan["steps"] = [step_dict(step) for step in steps]
+
+
+# --- a run that does something with its result --------------------------------
+
+class AfterRun:
+    """Wraps an adapter or tool: runs it, then calls `after(result, workdir)`
+    inside the same run, so anything `after` writes is in the run's commit."""
+
+    def __init__(self, inner, after: Callable[[RunResult, Path], None]):
+        self._inner = inner
+        self._after = after
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def run(self, text: str, workdir: Path) -> RunResult:
+        result = self._inner.run(text, workdir)
+        self._after(result, workdir)
+        return result
+
+
+def save_new_plan(result: RunResult, workdir: Path, plan_id: int, description: str,
+                  planned_by: dict, check: Callable[[list[dict]], list[Step]]) -> None:
+    """After the planner's run: parse and check its answer and write the plan
+    file. An answer that can't be used fails the run, with why in stderr."""
+    if result.exit_code != 0:
+        return
+    try:
+        steps = check(parse_plan(result.stdout or ""))
+    except PlanError as exc:
+        result.exit_code = 1
+        result.stderr = f"{result.stderr}\nPlan error: {exc}".strip()
+        return
+    write_plan(workdir, plan_id, new_plan(description, steps, planned_by))
+
+
+def write_answer(path: str) -> Callable[[RunResult, Path], None]:
+    """For a Qwen step: write its answer to `path` in the project."""
+    def after(result: RunResult, workdir: Path) -> None:
+        if result.exit_code != 0:
+            return
+        target = workdir / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(unfence(result.stdout or "") + "\n", encoding="utf-8")
+    return after
+
+
+def unfence(text: str) -> str:
+    """The text inside one ``` fence around the whole answer, else the text."""
+    text = text.strip()
+    if text.startswith("```") and text.endswith("```") and "\n" in text:
+        return text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+    return text
+
+
+# --- running ------------------------------------------------------------------
+
+def is_active(project_id: int) -> bool:
+    with _lock:
+        return project_id in _active
+
+
+def any_active() -> bool:
+    with _lock:
+        return bool(_active)
+
+
+def claim(project_id: int) -> bool:
+    """Mark the project as running a plan; False if it already is."""
+    with _lock:
+        if project_id in _active:
+            return False
+        _active.add(project_id)
+        return True
+
+
+def next_step(plan: dict) -> dict | None:
+    """The first pending step whose `after` steps all finished well."""
+    status = {step["number"]: step["status"] for step in plan["steps"]}
+    for step in plan["steps"]:
+        if step["status"] == PENDING and all(status.get(n) in FINISHED_OK for n in step["after"]):
+            return step
+    return None
+
+
+def settle(plan: dict) -> None:
+    """The plan's status once nothing more can run."""
+    if plan["status"] == STOPPED:
+        return
+    live = [s for s in plan["steps"] if s["status"] not in (DROPPED, CANCELLED)]
+    plan["status"] = DONE if all(s["status"] in FINISHED_OK for s in live) else ATTENTION
+
+
+def waiting_on(plan: dict, step: dict) -> list[int]:
+    """The failed or cancelled steps this pending step waits for, directly."""
+    status = {s["number"]: s["status"] for s in plan["steps"]}
+    return [n for n in step["after"] if status.get(n) in (FAILED, CANCELLED, PENDING)]
+
+
+Prepare = Callable[[dict, dict], tuple[object, str, str, str, str | None, str]]
+
+
+def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: Prepare,
+           after_run: Callable[[], None]) -> None:
+    """Run the plan's steps until none can run. `prepare(step, plan)` gives
+    (runner, text, asked, agent, model, note) or raises StepError;
+    `after_run()` follows each run (the asset rescan). The caller has
+    claim()ed the project. Never raises for a failed step."""
+    try:
+        while True:
+            with _lock:
+                plan = read_plan(folder, plan_id)
+                if plan is None:
+                    return
+                step = next_step(plan) if plan["status"] == RUNNING else None
+                if step is None:
+                    settle(plan)
+                    write_plan(folder, plan_id, plan)
+                    return
+                try:
+                    runner, text, asked, agent, model, note = prepare(step, plan)
+                except StepError as exc:
+                    step["status"], step["note"] = FAILED, str(exc)
+                    write_plan(folder, plan_id, plan)
+                    continue
+                with closing(connect(db_path)) as conn:
+                    title = f"Plan {plan_id}, step {step['number']}: {step['title']}"
+                    task_id = create_task(conn, project_id, title, step["input"] or step["title"],
+                                          step["task_type"] if step["worker"] == "agent" else "other",
+                                          asked, plan.get("last_run_id"))
+                    run_id = start_run(conn, task_id, agent, model)
+                step["status"], step["run_id"] = RUNNING, run_id
+                plan["last_run_id"] = run_id
+                write_plan(folder, plan_id, plan)
+            note = f"step {step['number']} of plan {plan_id}; {note}".rstrip("; ")
+            execute_run(db_path, run_id, runner, text, folder, note)
+            after_run()
+            with _lock, closing(connect(db_path)) as conn:
+                ok = get_run(conn, run_id)["exit_code"] == 0
+                plan = read_plan(folder, plan_id)
+                for saved in plan["steps"]:
+                    if saved["number"] == step["number"]:
+                        saved["status"] = "done" if ok else FAILED
+                write_plan(folder, plan_id, plan)
+    finally:
+        with _lock:
+            _active.discard(project_id)
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def stop(folder: Path, plan_id: int) -> None:
+    """Stop a running plan or one that needs attention: the step running now
+    finishes, every step not run yet is cancelled."""
+    with _lock:
+        plan = read_plan(folder, plan_id)
+        if plan is None or plan["status"] not in (RUNNING, ATTENTION):
+            return
+        plan["status"] = STOPPED
+        for step in plan["steps"]:
+            if step["status"] in (PENDING, FAILED):
+                step["status"] = CANCELLED
+        write_plan(folder, plan_id, plan)

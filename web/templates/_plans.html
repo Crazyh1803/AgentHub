@@ -1,0 +1,32 @@
+{# Plans (v0.4): describe what to build; a cheap agent splits it into steps. #}
+<section id="plans" class="panel">
+  <h2>Plans</h2>
+  <p class="muted">Describe what to build. A cheap agent splits it into at most 12 steps, each given to the cheapest worker that can do it: ComfyUI, Blender and Qwen cost no tokens. Nothing runs until you approve the plan.</p>
+  {% if plan_error %}
+  <p class="error" role="alert">{{ plan_error }}</p>
+  {% endif %}
+  <form hx-post="/projects/{{ project.id }}/plans" hx-target="#plans" hx-swap="outerHTML">
+    <label>
+      What to build
+      <textarea name="description" rows="5" placeholder="e.g. a top-down farming game with 5 crops, a shop and a day/night cycle">{{ plan_description }}</textarea>
+    </label>
+    <div class="actions">
+      <button type="submit" hx-disabled-elt="this">Make plan</button>
+    </div>
+  </form>
+  {% if plans %}
+  <table>
+    <thead><tr><th>Plan</th><th>What</th><th>Steps</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for plan_id, plan in plans %}
+      <tr>
+        <td><a href="/projects/{{ project.id }}/plans/{{ plan_id }}">#{{ plan_id }}</a></td>
+        <td>{{ plan.description.splitlines()[0][:80] }}</td>
+        <td class="muted">{{ plan.steps|rejectattr("status", "equalto", "dropped")|list|length }}</td>
+        <td>{% if plan.status == "attention" %}<span class="failed">needs attention</span>{% else %}{{ plan.status }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>

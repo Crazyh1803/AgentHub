@@ -1,0 +1,178 @@
+import pytest
+
+from app.planner import BLOCKED, DROPPED, MOVED, OK, PlanError, check_plan, parse_plan
+
+HEALTH = {"comfyui": True, "blender": True, "printer": False}
+DRIVERS = {"comfyui": ["hub", "claude_code"], "blender": ["hub"], "printer": ["hub"]}
+
+
+def check(raw, ollama=True, **kwargs):
+    return check_plan(raw, HEALTH, DRIVERS, ollama, **kwargs)
+
+
+def test_a_good_plan_passes_as_written():
+    steps = check([
+        {"title": "Crop sprites", "worker": "comfyui", "input": "prompt=five crops\ncount=5",
+         "reason": "images are free in ComfyUI"},
+        {"title": "Shop text", "worker": "ollama", "input": "Write 5 item names", "file": "notes/shop.md"},
+        {"title": "Shop screen", "worker": "agent", "task_type": "code", "after": [1, 2]},
+    ])
+    assert [s.verdict for s in steps] == [OK, OK, OK]
+    assert [s.worker for s in steps] == ["comfyui", "ollama", "agent"]
+    assert steps[2].after == (1, 2)
+    assert steps[2].task_type == "code"
+    assert steps[1].file == "notes/shop.md"
+
+
+def test_a_step_with_no_worker_goes_to_an_agent_and_unknown_task_types_are_other():
+    step = check([{"title": "Game loop", "task_type": "gameplay"}])[0]
+    assert (step.worker, step.verdict, step.task_type) == ("agent", OK, "other")
+
+
+def test_an_unknown_tool_is_moved_to_an_agent_and_says_why():
+    step = check([{"title": "Model", "worker": "maya", "input": "x=1"}])[0]
+    assert step.worker == "agent"
+    assert step.verdict == MOVED
+    assert step.note == "suggested maya, but there is no tool called maya"
+
+
+def test_bad_tool_input_is_moved_to_an_agent():
+    step = check([{"title": "Sprites", "worker": "comfyui", "input": "a crate on white"}])[0]
+    assert step.verdict == MOVED
+    assert "bad input for comfyui: Line 1 is not name=value" in step.note
+
+
+def test_a_tool_that_cannot_run_now_is_blocked_not_moved():
+    step = check([{"title": "Print it", "worker": "printer"}])[0]
+    assert step.worker == "printer"
+    assert step.verdict == BLOCKED
+    assert "printer is unavailable" in step.note
+
+
+def test_a_tool_the_hub_may_not_drive_is_blocked():
+    steps = check_plan([{"title": "Sprites", "worker": "comfyui", "input": "prompt=x"}],
+                       HEALTH, {"comfyui": ["claude_code"]}, True)
+    assert steps[0].verdict == BLOCKED
+    assert "can_drive" in steps[0].note
+
+
+def test_ollama_down_blocks_the_step_and_offers_an_agent():
+    step = check([{"title": "Item names", "worker": "ollama"}], ollama=False)[0]
+    assert step.worker == "ollama"
+    assert step.verdict == BLOCKED
+    assert "give this step to an agent (uses tokens)" in step.note
+
+
+@pytest.mark.parametrize("path", ["../outside.md", "/etc/x", "C:/x.md", "notes/../../x"])
+def test_a_qwen_step_may_only_write_inside_the_project(path):
+    step = check([{"title": "Text", "worker": "ollama", "file": path}])[0]
+    assert step.verdict == MOVED
+    assert "inside the project" in step.note
+
+
+def test_a_step_with_no_title_is_dropped_and_steps_stop_waiting_for_it():
+    steps = check([{"title": ""}, {"title": "Build", "after": [1]}])
+    assert steps[0].verdict == DROPPED
+    assert steps[1].after == ()
+
+
+def test_a_duplicate_is_dropped_and_its_dependants_wait_for_the_first():
+    steps = check([
+        {"title": "Crate texture", "worker": "comfyui", "input": "prompt=crate"},
+        {"title": "crate texture", "worker": "comfyui", "input": "prompt=crate"},
+        {"title": "Crate model", "after": [2]},
+    ])
+    assert steps[1].verdict == DROPPED
+    assert steps[1].note == "same as step 1"
+    assert steps[2].after == (1,)
+
+
+def test_after_ignores_itself_missing_steps_and_repeats():
+    step = check([{"title": "A"}, {"title": "B", "after": [2, 9, 1, 1, "x", True]}])[1]
+    assert step.after == (1,)
+
+
+def test_after_may_be_a_single_number():
+    assert check([{"title": "A"}, {"title": "B", "after": 1}])[1].after == (1,)
+
+
+def test_a_loop_is_refused():
+    with pytest.raises(PlanError, match="loop: 1 -> 3 -> 2 -> 1|loop: 1 -> 2 -> 3 -> 1"):
+        check([{"title": "A", "after": [3]}, {"title": "B", "after": [1]}, {"title": "C", "after": [2]}])
+
+
+def test_more_than_the_limit_is_refused_with_a_hint_to_split():
+    with pytest.raises(PlanError, match="13 steps; the most is 12. Split this into milestones"):
+        check([{"title": f"Step {n}"} for n in range(13)])
+    assert len(check([{"title": f"Step {n}"} for n in range(12)])) == 12
+
+
+def test_parse_plan_reads_a_list_an_object_or_a_fenced_answer():
+    assert parse_plan('[{"title": "A"}]') == [{"title": "A"}]
+    assert parse_plan('{"steps": [{"title": "A"}]}') == [{"title": "A"}]
+    assert parse_plan('```json\n[{"title": "A"}]\n```') == [{"title": "A"}]
+
+
+@pytest.mark.parametrize("text, message", [
+    ("Here is your plan: 1. make sprites", "not valid JSON"),
+    ("[]", "non-empty list"),
+    ('{"plan": []}', "non-empty list"),
+    ('["make sprites"]', "must be an object"),
+])
+def test_parse_plan_refuses_what_it_cannot_use(text, message):
+    with pytest.raises(PlanError, match=message):
+        parse_plan(text)
+
+
+# Keyword rules (v0.4 step 2)
+
+from app.planner import Rule, load_config, suggest_worker  # noqa: E402
+from app.settings import ROOT  # noqa: E402
+
+RULES = [Rule("comfyui", ("sprite", "concept art")), Rule("ollama", ("item list",)), Rule("agent", ("code",))]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Crop Sprite sheet", ("comfyui", "sprite")),
+    ("Concept art for the shop", ("comfyui", "concept art")),
+    ("Shop item list", ("ollama", "item list")),
+    ("Write the save code", ("agent", "code")),
+    ("Spritesheet packer", None),           # whole words only
+    ("Barcode scanner", None),
+])
+def test_suggest_worker_matches_whole_words_first_rule_first(text, expected):
+    assert suggest_worker(text, RULES) == expected
+
+
+def test_a_step_with_no_worker_gets_the_rule_s_worker():
+    step = check([{"title": "Crop sprite sheet", "input": "prompt=crops"}], rules=RULES)[0]
+    assert (step.worker, step.verdict) == ("comfyui", OK)
+
+
+def test_an_agent_step_that_matches_a_free_worker_gets_a_hint_but_stays():
+    step = check([{"title": "Crop sprite sheet", "worker": "agent"}], rules=RULES)[0]
+    assert step.worker == "agent"
+    assert step.hint == '"sprite" usually goes to comfyui, which costs no tokens'
+
+
+def test_no_hint_when_the_rule_says_agent():
+    assert check([{"title": "Game code", "worker": "agent"}], rules=RULES)[0].hint == ""
+
+
+def test_the_shipped_config_loads_with_type_rules_first(tmp_path):
+    config = load_config(ROOT / "config" / "planner.yaml")
+    assert config.max_steps == 12
+    assert config.task_type in ("code", "review", "docs", "other")
+    assert config.models.get("claude_code") == "haiku"
+    workers = [rule.worker for rule in config.rules_for("3d-print")]
+    assert workers[:2] == ["openscad", "creality_print"]
+    assert "comfyui" in workers
+    assert suggest_worker("Slice the bracket", config.rules_for("3d-print")) == ("creality_print", "slice")
+
+
+def test_a_missing_or_broken_config_gives_defaults(tmp_path):
+    assert load_config(tmp_path / "nope.yaml").max_steps == 12
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("max_plan_steps: lots\nrules: [1, 2]\nplanner_task_type: dance\n", encoding="utf-8")
+    config = load_config(bad)
+    assert (config.max_steps, config.task_type, config.rules) == (12, "docs", {})

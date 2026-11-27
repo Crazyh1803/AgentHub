@@ -53,6 +53,8 @@ agent-hub/
     autoclose.py     # (added) stops the server when the last hub page is closed
     router.py        # reads routing.yaml, picks the agent for a task
     pipeline.py      # (added, v0.3 step 5) runs a project type's pipeline as chained tool runs
+    planner.py       # (added, v0.4 steps 1-3) reads and checks a plan, keyword rules, the planner's brief; runs nothing
+    plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
@@ -88,6 +90,7 @@ agent-hub/
     capabilities.yaml
     settings.yaml    # (added) projects_root, db_path, default_theme, close_with_browser, heavy_jobs
     gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
+    planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
@@ -99,6 +102,8 @@ agent-hub/
       _health.html   # adapter and tool availability in the header + Recheck button
       _task.html     # task form, brief preview and Send button; htmx swaps it
       _pipeline.html # (added, v0.3) the type's pipeline: steps, parameters, Run button
+      _plans.html    # (added, v0.4) Make plan form and the project's plans
+      plan.html      # (added, v0.4) one plan; _plan.html is its section (edit, approve, follow)
       _runs.html     # run log table on the project page
       run.html       # one run
       _run.html      # the run's details; reloads itself every 2 s while running
@@ -647,6 +652,93 @@ step and a Run pipeline button (`POST /projects/<id>/pipeline`).
   another pipeline or deleting the project is refused meanwhile, and the
   hub does not close with the browser. A run page keeps polling while its
   pipeline runs, so the "Next" link appears without a reload.
+
+## Plans *(added, v0.4 steps 1-5)*
+
+`app/planner.py`. A plan splits a project description into steps, each for
+the cheapest worker that can do it: a hub tool, `ollama` (Qwen) or `agent`
+(the router picks which; a plan never names one). Step 1 is only the format
+and the checker: pure functions, no model, nothing run. Making plans
+(step 3), the plan page (step 4) and running them (step 5) come later.
+
+- **Format:** `parse_plan(text)` takes the planner's answer: a JSON list of
+  steps, or an object with a `steps` list, optionally in a ```json fence.
+  A step is `title` (required), `worker` (default `agent`), `input` (a
+  tool's `name=value` lines, or the brief for Qwen or an agent), `reason`,
+  `after` (1-based step numbers it waits for), `file` (where a Qwen step
+  writes its answer) and `task_type` (one of `TASK_TYPES`, else `other`).
+- **Checks:** `check_plan(raw, tool_health, drivers, ollama_available,
+  max_steps=12)` returns a `Step` per entry with a verdict:
+  - `ok`;
+  - `moved to agent`: an unknown tool, a tool input that isn't
+    `name=value` lines (`parse_params()`), or a Qwen `file` outside the
+    project. The note keeps what was suggested ("suggested maya, but ...");
+  - `blocked`: the right worker, but it can't run now (`pick_tool()`
+    refuses: unavailable or not `can_drive: [hub]`; or Ollama is down, with
+    the offer to give the step to an agent). Never moved silently, since
+    that would spend tokens;
+  - `dropped`: no title, or the same worker, title and input as an earlier
+    step (steps waiting for a duplicate wait for the first one instead).
+  `after` keeps only other kept steps, once each.
+- **Refused as a whole** (`PlanError`): not JSON, not a non-empty list of
+  objects, more than 12 steps ("Split this into milestones"; Dan,
+  2026-11-27: one milestone at a time), or steps waiting for each other in
+  a loop.
+- Still five concepts: a plan is a file (`runs/<id>-plan.json`) and its
+  steps become ordinary tasks and runs.
+
+**Keyword rules** (step 2, `config/planner.yaml`, read at each use):
+`rules.<project type>` then `rules.default`, each a worker and its words.
+`suggest_worker()` matches whole words in a step's title, any case, first
+rule first. A step with no worker gets the match; an agent step matching a
+free worker keeps its agent and gets a `hint` ("\"sprite\" usually goes to
+comfyui, which costs no tokens"). The rules are also listed in the planner's
+brief. `max_plan_steps` (12) replaces `MAX_STEPS` at run time.
+
+**Making a plan** (step 3): the Plans panel on the project page
+(`_plans.html`, `POST /projects/<id>/plans`) asks a cheap agent, not Qwen
+(Dan, 2026-11-27). The router picks it as for a `planner_task_type` task
+(never Ollama), with `planner_models[agent]` (haiku for Claude Code) when
+that model is in its list. `planner_brief()` gives the description, the
+project's goal, type and files, each hub tool the type lists with its module
+docstring, the rules, the step limit and the JSON format, and says not to
+edit anything. It is an ordinary run, wrapped in `plans.AfterRun`: after the
+agent answers, `save_new_plan()` parses and checks the answer and writes
+`runs/<run id>-plan.json` inside the same run, so it is in the run commit. An
+answer that can't be used fails the run (exit code 1, `Plan error: ...` in
+stderr). The run page links "Open plan #<id>". The plan's id is that run's id.
+
+**The plan page** (step 4, `/projects/<id>/plans/<plan id>`, `plan.html`):
+while the plan is a `draft`, one block per step with its verdict, hint and
+cost ("no tokens", or "uses tokens: <agent> (<model>)" from the router as it
+would pick now), editable title, worker, input, waits-for, task type and
+file, a Delete box, and an Add-a-step block. Save (`.../save`) renumbers
+(`planner.renumber()`: deleted steps go, `after` follows the new numbers)
+and checks again; a step once moved to an agent keeps saying so. A blocked
+step offers "Give to an agent (uses tokens)" (`.../steps/<n>/agent`); the
+note on the step records it. Approve and run (`.../run`) checks again, as
+tools may have stopped since, and refuses while any step is blocked.
+
+**Running** (step 5, `plans.finish()` in a background task): the first
+`pending` step whose `after` steps are all `done` or `skipped` runs next, as
+its own task (`Plan <id>, step <n>: <title>`) and run, following the run
+before it, so run pages link Follows/Next. `_prepare_step()` in `main.py`
+builds each: a tool step is a tool run with the input as parameters; a Qwen
+step is an Ollama run with a packed brief, and with `file` its answer is
+written there (`plans.write_answer()`, inside the run, one surrounding fence
+removed); an agent step goes through the router (never Ollama), with the
+default model for now (the quality setting, step 6b, will pick it) and Agent
+tools when they are on. A `review` step never goes to an agent that ran one
+of the steps it waits for (the router is told those agents are down; the
+run note says so). A step that can't start (no agent, tool gone) fails
+without a run. A failed step holds only the steps waiting for it; the rest
+keep going (Dan, 2026-11-27). When nothing more can run the plan is `done`,
+or `attention`: each failed step then offers Retry, Skip (steps waiting for
+it run anyway) and Give to an agent, all of which carry on running; Stop
+lets the running step finish and cancels the rest. The page polls
+`.../status` every 2 s while the plan runs. A plan counts as busy like a
+pipeline (`plans.is_active()`), and one left `running` by a hub restart
+reads as `attention`, its running step failed.
 
 ## Agent tools (MCP) *(added, v0.3 step 9)*
 

@@ -250,7 +250,7 @@ Rules this plan keeps:
 
 Steps:
 
-- [ ] 1. Plan format and checker (`app/planner.py`, pure, no model).
+- [x] 1. Plan format and checker (`app/planner.py`, pure, no model).
        A step is `{title, worker, params, reason, after}` where `worker` is
        a tool name, `ollama`, or `agent` (plus optional task type for the
        router). `check_plan(steps, tools, tool_health)` returns each step
@@ -258,12 +258,19 @@ Steps:
        duplicate). Tests with hand-written plans, including bad JSON,
        unknown tools, bad params and loops in `after`. Update
        `ARCHITECTURE.md`.
-- [ ] 2. Keyword rules (`config/planner.yaml`): a short list that sends
+       - [x] Built 2026-11-27, 22 tests in `tests/test_planner.py`.
+             Changes from the sketch: `params` is `input` (it is the brief
+             for Qwen and agent steps), steps also carry `file` and
+             `task_type`, and a fourth verdict, `blocked`, for a tool or
+             Ollama that exists but can't run now: shown, never moved to
+             an agent silently. The 12-step limit is `MAX_STEPS` for now;
+             it moves to `config/planner.yaml` in step 2
+- [x] 2. Keyword rules (`config/planner.yaml`): a short list that sends
        obvious steps to a worker before Qwen is asked (sprite, texture,
        concept art, icon → `comfyui`; item list, flavor text, dialogue,
        names → `ollama`; code, gameplay, build → `agent`). Per project
        type, so `3d-print` can add its own. Tests for the matcher.
-- [ ] 3. Planner run: a "Plan" box on the project page (a big text area
+- [x] 3. Planner run: a "Plan" box on the project page (a big text area
        plus Make plan). The hub sends the description, the project type's
        tools and each tool's parameter docstring to a cheap agent, asking
        for JSON only. It is an ordinary agent run through the router
@@ -279,12 +286,12 @@ Steps:
              is not silently given to an agent. The plan page says so and
              offers "Give this step to <cheap agent> instead (uses
              tokens)"; a step run that way says so in its run log
-- [ ] 4. Plan page: one row per step showing worker, parameters, reason
+- [x] 4. Plan page: one row per step showing worker, parameters, reason
        and the checker's verdict. Dan can change a step's worker or
        parameters, delete steps, or add one, then Approve. Saving rechecks
        the plan. Tokens: show which steps are agent steps, so the cost is
        visible before approving.
-- [ ] 5. Running a plan: like the pipeline (`app/pipeline.py`), one step
+- [x] 5. Running a plan: like the pipeline (`app/pipeline.py`), one step
        at a time, each its own task and run, the project busy until it
        ends. Differences from the pipeline: agent steps go through the
        router as usual (quota-aware); Qwen text steps write their answer to
@@ -297,6 +304,13 @@ Steps:
              exception, proposed: a review step must not go to the agent
              that wrote the change it reviews (the router skips it), as
              agent-kit's `ak-review` already does
+       - [x] Steps 2-5 built 2026-11-27 (Dan: "do 2-5"). 17 tests in
+             `tests/test_plans.py`, 11 more in `tests/test_planner.py`;
+             ARCHITECTURE.md "Plans" describes it. Differences from the
+             sketch: the rules also hint on agent steps and fill in a
+             missing worker; a step that can't start (no agent) fails
+             without a run; agent steps use the default model until the
+             quality setting (6b). Not yet checked with the real CLIs
 - [ ] 6. Blender models with no agent. Today the Blender tool only
        inspects, previews and exports existing `.blend` files. Pick one
        or more with Dan:
