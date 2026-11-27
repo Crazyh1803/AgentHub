@@ -219,6 +219,217 @@ Known gaps, left for Dan to decide:
 - ~~Hub tool runs don't take agent-kit's one-heavy-job lock.~~ Closed
   2026-11-27 (`app/heavy_lock.py`).
 
+# Build plan, v0.4 (draft, written 2026-11-27, not started)
+
+Goal: describe a project (a game, say) once and let the hub split it into
+steps, giving each step to the cheapest worker that can do it: a hub tool
+(ComfyUI, Blender, OpenSCAD) or Qwen, which cost no tokens, and an agent
+only where one is needed. Agents can still do any step; the hub just
+prefers the free route when one exists.
+
+Rules this plan keeps:
+
+- **Still five concepts.** A plan is not stored as a table. It is the
+  planner run's output file (`runs/<id>-plan.json`), and each step becomes
+  an ordinary Task and Run, linked with `follows_run_id` like pipeline
+  steps.
+- **Nothing runs without Dan's approval.** The hub may *suggest* a tool
+  for a step; it runs only after Dan approves the plan. This loosens
+  v0.3's "a tool runs only when named on the task" to "a tool runs only
+  when named on the task or in an approved plan". Still no automatic
+  fallback from a tool to an agent at run time.
+- **Qwen suggests, Python checks.** Qwen's output is never trusted as is:
+  every step passes the same checks a hand-made tool task does
+  (`pick_tool()`, `parse_params()`, `can_drive: [hub]`). A step that fails
+  them goes to an agent, never to a broken tool run.
+- **Qwen never writes game logic or Blender scripts** (agent-kit rule).
+  It plans, and drafts text.
+
+Steps:
+
+- [ ] 1. Plan format and checker (`app/planner.py`, pure, no model).
+       A step is `{title, worker, params, reason, after}` where `worker` is
+       a tool name, `ollama`, or `agent` (plus optional task type for the
+       router). `check_plan(steps, tools, tool_health)` returns each step
+       as `ok`, `moved to agent` (with why) or `dropped` (empty or
+       duplicate). Tests with hand-written plans, including bad JSON,
+       unknown tools, bad params and loops in `after`. Update
+       `ARCHITECTURE.md`.
+- [ ] 2. Keyword rules (`config/planner.yaml`): a short list that sends
+       obvious steps to a worker before Qwen is asked (sprite, texture,
+       concept art, icon → `comfyui`; item list, flavor text, dialogue,
+       names → `ollama`; code, gameplay, build → `agent`). Per project
+       type, so `3d-print` can add its own. Tests for the matcher.
+- [ ] 3. Planner run: a "Plan" box on the project page (a big text area
+       plus Make plan). The hub sends the description, the project type's
+       tools and each tool's parameter docstring to Qwen, asking for JSON
+       only. It is an ordinary Ollama run (heavy-job lock, run log); its
+       output is parsed, checked (step 1) and saved as
+       `runs/<id>-plan.json`. If Qwen's output can't be parsed, the run
+       fails with the raw text in the log and Dan can retry or edit by
+       hand. Test with a stand-in Qwen that returns fixed JSON.
+       - [x] Decided (Dan, 2026-11-27): if Ollama is down, Make plan
+             refuses and says why, and offers a "Plan with <cheap agent>
+             instead (uses tokens)" button. Never a silent fallback: a plan
+             made that way says so on the plan page and in its run log
+             ("Planned by haiku: Ollama was down")
+       - [ ] Open (2026-11-27): is Qwen good enough to plan? Compare it
+             with a cheap agent on 3 sample descriptions before building
+             step 3 (see the step 6 discussion)
+- [ ] 4. Plan page: one row per step showing worker, parameters, reason
+       and the checker's verdict. Dan can change a step's worker or
+       parameters, delete steps, or add one, then Approve. Saving rechecks
+       the plan. Tokens: show which steps are agent steps, so the cost is
+       visible before approving.
+- [ ] 5. Running a plan: like the pipeline (`app/pipeline.py`), one step
+       at a time, each its own task and run, the project busy until it
+       ends. Differences from the pipeline: agent steps go through the
+       router as usual (quota-aware); Qwen text steps write their answer to
+       the file the step names (e.g. `notes/items.md`). On a failed step
+       the plan stops and the plan page offers Retry step / Skip step /
+       Stop. Decide with Dan whether steps that don't depend on the failed
+       one (`after`) keep going.
+- [ ] 6. Blender models with no agent. Today the Blender tool only
+       inspects, previews and exports existing `.blend` files. Pick one
+       or more with Dan:
+       - [ ] a. Hub-owned generators: a few parametric `bpy` scripts in
+             `app/tools/scripts/` (blockout crate, rock, tree, terrain from
+             a heightmap), run with `make=<generator>` and parameters.
+             Zero tokens, limited shapes
+       - [ ] b. Agent writes a script once: an agent step writes a
+             project script (`.ai/blender/<name>.py`), and later steps run
+             it with new parameters as a Blender tool run. Tokens once,
+             then free
+       - [ ] c. Image to 3D: a ComfyUI image-to-3D workflow (Hunyuan3D,
+             TRELLIS or similar, if Dan installs one) makes a mesh from a
+             concept image, then the Blender tool cleans up and exports it.
+             Needs the ComfyUI tool to save mesh outputs, not only images
+             - Dan (2026-11-27): open to installing whatever ComfyUI needs,
+               and fine with slow runs. Try c first. The limit is the
+               laptop's 8 GB of VRAM, not time: pick models and
+               low-VRAM modes that fit, and check what each one needs
+               before downloading anything
+             - Research (2026-11-27): ComfyUI 0.42.1 already has the
+               nodes built in (`nodes_trellis2.py`, `nodes_hunyuan3d.py`,
+               `nodes_save_3d.py`, mesh post-processing) and an "Image to
+               Model (Hunyuan3d 2.1)" blueprint. No 3D model weights are
+               downloaded yet. Reported VRAM, from guides that disagree:
+               Hunyuan3D 2 mini shape ~5 GB, standard shape ~6 GB, shape
+               plus texture ~12 GB (2.1 paint 20 GB+); TRELLIS.2 is
+               officially 24 GB, but guides report ~6-8 GB at 512 with low
+               VRAM on and texture baking off
+             - Plan: try Hunyuan3D 2 mini or 2.1 shape-only first (fits
+               8 GB), then TRELLIS.2 at 512 with ComfyUI's `--lowvram`
+               (agent-kit's lowvram launcher already uses it). Texture in
+               Blender instead: project the concept image onto the mesh,
+               so the paint models aren't needed. Check each model's
+               download size and licence with Dan before downloading
+             - Hunyuan3D 2 mini (looked up 2026-11-27): 0.6B shape model,
+               ~5 GB VRAM. Files: `hunyuan3d-dit-v2-mini/model.fp16.safetensors`
+               (3.82 GB) + `hunyuan3d-vae-v2-mini/model.fp16.safetensors`
+               (428 MB), about 4.3 GB. ComfyUI's docs don't cover a native
+               2 mini workflow (only 2.0, 2mv and 2.1, the 2.1 checkpoint
+               ~7.4 GB in `models/checkpoints/`), so whether its native
+               nodes load 2 mini is untested
+             - Licence: Tencent Hunyuan 3D 2.0 Community License. Not
+               licensed in the EU, UK or South Korea (outputs included).
+               Free below 1 million monthly users; Tencent claims no rights
+               in outputs; outputs may not be used to train other AI
+               models; Hong Kong law
+             - Test (Dan chose 2.1 first, 2026-11-27). The 2.1 checkpoint
+               was already in `models/checkpoints/` (7.37 GB), so nothing
+               was downloaded. Crate concept image from z-image-turbo
+               (seed 42), then the 2.1 blueprint's settings by API
+               (30 steps, cfg 5, octree 256, surface net 0.6), shape only:
+               - Works on 8 GB: ~100-115 s per mesh, peak ~7.3 GB VRAM
+                 (whole GPU, under `--lowvram`)
+               - First try made a flat disc under the crate: the white
+                 background's shadow became geometry. Fixed by cutting the
+                 object out first with ComfyUI's built-in RemoveBackground
+                 (BiRefNet, already installed) and pasting it on pure
+                 white. Clean crate, bolts and all
+               - Far too dense for a game: 867k triangles. Blender's
+                 Decimate stops at ~12k, which still reads as a crate but
+                 loses the bolts and gets rough faces. Needs a better
+                 reduction step (remesh, then decimate) in the Blender tool
+               - No texture yet (grey mesh)
+             - So the hub's chain would be: ComfyUI image → cutout →
+               Hunyuan3D 2.1 shape → Blender clean-up, reduce, texture
+               from the concept image → GLB. The ComfyUI tool needs to
+               save `.glb` outputs as well as images
+             - Clean-up test (2026-11-27), one Blender script:
+               - Reduce: voxel remesh (160 voxels across) then Decimate to
+                 a triangle budget. 867k → 5,000 triangles, clean shape,
+                 corner bolts still visible. Good enough for game props;
+                 the budget belongs in the speed/quality setting (6b)
+               - Texture, try 1: project the single concept image flat
+                 from the front. Doesn't work: the image is a perspective
+                 three-quarter view, so wood, metal and background land in
+                 the wrong places, and the back gets a mirrored smear
+               - Texture, try 2: a seamless wood texture from ComfyUI,
+                 box-projected from six sides. Even all round, reads as a
+                 wooden crate, but one material for the whole object
+                 (metal corners become wood). Fine for filler props
+                 (rocks, crates, planks), not for hero assets
+               - Proper per-part colour still needs a texture model.
+                 Next to test: TRELLIS.2's built-in texture stage at 512
+                 under `--lowvram` (reported ~6-8 GB), or more views of
+                 the object (Hunyuan3D-2mv) projected from several sides
+             - TRELLIS.2 test (2026-11-27). Downloaded with Dan's OK (8.1
+               GB, Comfy-Org repos tagged MIT; the DINOv3 encoder comes
+               from Meta under its own licence): `trellis_2_int8_convrot`
+               (diffusion_models), `trellis_2_shape_vae_bf16` and
+               `trellis_2_texture_vae_bf16` (vae), `dino_v3_L_naf_fp32`
+               (clip_vision). Pixal3D not downloaded. Ran ComfyUI's
+               "Pixal3D & TRELLIS.2: Image to Model" template by API with
+               the TRELLIS.2 switch on, upsample 1024 (template: 1536),
+               stopping at `PaintMesh` (vertex colours), same crate image:
+               - Works on 8 GB: 357 s, peak ~7.2 GB VRAM. Its own
+                 background removal, so no cutout step needed
+               - Right colours on every side: brown wood, grey metal
+                 corners and bolts. This is the texture answer
+               - Raw mesh is 19M triangles in many small pieces; Blender's
+                 Decimate can't get it under ~1.08M, even in repeated passes
+               - Fix (one Blender script, 93 s): copy → voxel remesh →
+                 decimate to 5,000 triangles → Smart UV → Cycles bake of
+                 the original's vertex colours (as emission, so no
+                 lighting gets baked in) into a 1024 px texture. Result:
+                 5,000-triangle crate, 1.1 MB GLB, wood grain and metal
+                 corners kept
+             - Decision for the plan: TRELLIS.2 for models; Hunyuan3D 2.1
+               only as a faster shape-only option (`fast` in step 6b).
+               Hub chain: ComfyUI concept image → TRELLIS.2 (shape +
+               colours) → Blender remesh, reduce, bake → GLB. Settings
+               for 6b: upsample resolution, triangle budget, texture size
+       - [ ] Still to answer: the game's art style, and whether it needs
+             rigged or animated characters (none of a, b or c does those
+             well)
+- [ ] 6b. Speed/quality setting (Dan, 2026-11-27). One setting with three
+       positions, `fast`, `balanced`, `best`, in Settings with an
+       override per plan or task. `config/quality.yaml` maps each position
+       to each tool's own parameters, so tools stay unaware of the
+       setting: e.g. ComfyUI's workflow, steps and size; image-to-3D's
+       mesh resolution and whether to texture; Blender's preview samples.
+       A task's own `name=value` lines always win. The run log records
+       the position used. Tests for the mapping. Decide with Dan: does
+       `best` also pick a stronger agent model for agent steps, or only
+       change the tools?
+- [ ] 7. Walk through v0.4 done criteria (to be written with Dan before
+       step 1) on a throwaway hub with a small game description, e.g. "a
+       top-down farming game with 5 crops, a shop and a day/night cycle".
+       Expect: textures and crop sprites from ComfyUI, item and shop text
+       from Qwen, code steps for an agent, all from one approved plan.
+       Update `ARCHITECTURE.md` and the README.
+
+Open questions for Dan:
+
+- Is the planner worth it now, or after the printer is checked for real?
+- Should a plan be able to name a specific agent per step (e.g. Claude Code
+  for assets, Codex for code, as `types/game.yaml` already says), or always
+  go through the router?
+- How big may a plan get before the hub asks Dan to split it (say, 20
+  steps)?
+
 ## After v0.3
 
 - Later items from the spec: local AI installer wizard, MCP server,
