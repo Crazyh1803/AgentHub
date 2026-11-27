@@ -644,7 +644,7 @@ from the hub yet), then L3-L6.
             winget install, the windowless exe). 7 tests in
             `tests/test_launch.py`. Sits where W3's button was until L4
             builds the title bar
-- [ ] L3. **Settings page with tabs.** The header's gear opens
+- [x] L3. **Settings page with tabs.** The header's gear opens
       `/settings`:
       - **General**: theme, quality default, close with the browser
       - **Agents and tools**: what is available, why not, and Recheck
@@ -654,6 +654,10 @@ from the hub yet), then L3-L6.
         Delete project
       Done when: tests that each tab shows its parts and that Delete and
       Agent tools still work from there; browser check
+      - [x] Built 2026-11-27: `settings.html`, `GET /settings`, POST
+            `/settings/close-with-browser`; the header keeps a Settings
+            link that counts agents down; the project page links to
+            Project settings until L4's title bar. 3 new tests, 6 moved
 - [ ] L4. **The project page with tabs.** A one-line title bar (name,
       type, Play ▾, gear); a **What next?** box with Make a plan
       (default) and One task, where One task shows the task's extra

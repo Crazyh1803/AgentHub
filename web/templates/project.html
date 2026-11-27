@@ -8,14 +8,15 @@
     <dt>Status</dt><dd>{{ project.status }}</dd>
     <dt>Folder</dt><dd><code>{{ project.path }}</code></dd>
   </dl>
-  {% if play_choices %}{% include "_play_menu.html" %}{% endif %}
+  <div class="actions">
+    {% if play_choices %}{% include "_play_menu.html" %}{% endif %}
+    <a class="button quiet" href="/settings?tab=project&amp;project={{ project.id }}">&#9881; Project settings</a>
+  </div>
 </section>
 {% include "_assets.html" %}
 {% if pipeline_steps %}{% include "_pipeline.html" %}{% endif %}
 {% if has_printer %}{% include "_printer.html" %}{% endif %}
 {% include "_plans.html" %}
-{% include "_agent_tools.html" %}
 {% include "_task.html" %}
 {% include "_runs.html" %}
-{% include "_delete.html" %}
 {% endblock %}

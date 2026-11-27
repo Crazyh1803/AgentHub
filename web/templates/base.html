@@ -18,20 +18,9 @@
 <body>
   <header class="row">
     <h1><a href="/">Agent Hub</a></h1>
-    {% include "_health.html" %}
-    <select class="theme-picker" name="theme" aria-label="Theme"
-            hx-post="/settings/theme" hx-trigger="change" hx-swap="none"
-            onchange="document.getElementById('theme').href = '/themes/' + this.value + '.css?v={{ asset_version }}'">
-      {% for name in themes %}
-      <option value="{{ name }}" {% if name == theme %}selected{% endif %}>{{ name }}</option>
-      {% endfor %}
-    </select>
-    <select class="theme-picker" name="position" aria-label="Quality" title="Speed/quality: fast, balanced or best"
-            hx-post="/settings/quality" hx-trigger="change" hx-swap="none">
-      {% for name in quality_positions %}
-      <option value="{{ name }}" {% if name == quality_default %}selected{% endif %}>quality: {{ name }}</option>
-      {% endfor %}
-    </select>
+    {% set agents_down = health.values()|reject|list|length %}
+    <a class="button quiet settings-link" href="/settings{% if current_project_id %}?project={{ current_project_id }}{% endif %}"
+       title="Theme, quality, agents and tools{% if current_project_id %}, this project{% endif %}">&#9881; Settings{% if agents_down %} <span class="badge">{{ agents_down }} agent{{ "s" if agents_down > 1 }} down</span>{% endif %}</a>
   </header>
   <div class="layout">
     {% include "_sidebar.html" %}

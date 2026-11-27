@@ -56,7 +56,8 @@ from app.runs import (
     thread_for,
 )
 from app.usage import read_usage, write_usage
-from app.settings import ROOT, SETTINGS_FILE, ensure_folders, load_settings, save_theme
+from app.settings import (ROOT, SETTINGS_FILE, ensure_folders, load_settings,
+                          save_close_with_browser, save_theme)
 from app.tools import can_drive, check_tools, load_tools
 from app.tools.base import ParamError, parse_params
 
@@ -241,7 +242,6 @@ def project_page(request: Request, project_id: int, follow: int | None = None) -
             **_task_context(form),
             **_pipeline_context(project),
             **_plans_context(project),
-            **_agent_tools_context(project),
             "has_printer": _has_printer(project),
             "play_choices": launch.choices(Path(project["path"]), project_id,
                                            launch.godot_program(CAPABILITIES_FILE)),
@@ -714,6 +714,42 @@ def recheck_health(request: Request) -> HTMLResponse:
     tool_health.update(check_tools(tools))
     context = {"health": health, "tool_health": tool_health}
     return templates.TemplateResponse(request, "_health.html", context)
+
+
+SETTINGS_TABS = {"general": "General", "agents": "Agents and tools", "project": "This project"}
+
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request, tab: str = "general", project: int | None = None) -> HTMLResponse:
+    """The hub's settings (v0.4 L3), in tabs: General, Agents and tools, and
+    This project (Agent tools, Delete) when opened from a project."""
+    row = None
+    if project is not None:
+        with closing(connect(settings.db_path)) as conn:
+            row = get_project(conn, project)
+    tabs = {key: label for key, label in SETTINGS_TABS.items() if key != "project" or row is not None}
+    if tab not in tabs:
+        tab = "general"
+    context = {"tab": tab, "tabs": tabs, "project": row,
+               "current_project_id": row["id"] if row else None,
+               "close_with_browser_saved": _close_with_browser_saved()}
+    if tab == "project":
+        context |= _agent_tools_context(row)
+    return _page(request, "settings.html", context)
+
+
+@app.post("/settings/close-with-browser", response_class=HTMLResponse)
+def set_close_with_browser(on: str = Form("")) -> HTMLResponse:
+    """Save the switch; the server reads it when it starts."""
+    save_close_with_browser(on == "1", SETTINGS_FILE)
+    return HTMLResponse('<span class="muted">Saved. It takes effect when the hub starts again.</span>')
+
+
+def _close_with_browser_saved() -> bool:
+    try:
+        return load_settings(SETTINGS_FILE).close_with_browser
+    except (OSError, KeyError, TypeError):
+        return settings.close_with_browser
 
 
 @app.post("/settings/theme")

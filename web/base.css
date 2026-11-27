@@ -768,3 +768,47 @@ label.inline {
   display: grid;
   gap: 0.4rem;
 }
+
+/* Settings (v0.4 L3): tabs as links, and the header's gear. */
+nav.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--muted);
+}
+
+nav.tabs a {
+  padding: 0.4rem 0.8rem;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+nav.tabs a.current {
+  border-color: var(--muted);
+  background: var(--bg);
+  color: var(--text);
+}
+
+a.button.quiet {
+  border-color: var(--muted);
+  background: transparent;
+  color: var(--text);
+}
+
+.settings-link {
+  margin-left: auto;
+}
+
+.badge {
+  margin-left: 0.4rem;
+  color: var(--accent);
+}
+
+.settings-general {
+  display: grid;
+  gap: 1rem;
+  max-width: 32rem;
+}

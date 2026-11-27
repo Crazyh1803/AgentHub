@@ -109,7 +109,9 @@ agent-hub/
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
       _assets.html   # asset table + Rescan button; htmx swaps it
-      _health.html   # adapter and tool availability in the header + Recheck button
+      _health.html   # adapter and tool availability + Recheck button (Settings > Agents and tools since L3)
+      settings.html  # (added, v0.4 L3) Settings: General, Agents and tools, This project
+      _play_menu.html # (added, v0.4 L2) the project's Play menu
       _task.html     # task form, brief preview and Send button; htmx swaps it
       _pipeline.html # (added, v0.3) the type's pipeline: steps, parameters, Run button
       _plans.html    # (added, v0.4) Make plan form and the project's plans
@@ -139,6 +141,21 @@ agent-hub/
 `themes/`. Picking one swaps the stylesheet link in the page (no reload) and
 posts to `/settings/theme`, which rewrites the `default_theme` line of
 `config/settings.yaml` (comments kept) so later pages and restarts use it.
+
+*(changed, v0.4 L3, Dan 2026-11-27)* **Settings page.** The header is now
+the hub's name and one **Settings** link (with "N agents down" when an
+agent CLI is unavailable); the theme and quality selects and the
+availability list moved to `GET /settings`, one page with tabs as plain
+links (`?tab=general|agents|project`, no script):
+- **General**: theme (as above), quality (`/settings/quality`), and
+  "stop the hub when its last browser tab closes" (`POST
+  /settings/close-with-browser` rewrites `close_with_browser` in
+  `config/settings.yaml`; read only at start, so the page says so)
+- **Agents and tools**: `_health.html` and Recheck, unchanged
+- **This project** (only with `?project=<id>` of a project that exists;
+  the header's link adds it on project pages, and the project page links
+  straight to it): `_agent_tools.html` and `_delete.html`, moved off the
+  project page; their routes are unchanged
 
 ## Database *(added)*
 

@@ -125,7 +125,7 @@ with agent steps ends with an **Independent review** by an agent that
 worked on none of its steps; if every agent did, the plan stops and asks
 you who reviews it.
 
-**Quality (v0.4).** The header's quality list (fast, balanced, best) sets
+**Quality (v0.4).** The quality list in **Settings** (fast, balanced, best) sets
 tool parameters (model detail, triangle budget, texture and sprite size)
 and the model agent tasks use when none is picked; `config/quality.yaml`
 holds the values. A task or a plan can pick its own.
@@ -135,7 +135,7 @@ OpenSCAD, then the slicer, then the printer upload, each as its own run,
 stopping at the first failure. The printer step is skipped while the
 printer can't be reached.
 
-**Agent tools.** On a project page, **Agent tools > Turn on** lets Claude
+**Agent tools.** In a project's **Project settings**, **Agent tools > Turn on** lets Claude
 Code, Codex and Gemini run these tools themselves during a task (for example "make
 it 45 mm wide and render it"), through the hub's own MCP server. It is off
 by default; turning it on writes an `agent-hub` entry to the project's
@@ -158,7 +158,8 @@ An agent that has used more than 90% of a usage window is skipped, unless
 every available agent has. Change the 10% reserve with `quota_reserve` in
 `config/routing.yaml`. The run log says why the agent was picked.
 
-The header shows which CLIs were found at startup; press Recheck after
+**Settings > Agents and tools** shows which CLIs were found at startup (the
+header's Settings link counts agents that are down); press Recheck after
 installing, fixing or logging in to one. "Available" means the CLI is
 installed and logged in (`claude auth status`, `codex login status`).
 
@@ -170,7 +171,7 @@ installed and logged in (`claude auth status`, `codex login status`).
 | `config/routing.yaml` | Default agent per task type, and the fallback order |
 | `config/capabilities.yaml` | Per agent: brief size budget (`brief_budget_chars`) and time limit for a run (`run_timeout_minutes`, default 30). Per tool: program path, presets, addresses, and who may run it (`can_drive`) |
 | `types/*.yaml` | Project types: folders to create and default agents |
-| `themes/*.css` | Themes. Pick one from the select in the page header |
+| `themes/*.css` | Themes. Pick one in **Settings** |
 
 A new theme is one CSS file in `themes/` that sets the variables listed in
 `ARCHITECTURE.md`. A new project type is one YAML file in `types/`.

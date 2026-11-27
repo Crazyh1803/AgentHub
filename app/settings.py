@@ -31,10 +31,20 @@ def load_settings(path: Path = SETTINGS_FILE, root: Path = ROOT) -> Settings:
 
 def save_theme(theme: str, path: Path = SETTINGS_FILE) -> None:
     """Change `default_theme` in the settings file, keeping its comments."""
+    _save(path, "default_theme", theme)
+
+
+def save_close_with_browser(on: bool, path: Path = SETTINGS_FILE) -> None:
+    """Change `close_with_browser` (v0.4 L3); it takes effect at the next start."""
+    _save(path, "close_with_browser", "true" if on else "false")
+
+
+def _save(path: Path, key: str, value: str) -> None:
+    """Set a top-level `key: value` in the file, keeping its comments."""
     text = path.read_text(encoding="utf-8")
-    text, count = re.subn(r"(?m)^default_theme:[ \t]*\S+", f"default_theme: {theme}", text)
+    text, count = re.subn(rf"(?m)^{key}:[ \t]*\S+", f"{key}: {value}", text)
     if count == 0:
-        text = text.rstrip("\n") + f"\ndefault_theme: {theme}\n"
+        text = text.rstrip("\n") + f"\n{key}: {value}\n"
     path.write_text(text, encoding="utf-8")
 
 

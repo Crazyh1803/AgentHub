@@ -85,12 +85,12 @@ def hub(client, monkeypatch, tmp_path, config):
     return client
 
 
-def test_the_header_picker_saves_the_default(hub, config):
-    assert 'aria-label="Quality"' in hub.get("/").text
+def test_the_settings_picker_saves_the_default(hub, config):
+    assert 'hx-post="/settings/quality"' in hub.get("/settings").text
     assert hub.post("/settings/quality", data={"position": "fast"}).status_code == 204
     assert quality.load(config).default == "fast"
     assert hub.post("/settings/quality", data={"position": "turbo"}).status_code == 400
-    assert '<option value="fast" selected>quality: fast</option>' in hub.get("/").text
+    assert '<option value="fast" selected>fast</option>' in hub.get("/settings").text
 
 
 def test_a_tool_task_gets_the_position_s_parameters(hub):

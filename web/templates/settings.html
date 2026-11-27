@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Settings · Agent Hub{% endblock %}
+{% block content %}
+{# The hub's settings (v0.4 L3): one page, tabs as links. #}
+<section class="panel">
+  <h2>Settings{% if project %} <span class="muted">· {{ project.name }}</span>{% endif %}</h2>
+  <nav class="tabs" aria-label="Settings">
+    {% for key, label in tabs.items() %}
+    <a href="/settings?tab={{ key }}{% if project %}&amp;project={{ project.id }}{% endif %}"
+       {% if key == tab %}class="current" aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% if project %}<p><a href="/projects/{{ project.id }}">Back to {{ project.name }}</a></p>{% endif %}
+</section>
+
+{% if tab == "general" %}
+<section class="panel settings-general">
+  <h2>General</h2>
+  <label>Theme
+    <select class="theme-picker" name="theme" hx-post="/settings/theme" hx-trigger="change" hx-swap="none"
+            onchange="document.getElementById('theme').href = '/themes/' + this.value + '.css?v={{ asset_version }}'">
+      {% for name in themes %}
+      <option value="{{ name }}" {% if name == theme %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Quality <span class="muted">(fast, balanced or best: tool settings and the model agent tasks use when none is picked)</span>
+    <select class="theme-picker" name="position" hx-post="/settings/quality" hx-trigger="change" hx-swap="none">
+      {% for name in quality_positions %}
+      <option value="{{ name }}" {% if name == quality_default %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label class="inline">
+    <input type="checkbox" name="on" value="1" {% if close_with_browser_saved %}checked{% endif %}
+           hx-post="/settings/close-with-browser" hx-trigger="change" hx-target="#close-status"
+           hx-vals='js:{on: event.target.checked ? "1" : "0"}'>
+    Stop the hub when its last browser tab closes
+  </label>
+  <p id="close-status" aria-live="polite">{% if close_with_browser_saved != close_with_browser %}<span class="muted">Saved. It takes effect when the hub starts again.</span>{% endif %}</p>
+  <p class="muted">Folders and the rest are in <code>config/settings.yaml</code>; restart the hub after editing it.</p>
+</section>
+{% elif tab == "agents" %}
+<section class="panel">
+  <h2>Agents and tools</h2>
+  <p class="muted">Found when the hub started. "Available" means the CLI is installed and logged in, or the tool is installed (and running, for ComfyUI and the printer). Fix one, then press Recheck.</p>
+  {% include "_health.html" %}
+</section>
+{% elif tab == "project" %}
+{% include "_agent_tools.html" %}
+{% include "_delete.html" %}
+{% endif %}
+{% endblock %}
