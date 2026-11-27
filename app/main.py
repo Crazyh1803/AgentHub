@@ -332,6 +332,7 @@ def send_task(
     if route.agent in adapters:
         adapter.model = plan["model"]
         if _agent_tools_on(Path(project["path"])):
+            mcp_config.refresh(Path(project["path"]))
             adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, Path(project["path"]))]
     background.add_task(
         _run_and_rescan, run_id, project_id, adapter, text, Path(project["path"]), note

@@ -96,7 +96,24 @@ def test_each_agent_gets_the_server_its_own_way(tmp_path):
     codex = mcp_config.agent_args("codex", tmp_path)
     assert 'mcp_servers.agent-hub.default_tools_approval_mode="approve"' in codex
     assert mcp_config.agent_args("ollama", tmp_path) == []
-    assert mcp_config.agent_args("gemini", tmp_path) == []
+    gemini = mcp_config.agent_args("gemini", tmp_path)
+    assert json.loads(gemini[1]) == {"permissions": {"allow": ["mcp(agent-hub_agent-hub/*)"]}}
+
+
+def test_enable_writes_an_agy_plugin_and_disable_removes_it(tmp_path):
+    (tmp_path / ".agents" / "skills").mkdir(parents=True)        # the project's own agy files
+    mcp_config.enable(tmp_path)
+    plugin = tmp_path / ".agents" / "plugins" / "agent-hub"
+    assert json.loads((plugin / "plugin.json").read_text(encoding="utf-8"))["name"] == "agent-hub"
+    entry = json.loads((plugin / "mcp_config.json").read_text(encoding="utf-8"))["mcpServers"]["agent-hub"]
+    assert entry["args"][-2:] == ["--agent", "gemini"]
+    mcp_config.disable(tmp_path)
+    assert not (tmp_path / ".agents" / "plugins").exists()
+    assert (tmp_path / ".agents" / "skills").is_dir()              # left alone
+    (tmp_path / ".agents" / "skills").rmdir()
+    mcp_config.enable(tmp_path)
+    mcp_config.disable(tmp_path)
+    assert not (tmp_path / ".agents").exists()
 
 
 def test_the_real_server_starts_from_its_entry(tmp_path):

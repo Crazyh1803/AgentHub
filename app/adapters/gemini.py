@@ -32,10 +32,39 @@ class Gemini(Adapter):
     # Lists the models the signed-in account can use; fails when signed out.
     check_args = ["models"]
 
+    def command_args(self) -> list[str]:
+        """agy keeps one --settings, so several (this adapter's, Agent
+        tools') become one, with their permission rules joined."""
+        return merge_settings(super().command_args())
+
     def run(self, brief: str, workdir: Path) -> RunResult:
         message = json.dumps({"event": "user", "message": {"content": brief}})
         result = super().run(message + "\n", workdir)
         return read_events(result)
+
+
+def merge_settings(args: list[str]) -> list[str]:
+    """Every `--settings <json>` pair as one, where the first was. Lists
+    under permissions (allow, deny, ask) are joined; other keys, last wins."""
+    merged, rest, first = {}, [], None
+    index = 0
+    while index < len(args):
+        if args[index] == "--settings" and index + 1 < len(args):
+            first = len(rest) if first is None else first
+            for key, value in json.loads(args[index + 1]).items():
+                if key == "permissions" and isinstance(value, dict):
+                    rules = merged.setdefault("permissions", {})
+                    for kind, items in value.items():
+                        rules[kind] = list(dict.fromkeys([*rules.get(kind, []), *items]))
+                else:
+                    merged[key] = value
+            index += 2
+        else:
+            rest.append(args[index])
+            index += 1
+    if first is None:
+        return args
+    return [*rest[:first], "--settings", json.dumps(merged), *rest[first:]]
 
 
 def read_events(result: RunResult) -> RunResult:

@@ -263,3 +263,17 @@ def test_gemini_runs_agy_headless_with_edits_and_a_sandbox():
     # Terminal commands are allowed, for this run only, inside the sandbox.
     assert json.loads(args[args.index("--settings") + 1]) == {"permissions": {"allow": ["command(*)"]}}
     assert args[-2:] == ["--model", "gemini-4-neon-low"]
+
+
+def test_gemini_joins_its_settings_into_one():
+    from app.adapters import gemini
+    agent = gemini.Gemini()
+    agent.run_args = [*agent.run_args, "--settings",
+                      json.dumps({"permissions": {"allow": ["mcp(agent-hub_agent-hub/*)", "command(*)"]}})]
+    args = agent.command_args()
+    assert args.count("--settings") == 1
+    settings = json.loads(args[args.index("--settings") + 1])
+    assert settings == {"permissions": {"allow": ["command(*)", "mcp(agent-hub_agent-hub/*)"]}}
+    assert args[:args.index("--settings")] == agent.run_args[:args.index("--settings")]
+    assert gemini.merge_settings(["-p", "x"]) == ["-p", "x"]
+
