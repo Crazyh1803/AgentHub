@@ -103,11 +103,11 @@ stopping at the first failure. The printer step is skipped while the
 printer can't be reached.
 
 **Agent tools.** On a project page, **Agent tools > Turn on** lets Claude
-Code and Codex run these tools themselves during a task (for example "make
+Code, Codex and Gemini run these tools themselves during a task (for example "make
 it 45 mm wide and render it"), through the hub's own MCP server. It is off
 by default; turning it on writes an `agent-hub` entry to the project's
-`.mcp.json`, and each call is logged in `runs/tool-calls.md`. Gemini (agy)
-can't use it yet, and agents never get the printer.
+`.mcp.json` (and, for Gemini, a plugin in `.agents/plugins/agent-hub/`), and
+each call is logged in `runs/tool-calls.md`. Agents never get the printer.
 
 ## Which agent gets a task
 

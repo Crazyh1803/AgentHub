@@ -166,8 +166,11 @@ runner, then each tool on top of it. Every tool is one adapter file plus one
              `codex exec` each called `openscad` through the server and
              reported exit code 0; the call was logged in
              `runs/tool-calls.md`
-       - [ ] Gemini: agy 1.5 can't take MCP servers per run or per project
-             (only its global config), so Gemini runs don't get the tools
+       - [x] Gemini (2026-11-27): agy loads a workspace plugin, so Agent
+             tools also writes `.agents/plugins/agent-hub/`, and Gemini runs
+             allow `mcp(agent-hub_agent-hub/*)`. Checked with agy 1.5.18: a
+             Gemini run rendered the bracket at `width=48` through the hub's
+             server (exit code 0, logged in `runs/tool-calls.md`)
 - [x] 10. Walk through v0.3 done criteria (to be written with Dan before
         step 1), update `ARCHITECTURE.md` and the README
         - [x] Criteria drafted from the steps above (Dan asked to finish
@@ -211,8 +214,8 @@ and 9.
 Known gaps, left for Dan to decide:
 
 - The printer has only been tested against a stand-in Moonraker.
-- Gemini runs don't get Agent tools (agy reads MCP servers only from the
-  user's global config).
+- ~~Gemini runs don't get Agent tools.~~ Closed 2026-11-27 (an agy
+  workspace plugin per project).
 - ~~Hub tool runs don't take agent-kit's one-heavy-job lock.~~ Closed
   2026-11-27 (`app/heavy_lock.py`).
 
