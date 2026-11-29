@@ -38,11 +38,11 @@ def list_projects(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 def sidebar_projects(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """Projects for the sidebar: pinned first, then the most recently active.
 
-    Each row has `id`, `name`, `pinned` and `state`: the status of the
+    Each row has `id`, `name`, `type`, `pinned` and `state`: the status of the
     project's latest task (pending, running, done, failed), or None."""
     return conn.execute(
         """
-        SELECT p.id, p.name, p.pinned,
+        SELECT p.id, p.name, p.type, p.pinned,
                (SELECT t.status FROM tasks t WHERE t.project_id = p.id
                 ORDER BY t.id DESC LIMIT 1) AS state,
                COALESCE((SELECT MAX(t.created_at) FROM tasks t WHERE t.project_id = p.id),
@@ -51,6 +51,32 @@ def sidebar_projects(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         ORDER BY p.pinned DESC, active_at DESC, p.id DESC
         """
     ).fetchall()
+
+
+OTHER_GROUP = "Other"
+
+
+def sidebar_groups(rows, types: dict[str, dict]) -> list[dict]:
+    """The sidebar's projects grouped by their type's `group` (Games, Apps,
+    ...), in `group_order`. Types without a group, and projects of a type
+    that no longer exists, go under "Other" at the end. Each group is
+    {"key", "label", "items"}; items keep the order of `rows`."""
+    groups: dict[str, dict] = {}
+    for row in rows:
+        project_type = types.get(row["type"], {})
+        label = str(project_type.get("group") or OTHER_GROUP)
+        order = project_type.get("group_order")
+        order = order if isinstance(order, int) and label != OTHER_GROUP else 999
+        group = groups.setdefault(label, {"key": _group_key(label), "label": label,
+                                          "order": order, "items": []})
+        group["order"] = min(group["order"], order)
+        group["items"].append(row)
+    return sorted(groups.values(), key=lambda g: (g["order"], g["label"]))
+
+
+def _group_key(label: str) -> str:
+    """A cookie- and id-safe name for a group: "Print & model" -> "print-model"."""
+    return "-".join("".join(c if c.isalnum() else " " for c in label.lower()).split()) or "other"
 
 
 def set_pinned(conn: sqlite3.Connection, project_id: int, pinned: bool) -> None:

@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, launch, mcp_config, outputs, pipeline, planner, play, plans, quality
+from app import autoclose, launch, limits, mcp_config, outputs, pipeline, planner, play, plans, quality
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -39,6 +39,7 @@ from app.projects import (
     list_projects,
     load_types,
     set_pinned,
+    sidebar_groups,
     sidebar_projects,
 )
 from app.router import AUTO, load_routing, pick_agent, pick_tool
@@ -505,10 +506,16 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
     folder = Path(project["path"])
     plan = _plan_or_404(project, plan_id)
     step = next((s for s in plan["steps"] if s["number"] == number), None)
-    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run"):
+    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run", "pick"):
         raise HTTPException(status_code=404)
     error = None
-    if action == "run":
+    picked = form.get("agent", form.get(f"agent_{number}", ""))
+    if picked and picked not in _agents_up():
+        error = "That agent is not available. Check the CLIs, then press Recheck."
+    elif action == "pick":
+        if not plans.set_agent(folder, plan_id, number, picked):
+            error = "That step can't be changed now."
+    elif action == "run":
         error = _run_one_step(background, project, plan_id, plan, number)
     elif action == "reviewer":
         if not (plan["status"] == plans.ATTENTION and step["status"] == plans.FAILED and step.get("final")):
@@ -533,6 +540,9 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
         if action == "agent":
             step["worker"], step["verdict"] = "agent", planner.OK
             step["note"] = "given to an agent after it failed (uses tokens)"
+        if action == "retry" and picked:
+            step["agent"] = picked
+            step.pop("reviewer", None)
         step["status"] = plans.SKIPPED if action == "skip" else plans.PENDING
         error = _start_plan(background, project, plan_id, plan)
     else:
@@ -831,7 +841,9 @@ def _page(request: Request, template: str, context: dict) -> HTMLResponse:
 
 def _sidebar_context(current: int | None) -> dict:
     with closing(connect(settings.db_path)) as conn:
-        return {"sidebar": sidebar_projects(conn), "current_project_id": current}
+        rows = sidebar_projects(conn)
+    return {"sidebar": rows, "sidebar_groups": sidebar_groups(rows, load_types(TYPES_DIR)),
+            "current_project_id": current}
 
 
 def _projects_fragment(request: Request, context: dict) -> HTMLResponse:
@@ -915,6 +927,12 @@ def _pick_model(form: dict, route) -> tuple[str | None, list[str], str | None]:
     return default, [note], None
 
 
+def _resting() -> dict[str, str]:
+    """Agents resting after an "out of usage" reply (app/limits.py), with
+    the local time each may run again, for the router."""
+    return {agent: until.astimezone().strftime("%H:%M") for agent, until in limits.resting().items()}
+
+
 def _quota() -> dict[str, tuple[str, float]]:
     """Each agent's fullest usage window, for the router (agents with a known
     percent only)."""
@@ -953,10 +971,11 @@ def _plan_task(conn, project, form: dict) -> dict:
         return plan | _plan_tool(form, folder, plan["quality"])
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     route = pick_agent(form["agent"], form["type"], project_type, load_routing(ROUTING_FILE),
-                       health, _quota())
+                       health, _quota(), resting=_resting())
     plan["route"] = route
     if route.agent is None:
-        return plan | {"error": "No agent is available. Check the CLIs, then press Recheck."}
+        reason = route.reason if "usage limit" in route.reason else "No agent is available"
+        return plan | {"error": f"{reason[:1].upper()}{reason[1:]}. Check the CLIs, then press Recheck."}
     model, notes, error = _pick_model(form, route)
     if error:
         return plan | {"error": error}
@@ -1073,6 +1092,7 @@ def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: P
     """The background job: do the run, then bring the asset index up to date."""
     execute_run(settings.db_path, run_id, adapter, brief, folder, note)
     with closing(connect(settings.db_path)) as conn:
+        plans.rest_if_limited(get_run(conn, run_id), load_routing(ROUTING_FILE)["rest_minutes"])
         if folder.is_dir():
             scan_project(conn, project_id, folder)
 
@@ -1149,7 +1169,8 @@ def _route_agent_step(project, task_type: str, exclude: frozenset | set = frozen
     each agent already has, so a plan spreads its work."""
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     up = {name: ok and name != "ollama" and name not in exclude for name, ok in health.items()}
-    return pick_agent(AUTO, task_type, project_type, load_routing(ROUTING_FILE), up, _quota(), given)
+    return pick_agent(AUTO, task_type, project_type, load_routing(ROUTING_FILE), up, _quota(), given,
+                      _resting())
 
 
 def _plan_agents(conn, plan: dict) -> dict[str, int]:
@@ -1170,8 +1191,8 @@ def _agents_up() -> list[str]:
     return [name for name, ok in health.items() if ok and name != "ollama" and name in adapters]
 
 
-def _chosen_reviewer(name: str):
-    """The reviewer picked on the plan page, if it is still available."""
+def _chosen_agent(name: str):
+    """The agent (or reviewer) picked on the plan page, if it is available."""
     up = set(_agents_up())
     return pick_agent(name, "review", {}, {"defaults": {}, "fallback": []}, {n: n in up for n in health})
 
@@ -1208,6 +1229,7 @@ def _rows_from_form(form: dict) -> list[dict]:
             "file": form.get(f"file_{key}", ""),
             "task_type": form.get(f"task_type_{key}", ""),
             "final": form.get(f"final_{key}") == "1",
+            "agent": form.get(f"agent_{key}", ""),
             "delete": bool(form.get(f"delete_{key}")),
         })
     return rows
@@ -1251,7 +1273,8 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
     plans.write_plan(folder, plan_id, plan)
     background.add_task(plans.finish, settings.db_path, project["id"], folder, plan_id,
                         lambda step, plan: _prepare_step(project, step, plan),
-                        lambda: _rescan(project["id"], folder))
+                        lambda: _rescan(project["id"], folder),
+                        load_routing(ROUTING_FILE)["rest_minutes"])
     return None
 
 
@@ -1283,12 +1306,17 @@ def _prepare_step(project, step: dict, plan: dict):
                     run = get_run(conn, other["run_id"])
                     if run is not None:
                         authors.add(run["agent"])
-    if step.get("final") and step.get("reviewer"):
-        route = _chosen_reviewer(step["reviewer"])
-        authors = set()                 # you picked it, knowing it worked on the plan
+    picked = step.get("agent") or (step.get("reviewer") if step.get("final") else None)
+    route = _chosen_agent(picked) if picked else None
+    if route is not None and route.agent is not None:
+        authors = set()                 # you picked it, knowing who worked on the plan
     else:
         route = _route_agent_step(project, step["task_type"], authors, given)
+        if picked:
+            route.skipped.insert(0, f"{picked} (picked on the plan page) is unavailable")
     if route.agent is None:
+        if "usage limit" in route.reason:
+            raise plans.StepError(f"{route.reason[:1].upper()}{route.reason[1:]}: Retry with one below.")
         if step.get("final") and authors and _agents_up():
             raise plans.StepError(f"{NO_REVIEWER} ({', '.join(sorted(authors))}). "
                                   "Pick who reviews it below.")
@@ -1310,8 +1338,8 @@ def _prepare_step(project, step: dict, plan: dict):
         notes.append(f"not {', '.join(sorted(authors))}: they worked on this plan")
     elif authors:
         notes.append(f"not {', '.join(sorted(authors))}: it wrote what this reviews")
-    elif step.get("final") and step.get("reviewer"):
-        notes.append("reviewer picked on the plan page")
+    elif picked == route.agent:
+        notes.append(f"{'reviewer' if step.get('final') else route.agent} picked on the plan page")
     return adapter, brief.text, AUTO, route.agent, model, "; ".join(notes)
 
 
@@ -1348,21 +1376,21 @@ def _plan_page_context(project, plan_id: int) -> dict:
             continue                    # already ran: counted in `given`
         # What the router would pick now, counting earlier steps' picks,
         # so the page shows how the plan spreads.
-        if step.get("final"):
-            if step.get("reviewer"):
-                route = _chosen_reviewer(step["reviewer"])
-            else:
-                route = _route_agent_step(project, "review", set(given))
-                if route.agent is None and given and _agents_up():
-                    costs[step["number"]] = ("uses tokens: every available agent will have worked on "
-                                             "this plan, so it will stop and ask you who reviews it")
-                    continue
-        else:
-            route = _route_agent_step(project, step["task_type"], given=given)
+        picked = step.get("agent") or (step.get("reviewer") if step.get("final") else None)
+        route = _chosen_agent(picked) if picked else None
+        if route is None or route.agent is None:        # not picked, or the pick is down
+            final = step.get("final")
+            route = _route_agent_step(project, "review" if final else step["task_type"],
+                                      set(given) if final else frozenset(), given)
+            if final and route.agent is None and given and _agents_up():
+                costs[step["number"]] = ("uses tokens: every available agent will have worked on "
+                                         "this plan, so it will stop and ask you who reviews it")
+                continue
         if route.agent:
             given[route.agent] = given.get(route.agent, 0) + 1
         model = _quality_model(route.agent, position) if route.agent else None
-        costs[step["number"]] = (f"uses tokens: {route.agent} ({model or 'its default model'})"
+        chosen = ", picked" if picked and route.agent == picked else ""
+        costs[step["number"]] = (f"uses tokens: {route.agent} ({model or 'its default model'}){chosen}"
                                  if route.agent else "uses tokens: no agent is available now")
     finals = [s for s in plan["steps"] if s.get("final") and s["status"] != plans.DROPPED]
     return {

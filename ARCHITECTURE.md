@@ -52,6 +52,7 @@ agent-hub/
     runs.py          # (added) tasks and runs: records them, executes one run around git
     autoclose.py     # (added) stops the server when the last hub page is closed
     router.py        # reads routing.yaml, picks the agent for a task
+    limits.py        # (added, v0.4) agents resting after an "out of usage" reply; in memory
     pipeline.py      # (added, v0.3 step 5) runs a project type's pipeline as chained tool runs
     planner.py       # (added, v0.4 steps 1-3) reads and checks a plan, keyword rules, the planner's brief; runs nothing
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
@@ -448,6 +449,16 @@ agent, the reason, and who was skipped and why (for the UI and the run log).
   this plan". The spread keeps a fast plan from piling onto one agent while
   the gauges catch up. Seen before the change: plan 30 in the Test project
   gave all 7 code steps to Codex.
+- *(added, v0.4, Dan 2026-11-29: "resting")* The gauges can lag or not know
+  a quota. When a run fails and its output says the agent is out of usage
+  (`limits.hit_limit()`, a short list of the CLIs' messages), the agent
+  rests for `rest_minutes` (`routing.yaml`, default 60): `pick_agent(...,
+  resting=)` passes it over with "hit its usage limit, resting until
+  14:40". Unlike the reserve there is no last resort; an agent chosen on
+  the task still runs. Resting lives in memory (`app/limits.py`), so a
+  restart forgets it. Both single runs (`_run_and_rescan`) and plan steps
+  (`plans.rest_if_limited()`) set it. Seen before the change: plan 94 in
+  Super Sammy sent step 12 to an out-of-usage Claude three times.
 
 ## Tasks and runs *(added)*
 
@@ -929,6 +940,25 @@ says when that will happen, and the draft shows a warning when fewer than
 two agents are available. Single tasks outside plans get no automatic
 review.
 
+*(added, v0.4, Dan 2026-11-29)* Picking a step's agent, and usage limits:
+
+- An agent step may carry `agent` (a `Step` field, kept through
+  `raw_steps()` and the `agent_<n>` field on the page); "" lets the router
+  pick. A draft sets it in the step's details and saves it with the plan;
+  on a running or attention plan the same list posts at once to
+  `.../steps/<n>/pick` (`plans.set_agent()`, under the plan lock, for a
+  pending or failed step). `_prepare_step()` runs the picked agent if it
+  is available (no author exclusion: you picked it), else routes as usual
+  and says so in the run log. The cost column ends ", picked".
+- A failed agent step offers "Retry with <agent>" for each available
+  agent (`.../steps/<n>/retry`, form `agent`), which sets `agent` and
+  carries on.
+- In `plans.finish()`, an agent step whose run failed with a usage-limit
+  reply does not fail: its agent rests, a pick of that agent is cleared,
+  the note says so, and the step goes back to pending, so the next pass
+  routes it to another agent. It fails only when the router finds none
+  ("every available agent hit its usage limit ... Retry with one below").
+
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 
 Browsers block `<script type="module">` and `fetch()` on a page opened by
@@ -1025,7 +1055,8 @@ with defaults in `base.css`, so a theme can restyle it from its own file:
 `--sidebar-order` (-1 left, 1 right), `--sidebar-bg`, `--sidebar-text`,
 `--sidebar-border`, `--sidebar-current-bg`, `--sidebar-current-mark`,
 `--pin-on`, `--pin-off`, `--toggle-open`, `--toggle-closed` (glyphs, as CSS
-strings), `--dot-running`, `--dot-failed`, `--dot-size`, `--dot-radius`.
+strings), `--dot-running`, `--dot-failed`, `--dot-size`, `--dot-radius`,
+`--group-open`, `--group-closed` (the project groups' arrows).
 The list with comments is at the end of `base.css`.
 
 ## Projects sidebar *(added)*
@@ -1037,6 +1068,14 @@ beside the content (above it in windows narrower than 48rem).
 - `_sidebar.html` is on every page (`_page()` adds `sidebar_projects()`).
   Projects are listed pinned first, then by latest activity (the newest task,
   else `created_at`). The current project is marked.
+- *(added, v0.4, Dan 2026-11-29)* Projects are grouped by their type's
+  `group` and `group_order` (`types/*.yaml`: Games, Apps, Print & model);
+  a type without one, or a deleted type, goes under "Other" at the end
+  (`projects.sidebar_groups()`). Each group is a `<details>`, open by
+  default; `sidebar.js` keeps the closed groups' keys in the
+  `agenthub_sidebar_closed` cookie (dot-separated), so the server renders
+  them closed and the 10-second refresh keeps them so. Pins sort within a
+  group.
 - A dot shows when a project's latest task is `running` (filled, pulsing) or
   `failed` (hollow ring), so the two differ by shape as well as colour.
 - The pin button posts to `POST /projects/<id>/pin` (`pinned` = 1 or 0),

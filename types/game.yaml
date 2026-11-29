@@ -1,5 +1,7 @@
 name: game
 label: Game
+group: Games            # the sidebar heading for these projects
+group_order: 1
 folders: [src, assets/models, assets/textures, assets/audio, notes, runs]
 default_agents:
   code: codex

@@ -1,5 +1,7 @@
 name: utility
 label: Utility app
+group: Apps            # the sidebar heading for these projects
+group_order: 2
 folders: [src, tests, notes, runs]
 default_agents:
   code: codex

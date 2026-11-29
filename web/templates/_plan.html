@@ -1,3 +1,17 @@
+{% macro agent_picker(step, live) %}
+{# An agent step's agent: auto lets the router pick (most quota left). In a
+   draft it is saved with the plan; on a running plan it changes at once. #}
+{% if step.worker == "agent" and step.status in ("pending", "failed") %}
+<label>Agent <span class="muted">(auto: the one with the most quota left)</span>
+  <select name="agent_{{ step.number }}"
+          {% if live %}hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ step.number }}/pick" hx-trigger="change" hx-target="#plan" hx-swap="outerHTML"{% endif %}>
+    <option value="">auto</option>
+    {% for name in agents_up %}<option value="{{ name }}" {% if step.agent == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+    {% if step.agent and step.agent not in agents_up %}<option value="{{ step.agent }}" selected>{{ step.agent }} (unavailable)</option>{% endif %}
+  </select>
+</label>
+{% endif %}
+{% endmacro %}
 {# A plan (v0.4): one table, a draft or running (W4). ▸ opens a row in place:
    to edit it in a draft, to read its input once approved. #}
 {% set running = plan.status == "running" %}
@@ -105,6 +119,7 @@
                 {% for name in task_types %}<option value="{{ name }}" {% if step.task_type == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
               </select>
             </label>
+            {{ agent_picker(step, false) }}
             <label>File <span class="muted">(Qwen steps: where the answer is written)</span> <input type="text" name="file_{{ n }}" value="{{ step.file or '' }}"></label>
             <label class="wide">Input <span class="muted">(a tool: one name=value per line; Qwen or an agent: the instructions)</span>
               <textarea name="input_{{ n }}" rows="4">{{ step.input }}</textarea>
@@ -124,8 +139,10 @@
           <input type="hidden" name="task_type_{{ n }}" value="{{ step.task_type }}">
           <input type="hidden" name="file_{{ n }}" value="{{ step.file or '' }}">
           <input type="hidden" name="input_{{ n }}" value="{{ step.input }}">
+          <input type="hidden" name="agent_{{ n }}" value="{{ step.agent or '' }}">
           <p class="muted">Done, so it can't be edited. Its run has what it changed.</p>
           {% endif %}
+          {% if not draft %}<div class="plan-fields">{{ agent_picker(step, true) }}</div>{% endif %}
           <pre class="block">{{ step.input or "(no input)" }}</pre>
           {% endif %}
           {% if draft %}
@@ -144,6 +161,11 @@
             <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/skip" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Skip it (steps waiting for it run anyway)</button>
             {% if step.worker != "agent" %}
             <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/agent" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Give to an agent (uses tokens)</button>
+            {% endif %}
+            {% if step.worker == "agent" and not (step.final and step.note.startswith(no_reviewer)) %}
+            {% for name in agents_up %}
+            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/retry" hx-vals='{"agent": "{{ name }}"}' hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Retry with {{ name }}</button>
+            {% endfor %}
             {% endif %}
             {% if step.final and step.note.startswith(no_reviewer) %}
             {% for name in agents_up %}

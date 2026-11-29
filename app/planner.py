@@ -119,6 +119,7 @@ class Step:
     note: str = ""              # why, when the verdict is not OK
     hint: str = ""              # a keyword rule's suggestion for an agent step
     final: bool = False         # the hub's independent review of the whole plan (W2)
+    agent: str = ""             # an agent step's agent picked on the plan page; "" = the router picks
 
 
 FINAL_TITLE = "Independent review"
@@ -233,6 +234,7 @@ def _step(number: int, data: dict, tool_health, drivers, ollama_available, rules
         task_type=task_type if task_type in TASK_TYPES else "other",
         verdict=OK,
         final=bool(data.get("final")),
+        agent=_text(data, "agent") if worker == AGENT else "",
     )
     if not step.title:
         step.verdict, step.note = DROPPED, "no title"

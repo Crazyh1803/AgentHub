@@ -15,6 +15,11 @@ defaults still decide when nothing tells the agents apart.
 Quota reserve (v0.2): an agent past 1 - quota_reserve of a window is passed
 over. If every available agent is that low, the least-used one still runs,
 so a nearly full quota never blocks work on its own.
+
+Resting (v0.4): an agent whose last run said it is out of usage
+(app/limits.py) is passed over entirely, unless chosen on the task, until
+its rest is over. Unlike the reserve there is no last resort: it just said
+it can't run.
 """
 
 from collections.abc import Mapping
@@ -22,6 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+
+from app.limits import DEFAULT_REST_MINUTES
 
 AUTO = "auto"
 DEFAULT_RESERVE = 0.1       # keep 10% of a window back: skip agents past 90%
@@ -38,7 +45,7 @@ class Route:
 
 def load_routing(routing_file: Path) -> dict:
     """routing.yaml as {"defaults": {task type: agent}, "fallback": [agents],
-    "quota_reserve": 0..1, "plan_spread": 0..1}."""
+    "quota_reserve": 0..1, "plan_spread": 0..1, "rest_minutes": minutes}."""
     try:
         data = yaml.safe_load(routing_file.read_text(encoding="utf-8")) or {}
     except OSError:
@@ -48,7 +55,15 @@ def load_routing(routing_file: Path) -> dict:
         "fallback": list(data.get("fallback") or []),
         "quota_reserve": _fraction(data.get("quota_reserve", DEFAULT_RESERVE), DEFAULT_RESERVE),
         "plan_spread": _fraction(data.get("plan_spread", DEFAULT_SPREAD), DEFAULT_SPREAD),
+        "rest_minutes": _minutes(data.get("rest_minutes")),
     }
+
+
+def _minutes(value) -> int:
+    """1..1440 minutes; anything else gives limits.DEFAULT_REST_MINUTES."""
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 1440:
+        return value
+    return DEFAULT_REST_MINUTES
 
 
 def _fraction(value, default: float) -> float:
@@ -66,13 +81,16 @@ def pick_agent(
     health: Mapping[str, bool],
     quota: Mapping[str, tuple[str, float]] | None = None,
     given: Mapping[str, int] | None = None,
+    resting: Mapping[str, str] | None = None,
 ) -> Route:
     """Choose an agent. `health` maps every adapter name to its availability;
     `quota` maps an agent to its fullest usage window (name, fraction used),
     for agents whose quota is known; `given` counts the steps of the same
-    plan already given to each agent."""
+    plan already given to each agent; `resting` maps an agent that just hit
+    its usage limit to when it may run again ("14:40")."""
     quota = quota or {}
     given = given or {}
+    resting = resting or {}
     limit = 1 - routing.get("quota_reserve", DEFAULT_RESERVE)
     spread = routing.get("plan_spread", DEFAULT_SPREAD)
     candidates = []
@@ -101,9 +119,14 @@ def pick_agent(
             continue
         window, used = quota.get(name, ("", None))
         if reason == "chosen on the task":
-            if used is not None and used >= limit:
+            if name in resting:
+                reason = f"{reason}, though it hit its usage limit (resting until {resting[name]})"
+            elif used is not None and used >= limit:
                 reason = f"{reason}, though {used:.0%} of its {window} quota used"
             return Route(agent=name, reason=reason, skipped=skipped)
+        if name in resting:
+            skipped.append(f"{name} ({reason}) hit its usage limit, resting until {resting[name]}")
+            continue
         if used is not None and used >= limit:
             skipped.append(f"{name} ({reason}) has {used:.0%} of its {window} quota used")
             low.append((used, name, reason))
@@ -119,6 +142,9 @@ def pick_agent(
         used, name, reason = min(low)
         return Route(agent=name, reason=f"{reason}; every available agent is low on quota, "
                      "so the least used one runs", skipped=skipped)
+    if any(name in resting for name, _ in candidates):
+        return Route(agent=None, reason="every available agent hit its usage limit; wait, "
+                     "or pick one yourself to try it anyway", skipped=skipped)
     return Route(agent=None, reason="no agent is available", skipped=skipped)
 
 

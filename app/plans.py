@@ -15,6 +15,13 @@ for it; the rest keep going (Dan, 2026-11-27). When nothing more can run the
 plan is `done`, or `attention` if a step failed: the plan page then offers
 Retry, Skip or Give to agent for it, or Stop.
 
+Usage limits (v0.4, Dan 2026-11-29): a step whose agent replies that it is
+out of usage does not fail. The agent rests (app/limits.py) and the step
+runs again at once, routed to another agent; it fails only when no other
+agent is left. A step can also name its `agent` (picked on the plan page,
+or Retry with ... after a failure); that agent is dropped if it hits its
+limit.
+
 While a plan runs its project counts as busy (`is_active()`), as with a
 pipeline.
 
@@ -33,6 +40,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app import limits
 from app.adapters.base import RunResult
 from app.db import connect
 from app.planner import DROPPED, PlanError, Step, check_plan, parse_plan
@@ -114,7 +122,7 @@ def step_dict(step: Step, status: str | None = None, run_id: int | None = None) 
 
 def raw_steps(plan: dict) -> list[dict]:
     """The plan's kept steps as the checker reads them, for a recheck."""
-    keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final")
+    keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent")
     return [{key: step.get(key) for key in keys} for step in plan["steps"] if step["status"] != DROPPED]
 
 
@@ -275,12 +283,23 @@ def waiting_on(plan: dict, step: dict) -> list[int]:
 Prepare = Callable[[dict, dict], tuple[object, str, str, str, str | None, str]]
 
 
+def rest_if_limited(run, minutes: int = limits.DEFAULT_REST_MINUTES) -> bool:
+    """If this finished run failed because its agent is out of usage, rest
+    the agent so the router passes it over; True if so."""
+    if run is None or not limits.hit_limit(run["exit_code"], run["stdout"], run["stderr"]):
+        return False
+    limits.rest(run["agent"], minutes)
+    return True
+
+
 def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: Prepare,
-           after_run: Callable[[], None]) -> None:
+           after_run: Callable[[], None], rest_minutes: int = limits.DEFAULT_REST_MINUTES) -> None:
     """Run the plan's steps until none can run. `prepare(step, plan)` gives
     (runner, text, asked, agent, model, note) or raises StepError;
     `after_run()` follows each run (the asset rescan). The caller has
-    claim()ed the project. Never raises for a failed step."""
+    claim()ed the project. Never raises for a failed step. An agent step
+    that failed for its agent's usage limit goes back to pending, for
+    another agent (see the module docstring)."""
     try:
         while True:
             with _lock:
@@ -311,15 +330,42 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
             execute_run(db_path, run_id, runner, text, folder, note)
             after_run()
             with _lock, closing(connect(db_path)) as conn:
-                ok = get_run(conn, run_id)["exit_code"] == 0
+                run = get_run(conn, run_id)
+                ok = run["exit_code"] == 0
+                limited = step["worker"] == "agent" and rest_if_limited(run, rest_minutes)
                 plan = read_plan(folder, plan_id)
                 for saved in plan["steps"]:
-                    if saved["number"] == step["number"]:
+                    if saved["number"] != step["number"]:
+                        continue
+                    if limited:
+                        saved["status"] = PENDING
+                        saved["note"] = (f"{run['agent']} hit its usage limit (run #{run_id}), "
+                                         "so another agent takes it")
+                        if saved.get("agent") == run["agent"]:     # a pick that can't run now
+                            saved["agent"] = ""
+                        if saved.get("reviewer") == run["agent"]:
+                            saved.pop("reviewer")
+                    else:
                         saved["status"] = "done" if ok else FAILED
                 write_plan(folder, plan_id, plan)
     finally:
         with _lock:
             _active.discard(project_id)
+
+
+def set_agent(folder: Path, plan_id: int, number: int, agent: str) -> bool:
+    """Pick the agent for a pending or failed agent step ("" lets the router
+    pick), even while the plan runs. False if the step can't change now."""
+    with _lock:
+        plan = read_plan(folder, plan_id)
+        step = next((s for s in plan["steps"] if s["number"] == number), None) if plan else None
+        if step is None or step["worker"] != "agent" or step["status"] not in (PENDING, FAILED):
+            return False
+        step["agent"] = agent
+        if step.get("final"):
+            step.pop("reviewer", None)
+        write_plan(folder, plan_id, plan)
+        return True
 
 
 def now() -> str:

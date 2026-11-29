@@ -11,6 +11,7 @@ from app.projects import (
     list_projects,
     load_types,
     set_pinned,
+    sidebar_groups,
     sidebar_projects,
 )
 from app.settings import ROOT
@@ -278,3 +279,24 @@ def test_sidebar_state_is_the_latest_task_status(conn, settings):
     _add_task(conn, 2, "failed", "2026-02-02T00:00:00+00:00")
     states = {row["name"]: row["state"] for row in sidebar_projects(conn)}
     assert states == {"Quiet": None, "Broken": "failed"}
+
+
+def test_sidebar_groups_follow_the_type_group_and_order(conn, settings):
+    types = {
+        "game": {"group": "Games", "group_order": 1},
+        "utility": {"group": "Apps", "group_order": 2},
+        "3d-print": {"group": "Print & model", "group_order": 3},
+    }
+    rows = [{"name": "Rack", "type": "3d-print"}, {"name": "Sammy", "type": "game"},
+            {"name": "Team", "type": "utility"}, {"name": "Gone", "type": "deleted-type"},
+            {"name": "Racer", "type": "game"}]
+    groups = sidebar_groups(rows, types)
+    assert [(g["key"], g["label"]) for g in groups] == [
+        ("games", "Games"), ("apps", "Apps"), ("print-model", "Print & model"), ("other", "Other")]
+    assert [row["name"] for row in groups[0]["items"]] == ["Sammy", "Racer"]   # order of rows kept
+    assert [row["name"] for row in groups[3]["items"]] == ["Gone"]
+
+
+def test_the_shipped_types_each_name_a_sidebar_group():
+    assert {t["name"]: t["group"] for t in TYPES.values()} == {
+        "game": "Games", "utility": "Apps", "3d-print": "Print & model"}

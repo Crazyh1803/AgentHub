@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import pytest
 from conftest import FakeAgent, FakeTool
 
-from app import main, planner, plans
+from app import limits, main, planner, plans
 from app.adapters.base import RunResult
 from app.db import connect
 from app.runs import get_run
@@ -446,3 +446,90 @@ def test_a_step_that_ran_can_show_what_it_made(hub, settings):
     assert 'href="/projects/1/play/notes/items.md"' in shown
     assert "runs/" not in shown.replace(f"/runs/{qwen_run}", "")     # its run record isn't listed
     assert hub.get("/runs/999/outputs").status_code == 404
+
+
+# --- usage limits: fall back, or pick the agent (v0.4, Dan 2026-11-29) --------------------
+
+class OutOfUsage(FakeAgent):
+    """claude_code with its 5-hour limit used up."""
+
+    def run(self, brief, workdir):
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1, exit_code=1,
+                         stdout="You've hit your 5-hour limit · resets 2:40pm · out of usage credits\n",
+                         stderr="")
+
+
+def _agent_runs(settings, plan):
+    with closing(connect(settings.db_path)) as conn:
+        return [get_run(conn, s["run_id"])["agent"] if s.get("run_id") else None for s in plan["steps"]]
+
+
+def test_a_step_whose_agent_is_out_of_usage_goes_to_another_agent(hub, settings, monkeypatch):
+    """Super Sammy, plan 94: claude_code was out, codex had quota left."""
+    monkeypatch.setattr(main, "_quota", lambda: {})
+    monkeypatch.setattr(main, "adapters", {"claude_code": OutOfUsage(), "codex": FakeAgent(), "ollama": Qwen()})
+    Planner.answer = json.dumps([{"title": "Crops", "worker": "agent", "task_type": "code", "agent": "claude_code"}])
+    monkeypatch.setattr(main, "adapters", {"claude_code": Planner(), "codex": FakeAgent(), "ollama": Qwen()})
+    try:
+        plan_id = make_plan(hub)
+    finally:
+        Planner.answer = DEFAULT_ANSWER
+    monkeypatch.setattr(main, "adapters", {"claude_code": OutOfUsage(), "codex": FakeAgent(), "ollama": Qwen()})
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    crops = plan["steps"][0]
+    assert crops["status"] == "done"
+    assert "claude_code hit its usage limit" in crops["note"]
+    assert crops["agent"] == ""                      # the pick that couldn't run is dropped
+    assert "claude_code" in limits.resting()
+    with closing(connect(settings.db_path)) as conn:
+        agents = [r["agent"] for r in conn.execute("SELECT agent FROM runs ORDER BY id")]
+    assert agents == ["claude_code", "claude_code", "codex"]   # the planner, out of usage, then codex
+    review = plan["steps"][1]                       # codex wrote the step and claude_code rests
+    assert review["status"] == "failed" and "usage limit" in review["note"]
+    assert "Retry with claude_code" in hub.get(f"/projects/1/plans/{plan_id}").text
+
+
+def test_when_every_agent_is_out_the_step_fails_and_offers_retry_with(hub, settings, monkeypatch):
+    monkeypatch.setattr(main, "adapters", {"claude_code": OutOfUsage(), "codex": OutOfUsage(), "ollama": Qwen()})
+    Planner.answer = json.dumps([{"title": "Crops", "worker": "agent", "task_type": "code"}])
+    monkeypatch.setattr(main, "adapters", {"claude_code": Planner(), "codex": FakeAgent(), "ollama": Qwen()})
+    try:
+        plan_id = make_plan(hub)
+    finally:
+        Planner.answer = DEFAULT_ANSWER
+    monkeypatch.setattr(main, "adapters", {"claude_code": OutOfUsage(), "codex": OutOfUsage(), "ollama": Qwen()})
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "attention"
+    assert plan["steps"][0]["status"] == "failed"
+    assert "usage limit" in plan["steps"][0]["note"]
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    assert "Retry with codex" in page and "Retry with claude_code" in page
+
+    # codex has quota again: you pick it, though it is still resting
+    monkeypatch.setattr(main, "adapters", {"claude_code": OutOfUsage(), "codex": FakeAgent(), "ollama": Qwen()})
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/retry", data={"agent": "codex"})
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["steps"][0]["status"] == "done"
+    assert _agent_runs(settings, plan)[0] == "codex"
+
+
+def test_you_can_pick_a_pending_step_s_agent(hub, settings, monkeypatch):
+    monkeypatch.setattr(main, "_quota", lambda: {})
+    plan_id = make_plan(hub)                                   # step 3 is an agent step, codex by default
+    folder = next(settings.projects_root.glob("*"))
+    page = hub.post(f"/projects/1/plans/{plan_id}/steps/3/pick", data={"agent_3": "claude_code"}).text
+    assert plans.read_plan(folder, plan_id, 1)["steps"][2]["agent"] == "claude_code"
+    assert "uses tokens: claude_code (haiku), picked" in page or "claude_code" in page
+    assert "not available" in hub.post(f"/projects/1/plans/{plan_id}/steps/3/pick", data={"agent_3": "gemini"}).text
+    assert "be changed now" in hub.post(f"/projects/1/plans/{plan_id}/steps/1/pick", data={"agent_1": "codex"}).text
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["steps"][2]["agent"] == "claude_code"          # kept through Approve's recheck
+    runs = _agent_runs(settings, plan)
+    assert runs[2] == "claude_code"
+    assert runs[3] == "codex"                                  # the review: not who wrote it

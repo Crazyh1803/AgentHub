@@ -59,7 +59,7 @@ def test_load_routing_tolerates_a_missing_or_empty_file(tmp_path):
     empty.write_text("# nothing yet\n", encoding="utf-8")
     for path in (empty, tmp_path / "missing.yaml"):
         assert load_routing(path) == {"defaults": {}, "fallback": [], "quota_reserve": 0.1,
-                                      "plan_spread": 0.05}
+                                      "plan_spread": 0.05, "rest_minutes": 60}
 
 
 def test_the_shipped_routing_file_covers_every_task_type():
@@ -157,3 +157,25 @@ def test_quota_reserve_is_read_from_routing_yaml_with_a_safe_default(tmp_path):
                            ("quota_reserve: lots\n", 0.1), ("quota_reserve: 2\n", 0.1), ("", 0.1)):
         path.write_text(text, encoding="utf-8")
         assert load_routing(path)["quota_reserve"] == expected
+
+
+# --- resting after a usage-limit reply (v0.4) ---------------------------------------------
+
+def test_a_resting_agent_is_passed_over_even_with_the_most_quota_left():
+    quota = {"claude_code": ("5h", 0.10), "codex": ("5h", 0.60)}
+    route = pick_agent("auto", "code", GAME, THREE, THREE_UP, quota, resting={"claude_code": "14:40"})
+    assert route.agent in ("codex", "gemini")
+    assert any("claude_code" in s and "resting until 14:40" in s for s in route.skipped)
+
+
+def test_a_resting_agent_still_runs_when_chosen_on_the_task():
+    route = pick_agent("claude_code", "code", GAME, THREE, THREE_UP, resting={"claude_code": "14:40"})
+    assert route.agent == "claude_code"
+    assert "resting until 14:40" in route.reason
+
+
+def test_when_every_agent_rests_nothing_runs_and_it_says_why():
+    resting = {"claude_code": "14:40", "codex": "14:40", "gemini": "15:00"}
+    route = pick_agent("auto", "code", GAME, THREE, THREE_UP, resting=resting)
+    assert route.agent is None
+    assert "usage limit" in route.reason

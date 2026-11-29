@@ -22,6 +22,24 @@
     syncButton();
   };
 
+  // Project groups (Games, Apps, ...): which ones are closed goes in a cookie,
+  // so the server renders them closed and the 10-second refresh keeps them so.
+  var GROUPS = "agenthub_sidebar_closed";
+
+  function closedGroups() {
+    return Array.prototype.map.call(
+      document.querySelectorAll(".sidebar-group:not([open])"),
+      function (group) { return group.getAttribute("data-group"); }
+    );
+  }
+
+  // "toggle" doesn't bubble, so listen while it travels down.
+  document.addEventListener("toggle", function (event) {
+    if (!event.target.classList || !event.target.classList.contains("sidebar-group")) return;
+    document.cookie = GROUPS + "=" + closedGroups().join(".") +
+      "; path=/; max-age=31536000; SameSite=Lax";
+  }, true);
+
   document.addEventListener("DOMContentLoaded", syncButton);
   document.addEventListener("htmx:afterSwap", syncButton);
 })();

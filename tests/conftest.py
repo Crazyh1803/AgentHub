@@ -58,6 +58,15 @@ def private_heavy_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(heavy_lock, "free_others", lambda job, config: None)
 
 
+@pytest.fixture(autouse=True)
+def no_resting_agents():
+    """Each test starts with no agent resting after a usage-limit reply."""
+    from app import limits
+    limits.clear()
+    yield
+    limits.clear()
+
+
 @pytest.fixture
 def git_identity(monkeypatch):
     """Let git commit in tests even where no global user is configured."""

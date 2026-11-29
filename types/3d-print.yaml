@@ -1,5 +1,7 @@
 name: 3d-print
 label: 3D print
+group: Print & model            # the sidebar heading for these projects
+group_order: 3
 folders: [scad, stl, gcode, photos, notes, runs]
 default_agents:
   model: claude_code          # writes .scad

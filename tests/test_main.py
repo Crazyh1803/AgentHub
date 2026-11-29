@@ -475,6 +475,18 @@ def test_creating_a_project_tells_the_sidebar_to_refresh(client):
     assert ">MyGame</span>" in client.get("/sidebar").text
 
 
+def test_sidebar_groups_projects_and_keeps_closed_groups_closed(client):
+    client.post("/projects", data={"name": "Sammy", "type": "game"})
+    client.post("/projects", data={"name": "Rack", "type": "3d-print"})
+    sidebar = client.get("/sidebar").text
+    assert sidebar.index(">Games</span>") < sidebar.index(">Sammy</span>")         < sidebar.index(">Print &amp; model</span>") < sidebar.index(">Rack</span>")
+    assert '<details class="sidebar-group" data-group="games" open>' in sidebar
+    client.cookies.set("agenthub_sidebar_closed", "games")
+    sidebar = client.get("/sidebar").text
+    assert '<details class="sidebar-group" data-group="games">' in sidebar
+    assert '<details class="sidebar-group" data-group="print-model" open>' in sidebar
+
+
 def test_pin_button_moves_the_project_to_the_top(client):
     client.post("/projects", data={"name": "First", "type": "game"})
     client.post("/projects", data={"name": "Second", "type": "game"})
