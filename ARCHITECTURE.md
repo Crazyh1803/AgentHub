@@ -53,6 +53,7 @@ agent-hub/
     autoclose.py     # (added) stops the server when the last hub page is closed
     router.py        # reads routing.yaml, picks the agent for a task
     limits.py        # (added, v0.4) agents resting after an "out of usage" reply; in memory
+    state.py         # (added, v0.4) STATE.md: the template and the hub's Recent runs section
     pipeline.py      # (added, v0.3 step 5) runs a project type's pipeline as chained tool runs
     planner.py       # (added, v0.4 steps 1-3) reads and checks a plan, keyword rules, the planner's brief; runs nothing
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
@@ -206,6 +207,7 @@ Deleting a project deletes its tasks, runs and assets rows (not its folder).
 MyGame/
   project.yaml
   decisions.md       # one line per decision, newest first
+  STATE.md           # (added, v0.4) where the project stands; agents and the hub keep it
   notes/
   assets/
   runs/              # one markdown file per run
@@ -409,6 +411,28 @@ The agent can still explore, but it starts already knowing the project.
   latest. A follow-up must name a run of the same project. This is cheaper
   than resuming the CLI's own session, which would resend the whole
   conversation.
+- *(added, v0.4, Dan 2026-11-30)* Plan steps. An agent step of a plan
+  gets the plan's last two runs (`PLAN_THREAD_RUNS`, via the run each step
+  follows) as its thread, so it knows what the steps just before it asked,
+  changed and reported. Before this, plan steps had no thread at all.
+- *(added, v0.4)* `decisions.md` in two shapes. One decision per line works
+  as before. A file of `## <title>` sections (how agents write it) gives one
+  line per section, "<title>: <its first bullet>", at most 240 characters,
+  newest first when every title starts with a date. A top `# Decisions`
+  heading is skipped. "Lines" in the cut rules mean these entries.
+- *(added, v0.4)* Project state. `STATE.md` at the project root (template
+  in `app/state.py`: Where things stand, Works, Broken or unfinished, Next,
+  Watch out for, Recent runs). New and imported projects get it at once;
+  older projects get it on their next run. The packer adds its sections
+  that have something in them as "Project state (from STATE.md)", after the
+  project summary, at most `STATE_CHARS` (4000, its start kept). Over
+  budget it is cut to 1500 characters after earlier reports and before
+  decisions. An output rule asks agents to update the sections above
+  Recent runs, replacing stale lines and staying under 60 lines.
+  `execute_run()` rewrites `## Recent runs` after every run (the last 8:
+  number, title, agent, done or failed, up to 3 files), with no tokens.
+  It does so after the diff is taken, so it never counts as a changed file,
+  and it goes in the run's own commit.
 
 ## Router *(added)*
 

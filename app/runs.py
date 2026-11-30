@@ -11,6 +11,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app import state
 from app.adapters.base import Adapter, RunResult
 from app.db import connect
 from app.heavy_lock import run_with_lock
@@ -178,6 +179,7 @@ def execute_run(
             result.files_changed = names.splitlines()
             report = run_markdown(run, result, brief_path, route_note)
             (folder / "runs" / f"{run_id}.md").write_text(report, encoding="utf-8")
+            _update_state(conn, run, result, folder)
             _git(git, folder, "add", "-A")
             _git(git, folder, "commit", "-m", f"hub: run {run_id} - {run['title']}")
         except (RunError, OSError) as exc:
@@ -220,6 +222,16 @@ def run_markdown(run: sqlite3.Row, result: RunResult, brief_path: str, route_not
     if result.diff.strip():
         lines += ["", "## Diff", fenced(result.diff)]
     return "\n".join(lines) + "\n"
+
+
+def _update_state(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, folder: Path) -> None:
+    """Rewrite STATE.md's Recent runs with this run first (app/state.py).
+    After the diff is taken, so it never counts as a file the run changed."""
+    this = {"id": run["id"], "title": run["title"], "agent": run["agent"],
+            "exit_code": result.exit_code, "files_changed": result.files_changed}
+    earlier = [r for r in list_runs(conn, run["project_id"])
+               if r["id"] != run["id"] and r["exit_code"] is not None]
+    state.write_recent(folder, [this, *earlier])
 
 
 def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, brief_path: str) -> None:

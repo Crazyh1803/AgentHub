@@ -68,6 +68,7 @@ TYPES_DIR = ROOT / "types"
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
 ROUTING_FILE = ROOT / "config" / "routing.yaml"
 QUALITY_FILE = quality.CONFIG_FILE      # v0.4 step 6b
+PLAN_THREAD_RUNS = 2    # an agent step of a plan sees the plan's last two runs
 THREAD_RUNS = 3     # how many earlier runs a follow-up's brief includes
 
 settings = load_settings()
@@ -1324,8 +1325,10 @@ def _prepare_step(project, step: dict, plan: dict):
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
     model = _quality_model(route.agent, position)
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
+    with closing(connect(settings.db_path)) as conn:     # the plan's last runs: what came just before
+        thread = thread_for(conn, plan["last_run_id"], PLAN_THREAD_RUNS) if plan.get("last_run_id") else []
     brief = build_brief(step["title"], text, folder, assets,
-                        budget_for(route.agent, CAPABILITIES_FILE), (),
+                        budget_for(route.agent, CAPABILITIES_FILE), thread,
                         adapters[route.agent].output_rules or OUTPUT_RULES)
     adapter = copy.copy(adapters[route.agent])
     adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)

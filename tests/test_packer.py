@@ -158,3 +158,56 @@ def test_an_adapter_can_replace_the_output_rules(tmp_path):
     assert default.text.endswith("## Output rules\n" + OUTPUT_RULES + "\n")
     text_only = build_brief("Write the README", "", tmp_path, [], output_rules="- Reply with the text.")
     assert text_only.text.endswith("## Output rules\n- Reply with the text.\n")
+
+
+def test_decisions_written_as_dated_sections_become_one_line_each_newest_first(tmp_path):
+    folder = make_project(tmp_path)
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n"
+        "## 2026-11-20: Sammy climbs walls\n\n- Climbing uses the wall's normal,\n  not the input.\n- Second point.\n\n"
+        "## 2026-11-28: The main mission unlocks the next section\n\n- Only the bird quest unlocks.\n",
+        encoding="utf-8")
+    text = build_brief("T", "", folder, []).text
+    decisions = text.split("## Recent decisions\n", 1)[1].split("\n\n", 1)[0]
+    assert decisions == ("- 2026-11-28: The main mission unlocks the next section: Only the bird quest unlocks.\n"
+                         "- 2026-11-20: Sammy climbs walls: Climbing uses the wall's normal, not the input.")
+    assert "# Decisions" not in text
+
+
+def test_one_line_decisions_skip_a_top_heading(tmp_path):
+    folder = make_project(tmp_path)
+    (folder / "decisions.md").write_text("# Decisions\nUse Godot 4\nNo physics engine\n", encoding="utf-8")
+    assert "## Recent decisions\nUse Godot 4\nNo physics engine" in build_brief("T", "", folder, []).text
+
+
+# --- STATE.md (v0.4, Dan 2026-11-30) -------------------------------------------------------
+
+from app import state  # noqa: E402
+
+
+def test_state_md_goes_in_after_the_project_without_its_empty_sections(tmp_path):
+    folder = make_project(tmp_path)
+    state.ensure(folder)
+    text = build_brief("T", "", folder, []).text
+    assert "## Project state" not in text                     # the bare template adds nothing
+    body = state.TEMPLATE.replace("## Works\n", "## Works\n- Sammy walks and climbs\n")
+    (folder / "STATE.md").write_text(body, encoding="utf-8")
+    state.write_recent(folder, [{"id": 7, "title": "Climbing", "agent": "codex", "exit_code": 0,
+                                 "files_changed": ["src/climb.gd"]}])
+    text = build_brief("T", "", folder, []).text
+    assert ("## Project state (from STATE.md)\n### Works\n- Sammy walks and climbs\n\n"
+            "### Recent runs\n- #7 Climbing: codex, done; src/climb.gd") in text
+    assert "Where things stand" not in text and "<!--" not in text
+    assert text.index("## Project\n") < text.index("## Project state") < text.index("## Recent decisions")
+    assert "update `STATE.md`" in text                         # the output rule
+
+
+def test_state_md_is_capped_and_cut_further_before_decisions(tmp_path):
+    folder = make_project(tmp_path, decisions=10)
+    long_state = state.TEMPLATE.replace("## Works\n", "## Works\n" + "- works fine\n" * 600)
+    (folder / "STATE.md").write_text(long_state, encoding="utf-8")
+    text = build_brief("T", "", folder, []).text
+    assert "[...rest of STATE.md cut...]" in text
+    assert len(text.split("## Project state (from STATE.md)\n")[1].split("## Recent decisions")[0]) < 4100
+    brief = build_brief("T", "", folder, [], budget=3000)
+    assert "STATE.md cut to 1500 characters" in brief.cuts

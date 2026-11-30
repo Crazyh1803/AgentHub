@@ -205,7 +205,7 @@ def test_import_a_repo_commits_only_the_files_it_adds(conn, tmp_path):
     assert (folder / "project.yaml").read_text(encoding="utf-8") == "name: Mine\n"    # left alone
     assert git(folder, "log", "--format=%s").splitlines() == ["hub: add project files for Renamed", "mine"]
     committed = git(folder, "show", "--name-only", "--format=", "HEAD").splitlines()
-    assert sorted(committed) == ["assets/.gitkeep", "decisions.md", "notes/.gitkeep", "runs/.gitkeep"]
+    assert sorted(committed) == ["STATE.md", "assets/.gitkeep", "decisions.md", "notes/.gitkeep", "runs/.gitkeep"]
     status = git(folder, "status", "--porcelain")
     assert "M src/main.py" in status and "A  staged.txt" in status     # the user's work untouched
     assert list_projects(conn)[0]["name"] == "Renamed"

@@ -1,8 +1,9 @@
 """Builds the brief for a task: plain markdown, under a size budget.
 
 Sections, in order (see ARCHITECTURE.md, "Context packer"):
-task, earlier runs in the thread (follow-ups only), project summary, recent
-decisions, named files, output rules.
+task, earlier runs in the thread (follow-ups and plan steps), project
+summary, project state (STATE.md), recent decisions, named files, output
+rules.
 """
 
 import re
@@ -18,11 +19,16 @@ DECISION_LINES_WHEN_CUT = 5
 TEXT_TYPES = ("code", "doc", "data")    # asset types whose contents can be inlined
 SUMMARY_KEYS = ("name", "type", "goal", "stack", "conventions")
 REPORT_CHARS = 4000     # the end of each earlier run's report; that is where the summary is
+STATE_CHARS = 4000      # STATE.md in the brief, at most (its start is kept)
+STATE_CHARS_WHEN_CUT = 1500
 
 OUTPUT_RULES = """\
 - Change only what this task needs. Stay inside this project folder.
 - Do not edit `project.yaml` or anything in `runs/`.
 - Do not run `git commit`; the hub commits your changes after the run.
+- If this run changed where the project stands, update `STATE.md` (the sections above
+  `## Recent runs`; the hub writes that one). Replace stale lines rather than adding,
+  and keep the file under 60 lines.
 - Finish with a short report: what you changed, which files, and anything left open."""
 
 
@@ -78,10 +84,13 @@ def build_brief(
 
     Over budget, cut file contents (largest first, replaced by their index
     entry), then the reports of earlier runs (oldest first, never the latest),
-    then decisions down to 5 lines. The task and the output rules are never
-    cut, so a brief can still end up over budget.
+    then STATE.md down to 1,500 characters, then decisions down to 5 lines.
+    The task and the output rules are never cut, so a brief can still end up
+    over budget.
     """
     summary = _project_summary(folder)
+    project_state = _state(folder)
+    state_chars = STATE_CHARS
     decisions = _decisions(folder)
     named = named_assets(f"{title}\n{description}", assets)
     contents = {a["path"]: _read_text(folder, a) for a in named}
@@ -96,7 +105,7 @@ def build_brief(
         ]
         earlier = [_thread_step(step, step["run_id"] in with_report) for step in thread]
         return _render(title, description, earlier, summary, decisions[:decision_lines], files,
-                       output_rules)
+                       output_rules, _cut(project_state, state_chars))
 
     cuts = []
     text = render(DECISION_LINES)
@@ -109,6 +118,10 @@ def build_brief(
         oldest = with_report.pop(0)
         cuts.append(f"run {oldest}: report left out")
         text = render(DECISION_LINES)
+    if len(text) > budget and len(project_state) > STATE_CHARS_WHEN_CUT:
+        state_chars = STATE_CHARS_WHEN_CUT
+        cuts.append(f"STATE.md cut to {STATE_CHARS_WHEN_CUT} characters")
+        text = render(DECISION_LINES)
     if len(text) > budget and len(decisions) > DECISION_LINES_WHEN_CUT:
         cuts.append(f"decisions cut to the first {DECISION_LINES_WHEN_CUT} lines")
         text = render(DECISION_LINES_WHEN_CUT)
@@ -117,7 +130,7 @@ def build_brief(
 
 def _render(
     title: str, description: str, earlier: list[str], summary: dict, decisions: list[str], files: list[str],
-    output_rules: str = OUTPUT_RULES,
+    output_rules: str = OUTPUT_RULES, project_state: str = "",
 ) -> str:
     parts = [f"# Task: {title.strip()}"]
     if description.strip():
@@ -125,13 +138,15 @@ def _render(
     if earlier:
         parts.append(
             "## Earlier in this thread\n"
-            "This task follows up on the runs below (oldest first). Their changes are already "
+            "This task follows on from the runs below (oldest first). Their changes are already "
             "in the project folder; open the files if you need them.\n\n" + "\n\n".join(earlier)
         )
     parts.append("## Project\n" + "\n".join(
         f"- {key.capitalize()}: {summary.get(key) or '(not set)'}" for key in SUMMARY_KEYS
     ))
-    parts.append("## Recent decisions\n" + ("\n".join(decisions) or "None recorded yet."))
+    if project_state:
+        parts.append("## Project state (from STATE.md)\n" + project_state)
+    parts.append("## Recent decisions\n" +("\n".join(decisions) or "None recorded yet."))
     if files:
         parts.append("## Files named in the task\n" + "\n\n".join(files))
     parts.append("## Output rules\n" + output_rules)
@@ -163,13 +178,80 @@ def _project_summary(folder: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _state(folder: Path) -> str:
+    """STATE.md's sections that have something in them, as `### ` headings
+    under the brief's own; its comment and empty sections are left out."""
+    try:
+        text = (folder / "STATE.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    sections: list[tuple[str, list[str]]] = []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            sections.append((line[3:].strip(), []))
+        elif sections:
+            sections[-1][1].append(line.rstrip())
+    kept = []
+    for heading, body in sections:
+        body_text = "\n".join(body).strip()
+        if body_text and body_text != "None yet.":
+            kept.append(f"### {heading}\n{body_text}")
+    return "\n\n".join(kept)
+
+
+def _cut(text: str, chars: int) -> str:
+    return text if len(text) <= chars else text[:chars].rstrip() + "\n[...rest of STATE.md cut...]"
+
+
 def _decisions(folder: Path) -> list[str]:
-    """The non-blank lines of decisions.md; the file is newest-first."""
+    """decisions.md as one line per decision, newest first.
+
+    Two shapes are read. One decision per line (the original rule; the file
+    is newest-first). Or, as agents tend to write it, a `## <title>` section
+    per decision with bullets under it: each becomes "<title>: <its first
+    bullet>", and sections whose titles start with a date are put newest
+    first. A top `# Decisions` heading is skipped either way."""
     try:
         text = (folder / "decisions.md").read_text(encoding="utf-8")
     except OSError:
         return []
-    return [line.rstrip() for line in text.splitlines() if line.strip()]
+    lines = [line.rstrip() for line in text.splitlines()]
+    if not any(line.startswith("## ") for line in lines):
+        return [line for line in lines if line.strip() and not line.startswith("# ")]
+    sections: list[tuple[str, list[str]]] = []
+    for line in lines:
+        if line.startswith("## "):
+            sections.append((line[3:].strip(), []))
+        elif sections:
+            sections[-1][1].append(line)
+    entries = [(title, _first_point(body)) for title, body in sections]
+    if all(DATE.match(title) for title, _ in entries):
+        entries.sort(key=lambda entry: DATE.match(entry[0]).group(0), reverse=True)
+    return [_clip(f"- {title}: {point}" if point else f"- {title}") for title, point in entries]
+
+
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+DECISION_CHARS = 240        # one decision's line in the brief, at most
+
+
+def _first_point(body: list[str]) -> str:
+    """The first bullet (or paragraph) of a section, joined onto one line."""
+    point: list[str] = []
+    for line in body:
+        stripped = line.strip()
+        if not stripped:
+            if point:
+                break
+            continue
+        if stripped[:2] in ("- ", "* ") and point:
+            break
+        point.append(stripped[2:] if not point and stripped[:2] in ("- ", "* ") else stripped)
+    return " ".join(point)
+
+
+def _clip(line: str) -> str:
+    return line if len(line) <= DECISION_CHARS else line[:DECISION_CHARS - 1].rstrip() + "…"
 
 
 def _read_text(folder: Path, asset: Mapping) -> str | None:

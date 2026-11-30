@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from app import state
+
 # Every project gets these, whatever its type defines.
 ALWAYS_FOLDERS = ("notes", "assets", "runs")
 
@@ -124,6 +126,7 @@ def create_project(
         _keep_empty_folders(folder)
         _write_project_yaml(folder, name, project_type, goal.strip(), created_at)
         (folder / "decisions.md").write_text("", encoding="utf-8")
+        state.ensure(folder)
 
         _git(git, folder, "init")
         _git(git, folder, "add", "-A")
@@ -204,6 +207,8 @@ def import_project(
         if not (folder / "decisions.md").exists():
             (folder / "decisions.md").write_text("", encoding="utf-8")
             added.append(folder / "decisions.md")
+        if not (folder / state.FILE).exists():
+            added.append(state.ensure(folder))
 
         if not has_repo:
             _git(git, folder, "init")

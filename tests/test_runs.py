@@ -172,3 +172,17 @@ def test_generated_machine_files_are_committed_but_not_shown_in_the_diff(conn, s
     assert "G1 X1 Y1" not in run["diff"]
     assert "+hello" in run["diff"]                          # ordinary text still shows
     assert git(folder, "show", "HEAD:part.gcode").startswith("G1 X1 Y1")
+
+
+def test_each_run_rewrites_state_md_recent_runs_without_counting_it(conn, settings, folder):
+    (folder / "STATE.md").unlink()                      # an older project: it gets one now
+    first = new_run(conn, "Say hello")
+    execute_run(settings.db_path, first, FakeAgent(), "the brief", folder)
+    second = new_run(conn, "Say it again")
+    execute_run(settings.db_path, second, FakeAgent(exit_code=2), "the brief", folder)
+
+    text = (folder / "STATE.md").read_text(encoding="utf-8")
+    assert text.endswith("## Recent runs\n- #2 Say it again: fake, failed\n"
+                         "- #1 Say hello: fake, done; src/hello.txt\n")
+    assert json.loads(get_run(conn, first)["files_changed"]) == ["src/hello.txt"]
+    assert git(folder, "status", "--porcelain") == ""   # in the run's commit

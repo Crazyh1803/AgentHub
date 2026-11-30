@@ -533,3 +533,16 @@ def test_you_can_pick_a_pending_step_s_agent(hub, settings, monkeypatch):
     runs = _agent_runs(settings, plan)
     assert runs[2] == "claude_code"
     assert runs[3] == "codex"                                  # the review: not who wrote it
+
+
+def test_an_agent_step_s_brief_carries_the_plan_s_last_two_runs(hub, settings):
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    code = plan["steps"][2]                                     # after the tool and Qwen steps
+    brief = (folder / "runs" / f"{code['run_id']}-brief.md").read_text(encoding="utf-8")
+    assert "## Earlier in this thread" in brief
+    assert f"### Run {plan['steps'][0]['run_id']}: Plan {plan_id}, step 1: Crop sprites" in brief
+    assert f"### Run {plan['steps'][1]['run_id']}: Plan {plan_id}, step 2: Item names" in brief
+    assert "notes/items.md" in brief                            # what step 2 changed
