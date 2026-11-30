@@ -1,11 +1,13 @@
 import json
 import re
 from contextlib import closing
+from datetime import datetime, timezone
 
 import pytest
 from conftest import FakeAgent, FakeTool
 
 from app import main
+from app.adapters.base import RunResult
 from app.db import connect
 
 
@@ -750,3 +752,45 @@ def test_a_plan_error_comes_back_in_the_plan_form(client):
     response = client.post("/projects/1/plans", data={"description": " "})
     assert 'id="plan-form"' in response.text
     assert "Describe what to build first." in response.text
+
+
+class RewritingQwen(FakeAgent):
+    """Qwen answering a parameter rewrite; records the brief it got."""
+
+    name = "ollama"
+
+    def run(self, brief, workdir):
+        type(self).last_brief = brief
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1, exit_code=0,
+                         stdout="width=60\n", stderr="")
+
+
+def test_a_tool_follow_up_in_plain_words_is_rewritten_by_qwen(client, fake_tool, monkeypatch, settings):
+    monkeypatch.setattr(main, "adapters", {**main.adapters, "ollama": RewritingQwen()})
+    monkeypatch.setattr(main, "health", {**main.health, "ollama": True})
+    client.post("/projects/1/tasks", data={
+        "title": "Render", "description": "width=40\nheight=10", "type": "other", "agent": "faketool"})
+    page = client.get("/projects/1?follow=1").text
+    assert "The last run's parameters" in page and "width=40\nheight=10</pre>" in page
+
+    data = {"title": "Follow-up: Render", "description": "make it wider", "type": "other",
+            "agent": "faketool", "follows_run_id": "1"}
+    offer = client.post("/projects/1/brief", data=data).text
+    assert "Rewrite with Qwen" in offer and "isn&#39;t name=value lines" in offer
+
+    rewritten = client.post("/projects/1/tool-params", data=data).text
+    assert "# asked: make it wider\nwidth=60\nheight=10</textarea>" in rewritten
+    assert "height=10 width=60</pre>" in rewritten            # its preview: the command it would run
+    assert "## The parameters the last run used\nwidth=40\nheight=10" in RewritingQwen.last_brief
+    assert "## The tool's help" in RewritingQwen.last_brief
+    assert client.get("/runs/2").status_code == 404          # nothing sent
+
+
+def test_without_qwen_plain_words_still_get_the_name_value_error(client, fake_tool, monkeypatch):
+    monkeypatch.setattr(main, "health", {**main.health, "ollama": False})
+    response = client.post("/projects/1/brief", data={
+        "title": "Render", "description": "forty wide", "type": "other", "agent": "faketool"})
+    assert "Line 1 is not name=value" in response.text and "Rewrite with Qwen" not in response.text
+    assert "Ollama is not running" in client.post("/projects/1/tool-params", data={
+        "title": "Render", "description": "forty wide", "type": "other", "agent": "faketool"}).text

@@ -25,10 +25,11 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, launch, limits, mcp_config, outputs, pipeline, planner, play, plans, quality
+from app import autoclose, launch, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
+from app.heavy_lock import run_with_lock
 from app.packer import OUTPUT_RULES, budget_for, build_brief
 from app.projects import (
     ProjectError,
@@ -236,6 +237,7 @@ def project_page(request: Request, project_id: int, follow: int | None = None) -
                     followed["agent"], CAPABILITIES_FILE) else "",
                 "follows": str(followed["id"]),
                 "follows_title": followed["title"],
+                "previous_params": _previous_params(project, followed),
             }
         context = {
             "project": project,
@@ -332,6 +334,57 @@ def preview_brief(
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         plan = _plan_task(conn, project, form)
+    context = {"project": project, **plan, **_task_context(form)}
+    return templates.TemplateResponse(request, "_task.html", context)
+
+
+@app.post("/projects/{project_id}/tool-params", response_class=HTMLResponse)
+def rewrite_tool_params(
+    request: Request,
+    project_id: int,
+    title: str = Form(""),
+    description: str = Form(""),
+    type: str = Form("other"),
+    agent: str = Form(AUTO),
+    model: str = Form(""),
+    follows_run_id: str = Form(""),
+    quality: str = Form(""),
+) -> HTMLResponse:
+    """Rewrite with Qwen: plain words to the tool's name=value parameters
+    (app/tool_rewrite.py). The form comes back with the new description and
+    its preview; nothing is sent."""
+    form = {
+        "title": title, "description": description, "type": type,
+        "agent": agent, "model": model, "follows": follows_run_id, "quality": quality,
+    }
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        followed, _ = _followed_run(conn, project_id, follows_run_id)
+    error = None
+    if agent not in tools:
+        error = "Rewrite with Qwen is for tools; pick one as the agent."
+    elif not _qwen_up():
+        error = "Ollama is not running, so Qwen can't rewrite this. Write one name=value per line."
+    elif not description.strip():
+        error = "Write what you want first."
+    else:
+        previous = _previous_params(project, followed) if followed and followed["agent"] == agent else ""
+        tool_help = (sys.modules[tools[agent].__class__.__module__].__doc__ or agent).strip()
+        brief = tool_rewrite.rewrite_brief(agent, tool_help, previous, description)
+        qwen = copy.copy(adapters["ollama"])
+        qwen.model = run_model("ollama", CAPABILITIES_FILE)
+        qwen.run_timeout_s = run_timeout_s("ollama", CAPABILITIES_FILE)
+        result = run_with_lock(qwen, brief, Path(project["path"]))
+        try:
+            if result.exit_code != 0:
+                raise ParamError(f"Qwen failed (exit code {result.exit_code}): {result.stderr.strip()[:300]}")
+            form["description"] = tool_rewrite.merge(previous, result.stdout, description)
+        except ParamError as exc:
+            error = f"{exc}. Try again, or write one name=value per line."
+    with closing(connect(settings.db_path)) as conn:
+        plan = _plan_task(conn, project, form)
+    if error:
+        plan |= {"error": error, "command": None, "rewrite": False}
     context = {"project": project, **plan, **_task_context(form)}
     return templates.TemplateResponse(request, "_task.html", context)
 
@@ -959,6 +1012,7 @@ def _plan_task(conn, project, form: dict) -> dict:
     plan["followed"] = followed
     if followed is not None:
         form["follows_title"] = followed["title"]
+        form["previous_params"] = _previous_params(project, followed)
     if error:
         return plan | {"error": error}
     folder = Path(project["path"])
@@ -1004,8 +1058,28 @@ def _plan_tool(form: dict, folder: Path, position: str) -> dict:
     try:
         command = tools[name].command_line(params, folder)
     except ParamError as exc:
+        if not tool_rewrite.is_params(form["description"]) and _qwen_up():
+            return {"route": route, "rewrite": True,
+                    "error": f"The description isn't name=value lines. Qwen can turn your words into "
+                             f"{name}'s parameters (free, on this computer): press Rewrite with Qwen, "
+                             "check the result, then send it."}
         return {"route": route, "error": f"{exc}. Write one name=value per line in the description."}
     return {"route": route, "command": command, "params": params}
+
+
+def _qwen_up() -> bool:
+    return bool(health.get("ollama")) and "ollama" in adapters
+
+
+def _previous_params(project, run) -> str:
+    """The parameters a tool run used (its brief file), for a follow-up of it."""
+    if run is None or run["agent"] not in tools or not run["brief_path"]:
+        return ""
+    try:
+        text = (Path(project["path"]) / run["brief_path"]).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    return tool_rewrite.previous_params(text)
 
 
 def _pipeline_context(project, form: dict | None = None) -> dict:

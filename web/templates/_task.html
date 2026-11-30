@@ -19,8 +19,14 @@
     </label>
     <label>
       Description
-      <textarea name="description" rows="5"{% if form.follows %} placeholder="What to change or refine, compared with the last run"{% endif %}>{{ form.description }}</textarea>
+      <textarea name="description" rows="5"{% if form.previous_params %} placeholder="What to change, in your own words (Qwen rewrites it as parameters), or name=value lines"{% elif form.follows %} placeholder="What to change or refine, compared with the last run"{% endif %}>{{ form.description }}</textarea>
     </label>
+    {% if form.previous_params %}
+    <details class="previous-params">
+      <summary class="muted">The last run's parameters</summary>
+      <pre class="block">{{ form.previous_params }}</pre>
+    </details>
+    {% endif %}
     <label>
       Type
       <select name="type">
@@ -55,6 +61,11 @@
       </select>
     </label>
     <div class="actions">
+      {% if rewrite %}
+      <button type="button" hx-post="/projects/{{ project.id }}/tool-params" hx-disabled-elt="this"
+              hx-on::before-request="this.textContent = 'Asking Qwen…'"
+              title="Qwen runs on this computer; it costs no tokens">Rewrite with Qwen</button>
+      {% endif %}
       <button type="submit" class="quiet">Preview brief</button>
       <button type="button" hx-post="/projects/{{ project.id }}/tasks" hx-disabled-elt="this">Send to agent</button>
     </div>

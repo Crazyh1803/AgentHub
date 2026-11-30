@@ -54,6 +54,7 @@ agent-hub/
     router.py        # reads routing.yaml, picks the agent for a task
     limits.py        # (added, v0.4) agents resting after an "out of usage" reply; in memory
     state.py         # (added, v0.4) STATE.md: the template and the hub's Recent runs section
+    tool_rewrite.py  # (added, v0.4) Qwen turns plain words into a tool's name=value parameters
     pipeline.py      # (added, v0.3 step 5) runs a project type's pipeline as chained tool runs
     planner.py       # (added, v0.4 steps 1-3) reads and checks a plan, keyword rules, the planner's brief; runs nothing
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
@@ -567,6 +568,26 @@ same git snapshot and run commit, same `runs/<id>.md`. No sixth concept.
   shown in the header after the agents.
 - Hub exit codes now: 124 timed out, 125 hub error, 126 bad tool input,
   127 not found.
+
+*(added, v0.4, Dan 2026-11-30)* Plain words for a tool. A tool task's
+description must be `name=value` lines, which made a follow-up such as
+"make this look more like a walker and less like a chair" on a ComfyUI run
+fail. Now:
+
+- A follow-up of a tool run shows that run's parameters (its
+  `runs/<id>-brief.md`) under the description, folded.
+- When the description isn't `name=value` lines and Ollama is up, the form
+  offers "Rewrite with Qwen" (`POST /projects/<id>/tool-params`, the task
+  form's fields). Qwen gets the tool's module docstring as its help, the
+  followed run's parameters (same tool only) and the words
+  (`tool_rewrite.rewrite_brief()`), under the heavy-job lock. The hub keeps
+  every parameter Qwen leaves out and puts `# asked: <the words>` first
+  (`tool_rewrite.merge()`; `parse_params` skips `#` lines, so the run's
+  brief file records the request). The form comes back with the new
+  description and its command preview; nothing is sent until you press
+  Send. The Qwen call is not a run of its own: like a brief preview, it
+  only fills the form.
+- Without Ollama the old "Line 1 is not name=value" error stays.
 
 ### OpenSCAD *(v0.3 step 3)*
 
