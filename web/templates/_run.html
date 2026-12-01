@@ -31,6 +31,25 @@
       <dt>Files changed</dt><dd>{% for path in files_changed %}<code>{{ path }}</code>{{ ", " if not loop.last }}{% else %}none{% endfor %}</dd>
       {% endif %}
     </dl>
+    {% if limited %}
+    <div class="limit-retry">
+      <p class="error" role="alert">{{ run.agent }} hit its usage limit, so this task did not run.
+        {% if retried %}It was sent again as <a href="/runs/{{ retried.id }}">run #{{ retried.id }}</a> ({{ retried.agent }}).
+        {% elif not retry_agents %}No other agent is available right now.{% endif %}</p>
+      {% if retry_agents %}
+      <form hx-post="/projects/{{ run.project_id }}/tasks" hx-target="#retry-result" hx-swap="innerHTML">
+        <input type="hidden" name="title" value="{{ run.title }}">
+        <input type="hidden" name="description" value="{{ run.description }}">
+        <input type="hidden" name="type" value="{{ run.task_type }}">
+        <input type="hidden" name="follows_run_id" value="{{ run.follows_run_id or '' }}">
+        {% for name in retry_agents %}
+        <button type="submit" name="agent" value="{{ name }}">Retry with {{ name }}</button>
+        {% endfor %}
+      </form>
+      <div id="retry-result"></div>
+      {% endif %}
+    </div>
+    {% endif %}
     {% if run.finished_at is not none %}
     <p><a class="button" href="/projects/{{ run.project_id }}?follow={{ run.id }}#task">Follow up</a>
       <span class="muted">Refine this result in a new task that carries this thread.</span></p>
