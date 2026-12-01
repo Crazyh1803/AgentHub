@@ -1,0 +1,23 @@
+name: social
+label: Social media
+group: Social & web     # the sidebar heading for these projects
+group_order: 4
+folders: [posts, notes, runs]
+default_agents:
+  code: codex
+  docs: claude_code       # captions, post plans
+  review: claude_code
+  images: comfyui
+  cheap: ollama
+tools: [git, comfyui]
+# Copied into project.yaml, so every brief carries it (Dan, 2026-12-01).
+conventions: >-
+  Each post lives in posts/<date>-<slug>/ with its media, one caption file
+  per platform, and a publish-record.md. Nothing is posted or scheduled
+  without the owner's explicit approval of the final files and captions;
+  check the live queue for duplicates first, submit each platform once,
+  never retry blindly, and record the result in publish-record.md.
+checklist:
+  - Captions per platform
+  - Owner approved the final version
+  - Publish record with live links

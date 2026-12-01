@@ -1123,7 +1123,7 @@ beside the content (above it in windows narrower than 48rem).
   Projects are listed pinned first, then by latest activity (the newest task,
   else `created_at`). The current project is marked.
 - *(added, v0.4, Dan 2026-11-29)* Projects are grouped by their type's
-  `group` and `group_order` (`types/*.yaml`: Games, Apps, Print & model);
+  `group` and `group_order` (`types/*.yaml`: Games, Apps, Print & model, and *(Dan 2026-12-01)* Social & web for the `social` and `website` types);
   a type without one, or a deleted type, goes under "Other" at the end
   (`projects.sidebar_groups()`). Each group is a `<details>`, open by
   default; `sidebar.js` keeps the closed groups' keys in the
