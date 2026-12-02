@@ -793,7 +793,7 @@ are not offered in the add-project forms.
                 Metricool ids M4 adds), so M4 writes there, not to the free-form
                 `manifest.json`. The click is refused if a file changed since the
                 page was opened
-        - [ ] M4. **The schedule run.** An ordinary agent task through the
+        - [x] M4. **The schedule run.** An ordinary agent task through the
               router (cheap model), with Metricool's MCP turned on for that
               run only. The hub writes the brief, with the exact JSON from M2
               and the Drive links from M1. The agent calls getScheduledPosts
@@ -805,6 +805,15 @@ are not offered in the add-project forms.
               first: that `claude -p` can use the Metricool connector (a
               project `.mcp.json` entry for `https://ai.metricool.com/mcp`
               with a one-time sign-in, else the claude.ai connector)
+              - Built 2026-12-02. Checked first: `claude -p` reaches Metricool
+                through the claude.ai connector with no extra sign-in (read
+                getBrandSettings and getScheduledPosts). Pinned to claude_code on
+                haiku (`config/metricool.yaml`), not the router: only Claude Code
+                has the connector. `--tools ""` hides MCP tools, so the run uses
+                the default permission mode with only the two Metricool tools
+                allowed. Results go to `metricool.json`, not `manifest.json`.
+                Agent lines: METRICOOL / DUPLICATE / ERROR. Not yet run for real:
+                needs Drive connected and a real post
         - [ ] M5. **Check** button: an agent run that lists the queue and
               reports each network's status for that uuid. Once a post
               leaves the queue the MCP can't see it, so "Published" and

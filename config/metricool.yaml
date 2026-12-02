@@ -1,0 +1,9 @@
+# Metricool scheduling (S3 step M4). The schedule run is a `claude -p` run
+# that uses Metricool through Dan's claude.ai connector, with every other
+# tool turned off. See app/social_schedule.py.
+
+brand_id: "7607067"         # the Metricool brand (blogId), from getBrandSettings
+# The connector's server name as `claude mcp list` shows it, with spaces as _.
+server: claude_ai_Metricool_Social_Media_Management
+agent: claude_code          # only Claude Code has the connector
+model: haiku                # a cheap model: the brief spells out every call

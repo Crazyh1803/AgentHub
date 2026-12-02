@@ -27,7 +27,8 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
+from app import autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
+from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -467,31 +468,88 @@ def _sketch_or_404(project, image: str) -> dict:
 # --- Publish panel (social projects, S3 step M3, Dan 2026-12-02) ----------------
 
 SOCIAL_TYPE = "social"
+SCHEDULE_STOPPED = "# Schedule run\n\nStopped before Metricool: the media could not be shared.\n"
 
 
 @app.post("/projects/{project_id}/posts/{name}/schedule", response_class=HTMLResponse)
-def schedule_post(request: Request, project_id: int, name: str, digest: str = Form("")) -> HTMLResponse:
+def schedule_post(request: Request, background: BackgroundTasks, project_id: int, name: str,
+                  digest: str = Form("")) -> Response:
     """Schedule: Dan approves exactly the files he saw (their hashes went
-    into the form), and the hub records that approval first. Sending to
-    Metricool is the schedule run (M4)."""
+    into the form). The hub records that approval first, then starts the
+    schedule run (app/social_schedule.py) and goes to its run page."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+        busy = _busy(conn, project_id)
     if project["type"] != SOCIAL_TYPE:
         raise HTTPException(status_code=404, detail="Not a social project")
     package = next((p for p in social_post.find(Path(project["path"])) if p.name == name), None)
     if package is None:
         raise HTTPException(status_code=404, detail="No such post")
     row = publish_record.row(package)
+    config = social_schedule.load_config()
     if not row["can_schedule"]:
         error = "It is already in Metricool." if row["scheduled"] else "Fix the problems first."
     elif digest != row["digest"]:
         error = "The files changed since this page was opened. Look them over again."
+    elif drive().status() != "connected":
+        error = "Connect Google Drive in Settings > Agents and tools first: Metricool takes media as links."
+    elif not config.brand_id:
+        error = "Set brand_id in config/metricool.yaml first."
+    elif config.agent not in adapters or not health.get(config.agent, False):
+        error = f"{config.agent} isn't available right now, and only it has the Metricool connector."
+    elif busy:
+        error = "This project already has a run in progress. Wait for it to finish."
     else:
-        posts = social_post.metricool_posts(package, {f: f for f in social_post.files(package)})
-        publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
-        row, error = publish_record.row(package), None
-    context = {"project": project, "post": row, "post_error": error}
-    return templates.TemplateResponse(request, "_publish_row.html", context)
+        error = None
+    if error:
+        context = {"project": project, "post": row, "post_error": error}
+        return templates.TemplateResponse(request, "_publish_row.html", context)
+    posts = social_schedule.pending(
+        social_post.metricool_posts(package, {f: f for f in social_post.files(package)}), row["scheduled"])
+    publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
+    with closing(connect(settings.db_path)) as conn:
+        task_id = create_task(conn, project_id, f"Schedule {name} in Metricool",
+                              f"Schedule post {name}: {', '.join(row['to_send'])}.", "other", config.agent)
+        run_id = start_run(conn, task_id, config.agent, config.model)
+    background.add_task(_schedule_run, run_id, project_id, Path(project["path"]), package,
+                        row["scheduled"], config)
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+def _schedule_run(run_id: int, project_id: int, folder: Path, package, done: list[dict], config) -> None:
+    """The background job: share the media on Drive, run the agent with only
+    the Metricool tools, then record its result lines. Never retries."""
+    try:
+        links = social_schedule.share_media(package, drive())
+    except gdrive.DriveError as exc:
+        execute_run(settings.db_path, run_id, _Refused(config.agent, f"Google Drive: {exc}"),
+                    SCHEDULE_STOPPED, folder)
+        return
+    posts = social_schedule.pending(social_post.metricool_posts(package, links), done)
+    adapter = copy.copy(adapters[config.agent])
+    adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
+    adapter.model = config.model
+    adapter.run_args = config.run_args()
+    note = f"schedule run: {config.agent} with only {', '.join(config.tool_names())}"
+    execute_run(settings.db_path, run_id, adapter, social_schedule.brief(package.name, posts, config), folder, note)
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    found = social_schedule.results(run["stdout"] or "")
+    publish_record.add_results(package.folder, found, run_id, datetime.now(timezone.utc))
+    _rescan(project_id, folder)
+
+
+@dataclasses.dataclass
+class _Refused:
+    """Stands in for the agent when the run stops before it (exit code 1)."""
+    name: str
+    message: str
+
+    def run(self, brief: str, workdir: Path):
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=0,
+                         exit_code=1, stdout="", stderr=self.message)
+
 
 def _project_goal(project) -> str:
     try:

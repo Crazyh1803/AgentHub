@@ -67,6 +67,7 @@ agent-hub/
     gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
     social_post.py   # (added, S3 M2) post packages: post.yaml, checks, hashes, Metricool post data
     publish_record.py # (added, S3 M3) a post's approvals and Metricool ids: metricool.json, publish-record.md
+    social_schedule.py # (added, S3 M4) the schedule run: Drive links, brief, Metricool result lines
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
@@ -1214,7 +1215,29 @@ the checker's problems, the file hashes and the Metricool state.
 **Schedule** (`POST /projects/{id}/posts/{name}/schedule`) shows only for a
 package with no problems and no Metricool uuid. The form carries a digest of
 the hashes Dan saw; if any file changed since, the click is refused. Else
-the approval is written to both files first. Sending to Metricool is M4.
+the approval is written to both files first. Before that it also needs Google
+Drive connected, `brand_id` in `config/metricool.yaml`, the Claude Code CLI
+healthy and no run in progress.
+
+**The schedule run** *(S3 step M4)*, `app/social_schedule.py`, in the
+background after the click (an ordinary run: brief file, snapshot and run
+commits, run page):
+
+1. The media and cover are shared on Google Drive. If that fails the run
+   fails before Metricool is touched.
+2. The brief gives the exact `getScheduledPosts` call for that day and one
+   exact `createScheduledPost` call per post (`info` as a JSON string).
+   Only networks not yet in `metricool.json` are sent, so after a partial
+   failure the button becomes **Schedule the rest**.
+3. `claude -p` on the configured cheap model (`haiku`) uses Metricool
+   through Dan's claude.ai connector. It runs in the default permission mode
+   with only those two tools in `--allowedTools`, so every other tool is
+   refused headless; the shell, file and web tools are also in
+   `--disallowedTools`. (`--tools ""` would hide the MCP tools too.)
+4. The agent ends with `METRICOOL:`, `DUPLICATE:` (same text and time
+   already queued: not created again) or `ERROR:` lines, each with a JSON
+   object. The hub adds made and found posts to `metricool.json` and every
+   line to `publish-record.md`. Nothing is retried.
 
 ## Themes
 

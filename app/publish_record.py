@@ -4,7 +4,8 @@ Two files in the post folder:
 
   metricool.json      the hub's own state, read back by the Publish panel:
                       {"approvals": [{"at", "hashes"}], "posts": [{"networks",
-                      "id", "uuid", "plannerUrl"}]}. M4 fills "posts".
+                      "id", "uuid", "plannerUrl", "run"}]}. The schedule
+                      run (app/social_schedule.py) fills "posts".
   publish-record.md   the human record the social conventions already ask
                       for. The hub only appends to it, never rewrites it.
 
@@ -16,7 +17,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from app import social_post
+from app import social_post, social_schedule
 
 STATE_FILE = "metricool.json"
 RECORD_FILE = "publish-record.md"
@@ -57,9 +58,36 @@ def approve(folder: Path, hashes: dict[str, str], posts: list[dict], at: datetim
     approval = {"at": at.isoformat(timespec="seconds"), "hashes": dict(sorted(hashes.items()))}
     data = state(folder)
     data["approvals"].append(approval)
-    (folder / STATE_FILE).write_bytes((json.dumps(data, indent=2) + "\n").encode("utf-8"))
+    _save_state(folder, data)
     _append_record(folder, _record_lines(approval, posts))
     return approval
+
+
+def _save_state(folder: Path, data: dict) -> None:
+    (folder / STATE_FILE).write_bytes((json.dumps(data, indent=2) + "\n").encode("utf-8"))
+
+
+def add_results(folder: Path, found: list[dict], run_id: int, at: datetime) -> None:
+    """Record what the schedule run reported (social_schedule.results):
+    posts made, or found already in the queue, go into metricool.json; every
+    line, errors too, is appended to publish-record.md."""
+    data = state(folder)
+    lines = ["", f"## Schedule run {run_id}, {at.isoformat(timespec='seconds')}", ""]
+    for item in found:
+        networks = ", ".join(item["networks"]) or "(none)"
+        if item["kind"] == "ERROR":
+            lines.append(f"- {networks}: error: {item.get('message', '')}")
+            continue
+        post = {key: item.get(key) for key in ("networks", "id", "uuid", "plannerUrl") if item.get(key)}
+        post |= {"run": run_id, "found_in_queue": item["kind"] == "DUPLICATE"}
+        data["posts"].append(post)
+        how = "already in the queue" if item["kind"] == "DUPLICATE" else "scheduled"
+        lines.append(f"- {networks}: {how}, id {item.get('id')}, uuid {item.get('uuid')}"
+                     + (f", {item['plannerUrl']}" if item.get("plannerUrl") else ""))
+    if not found:
+        lines.append("- No result from the run. Check Metricool before scheduling again.")
+    _save_state(folder, data)
+    _append_record(folder, lines)
 
 
 def _record_lines(approval: dict, posts: list[dict]) -> list[str]:
@@ -91,6 +119,7 @@ def row(package, now: datetime | None = None) -> dict:
     approval = last_approval(folder)
     made = scheduled(folder)
     when = social_post.publish_time(package)
+    to_send = social_schedule.pending(social_post.metricool_posts(package, _same_names(package)), made)         if not problems else []
     networks = []
     for name, options in package.networks.items():
         options = options if isinstance(options, dict) else {}
@@ -104,5 +133,11 @@ def row(package, now: datetime | None = None) -> dict:
         "media": media, "cover": str(package.data.get("cover") or ""), "networks": networks,
         "problems": problems, "hashes": hashes, "digest": digest(hashes),
         "approval": approval, "changed": bool(approval) and approval.get("hashes") != hashes,
-        "scheduled": made, "can_schedule": not problems and not made,
+        "scheduled": made, "to_send": [n for post in to_send for n in post["networks"]],
+        "can_schedule": bool(to_send),
     }
+
+
+def _same_names(package) -> dict[str, str]:
+    """Each file as its own "link", to build the posts without Drive."""
+    return {name: name for name in social_post.files(package)}
