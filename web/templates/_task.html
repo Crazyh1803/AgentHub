@@ -6,6 +6,9 @@
     The brief includes what earlier runs in this thread were asked, changed and reported.
     <a href="/projects/{{ project.id }}#task">Start a new task instead</a>
   </p>
+  {% if form.spent_agent %}
+  <p class="muted">{{ form.spent_agent }} is resting after hitting its usage limit, so the agent is set to auto.</p>
+  {% endif %}
   {% endif %}
   <p class="muted">To include a file in the brief, write its path in the description. Point at a file under Assets to see its path.</p>
   {% if error %}

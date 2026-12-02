@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import re
 from contextlib import closing
@@ -794,3 +795,42 @@ def test_without_qwen_plain_words_still_get_the_name_value_error(client, fake_to
     assert "Line 1 is not name=value" in response.text and "Rewrite with Qwen" not in response.text
     assert "Ollama is not running" in client.post("/projects/1/tool-params", data={
         "title": "Render", "description": "forty wide", "type": "other", "agent": "faketool"}).text
+
+
+class SpentAgent(FakeAgent):
+    """A CLI that answers with its usage-limit message."""
+
+    def run(self, brief, workdir):
+        result = super().run(brief, workdir)
+        return dataclasses.replace(result, exit_code=1, stdout="You've hit your 5-hour limit · resets 2:40pm")
+
+
+def test_a_run_that_hit_the_usage_limit_offers_another_agent(client, monkeypatch):
+    monkeypatch.setattr(main, "adapters", {"claude_code": SpentAgent(), "codex": FakeAgent()})
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    client.post("/projects/1/tasks", data={"title": "Add jumping", "description": "Space jumps.",
+                                           "type": "code", "agent": "claude_code"})
+    page = client.get("/runs/1").text
+    assert "claude_code hit its usage limit" in page
+    assert 'name="agent" value="codex">Retry with codex' in page
+    assert "Retry with claude_code" not in page     # it is resting
+
+    # The follow-up form leaves the resting agent to the router.
+    follow = client.get("/projects/1", params={"follow": 1}).text
+    assert "claude_code is resting" in follow
+
+    client.post("/projects/1/tasks", data={"title": "Add jumping", "description": "Space jumps.",
+                                           "type": "code", "agent": "codex", "follows_run_id": ""})
+    assert client.get("/runs/2").text.count("hit its usage limit") == 0
+    page = client.get("/runs/1").text
+    assert 'sent again as <a href="/runs/2">run #2</a> (codex)' in page
+    assert "Retry with codex" not in page
+
+
+def test_a_failed_run_without_a_usage_limit_offers_no_retry(client, monkeypatch):
+    monkeypatch.setattr(main, "adapters", {"claude_code": FakeAgent(exit_code=1), "codex": FakeAgent()})
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
+    assert "Retry with" not in client.get("/runs/1").text

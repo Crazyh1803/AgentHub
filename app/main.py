@@ -54,6 +54,7 @@ from app.runs import (
     list_runs,
     project_is_busy,
     recent_runs,
+    retried_as,
     start_run,
     thread_for,
 )
@@ -228,13 +229,18 @@ def project_page(request: Request, project_id: int, follow: int | None = None) -
         form = {}
         followed, _ = _followed_run(conn, project_id, str(follow or ""))
         if followed is not None:
+            # An agent resting after a usage limit can't take the follow-up:
+            # leave it to the router, which passes resting agents over.
+            spent = followed["agent"] in limits.resting()
+            agent = AUTO if spent else followed["agent"]
             form = {
                 "title": "Follow-up: " + followed["title"].removeprefix("Follow-up: "),
                 "type": followed["task_type"],
-                "agent": followed["agent"],
+                "agent": agent,
                 # Its model, if it is still in the list for that agent.
-                "model": followed["model"] if followed["model"] in model_choices(
+                "model": followed["model"] if not spent and followed["model"] in model_choices(
                     followed["agent"], CAPABILITIES_FILE) else "",
+                "spent_agent": followed["agent"] if spent else "",
                 "follows": str(followed["id"]),
                 "follows_title": followed["title"],
                 "previous_params": _previous_params(project, followed),
@@ -1176,6 +1182,8 @@ def _run_context(run_id: int) -> dict:
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
         next_runs = followed_by(conn, run_id) if run is not None else []
+        limited = run is not None and _limited(run)
+        retried = retried_as(conn, run) if limited else None
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     try:
@@ -1189,10 +1197,27 @@ def _run_context(run_id: int) -> dict:
         "is_tool": run["agent"] in tools or bool(run["command"]),
         "files_changed": json.loads(run["files_changed"] or "[]"),
         "next_runs": next_runs,
+        # Out of usage: send the same task to another agent (Dan, 2026-12-01).
+        "limited": limited,
+        "retried": retried,
+        "retry_agents": _retry_agents(run["agent"]) if limited and retried is None else [],
         "plan_id": run_id if plans.plan_path(Path(run["project_path"]), run_id).is_file() else None,
         # Keep polling after this run ends while its pipeline starts the next step.
         "pipeline_running": pipeline.is_active(run["project_id"]),
     }
+
+
+def _limited(run) -> bool:
+    """True if this finished agent run failed because its agent is out of usage."""
+    return (run["finished_at"] is not None and run["agent"] in adapters
+            and limits.hit_limit(run["exit_code"], run["stdout"], run["stderr"]))
+
+
+def _retry_agents(spent: str) -> list[str]:
+    """The agents a usage-limited run can be sent to instead: up, not
+    resting, not the one that ran out (never Ollama: it can't edit files)."""
+    resting = limits.resting()
+    return [name for name in _agents_up() if name != spent and name not in resting]
 
 
 # --- plans (v0.4) -------------------------------------------------------------

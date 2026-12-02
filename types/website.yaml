@@ -1,0 +1,21 @@
+name: website
+label: Website
+group: Social & web     # the sidebar heading for these projects
+group_order: 4
+folders: [notes, runs]
+default_agents:
+  code: codex
+  docs: claude_code
+  review: claude_code
+  images: comfyui
+  cheap: ollama
+tools: [git, comfyui]
+# Copied into project.yaml, so every brief carries it (Dan, 2026-12-01).
+conventions: >-
+  A static site served from the repo as it is (no build step unless the
+  repo has one). Keep links relative, update sitemap.xml when adding a
+  page, and never push to the live branch without the owner's go-ahead.
+checklist:
+  - Every page links back to home
+  - sitemap.xml lists new pages
+  - Checked in a browser before pushing

@@ -484,6 +484,15 @@ agent, the reason, and who was skipped and why (for the UI and the run log).
   restart forgets it. Both single runs (`_run_and_rescan`) and plan steps
   (`plans.rest_if_limited()`) set it. Seen before the change: plan 94 in
   Super Sammy sent step 12 to an out-of-usage Claude three times.
+- *(added, Dan 2026-12-01)* Single tasks get the same way out. The run page
+  of an agent run that failed with a usage-limit reply (`_limited()`) says
+  so and shows "Retry with <agent>" for each agent that is up, not resting
+  and not Ollama (`_retry_agents()`). The buttons post the task's title,
+  description, type and thread to `POST /projects/<id>/tasks`, so a retry
+  is an ordinary new task. Once a later run in the project has the same
+  title and description (`runs.retried_as()`: a retry, or a plan step
+  re-routed), the page links to it instead. A follow-up of a run whose
+  agent is resting starts with the agent set to auto and says why.
 
 ## Tasks and runs *(added)*
 
@@ -1114,7 +1123,7 @@ beside the content (above it in windows narrower than 48rem).
   Projects are listed pinned first, then by latest activity (the newest task,
   else `created_at`). The current project is marked.
 - *(added, v0.4, Dan 2026-11-29)* Projects are grouped by their type's
-  `group` and `group_order` (`types/*.yaml`: Games, Apps, Print & model);
+  `group` and `group_order` (`types/*.yaml`: Games, Apps, Print & model, and *(Dan 2026-12-01)* Social & web for the `social` and `website` types);
   a type without one, or a deleted type, goes under "Other" at the end
   (`projects.sidebar_groups()`). Each group is a `<details>`, open by
   default; `sidebar.js` keeps the closed groups' keys in the

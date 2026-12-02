@@ -81,6 +81,18 @@ def list_runs(conn: sqlite3.Connection, project_id: int) -> list[sqlite3.Row]:
     ).fetchall()
 
 
+def retried_as(conn: sqlite3.Connection, run) -> sqlite3.Row | None:
+    """The first later run in the same project of a task with the same title
+    and description: this run was already sent again (a retry, or a plan
+    step re-routed after a usage limit). None if not."""
+    return conn.execute(
+        "SELECT runs.id, runs.agent FROM runs JOIN tasks ON tasks.id = runs.task_id "
+        "WHERE tasks.project_id = ? AND tasks.title = ? AND tasks.description = ? "
+        "AND runs.id > ? ORDER BY runs.id LIMIT 1",
+        (run["project_id"], run["title"], run["description"], run["id"]),
+    ).fetchone()
+
+
 def followed_by(conn: sqlite3.Connection, run_id: int) -> list[sqlite3.Row]:
     """The runs whose task follows up on this run (a follow-up, or the next
     pipeline step), oldest first."""
