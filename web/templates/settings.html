@@ -46,6 +46,20 @@
   <p class="muted">Found when the hub started. "Available" means the CLI is installed and logged in, or the tool is installed (and running, for ComfyUI and the printer). Fix one, then press Recheck.</p>
   {% include "_health.html" %}
 </section>
+<section id="gdrive" class="panel">
+  <h2>Google Drive</h2>
+  <p class="muted">For social posts: Metricool only takes media as a link, so the hub uploads a post's media to <strong>{{ gdrive_folder }}</strong> in your Drive and shares it with anyone who has the link. The hub can only see the files it made.</p>
+  {% if gdrive_message %}<p role="status">{{ gdrive_message }}</p>{% endif %}
+  {% if gdrive_status == "no client" %}
+  <p>Not set up. Make a Google Cloud OAuth client of type <em>Desktop app</em> with the Drive API turned on, download its JSON and save it as <code>{{ gdrive_client_file }}</code>, then come back here. The README's "Google Drive" section has the steps.</p>
+  {% elif gdrive_status == "not connected" %}
+  <p>Not connected.</p>
+  <p><a class="button" href="/settings/gdrive/connect">Connect Google Drive</a></p>
+  {% else %}
+  <p>Connected.</p>
+  <form method="post" action="/settings/gdrive/disconnect"><button type="submit" class="quiet">Disconnect</button></form>
+  {% endif %}
+</section>
 {% elif tab == "project" %}
 {% include "_agent_tools.html" %}
 {% if not standing %}{% include "_delete.html" %}{% endif %}

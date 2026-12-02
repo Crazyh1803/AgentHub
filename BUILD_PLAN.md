@@ -755,7 +755,7 @@ are not offered in the add-project forms.
         (Drive for desktop is installed, G:\My Drive). Metricool needs
         Google Drive linked in its own settings to fetch Drive links
       - Steps (proposed, each tested and reviewed on its own):
-        - [ ] M1. **Drive links** (`app/gdrive.py`, urllib, no new
+        - [x] M1. **Drive links** (`app/gdrive.py`, urllib, no new
               dependency). Uploads a file to a `AgentHub posts` Drive folder
               through the Drive API (no waiting on the sync app), shares it
               "anyone with the link", returns the link. Scope `drive.file`:

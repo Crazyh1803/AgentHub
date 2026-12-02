@@ -195,6 +195,33 @@ to `~/.claude/usage_snapshot.json` (`usage.snapshot` in
 `config/capabilities.yaml`). It only updates while an interactive Claude Code
 session is open; the gauge says how old the reading is. No tokens are used.
 
+### Google Drive, for social post media
+
+Metricool only takes a post's video or image as a public link, so the hub
+uploads it to a folder in your Google Drive (`AgentHub posts`, set in
+`config/gdrive.yaml`) and shares it with anyone who has the link. The hub
+asks only for `drive.file`: it sees the files it made and nothing else in
+your Drive. Once, in a browser:
+
+1. Go to https://console.cloud.google.com/, make a project (e.g. "Agent
+   Hub"), and in **APIs & Services > Library** turn on the **Google Drive
+   API**.
+2. **APIs & Services > OAuth consent screen** (Google Auth platform):
+   user type **External**, your own email as the support and developer
+   contact, and add your Google account under **Test users**. Leaving it
+   in testing is fine for one person, but Google then ends the sign-in
+   after 7 days; to avoid reconnecting weekly, press **Publish app**
+   (no verification is needed for your own use, you just see an
+   "unverified app" warning when you connect).
+3. **Credentials > Create credentials > OAuth client ID**, type
+   **Desktop app**. Download its JSON and save it as
+   `<data folder>/gdrive/client_secret.json` (the data folder is the one
+   holding `hub.db`, in `config/settings.yaml`). It is never committed.
+4. In the hub: **Settings > Agents and tools > Connect Google Drive**, sign
+   in and allow access. The browser comes back to the hub.
+5. In Metricool, link Google Drive in your account settings, so it can
+   fetch Drive links.
+
 ## Problems
 
 - **"Git does not know who you are yet"** when creating a project. Run these

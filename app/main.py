@@ -7,6 +7,7 @@ import json
 import sys
 import threading
 import time
+import urllib.parse
 from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, ideas, launch, sketchbook, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
+from app import autoclose, gdrive, ideas, launch, sketchbook, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -1023,7 +1024,8 @@ SETTINGS_TABS = {"general": "General", "agents": "Agents and tools", "project": 
 
 
 @app.get("/settings", response_class=HTMLResponse)
-def settings_page(request: Request, tab: str = "general", project: int | None = None) -> HTMLResponse:
+def settings_page(request: Request, tab: str = "general", project: int | None = None,
+                  gdrive: str = "") -> HTMLResponse:
     """The hub's settings (v0.4 L3), in tabs: General, Agents and tools, and
     This project (Agent tools, Delete) when opened from a project."""
     row = None
@@ -1036,10 +1038,61 @@ def settings_page(request: Request, tab: str = "general", project: int | None = 
     context = {"tab": tab, "tabs": tabs, "project": row,
                "current_project_id": row["id"] if row else None,
                "close_with_browser_saved": _close_with_browser_saved()}
+    if tab == "agents":
+        context |= {"gdrive_status": drive().status(), "gdrive_message": gdrive,
+                    "gdrive_client_file": drive().client_file, "gdrive_folder": drive().folder}
     if tab == "project":
         context |= _agent_tools_context(row)
         context["standing"] = is_standing(load_types(TYPES_DIR).get(row["type"]))
     return _page(request, "settings.html", context)
+
+
+# --- Google Drive (S3 step M1, Dan 2026-12-02) ----------------------------------
+
+_drive = None
+
+
+def drive() -> gdrive.Drive:
+    """The hub's Drive helper; one per process, so a sign-in's state survives
+    until Google sends the browser back."""
+    global _drive
+    data_dir = settings.db_path.parent / "gdrive"
+    if _drive is None or _drive.data_dir != data_dir:
+        _drive = gdrive.Drive(data_dir, gdrive.folder_name())
+    return _drive
+
+
+@app.get("/settings/gdrive/connect")
+def gdrive_connect(request: Request) -> Response:
+    """Send the browser to Google to connect Drive; it comes back to the callback."""
+    redirect = str(request.url_for("gdrive_callback"))
+    try:
+        url = drive().sign_in_url(redirect)
+    except gdrive.DriveError as exc:
+        return _gdrive_back(str(exc))
+    return Response(status_code=303, headers={"Location": url})
+
+
+@app.get("/settings/gdrive/callback", name="gdrive_callback")
+def gdrive_callback(state: str = "", code: str = "", error: str = "") -> Response:
+    if error or not code:
+        return _gdrive_back(f"Google Drive was not connected ({error or 'no code'}).")
+    try:
+        drive().finish_sign_in(state, code)
+    except gdrive.DriveError as exc:
+        return _gdrive_back(str(exc))
+    return _gdrive_back("Google Drive is connected.")
+
+
+@app.post("/settings/gdrive/disconnect")
+def gdrive_disconnect() -> Response:
+    drive().disconnect()
+    return _gdrive_back("Google Drive is disconnected. Files already shared stay on Drive.")
+
+
+def _gdrive_back(message: str) -> Response:
+    query = urllib.parse.urlencode({"tab": "agents", "gdrive": message})
+    return Response(status_code=303, headers={"Location": f"/settings?{query}#gdrive"})
 
 
 @app.post("/settings/close-with-browser", response_class=HTMLResponse)

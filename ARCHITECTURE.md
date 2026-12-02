@@ -64,6 +64,7 @@ agent-hub/
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project
+    gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
@@ -1142,6 +1143,30 @@ project the hub keeps. Still five concepts: it is an ordinary project.
     (non-standing) project's `assets/generated/sketchbook/`, never over a
     file and never into `assets/final/`, then rescans that project. Not
     committed there: its next run's snapshot commits it.
+
+## Google Drive links *(added, S3 step M1, Dan 2026-12-02)*
+
+`app/gdrive.py`, for the Metricool steps (Metricool takes media only as a
+public link). `Drive.share_file(path)` uploads the file to the folder named
+in `config/gdrive.yaml` (made on first use, its id remembered in the token
+file), adds an "anyone with the link" reader permission, and returns
+`https://drive.google.com/file/d/<id>/view?usp=sharing`. Each call uploads a
+new copy. The upload is resumable, sent in one PUT.
+
+- **Scope** `drive.file` only: the hub sees what it made, so a folder of the
+  same name made by hand is not reused.
+- **Sign-in:** OAuth for a desktop client with PKCE. `GET
+  /settings/gdrive/connect` sends the browser to Google with the hub's own
+  `/settings/gdrive/callback` as the loopback redirect; the callback trades
+  the code for tokens. The state lives in the one `Drive` object of the
+  process (`main.drive()`), so only the latest sign-in counts. Access
+  tokens are refreshed when expired; `invalid_grant` forgets the sign-in.
+- **Secrets** stay in `<data>/gdrive/` (gitignored): `client_secret.json`
+  (Dan downloads it from Google Cloud) and `token.json`. Settings >
+  Agents and tools shows not set up / not connected / connected, with
+  Connect and Disconnect.
+- All HTTP goes through `Drive.http` (plain urllib), which the tests replace
+  with a fake Google.
 
 ## Themes
 
