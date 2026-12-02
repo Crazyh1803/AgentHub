@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yaml
 from fastapi import (
     BackgroundTasks,
     FastAPI,
@@ -25,7 +26,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, launch, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
+from app import autoclose, ideas, launch, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -33,8 +34,11 @@ from app.heavy_lock import run_with_lock
 from app.packer import OUTPUT_RULES, budget_for, build_brief
 from app.projects import (
     ProjectError,
+    addable_types,
     create_project,
     delete_project,
+    ensure_standing,
+    is_standing,
     get_project,
     import_project,
     list_projects,
@@ -138,6 +142,9 @@ async def lifespan(app: FastAPI):
     with closing(connect(settings.db_path)) as conn:
         init_db(conn)
         fail_unfinished_runs(conn)
+        # Ideas and Sketchbook always exist (Dan, 2026-12-02).
+        for problem in ensure_standing(conn, settings.projects_root, load_types(TYPES_DIR)):
+            print(f"Agent Hub: could not create a standing project: {problem}", file=sys.stderr)
     health.update(check_health(adapters))
     tool_health.update(check_tools(tools))
     if settings.close_with_browser:
@@ -221,9 +228,12 @@ def add_existing_folder(
 
 
 @app.get("/projects/{project_id}", response_class=HTMLResponse)
-def project_page(request: Request, project_id: int, follow: int | None = None) -> HTMLResponse:
+def project_page(request: Request, project_id: int, follow: int | None = None,
+                 from_idea: int = 0) -> HTMLResponse:
     """The project page. With ?follow=<run id> the task form starts as a
-    follow-up of that run: same agent and model, linked to its thread."""
+    follow-up of that run: same agent and model, linked to its thread.
+    With ?from_idea=1 (a project just made from an idea) Make a plan starts
+    with the project's goal."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         form = {}
@@ -257,7 +267,78 @@ def project_page(request: Request, project_id: int, follow: int | None = None) -
             "play_choices": launch.choices(Path(project["path"]), project_id,
                                            launch.godot_program(CAPABILITIES_FILE)),
         }
+        if project["type"] == IDEAS_TYPE:
+            context |= _ideas_context(conn, project)
+    if from_idea:
+        context["plan_description"] = ideas.plan_text(_project_goal(project))
     return _page(request, "project.html", context)
+
+
+# --- Ideas (standing project, Dan 2026-12-02) -----------------------------------
+
+IDEAS_TYPE = "ideas"
+
+
+@app.get("/projects/{project_id}/ideas/{root}/promote", response_class=HTMLResponse)
+def promote_form(request: Request, project_id: int, root: int) -> HTMLResponse:
+    """Make this a project: the form, prefilled from the idea."""
+    with closing(connect(settings.db_path)) as conn:
+        project, thread = _idea_or_404(conn, project_id, root)
+    form = ideas.defaults(thread, load_types(TYPES_DIR), settings.projects_root)
+    return _promote_response(request, project, thread, form)
+
+
+@app.post("/projects/{project_id}/ideas/{root}/promote", response_class=HTMLResponse)
+def promote_idea(request: Request, project_id: int, root: int, name: str = Form(""),
+                 type: str = Form(""), goal: str = Form("")) -> Response:
+    """Create the project with the thread in notes/idea.md, mark the idea,
+    and open the new project with Make a plan prefilled."""
+    types = load_types(TYPES_DIR)
+    form = {"name": name, "type": type, "goal": goal}
+    with closing(connect(settings.db_path)) as conn:
+        project, thread = _idea_or_404(conn, project_id, root)
+        try:
+            if type not in {t["name"] for t in addable_types(types)}:
+                raise ProjectError("Pick a project type.")
+            folder = create_project(conn, settings.projects_root, types[type], name, goal,
+                                    files={"notes/idea.md": ideas.transcript(thread)})
+            new_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            scan_project(conn, new_id, folder)
+        except ProjectError as exc:
+            return _promote_response(request, project, thread, form, str(exc))
+    ideas.mark_promoted(Path(project["path"]), root, name.strip())
+    return Response(headers={"HX-Redirect": f"/projects/{new_id}?from_idea=1"})
+
+
+def _ideas_context(conn, project) -> dict:
+    """The Ideas page: its threads, and which became projects (name -> id)."""
+    made = ideas.promoted(Path(project["path"]))
+    ids = {row["name"]: row["id"] for row in list_projects(conn)}
+    return {"idea_threads": ideas.threads(list_runs(conn, project["id"])),
+            "promoted": {root: (name, ids.get(name)) for root, name in made.items()},
+            "qwen_up": health.get("ollama", False)}
+
+
+def _idea_or_404(conn, project_id: int, root: int):
+    project = _project_or_404(conn, project_id)
+    thread = ideas.find(list_runs(conn, project_id), root)
+    if project["type"] != IDEAS_TYPE or thread is None:
+        raise HTTPException(status_code=404, detail="Idea not found")
+    return project, thread
+
+
+def _promote_response(request, project, thread, form: dict, error: str | None = None) -> HTMLResponse:
+    context = {"project": project, "thread": thread, "promote": form, "error": error,
+               "types": addable_types(load_types(TYPES_DIR))}
+    return templates.TemplateResponse(request, "_promote.html", context)
+
+
+def _project_goal(project) -> str:
+    try:
+        data = yaml.safe_load((Path(project["path"]) / "project.yaml").read_text(encoding="utf-8"))
+        return str((data or {}).get("goal") or "")
+    except (OSError, yaml.YAMLError):
+        return ""
 
 
 @app.post("/projects/{project_id}/launch", response_class=HTMLResponse)
@@ -746,7 +827,9 @@ def remove_project(request: Request, project_id: int, delete_folder: str = Form(
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         error = None
-        if _busy(conn, project_id):
+        if is_standing(load_types(TYPES_DIR).get(project["type"])):
+            error = f"{project['name']} is a standing project; the hub keeps it."
+        elif _busy(conn, project_id):
             error = "This project has a run in progress. Wait for it to finish."
         else:
             try:
@@ -819,6 +902,7 @@ def settings_page(request: Request, tab: str = "general", project: int | None = 
                "close_with_browser_saved": _close_with_browser_saved()}
     if tab == "project":
         context |= _agent_tools_context(row)
+        context["standing"] = is_standing(load_types(TYPES_DIR).get(row["type"]))
     return _page(request, "settings.html", context)
 
 
@@ -924,7 +1008,7 @@ def _projects_context(conn, form: dict | None = None, error: str | None = None) 
     return {
         "has_projects": bool(list_projects(conn)),
         "created": None,
-        "types": load_types(TYPES_DIR).values(),
+        "types": addable_types(load_types(TYPES_DIR)),
         "form": form or {},
         "error": error,
         "import_form": {},

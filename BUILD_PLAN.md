@@ -695,3 +695,28 @@ from the hub yet), then L3-L6.
 - **Last, before going public:** Grok adapter (xAI API, paid per token).
   Only once Dan decides to spend on it; the browser fallback in the spec
   stays out (official APIs and CLIs only, rule 7).
+
+## Standing projects (decided by Dan, 2026-12-02; steps S1-S3)
+
+Next after the social and website types: two projects that always exist,
+then the Metricool scheduling tool. Still five concepts: both are ordinary
+projects of two new types marked `standing: true`. The hub creates each at
+startup if it is missing, pins it, and refuses to delete it; standing types
+are not offered in the add-project forms.
+
+- [x] S1. **Ideas** (`types/ideas.yaml`), for spitballing. An idea is a
+      task thread answered by Qwen (free, local); follow-ups continue the
+      thread, and **Give to agent** sends the next reply through the router
+      (uses tokens). **Make this a project** opens a form prefilled with a
+      name from the idea's title, a guessed type and the idea as the goal.
+      Creating it saves the whole thread as `notes/idea.md` in the first
+      commit, opens the new project with Make a plan prefilled, and marks
+      the idea promoted with a link (`notes/promoted.json` in Ideas).
+      Done when: tests for creating the standing projects (once, pinned,
+      not deletable), the idea list, and promoting an idea
+- [ ] S2. **Sketchbook** (`types/sketchbook.yaml`), for one-off images.
+      A prompt box runs ComfyUI; the page is a gallery. Each image offers
+      **Again** (new seed, or another quality position), **Rewrite with
+      Qwen** for the prompt, and **Send to project** (copies it into that
+      project's `assets/generated/`, never `assets/final/`)
+- [ ] S3. Metricool scheduling tool (to be designed with Dan)

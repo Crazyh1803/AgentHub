@@ -33,7 +33,7 @@ def git(folder, *args):
 
 
 def test_load_types_reads_the_templates():
-    assert set(TYPES) == {"game", "utility", "3d-print", "social", "website"}
+    assert set(TYPES) == {"game", "utility", "3d-print", "social", "website", "ideas"}
     assert TYPES["game"]["label"] == "Game"
     assert "scad" in TYPES["3d-print"]["folders"]
 
@@ -300,7 +300,7 @@ def test_sidebar_groups_follow_the_type_group_and_order(conn, settings):
 def test_the_shipped_types_each_name_a_sidebar_group():
     assert {t["name"]: t["group"] for t in TYPES.values()} == {
         "game": "Games", "utility": "Apps", "3d-print": "Print & model",
-        "social": "Social & web", "website": "Social & web"}
+        "social": "Social & web", "website": "Social & web", "ideas": "Notebook"}
 
 
 def test_social_and_website_share_a_sidebar_group_and_carry_conventions():

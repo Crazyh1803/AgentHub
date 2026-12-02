@@ -11,6 +11,9 @@
   <p class="muted folder"><code>{{ project.path }}</code></p>
 </section>
 
+{% if idea_threads is defined %}
+{% include "_ideas.html" %}
+{% else %}
 {% set next = "task" if form.follows else "plan" %}
 <div class="tab-group" data-tabs="next">
   <nav class="tabs" role="tablist" aria-label="What next?">
@@ -21,6 +24,7 @@
   <div data-panel="plan" {% if next != "plan" %}hidden{% endif %}>{% include "_plan_form.html" %}</div>
   <div data-panel="task" {% if next != "task" %}hidden{% endif %}>{% include "_task.html" %}</div>
 </div>
+{% endif %}
 
 {% if pipeline_steps %}{% include "_pipeline.html" %}{% endif %}
 {% if has_printer %}{% include "_printer.html" %}{% endif %}

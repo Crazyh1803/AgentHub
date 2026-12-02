@@ -62,6 +62,7 @@ agent-hub/
     play.py          # (added, v0.4 W3) which project files the Play button may serve
     launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
+    ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
@@ -1089,6 +1090,39 @@ third-party blender-mcp / openscad-mcp / comfyui-mcp-server).
   inside the project (the Blender tool runs only the hub's script, not
   arbitrary Python).
 
+## Standing projects: Ideas *(added, Dan 2026-12-02)*
+
+A type with `standing: true` (`types/ideas.yaml`; Sketchbook next) has one
+project the hub keeps. Still five concepts: it is an ordinary project.
+
+- **Created at startup** (`projects.ensure_standing()`, from `lifespan`):
+  each standing type with no project gets one named after its label, pinned.
+  A folder of that name that isn't a project yet is added with
+  `import_project()`, never replaced. Problems (git not configured) are
+  printed and the hub starts anyway.
+- **Kept:** `POST /projects/<id>/delete` refuses a standing project, the
+  Settings tab hides Delete, and the add-project forms list only
+  `addable_types()`.
+- **Ideas page:** for the `ideas` type, `project.html` shows `_ideas.html`
+  instead of What next?: a New idea form and the idea threads
+  (`ideas.threads()`: runs grouped by the first run of their follow-up
+  chain, newest first). Both forms post to the ordinary
+  `POST /projects/<id>/tasks` as `docs` tasks: **Ask Qwen** / **Reply**
+  send `agent=ollama` (free), **Give to agent** sends `auto` (router,
+  tokens). A reply follows the thread's latest run, so the brief carries
+  the thread as any follow-up does. The type's `conventions` tell the
+  worker to spitball, not build.
+- **Make this a project:** `GET .../ideas/<root run>/promote` returns
+  `_promote.html`, prefilled by `ideas.defaults()` (name from the title,
+  made valid and unused; type by words of the type names and labels found in the
+  idea, else `utility`; goal = the idea's first message).
+  `POST` creates the project with `create_project(..., files=)`, which puts
+  the thread (`ideas.transcript()`) in `notes/idea.md` before the first
+  commit, records `root run id -> project name` in the Ideas folder's
+  `notes/promoted.json`, and redirects to `/projects/<new>?from_idea=1`,
+  where Make a plan starts with the goal. The idea then links to the
+  project and loses the button.
+
 ## Themes
 
 A theme is one CSS file that sets variables only: `--bg`, `--panel`, `--text`, `--muted`, `--accent`, `--font-ui`, `--font-mono`, `--radius`. The UI uses those variables and nothing else for colour and type. Hackers = black background, neon green/cyan, monospace, scanline overlay; Comfy = warm neutrals, rounded corners, a sans-serif UI font.
@@ -1123,7 +1157,7 @@ beside the content (above it in windows narrower than 48rem).
   Projects are listed pinned first, then by latest activity (the newest task,
   else `created_at`). The current project is marked.
 - *(added, v0.4, Dan 2026-11-29)* Projects are grouped by their type's
-  `group` and `group_order` (`types/*.yaml`: Games, Apps, Print & model, and *(Dan 2026-12-01)* Social & web for the `social` and `website` types);
+  `group` and `group_order` (`types/*.yaml`: Games, Apps, Print & model, and *(Dan 2026-12-01)* Social & web for the `social` and `website` types, and *(Dan 2026-12-02)* Notebook, order 0, for the standing Ideas project);
   a type without one, or a deleted type, goes under "Other" at the end
   (`projects.sidebar_groups()`). Each group is a `<details>`, open by
   default; `sidebar.js` keeps the closed groups' keys in the

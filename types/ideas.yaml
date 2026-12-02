@@ -1,0 +1,19 @@
+name: ideas
+label: Ideas
+# Standing (Dan, 2026-12-02): the hub creates one at startup, pins it and
+# never deletes it. Not offered in the add-project forms.
+standing: true
+group: Notebook         # the sidebar heading; first, above the type groups
+group_order: 0
+folders: [notes, runs]
+default_agents:
+  docs: ollama            # spitballing is free: Qwen answers, Give to agent costs tokens
+  cheap: ollama
+  code: claude_code
+  review: codex
+tools: [git]
+conventions: >-
+  This project is a scratchpad for spitballing ideas, not for building them.
+  Answer like a thoughtful collaborator: develop the idea, suggest angles and
+  variations, name the risks and open questions, and end with one or two
+  questions back. Keep it short and plain. No code unless asked.

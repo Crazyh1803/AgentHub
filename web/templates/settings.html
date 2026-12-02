@@ -48,6 +48,6 @@
 </section>
 {% elif tab == "project" %}
 {% include "_agent_tools.html" %}
-{% include "_delete.html" %}
+{% if not standing %}{% include "_delete.html" %}{% endif %}
 {% endif %}
 {% endblock %}

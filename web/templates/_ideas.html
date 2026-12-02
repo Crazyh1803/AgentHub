@@ -1,0 +1,74 @@
+{# The Ideas project (standing, Dan 2026-12-02): new idea, then the threads. #}
+<section id="new-idea" class="panel">
+  <h2>New idea</h2>
+  <p class="muted">Qwen answers on this computer, so spitballing costs no tokens{% if not qwen_up %} (Ollama isn't running right now: start it, or use Give to agent){% endif %}. Give to agent sends it to an agent through the router and uses tokens.</p>
+  <form hx-post="/projects/{{ project.id }}/tasks" hx-target="#new-idea" hx-swap="outerHTML">
+    <input type="hidden" name="type" value="docs">
+    <label>
+      Title
+      <input type="text" name="title" required placeholder="e.g. A cozy fishing game">
+    </label>
+    <label>
+      The idea
+      <textarea name="description" rows="4" placeholder="Whatever you have so far, in your own words"></textarea>
+    </label>
+    <div class="actions">
+      <button type="submit" name="agent" value="ollama" hx-disabled-elt="this">Ask Qwen</button>
+      <button type="submit" name="agent" value="auto" class="quiet" hx-disabled-elt="this">Give to agent</button>
+    </div>
+  </form>
+</section>
+
+<section id="ideas" class="panel">
+  <h2>Ideas <span class="muted">{{ idea_threads|length }}</span></h2>
+  {% if not idea_threads %}<p class="muted">No ideas yet.</p>{% endif %}
+  {% for thread in idea_threads %}
+  {% set last = thread.last %}
+  {% set made = promoted.get(thread.root) %}
+  <article class="idea" id="idea-{{ thread.root }}">
+    <div class="idea-head">
+      <h3>{{ thread.title }}</h3>
+      <span class="muted">
+        {{ thread.runs|length }} message{{ "s" if thread.runs|length != 1 }} ·
+        <a href="/runs/{{ last.id }}">#{{ last.id }}</a> {{ last.agent }} ·
+        {% with run = last %}{% include "_run_status.html" %}{% endwith %}
+      </span>
+    </div>
+    {% if made %}
+    <p>Became a project:
+      {% if made[1] %}<a href="/projects/{{ made[1] }}">{{ made[0] }}</a>{% else %}{{ made[0] }} <span class="muted">(no longer in the hub)</span>{% endif %}</p>
+    {% endif %}
+    {% if last.stdout %}<div class="idea-reply">{{ last.stdout }}</div>{% endif %}
+    {% if thread.runs|length > 1 %}
+    <details>
+      <summary class="muted">Whole thread</summary>
+      {% for run in thread.runs %}
+      <p class="muted">You (#{{ run.id }})</p>
+      <div class="idea-reply mine">{{ run.description or run.title }}</div>
+      {% if run.stdout %}<p class="muted">{{ run.agent }}</p><div class="idea-reply">{{ run.stdout }}</div>{% endif %}
+      {% endfor %}
+    </details>
+    {% endif %}
+    {% if last.finished_at is not none %}
+    <form hx-post="/projects/{{ project.id }}/tasks" hx-target="#idea-{{ thread.root }}" hx-swap="outerHTML">
+      <input type="hidden" name="type" value="docs">
+      <input type="hidden" name="title" value="Follow-up: {{ thread.title }}">
+      <input type="hidden" name="follows_run_id" value="{{ last.id }}">
+      <label>
+        Reply
+        <textarea name="description" rows="2" required></textarea>
+      </label>
+      <div class="actions">
+        <button type="submit" name="agent" value="ollama" hx-disabled-elt="this">Reply</button>
+        <button type="submit" name="agent" value="auto" class="quiet" hx-disabled-elt="this" title="Uses tokens">Give to agent</button>
+        {% if not made %}
+        <button type="button" class="quiet" hx-get="/projects/{{ project.id }}/ideas/{{ thread.root }}/promote"
+                hx-target="#promote-{{ thread.root }}" hx-swap="innerHTML">Make this a project</button>
+        {% endif %}
+      </div>
+    </form>
+    <div id="promote-{{ thread.root }}"></div>
+    {% endif %}
+  </article>
+  {% endfor %}
+</section>
