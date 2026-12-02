@@ -988,3 +988,19 @@ nav.tabs button[aria-selected="true"] {
   margin: 0.25rem 0 0.75rem;
 }
 .idea-reply.mine { color: var(--muted); }
+
+/* Sketchbook (standing project, Dan 2026-12-02) */
+.sketch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 1rem;
+}
+.sketch { margin: 0; }
+.sketch img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+}
+.sketch figcaption p { margin: 0.4rem 0; overflow-wrap: anywhere; }
+.sketch .actions { flex-wrap: wrap; }

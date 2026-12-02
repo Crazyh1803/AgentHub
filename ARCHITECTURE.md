@@ -63,6 +63,7 @@ agent-hub/
     launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
+    sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
@@ -1090,9 +1091,9 @@ third-party blender-mcp / openscad-mcp / comfyui-mcp-server).
   inside the project (the Blender tool runs only the hub's script, not
   arbitrary Python).
 
-## Standing projects: Ideas *(added, Dan 2026-12-02)*
+## Standing projects: Ideas and Sketchbook *(added, Dan 2026-12-02)*
 
-A type with `standing: true` (`types/ideas.yaml`; Sketchbook next) has one
+A type with `standing: true` (`types/ideas.yaml`, `types/sketchbook.yaml`) has one
 project the hub keeps. Still five concepts: it is an ordinary project.
 
 - **Created at startup** (`projects.ensure_standing()`, from `lifespan`):
@@ -1122,6 +1123,25 @@ project the hub keeps. Still five concepts: it is an ordinary project.
   `notes/promoted.json`, and redirects to `/projects/<new>?from_idea=1`,
   where Make a plan starts with the goal. The idea then links to the
   project and loses the button.
+- **Sketchbook page:** for the `sketchbook` type, `project.html` shows
+  `_sketchbook.html`: the prompt box (`_sketch_form.html`) and a gallery.
+  - **Draw** (`POST .../sketches`) is an ordinary ComfyUI tool run, started
+    by `_start_task()` (shared with `POST .../tasks`), with parameters from
+    `sketchbook.params()`: the prompt on one line, `out=sketches`, `count`
+    1-4. The browser goes to the run page.
+  - The **gallery** is read from the sidecar `.json` files the ComfyUI tool
+    writes (`sketchbook.gallery()`, newest 60), so nothing new is stored;
+    images are served by the Play route.
+  - **Again** reruns an image's prompt and workflow with a new seed. There is
+    no quality choice: `config/quality.yaml` has nothing for ComfyUI yet.
+  - **Change prompt** loads an image's prompt into the box. **Rewrite with
+    Qwen** (`.../sketches/rewrite`, `_ask_qwen()`, shared with the task
+    form's rewrite) turns plain words, or a change to that image, into a
+    prompt and puts it in the box; nothing is drawn until Draw.
+  - **Send to project** copies the image and its sidecar into another
+    (non-standing) project's `assets/generated/sketchbook/`, never over a
+    file and never into `assets/final/`, then rescans that project. Not
+    committed there: its next run's snapshot commits it.
 
 ## Themes
 
@@ -1157,7 +1177,7 @@ beside the content (above it in windows narrower than 48rem).
   Projects are listed pinned first, then by latest activity (the newest task,
   else `created_at`). The current project is marked.
 - *(added, v0.4, Dan 2026-11-29)* Projects are grouped by their type's
-  `group` and `group_order` (`types/*.yaml`: Games, Apps, Print & model, and *(Dan 2026-12-01)* Social & web for the `social` and `website` types, and *(Dan 2026-12-02)* Notebook, order 0, for the standing Ideas project);
+  `group` and `group_order` (`types/*.yaml`: Games, Apps, Print & model, and *(Dan 2026-12-01)* Social & web for the `social` and `website` types, and *(Dan 2026-12-02)* Notebook, order 0, for the standing Ideas and Sketchbook projects);
   a type without one, or a deleted type, goes under "Other" at the end
   (`projects.sidebar_groups()`). Each group is a `<details>`, open by
   default; `sidebar.js` keeps the closed groups' keys in the

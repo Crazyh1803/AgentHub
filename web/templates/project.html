@@ -13,6 +13,8 @@
 
 {% if idea_threads is defined %}
 {% include "_ideas.html" %}
+{% elif sketches is defined %}
+{% include "_sketchbook.html" %}
 {% else %}
 {% set next = "task" if form.follows else "plan" %}
 <div class="tab-group" data-tabs="next">

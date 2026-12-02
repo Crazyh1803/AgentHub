@@ -1,0 +1,33 @@
+{# Sketchbook (standing, Dan 2026-12-02): the prompt box. htmx swaps it on an error or a rewrite. #}
+<section id="sketch-form" class="panel">
+  <h2>New sketch</h2>
+  <p class="muted">ComfyUI draws on this computer, so sketches cost no tokens{% if not comfy_up %}. ComfyUI isn't running right now: start it (<code>ak-comfy</code> does), then press Recheck in Settings{% endif %}.</p>
+  {% if sketch_form.based_prompt %}
+  <p class="muted">Based on: {{ sketch_form.based_prompt }} <a href="#sketch-form" hx-get="/projects/{{ project.id }}" hx-select="#sketch-form" hx-target="#sketch-form" hx-swap="outerHTML">Start over</a></p>
+  {% endif %}
+  {% if sketch_form.rewritten %}<p class="muted">Qwen rewrote it. Check the prompt, then Draw.</p>{% endif %}
+  {% if sketch_error %}<p class="error" role="alert">{{ sketch_error }}</p>{% endif %}
+  <form hx-post="/projects/{{ project.id }}/sketches" hx-target="#sketch-form" hx-swap="outerHTML">
+    <input type="hidden" name="based_on" value="{{ sketch_form.based_on or '' }}">
+    <label>
+      Prompt <span class="muted">(or plain words for Qwen to rewrite{% if sketch_form.based_prompt %}, e.g. "make it night time"{% endif %})</span>
+      <textarea name="prompt" rows="3" required placeholder="e.g. a lighthouse on a cliff at dusk, watercolour">{{ sketch_form.prompt or '' }}</textarea>
+    </label>
+    <label>
+      Images
+      <select name="count">
+        {% for n in range(1, 5) %}
+        <option value="{{ n }}" {% if (sketch_form.count or 1)|int == n %}selected{% endif %}>{{ n }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div class="actions">
+      <button type="submit" hx-disabled-elt="this">Draw</button>
+      {% if qwen_up %}
+      <button type="button" class="quiet" hx-post="/projects/{{ project.id }}/sketches/rewrite" hx-disabled-elt="this"
+              hx-on::before-request="this.textContent = 'Asking Qwen…'"
+              title="Qwen runs on this computer; it costs no tokens">Rewrite with Qwen</button>
+      {% endif %}
+    </div>
+  </form>
+</section>

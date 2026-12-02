@@ -714,9 +714,12 @@ are not offered in the add-project forms.
       the idea promoted with a link (`notes/promoted.json` in Ideas).
       Done when: tests for creating the standing projects (once, pinned,
       not deletable), the idea list, and promoting an idea
-- [ ] S2. **Sketchbook** (`types/sketchbook.yaml`), for one-off images.
+- [x] S2. **Sketchbook** (`types/sketchbook.yaml`), for one-off images.
       A prompt box runs ComfyUI; the page is a gallery. Each image offers
       **Again** (new seed, or another quality position), **Rewrite with
       Qwen** for the prompt, and **Send to project** (copies it into that
       project's `assets/generated/`, never `assets/final/`)
+      - Built 2026-12-02. Again has no quality choice: `config/quality.yaml`
+        has no ComfyUI entries and there is one workflow, so it would change
+        nothing. Images go to `assets/generated/sketchbook/` in the target
 - [ ] S3. Metricool scheduling tool (to be designed with Dan)

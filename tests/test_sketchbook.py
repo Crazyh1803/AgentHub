@@ -1,0 +1,130 @@
+"""The standing Sketchbook project (Dan, 2026-12-02)."""
+
+import json
+from contextlib import closing
+from datetime import datetime, timezone
+
+import pytest
+
+from app import main, sketchbook
+from app.adapters.base import RunResult
+from app.db import connect
+from app.projects import ensure_standing, load_types
+from app.tools.base import ParamError, Tool, parse_params
+
+TYPES = load_types(main.TYPES_DIR)
+
+
+class FakeComfy(Tool):
+    """Stands in for ComfyUI: saves a tiny 'image' and its sidecar the way
+    the real tool does."""
+
+    name = "comfyui"
+    executable = "ComfyUI"
+    seen: list[dict] = []
+
+    def command_line(self, text, workdir):
+        return "ComfyUI " + " ".join(sorted(parse_params(text)))
+
+    def run(self, text, workdir):
+        params = parse_params(text)
+        type(self).seen.append(params)
+        out = workdir / params["out"]
+        out.mkdir(parents=True, exist_ok=True)
+        seed = 100 + len(type(self).seen)
+        (out / f"pic_{seed}.png").write_bytes(b"png")
+        (out / f"pic_{seed}.json").write_text(json.dumps({
+            "workflow": params.get("workflow", "z-image-turbo"), "prompt": params["prompt"],
+            "seed": seed, "images": [f"{params['out']}/pic_{seed}.png"]}), encoding="utf-8")
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=0.1,
+                         exit_code=0, stdout="Saved", stderr="")
+
+
+@pytest.fixture
+def book(client, settings, monkeypatch, tmp_path):
+    """The standing projects (Ideas 1, Sketchbook 2), a Game project (3) and a fake ComfyUI."""
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("comfyui:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "tools", {"comfyui": FakeComfy()})
+    monkeypatch.setattr(main, "tool_health", {"comfyui": True})
+    FakeComfy.seen = []
+    with closing(connect(settings.db_path)) as conn:
+        assert ensure_standing(conn, settings.projects_root, TYPES) == []
+        book_id = conn.execute("SELECT id FROM projects WHERE type = 'sketchbook'").fetchone()["id"]
+    client.post("/projects", data={"name": "Farm", "type": "game"})
+    return book_id
+
+
+def test_drawing_runs_comfyui_into_sketches_and_fills_the_gallery(client, settings, book):
+    response = client.post(f"/projects/{book}/sketches", data={"prompt": "a red\nfox", "count": "2"})
+    assert response.headers["HX-Redirect"].startswith("/runs/")
+    assert FakeComfy.seen[-1] == {"prompt": "a red fox", "out": "sketches", "count": "2"}
+
+    page = client.get(f"/projects/{book}").text
+    assert "New sketch" in page and "Make a plan" not in page
+    assert f'src="/projects/{book}/play/sketches/pic_101.png"' in page
+    assert ">Farm</option>" in page                         # a Send to project choice
+    assert ">Ideas</option>" not in page                    # never another standing project
+    assert client.get(f"/projects/{book}/play/sketches/pic_101.png").content == b"png"
+
+
+def test_again_keeps_the_prompt_and_workflow(client, book):
+    client.post(f"/projects/{book}/sketches", data={"prompt": "a fox", "count": "1"})
+    client.post(f"/projects/{book}/sketches/again", data={"image": "sketches/pic_101.png"})
+    assert FakeComfy.seen[-1] == {"prompt": "a fox", "out": "sketches", "count": "1",
+                                  "workflow": "z-image-turbo"}
+    assert client.post(f"/projects/{book}/sketches/again",
+                       data={"image": "../project.yaml"}).status_code == 404
+
+
+def test_send_to_project_copies_into_generated_never_final(client, settings, book):
+    client.post(f"/projects/{book}/sketches", data={"prompt": "a fox", "count": "1"})
+    for _ in range(2):
+        answer = client.post(f"/projects/{book}/sketches/send",
+                             data={"image": "sketches/pic_101.png", "target": "3"}).text
+    folder = settings.projects_root / "Farm" / "assets" / "generated" / "sketchbook"
+    assert sorted(p.name for p in folder.iterdir()) == ["pic_101.json", "pic_101.png",
+                                                        "pic_101_2.json", "pic_101_2.png"]
+    assert "assets/generated/sketchbook/pic_101_2.png" in answer
+    assert "assets/generated/sketchbook/pic_101.png" in client.get("/projects/3").text   # indexed
+    refused = client.post(f"/projects/{book}/sketches/send",
+                          data={"image": "sketches/pic_101.png", "target": str(book)}).text
+    assert "Pick a project" in refused
+
+
+def test_rewrite_with_qwen_fills_the_prompt_and_draws_nothing(client, book, monkeypatch):
+    client.post(f"/projects/{book}/sketches", data={"prompt": "a fox in a field", "count": "1"})
+    asked = []
+
+    def fake_qwen(brief, folder):
+        asked.append(brief)
+        now = datetime.now(timezone.utc)
+        return RunResult(agent="ollama", started_at=now, finished_at=now, duration_s=0.1,
+                         exit_code=0, stdout="```\nprompt=a fox in a field at night, moonlight\n```", stderr="")
+
+    monkeypatch.setattr(main, "_ask_qwen", fake_qwen)
+    monkeypatch.setattr(main, "_qwen_up", lambda: True)
+    form = client.post(f"/projects/{book}/sketches/rewrite", data={
+        "prompt": "make it night", "count": "1", "based_on": "sketches/pic_101.png"}).text
+    assert "a fox in a field at night, moonlight</textarea>" in form
+    assert "prompt=a fox in a field" in asked[0] and "make it night" in asked[0]
+    assert len(FakeComfy.seen) == 1
+
+
+def test_sketch_errors_come_back_in_the_form(client, book, monkeypatch):
+    assert "Write what the image should show" in client.post(
+        f"/projects/{book}/sketches", data={"prompt": "  ", "count": "1"}).text
+    monkeypatch.setattr(main, "tool_health", {"comfyui": False})
+    assert "isn't running right now" in client.post(
+        f"/projects/{book}/sketches", data={"prompt": "a fox", "count": "1"}).text
+
+
+def test_params_and_prompt_parsing():
+    assert sketchbook.params("a  fox\n", 3) == "prompt=a fox\nout=sketches\ncount=3"
+    with pytest.raises(ParamError):
+        sketchbook.params("a fox", 5)
+    assert sketchbook.prompt_of("Sure!\n`prompt=a cat`") == "a cat"
+    assert sketchbook.prompt_of("no params") == ""
+    assert sketchbook.title("x" * 80).endswith("...")

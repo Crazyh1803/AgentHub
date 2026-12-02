@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, ideas, launch, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
+from app import autoclose, ideas, launch, sketchbook, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -269,6 +269,8 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
         }
         if project["type"] == IDEAS_TYPE:
             context |= _ideas_context(conn, project)
+        elif project["type"] == SKETCHBOOK_TYPE:
+            context |= _sketchbook_context(conn, project)
     if from_idea:
         context["plan_description"] = ideas.plan_text(_project_goal(project))
     return _page(request, "project.html", context)
@@ -331,6 +333,131 @@ def _promote_response(request, project, thread, form: dict, error: str | None = 
     context = {"project": project, "thread": thread, "promote": form, "error": error,
                "types": addable_types(load_types(TYPES_DIR))}
     return templates.TemplateResponse(request, "_promote.html", context)
+
+
+# --- Sketchbook (standing project, Dan 2026-12-02) -------------------------------
+
+SKETCHBOOK_TYPE = "sketchbook"
+
+
+@app.post("/projects/{project_id}/sketches", response_class=HTMLResponse)
+def draw_sketch(request: Request, background: BackgroundTasks, project_id: int,
+                prompt: str = Form(""), count: int = Form(1), based_on: str = Form("")) -> Response:
+    """Draw: a ComfyUI run into sketches/, then the run page."""
+    form = {"prompt": prompt, "count": count, "based_on": based_on}
+    project = _sketchbook_or_404(project_id)
+    return _draw(request, background, project, form, prompt, count)
+
+
+@app.post("/projects/{project_id}/sketches/again", response_class=HTMLResponse)
+def sketch_again(request: Request, background: BackgroundTasks, project_id: int,
+                 image: str = Form("")) -> Response:
+    """Again: the same prompt and workflow, a new seed. (No quality choice:
+    config/quality.yaml has nothing for ComfyUI yet, so it would change nothing.)"""
+    project = _sketchbook_or_404(project_id)
+    sketch = _sketch_or_404(project, image)
+    form = {"prompt": sketch["prompt"], "count": 1, "based_on": image}
+    return _draw(request, background, project, form, sketch["prompt"], 1, sketch["workflow"])
+
+
+@app.get("/projects/{project_id}/sketches/edit", response_class=HTMLResponse)
+def edit_sketch(request: Request, project_id: int, image: str = "") -> HTMLResponse:
+    """The sketch form, starting from one image's prompt."""
+    project = _sketchbook_or_404(project_id)
+    sketch = _sketch_or_404(project, image)
+    form = {"prompt": sketch["prompt"], "count": 1, "based_on": image,
+            "based_prompt": sketch["prompt"]}
+    return _sketch_form(request, project, form)
+
+
+@app.post("/projects/{project_id}/sketches/rewrite", response_class=HTMLResponse)
+def rewrite_sketch(request: Request, project_id: int, prompt: str = Form(""), count: int = Form(1),
+                   based_on: str = Form("")) -> HTMLResponse:
+    """Rewrite with Qwen: plain words (a change to the image it's based on,
+    or a rough idea) to an image prompt. Nothing is drawn."""
+    project = _sketchbook_or_404(project_id)
+    based = sketchbook.find(Path(project["path"]), based_on) if based_on else None
+    form = {"prompt": prompt, "count": count, "based_on": based_on if based else "",
+            "based_prompt": based["prompt"] if based else ""}
+    error = None
+    if not _qwen_up():
+        error = "Ollama is not running, so Qwen can't rewrite this. Write the prompt yourself."
+    elif not prompt.strip():
+        error = "Write what you want first."
+    else:
+        previous = f"prompt={sketchbook.one_line(based['prompt'])}" if based else ""
+        tool_help = (sys.modules[type(tools["comfyui"]).__module__].__doc__ or "comfyui").strip()
+        brief = tool_rewrite.rewrite_brief("comfyui", tool_help, previous, prompt)
+        result = _ask_qwen(brief, Path(project["path"]))
+        new_prompt = sketchbook.prompt_of(result.stdout)
+        if result.exit_code != 0:
+            error = f"Qwen failed (exit code {result.exit_code}): {result.stderr.strip()[:300]}"
+        elif not new_prompt:
+            error = "Qwen's answer had no prompt= line. Try again, or write the prompt yourself."
+        else:
+            form["prompt"] = new_prompt
+            form["rewritten"] = True
+    return _sketch_form(request, project, form, error)
+
+
+@app.post("/projects/{project_id}/sketches/send", response_class=HTMLResponse)
+def send_sketch(project_id: int, image: str = Form(""), target: int = Form(0)) -> HTMLResponse:
+    """Send to project: copy the image and its sidecar into the other
+    project's assets/generated/sketchbook/ (never assets/final/)."""
+    project = _sketchbook_or_404(project_id)
+    sketch = _sketch_or_404(project, image)
+    with closing(connect(settings.db_path)) as conn:
+        other = get_project(conn, target)
+        if other is None or other["id"] == project_id or not Path(other["path"]).is_dir():
+            return HTMLResponse('<span class="error" role="alert">Pick a project to send it to.</span>')
+        copied = sketchbook.send(Path(project["path"]), sketch, Path(other["path"]))
+        scan_project(conn, other["id"], Path(other["path"]))
+    return HTMLResponse(f'<span class="muted">Copied to <a href="/projects/{other["id"]}">'
+                        f'{escape(other["name"])}</a>: <code>{escape(copied[0])}</code></span>')
+
+
+def _draw(request, background, project, form: dict, prompt: str, count: int,
+          workflow: str = "") -> Response:
+    try:
+        params = sketchbook.params(prompt, count, workflow)
+    except ParamError as exc:
+        return _sketch_form(request, project, form, str(exc))
+    task = {"title": sketchbook.title(prompt), "description": params, "type": "other",
+            "agent": "comfyui", "model": "", "follows": "", "quality": ""}
+    run_id, plan = _start_task(background, project, task)
+    if run_id is None:
+        return _sketch_form(request, project, form, plan["error"])
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+def _sketchbook_context(conn, project) -> dict:
+    others = [row for row in list_projects(conn)
+              if not is_standing(load_types(TYPES_DIR).get(row["type"]))]
+    return {"sketches": sketchbook.gallery(Path(project["path"])),
+            "sketch_form": {"count": 1}, "sketch_error": None,
+            "send_targets": sorted(others, key=lambda row: row["name"].lower()),
+            "comfy_up": tool_health.get("comfyui", False), "qwen_up": _qwen_up()}
+
+
+def _sketch_form(request, project, form: dict, error: str | None = None) -> HTMLResponse:
+    context = {"project": project, "sketch_form": form, "sketch_error": error,
+               "comfy_up": tool_health.get("comfyui", False), "qwen_up": _qwen_up()}
+    return templates.TemplateResponse(request, "_sketch_form.html", context)
+
+
+def _sketchbook_or_404(project_id: int):
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if project["type"] != SKETCHBOOK_TYPE:
+        raise HTTPException(status_code=404, detail="Not the Sketchbook")
+    return project
+
+
+def _sketch_or_404(project, image: str) -> dict:
+    sketch = sketchbook.find(Path(project["path"]), image)
+    if sketch is None:
+        raise HTTPException(status_code=404, detail="No such sketch")
+    return sketch
 
 
 def _project_goal(project) -> str:
@@ -458,10 +585,7 @@ def rewrite_tool_params(
         previous = _previous_params(project, followed) if followed and followed["agent"] == agent else ""
         tool_help = (sys.modules[tools[agent].__class__.__module__].__doc__ or agent).strip()
         brief = tool_rewrite.rewrite_brief(agent, tool_help, previous, description)
-        qwen = copy.copy(adapters["ollama"])
-        qwen.model = run_model("ollama", CAPABILITIES_FILE)
-        qwen.run_timeout_s = run_timeout_s("ollama", CAPABILITIES_FILE)
-        result = run_with_lock(qwen, brief, Path(project["path"]))
+        result = _ask_qwen(brief, Path(project["path"]))
         try:
             if result.exit_code != 0:
                 raise ParamError(f"Qwen failed (exit code {result.exit_code}): {result.stderr.strip()[:300]}")
@@ -496,17 +620,29 @@ def send_task(
     }
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+    run_id, plan = _start_task(background, project, form)
+    if run_id is None:
+        context = {"project": project, **plan, "brief": None, **_task_context(form)}
+        return templates.TemplateResponse(request, "_task.html", context)
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int | None, dict]:
+    """Create the task and start its run in the background: (run id, plan),
+    or (None, plan) with plan["error"] saying why not."""
+    project_id = project["id"]
+    title, description = form["title"], form["description"]
+    with closing(connect(settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
         if not plan["error"] and _busy(conn, project_id):
             plan["error"] = "This project already has a run in progress. Wait for it to finish."
         if plan["error"]:
-            context = {"project": project, **plan, "brief": None, **_task_context(form)}
-            return templates.TemplateResponse(request, "_task.html", context)
+            return None, plan
         route = plan["route"]
         # A tool gets the task's parameters (with the quality setting's), not a packed brief.
         text = plan["brief"].text if plan["brief"] is not None else plan["params"]
         follows = plan["followed"]["id"] if plan["followed"] is not None else None
-        task_id = create_task(conn, project_id, title, description, type, agent, follows)
+        task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
         run_id = start_run(conn, task_id, route.agent, plan["model"])
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     # A copy, so the settings for this run never leak into another.
@@ -520,7 +656,7 @@ def send_task(
     background.add_task(
         _run_and_rescan, run_id, project_id, adapter, text, Path(project["path"]), note
     )
-    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+    return run_id, plan
 
 
 @app.post("/projects/{project_id}/pipeline", response_class=HTMLResponse)
@@ -1155,6 +1291,15 @@ def _plan_tool(form: dict, folder: Path, position: str) -> dict:
                              "check the result, then send it."}
         return {"route": route, "error": f"{exc}. Write one name=value per line in the description."}
     return {"route": route, "command": command, "params": params}
+
+
+def _ask_qwen(brief: str, folder: Path):
+    """Qwen's answer to a brief, run here and now (it waits for the
+    one-heavy-job lock). Not a run: nothing is recorded or committed."""
+    qwen = copy.copy(adapters["ollama"])
+    qwen.model = run_model("ollama", CAPABILITIES_FILE)
+    qwen.run_timeout_s = run_timeout_s("ollama", CAPABILITIES_FILE)
+    return run_with_lock(qwen, brief, folder)
 
 
 def _qwen_up() -> bool:

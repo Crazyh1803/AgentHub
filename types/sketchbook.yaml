@@ -1,0 +1,20 @@
+name: sketchbook
+label: Sketchbook
+# Standing (Dan, 2026-12-02): one-off images, made by ComfyUI with no
+# tokens. The hub creates it at startup, pins it and never deletes it.
+standing: true
+group: Notebook
+group_order: 0
+folders: [sketches, notes, runs]
+default_agents:
+  images: comfyui
+  cheap: ollama
+  docs: ollama
+  code: claude_code
+  review: codex
+tools: [git, comfyui]
+conventions: >-
+  A sketchbook of one-off images. Each sketch is a ComfyUI image in
+  sketches/ with its sidecar .json (prompt, seed, workflow). Images worth
+  keeping are copied into another project's assets/generated/, never into
+  assets/final/.
