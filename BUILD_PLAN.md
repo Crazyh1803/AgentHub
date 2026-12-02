@@ -751,6 +751,52 @@ are not offered in the add-project forms.
           Published status or public URL afterwards. Checking those needs
           the live pages (as the Social Media Manager does now)
         - No delete tool; update and send-for-review exist
-      - Open: where media goes so it has a public link (appsbydan.com is
-        GitHub Pages, so anything committed there stays public; a Dropbox
-        or Drive link is the other option)
+      - Decided (Dan, 2026-12-02): media links come from Google Drive
+        (Drive for desktop is installed, G:\My Drive). Metricool needs
+        Google Drive linked in its own settings to fetch Drive links
+      - Steps (proposed, each tested and reviewed on its own):
+        - [ ] M1. **Drive links** (`app/gdrive.py`, urllib, no new
+              dependency). Uploads a file to a `AgentHub posts` Drive folder
+              through the Drive API (no waiting on the sync app), shares it
+              "anyone with the link", returns the link. Scope `drive.file`:
+              the hub only sees files it made. One-time setup by Dan: a
+              Google Cloud OAuth client for a desktop app; its id and secret
+              and the refresh token live in `data/` (gitignored), never in
+              git. Settings gets **Connect Google Drive** (loopback sign-in).
+              Tests with a fake Drive server
+        - [ ] M2. **Post packages** (`app/social_post.py`, pure). Reads a
+              post's `manifest.json` as the Social Media Manager already
+              writes it: media (`video` or `media`), `publication_time`,
+              `timezone`, `platforms.<network>.caption` (a file). Checks
+              before anything is sent: the time is in the future, Instagram
+              and TikTok have media, TikTok has a title, every caption file
+              exists; and hashes each file, so an approval covers exactly
+              these bytes. Builds the exact `createScheduledPost` JSON
+              (`draft: false`, `autoPublish: true`, network types from the
+              manifest). Tests with sample packages
+        - [ ] M3. **Publish panel** on social projects: one row per post
+              package with its media, captions per network, time, hashes,
+              checker verdict and Metricool state. **Schedule** is the only
+              way to send it, and only for a package with no Metricool uuid
+              yet. On the click the hub writes the approval (time, hashes)
+              to `publish-record.md` first
+        - [ ] M4. **The schedule run.** An ordinary agent task through the
+              router (cheap model), with Metricool's MCP turned on for that
+              run only. The hub writes the brief, with the exact JSON from M2
+              and the Drive links from M1. The agent calls getScheduledPosts
+              for that day; if a post with the same text and time exists it
+              stops and reports it; else it calls createScheduledPost once
+              and ends with one `METRICOOL: {id, uuid, plannerUrl}` line.
+              The hub parses that line into `manifest.json` and
+              `publish-record.md`. No retry on any error. Needs checking
+              first: that `claude -p` can use the Metricool connector (a
+              project `.mcp.json` entry for `https://ai.metricool.com/mcp`
+              with a one-time sign-in, else the claude.ai connector)
+        - [ ] M5. **Check** button: an agent run that lists the queue and
+              reports each network's status for that uuid. Once a post
+              leaves the queue the MCP can't see it, so "Published" and
+              public URLs are confirmed on the live pages, outside this
+              step
+      - Open (Dan): Drive folder name; whether the panel also offers a
+        **Save as draft** button (a Metricool draft, for checking there
+        before Schedule)
