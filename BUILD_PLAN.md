@@ -722,4 +722,35 @@ are not offered in the add-project forms.
       - Built 2026-12-02. Again has no quality choice: `config/quality.yaml`
         has no ComfyUI entries and there is one workflow, so it would change
         nothing. Images go to `assets/generated/sketchbook/` in the target
-- [ ] S3. Metricool scheduling tool (to be designed with Dan)
+- [ ] S3. Metricool scheduling (design in progress, 2026-12-02)
+      - Decided (Dan): stay on the current Metricool plan, so no API (that
+        needs Advanced). Route: Metricool's MCP, used by an agent in social
+        projects. Each post costs tokens; Free is capped at 20 scheduled
+        posts a month
+      - Decided (Dan): schedule on Dan's click in the hub. The hub shows the
+        exact media, captions, networks and time and the duplicate check;
+        one click submits each platform once, records the IDs in
+        publish-record.md, never retries on its own, and checks until each
+        post is Published or Error
+      - Test draft (Dan's OK, 2026-12-02), through the official connector
+        `https://ai.metricool.com/mcp` (OAuth), brand 7607067, Europe/Berlin,
+        networks facebook, instagram, tiktok. One draft (`draft: true`,
+        `autoPublish: false`, TikTok `SELF_ONLY`) for 9 Dec, post id
+        450822642, uuid -2443746444693845619. Dan deletes it in Metricool
+        (the MCP has no delete). Found:
+        - Media is a list of public URLs (Google Drive and Dropbox links are
+          uploaded automatically). Metricool copied the image to
+          static.metricool.com when the post was made, so the link only has
+          to be public at that moment, not until publication
+        - One post with three networks is one post id, with a status per
+          network (PENDING ...). Whether Free's 20 a month counts it once
+          or three times is still unconfirmed
+        - TikTok needs `tiktokData.title`; the call fails without it
+        - getScheduledPosts lists drafts too (the duplicate check works),
+          but only posts not yet published: the MCP can't read a post's
+          Published status or public URL afterwards. Checking those needs
+          the live pages (as the Social Media Manager does now)
+        - No delete tool; update and send-for-review exist
+      - Open: where media goes so it has a public link (appsbydan.com is
+        GitHub Pages, so anything committed there stays public; a Dropbox
+        or Drive link is the other option)
