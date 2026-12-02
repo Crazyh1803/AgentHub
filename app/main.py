@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, gdrive, ideas, launch, sketchbook, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
+from app import autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -272,6 +272,8 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             context |= _ideas_context(conn, project)
         elif project["type"] == SKETCHBOOK_TYPE:
             context |= _sketchbook_context(conn, project)
+        elif project["type"] == SOCIAL_TYPE:
+            context["posts"] = [publish_record.row(p) for p in social_post.find(Path(project["path"]))]
     if from_idea:
         context["plan_description"] = ideas.plan_text(_project_goal(project))
     return _page(request, "project.html", context)
@@ -460,6 +462,36 @@ def _sketch_or_404(project, image: str) -> dict:
         raise HTTPException(status_code=404, detail="No such sketch")
     return sketch
 
+
+
+# --- Publish panel (social projects, S3 step M3, Dan 2026-12-02) ----------------
+
+SOCIAL_TYPE = "social"
+
+
+@app.post("/projects/{project_id}/posts/{name}/schedule", response_class=HTMLResponse)
+def schedule_post(request: Request, project_id: int, name: str, digest: str = Form("")) -> HTMLResponse:
+    """Schedule: Dan approves exactly the files he saw (their hashes went
+    into the form), and the hub records that approval first. Sending to
+    Metricool is the schedule run (M4)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if project["type"] != SOCIAL_TYPE:
+        raise HTTPException(status_code=404, detail="Not a social project")
+    package = next((p for p in social_post.find(Path(project["path"])) if p.name == name), None)
+    if package is None:
+        raise HTTPException(status_code=404, detail="No such post")
+    row = publish_record.row(package)
+    if not row["can_schedule"]:
+        error = "It is already in Metricool." if row["scheduled"] else "Fix the problems first."
+    elif digest != row["digest"]:
+        error = "The files changed since this page was opened. Look them over again."
+    else:
+        posts = social_post.metricool_posts(package, {f: f for f in social_post.files(package)})
+        publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
+        row, error = publish_record.row(package), None
+    context = {"project": project, "post": row, "post_error": error}
+    return templates.TemplateResponse(request, "_publish_row.html", context)
 
 def _project_goal(project) -> str:
     try:

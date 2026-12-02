@@ -1,0 +1,108 @@
+"""What the hub knows about a post's publishing (S3 step M3, Dan 2026-12-02).
+
+Two files in the post folder:
+
+  metricool.json      the hub's own state, read back by the Publish panel:
+                      {"approvals": [{"at", "hashes"}], "posts": [{"networks",
+                      "id", "uuid", "plannerUrl"}]}. M4 fills "posts".
+  publish-record.md   the human record the social conventions already ask
+                      for. The hub only appends to it, never rewrites it.
+
+Dan's Schedule click writes the approval (time and the sha256 of every file
+the post uses) here first, before anything is sent.
+"""
+
+import json
+from datetime import datetime
+from pathlib import Path
+
+from app import social_post
+
+STATE_FILE = "metricool.json"
+RECORD_FILE = "publish-record.md"
+
+
+def state(folder: Path) -> dict:
+    """The post's state; a missing or broken file is an empty state."""
+    try:
+        data = json.loads((folder / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    approvals = data.get("approvals") if isinstance(data.get("approvals"), list) else []
+    posts = data.get("posts") if isinstance(data.get("posts"), list) else []
+    return {"approvals": [a for a in approvals if isinstance(a, dict)],
+            "posts": [p for p in posts if isinstance(p, dict)]}
+
+
+def scheduled(folder: Path) -> list[dict]:
+    """The Metricool posts already made for this package (each with a uuid)."""
+    return [p for p in state(folder)["posts"] if p.get("uuid")]
+
+
+def last_approval(folder: Path) -> dict | None:
+    approvals = state(folder)["approvals"]
+    return approvals[-1] if approvals else None
+
+
+def digest(hashes: dict[str, str]) -> str:
+    """One short value for a set of file hashes, to carry in a form."""
+    return ",".join(f"{name}:{hashes[name][:16]}" for name in sorted(hashes))
+
+
+def approve(folder: Path, hashes: dict[str, str], posts: list[dict], at: datetime) -> dict:
+    """Record Dan's approval of exactly these files: in metricool.json and
+    appended to publish-record.md. `posts` is what will be sent (M2)."""
+    approval = {"at": at.isoformat(timespec="seconds"), "hashes": dict(sorted(hashes.items()))}
+    data = state(folder)
+    data["approvals"].append(approval)
+    (folder / STATE_FILE).write_bytes((json.dumps(data, indent=2) + "\n").encode("utf-8"))
+    _append_record(folder, _record_lines(approval, posts))
+    return approval
+
+
+def _record_lines(approval: dict, posts: list[dict]) -> list[str]:
+    lines = ["", f"## Approved in the hub, {approval['at']}", ""]
+    for post in posts:
+        lines.append(f"- {', '.join(post['networks'])} at {post['date']}")
+    lines += ["", "Files (sha256):", ""]
+    lines += [f"- `{name}` {value}" for name, value in approval["hashes"].items()]
+    return lines
+
+
+def _append_record(folder: Path, lines: list[str]) -> None:
+    """Append, keeping the file's own line endings."""
+    path = folder / RECORD_FILE
+    old = path.read_bytes() if path.is_file() else b""
+    newline = b"\r\n" if b"\r\n" in old else b"\n"
+    if old and not old.endswith(newline):
+        old += newline
+    if not old:
+        old = b"# Publish record" + newline
+    path.write_bytes(old + newline.join(line.encode("utf-8") for line in lines) + newline)
+
+
+def row(package, now: datetime | None = None) -> dict:
+    """One Publish panel row for a post package (app/social_post.py)."""
+    folder = package.folder
+    hashes = social_post.fingerprint(package)
+    problems = social_post.check(package, now)
+    approval = last_approval(folder)
+    made = scheduled(folder)
+    when = social_post.publish_time(package)
+    networks = []
+    for name, options in package.networks.items():
+        options = options if isinstance(options, dict) else {}
+        networks.append({"name": name, "type": str(options.get("type") or "POST").upper(),
+                         "title": str(options.get("title") or ""), "caption": package.caption(name)})
+    media = [{"file": m, "video": Path(m).suffix.lower() in social_post.VIDEO} for m in package.media]
+    return {
+        "name": package.name, "rel": f"posts/{package.name}",
+        "time": when.isoformat() if when else str(package.data.get("time") or ""),
+        "timezone": str(package.data.get("timezone") or ""),
+        "media": media, "cover": str(package.data.get("cover") or ""), "networks": networks,
+        "problems": problems, "hashes": hashes, "digest": digest(hashes),
+        "approval": approval, "changed": bool(approval) and approval.get("hashes") != hashes,
+        "scheduled": made, "can_schedule": not problems and not made,
+    }

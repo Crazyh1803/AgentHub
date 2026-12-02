@@ -29,6 +29,7 @@
 {% endif %}
 
 {% if pipeline_steps %}{% include "_pipeline.html" %}{% endif %}
+{% if posts is defined %}{% include "_publish.html" %}{% endif %}
 {% if has_printer %}{% include "_printer.html" %}{% endif %}
 
 <div class="tab-group" data-tabs="project" data-remember="agenthub.projectTab">

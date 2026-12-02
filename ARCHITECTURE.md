@@ -66,6 +66,7 @@ agent-hub/
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project
     gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
     social_post.py   # (added, S3 M2) post packages: post.yaml, checks, hashes, Metricool post data
+    publish_record.py # (added, S3 M3) a post's approvals and Metricool ids: metricool.json, publish-record.md
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
@@ -1195,6 +1196,25 @@ post, so the hub never reads them; `post.yaml` is the one fixed format.
   `draft: false`, `autoPublish: true`. Networks with the same caption share
   one Metricool post; each different caption is its own post, since
   Metricool has one text per post.
+
+## Publish panel *(added, S3 step M3, Dan 2026-12-02)*
+
+Social projects (`type: social`) show a **Publish** panel under What next?:
+one row per post package (`_publish.html`, `_publish_row.html`) with its
+time, media (served by the Play route), each network's type and caption,
+the checker's problems, the file hashes and the Metricool state.
+`app/publish_record.py` keeps that state in two files in the post folder:
+
+- `metricool.json`, the hub's own: `approvals` (time and sha256 of each
+  file) and `posts` (each Metricool post's networks, id, uuid, plannerUrl;
+  filled by the schedule run, M4).
+- `publish-record.md`, the human record the conventions ask for. The hub
+  only appends, in the file's own line endings.
+
+**Schedule** (`POST /projects/{id}/posts/{name}/schedule`) shows only for a
+package with no problems and no Metricool uuid. The form carries a digest of
+the hashes Dan saw; if any file changed since, the click is refused. Else
+the approval is written to both files first. Sending to Metricool is M4.
 
 ## Themes
 

@@ -782,12 +782,17 @@ are not offered in the add-project forms.
               these bytes. Builds the exact `createScheduledPost` JSON
               (`draft: false`, `autoPublish: true`, network types from the
               manifest). Tests with sample packages
-        - [ ] M3. **Publish panel** on social projects: one row per post
+        - [x] M3. **Publish panel** on social projects: one row per post
               package with its media, captions per network, time, hashes,
               checker verdict and Metricool state. **Schedule** is the only
               way to send it, and only for a package with no Metricool uuid
               yet. On the click the hub writes the approval (time, hashes)
               to `publish-record.md` first
+              - Built 2026-12-02: `app/publish_record.py`; the hub's own state
+                is `metricool.json` in the post folder (approvals, and the
+                Metricool ids M4 adds), so M4 writes there, not to the free-form
+                `manifest.json`. The click is refused if a file changed since the
+                page was opened
         - [ ] M4. **The schedule run.** An ordinary agent task through the
               router (cheap model), with Metricool's MCP turned on for that
               run only. The hub writes the brief, with the exact JSON from M2
