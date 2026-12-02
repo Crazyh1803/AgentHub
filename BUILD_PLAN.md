@@ -764,7 +764,15 @@ are not offered in the add-project forms.
               and the refresh token live in `data/` (gitignored), never in
               git. Settings gets **Connect Google Drive** (loopback sign-in).
               Tests with a fake Drive server
-        - [ ] M2. **Post packages** (`app/social_post.py`, pure). Reads a
+        - [x] M2. **Post packages** (`app/social_post.py`, pure).
+              *Changed when built:* the existing `manifest.json` files are
+              free-form and differ from post to post (captions as files,
+              inline or missing; `platforms` or `captions` or neither), so
+              the hub reads its own fixed `post.yaml` instead, which the
+              social type's conventions now ask for. The time carries its
+              UTC offset (no time-zone database on this Windows Python
+              without a new dependency). Networks with the same caption
+              share one Metricool post. Was: reads a
               post's `manifest.json` as the Social Media Manager already
               writes it: media (`video` or `media`), `publication_time`,
               `timezone`, `platforms.<network>.caption` (a file). Checks
