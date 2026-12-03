@@ -588,3 +588,41 @@ def test_a_rollback_that_stopped_puts_the_moved_file_back(setup, capsys):
     install._temp(setup.tools / "installs.jsonl", "vid", spare, back=dest, same_as=other)
     setup(catalog_text(), "--id", "vid", "--uninstall")
     assert dest.read_bytes() == b"someone else's" and not spare.exists()
+
+
+def test_a_symlink_at_the_destination_never_counts_as_put_back(setup, tmp_path):
+    folder = setup.models / "diffusion_models"
+    folder.mkdir(parents=True)
+    held, dest = folder / ".m.safetensors.x.uninstall", folder / "m.safetensors"
+    held.write_bytes(DATA)
+    try:
+        dest.symlink_to(held)
+    except OSError:
+        pytest.skip("no symlinks here without developer mode")
+    install._temp(setup.tools / "installs.jsonl", "vid", held, back=dest, same_as=held)
+    setup(catalog_text(), "--id", "vid", "--uninstall")
+    assert held.read_bytes() == DATA
+
+
+def test_a_folder_moved_aside_goes_back(setup, capsys):
+    folder = setup.models / "diffusion_models"
+    held, dest = folder / ".m.safetensors.x.uninstall", folder / "m.safetensors"
+    held.mkdir(parents=True)
+    install._temp(setup.tools / "installs.jsonl", "vid", held, back=dest)
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    assert dest.is_dir() and not held.exists()
+
+
+def test_a_failed_delete_during_uninstall_puts_the_file_back(setup, monkeypatch):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
+    assert setup(catalog_text(), "--id", "vid") == 0
+    real_unlink = Path.unlink
+
+    def locked(self, *args, **kwargs):
+        if self.name.endswith(".uninstall"):
+            raise PermissionError("in use")
+        return real_unlink(self, *args, **kwargs)
+    monkeypatch.setattr(Path, "unlink", locked)
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 4
+    monkeypatch.setattr(Path, "unlink", real_unlink)
+    assert dest.read_bytes() == DATA

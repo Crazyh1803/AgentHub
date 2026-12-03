@@ -464,7 +464,12 @@ def settle_pending(log: Path) -> None:
         elif action == "temp_done":
             temps.pop(item["file"], None)
     for file, (option_id, item) in temps.items():
-        if _settle_temp(Path(file), item):
+        try:
+            settled = _settle_temp(Path(file), item)
+        except OSError as exc:      # report it, and let the other entries and this run go on
+            print(f"KEPT {file}: couldn't settle it ({exc}); it is checked again next run")
+            continue
+        if settled:
             _temp_done(log, option_id, Path(file))
     for (option_id, file), item in open_items.items():
         path = Path(file)
@@ -530,15 +535,29 @@ def _settle_temp(path: Path, item: dict) -> bool:
 def _put_back(held: Path, dest: Path) -> bool:
     """True when held is back at dest; False when another file is there now
     (held stays, and its log entry stays open, so each run reports it)."""
+    if stat.S_ISDIR(os.lstat(held).st_mode):    # a folder swapped in: no hard links
+        if os.path.lexists(dest):
+            print(f"KEPT {held}: {dest} appeared meanwhile, so it stays under that name")
+            return False
+        os.rename(held, dest)
+        print(f"RESTORED {dest}")
+        return True
     try:
         os.link(held, dest)     # never over a file that appeared meanwhile
     except FileExistsError:
-        if not os.path.samefile(held, dest):
+        if not _same_entry(held, dest):
             print(f"KEPT {held}: {dest} appeared meanwhile, so it stays under that name")
             return False
     held.unlink()               # also finishes a restore that stopped after the link
     print(f"RESTORED {dest}")
     return True
+
+
+def _same_entry(a: Path, b: Path) -> bool:
+    """Two names for the same file, neither a symlink (samefile follows them)."""
+    sa, sb = os.lstat(a), os.lstat(b)
+    return (stat.S_ISREG(sa.st_mode) and stat.S_ISREG(sb.st_mode)
+            and (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino))
 
 
 def _same_file(path: Path, item: dict) -> bool:
@@ -624,13 +643,13 @@ def _remove_if_ours(dest: Path, check, log: Path, option_id: str) -> bool:
     os.rename(dest, held)
     try:
         ours = check(held)
+        if ours:
+            held.unlink()
     except BaseException:
         if _put_back(held, dest):
             _temp_done(log, option_id, held)
         raise
-    if ours:
-        held.unlink()
-    elif not _put_back(held, dest):
+    if not ours and not _put_back(held, dest):
         return False            # left under its held name; the log entry stays open
     _temp_done(log, option_id, held)
     return ours
