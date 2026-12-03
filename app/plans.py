@@ -122,7 +122,7 @@ def step_dict(step: Step, status: str | None = None, run_id: int | None = None) 
 
 def raw_steps(plan: dict) -> list[dict]:
     """The plan's kept steps as the checker reads them, for a recheck."""
-    keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent", "needs", "auto")
+    keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent", "needs")
     return [{key: step.get(key) for key in keys} for step in plan["steps"] if step["status"] != DROPPED]
 
 

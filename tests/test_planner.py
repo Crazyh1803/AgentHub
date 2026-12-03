@@ -360,20 +360,24 @@ def test_the_shipped_config_has_capabilities():
     assert config.capabilities["video_generation"] == ()
 
 
-def test_a_needs_step_with_bad_tool_input_is_blocked_not_moved():
+def test_a_needs_step_is_blocked_not_moved_when_its_check_fails():
     step = check([{"title": "Concept", "needs": "image_generation", "input": "a barn at dusk"}],
                  capabilities=CAPS)[0]
     assert (step.worker, step.verdict) == ("blender", BLOCKED)
-    assert "fix the input" in step.note
+    assert "bad input for blender" in step.note
+    gone = check([{"title": "Concept", "needs": "image_generation", "worker": "maya"}], capabilities=CAPS)[0]
+    assert (gone.worker, gone.verdict) == ("maya", BLOCKED)
+    qwen = check([{"title": "Notes", "needs": "speech", "worker": "ollama", "file": "C:/x.md"}],
+                 capabilities=CAPS)[0]
+    assert (qwen.worker, qwen.verdict) == ("ollama", BLOCKED)
 
 
-def test_a_tool_the_hub_picked_is_picked_again_on_recheck_but_a_hand_pick_stays():
+def test_a_step_keeps_its_tool_when_it_goes_down_and_the_note_names_another():
     health = HEALTH | {"blender": False}
-    saved = {"title": "Concept", "needs": "image_generation", "worker": "blender", "auto": "blender"}
+    saved = {"title": "Concept", "needs": "image_generation", "worker": "blender", "input": "make=barn"}
     step = check_plan([saved], health, DRIVERS, True, capabilities=CAPS)[0]
-    assert (step.worker, step.auto, step.verdict) == ("comfyui", "comfyui", OK)
-    step = check_plan([saved | {"auto": ""}], health, DRIVERS, True, capabilities=CAPS)[0]
-    assert (step.worker, step.auto, step.verdict) == ("blender", "", BLOCKED)
+    assert (step.worker, step.verdict) == ("blender", BLOCKED)
+    assert "or pick comfyui on the plan page and check its input" in step.note
 
 
 def test_unresolved_steps_that_need_different_things_are_not_duplicates():

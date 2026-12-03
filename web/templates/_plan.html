@@ -108,7 +108,7 @@
           {% if draft and step.status != "done" %}
           <div class="plan-fields">
             <label>Title <input type="text" name="title_{{ n }}" value="{{ step.title }}"></label>
-            <input type="hidden" name="needs_{{ n }}" value="{{ step.needs or '' }}"><input type="hidden" name="auto_{{ n }}" value="{{ step.auto or '' }}">
+            <input type="hidden" name="needs_{{ n }}" value="{{ step.needs or '' }}">
             <label>Worker
               <select name="worker_{{ n }}">
                 {% for name in workers %}<option value="{{ name }}" {% if step.worker == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
@@ -137,7 +137,7 @@
           {% if draft %}{# done: kept as it is, so the save matches it to its run #}
           <input type="hidden" name="title_{{ n }}" value="{{ step.title }}">
           <input type="hidden" name="worker_{{ n }}" value="{{ step.worker }}">
-          <input type="hidden" name="needs_{{ n }}" value="{{ step.needs or '' }}"><input type="hidden" name="auto_{{ n }}" value="{{ step.auto or '' }}">
+          <input type="hidden" name="needs_{{ n }}" value="{{ step.needs or '' }}">
           <input type="hidden" name="after_{{ n }}" value="{{ step.after|join(', ') }}">
           <input type="hidden" name="task_type_{{ n }}" value="{{ step.task_type }}">
           <input type="hidden" name="file_{{ n }}" value="{{ step.file or '' }}">

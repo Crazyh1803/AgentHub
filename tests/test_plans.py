@@ -578,3 +578,21 @@ def test_a_needs_step_with_prose_for_its_tool_blocks_both_run_paths(hub, monkeyp
     assert (plan["steps"][0]["worker"], plan["steps"][0]["verdict"]) == ("faketool", "blocked")
     assert "Step 1 can&#39;t run now: bad input" in hub.post(f"/projects/1/plans/{plan_id}/steps/1/run").text
     assert "Some steps can&#39;t run now: step 1: bad input" in hub.post(f"/projects/1/plans/{plan_id}/run").text
+
+
+def test_a_needs_step_that_ran_keeps_its_run_when_its_tool_goes_down(hub, monkeypatch, settings):
+    config = main.planner.load_config()
+    config.capabilities["video_generation"] = ("faketool",)
+    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    plan_id = make_plan(hub)
+    folder = next(settings.projects_root.glob("*"))
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation",
+            "input_1": "prompt=trailer", "after_1": ""}
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
+    first = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert (first["worker"], first["status"]) == ("faketool", "done")
+    monkeypatch.setattr(main, "tool_health", {"faketool": False})
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form | {"worker_1": "faketool"})
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert (step["worker"], step["status"], step["run_id"]) == ("faketool", "done", first["run_id"])
