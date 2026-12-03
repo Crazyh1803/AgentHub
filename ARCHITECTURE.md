@@ -145,6 +145,7 @@ agent-hub/
     sidebar.js       # (added) collapses the sidebar; remembered in the browser
     dialogs.js       # (added) opens the pop-up forms (<dialog>)
     tabs.js          # (added, v0.4 L4) [data-tabs] groups; data-remember keeps the last tab
+    nudge.js         # (added, 2026-12-03) the task form's tool hint buttons
     plan.js          # (added, v0.4 W4) the plan table's rows that open in place
   tests/             # (added) pytest tests, one file per core module
 ```
@@ -960,6 +961,14 @@ rule first. A step with no worker gets the match; an agent step matching a
 free worker keeps its agent and gets a `hint` ("\"sprite\" usually goes to
 comfyui, which costs no tokens"). The rules are also listed in the planner's
 brief. `max_plan_steps` (12) replaces `MAX_STEPS` at run time.
+
+**Tool hint on one task** *(added, 2026-12-03)*: with the agent on `auto`,
+the task form's preview runs the same rules over the title and description
+(`_tool_nudge()` in `main.py`), counting only tools this project may run
+that are up. On a match it shows "\"<word>\" looks like a <tool> job" with
+two buttons (`web/nudge.js`): run it as a tool (picks the tool and previews
+it) or make a plan instead (copies the task into the plan form). Neither
+sends anything, and an agent picked by hand never gets the hint.
 
 **Making a plan** (step 3): the Plans panel on the project page
 (`_plans.html`, `POST /projects/<id>/plans`) asks a cheap agent, not Qwen

@@ -1308,15 +1308,30 @@ def _projects_context(conn, form: dict | None = None, error: str | None = None) 
 
 
 def _task_context(form: dict, project) -> dict:
+    allowed = [name for name in tools if _tool_allowed(project, name)]
     return {
         "form": form,
         "task_types": TASK_TYPES,
         "agents": [AUTO, *adapters],
-        "tools": [name for name in tools if _tool_allowed(project, name)],
+        "tools": allowed,
+        "nudge": _tool_nudge(form, project, allowed),
         "quality_positions": quality.POSITIONS,
         "quality_default": quality.load(QUALITY_FILE).default,
         **_model_field_context(form.get("agent", AUTO), form.get("model", "")),
     }
+
+
+def _tool_nudge(form: dict, project, allowed: list[str]) -> dict | None:
+    """With the agent on auto, a hint when the planner's keyword rules say
+    the task looks like a job for a tool this project may run, and it is up:
+    {"tool", "word"}. Only a hint; nothing switches by itself."""
+    if form.get("agent", AUTO) != AUTO:
+        return None
+    text = form.get("title", "") + "\n" + form.get("description", "")
+    rules = planner.load_config().rules_for(project["type"])
+    usable = [rule for rule in rules if rule.worker in allowed and tool_health.get(rule.worker)]
+    found = planner.suggest_worker(text, usable)
+    return {"tool": found[0], "word": found[1]} if found else None
 
 
 def _model_field_context(agent: str, chosen: str) -> dict:

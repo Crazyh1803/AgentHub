@@ -161,6 +161,9 @@ description. On a match, show "This looks like a `dan_video` job: run it as
 a tool (no tokens) / make a plan". Suggest only, nothing switches by itself.
 Test: matching words show the hint; an explicit agent never does.
 
+Built 2026-12-03: the hint appears on Preview brief (the form has no live
+check as you type), only for tools the project may run that are up.
+
 ## Part G: missing tools, free first, paid as advice
 
 **G1. The planner can say "nothing here can do this."** A step may carry

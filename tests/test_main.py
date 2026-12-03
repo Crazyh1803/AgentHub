@@ -935,3 +935,36 @@ def test_a_plan_step_whose_tool_is_gone_fails_instead_of_going_to_an_agent(clien
 def _project(project_id: int):
     with closing(connect(main.settings.db_path)) as conn:
         return conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+
+
+@pytest.fixture
+def nudge_rules(monkeypatch):
+    from app.planner import PlannerConfig, Rule
+    config = PlannerConfig()
+    config.rules = {"3d-print": [Rule("faketool", ("render",)), Rule("agent", ("code",))]}
+    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+
+
+def _preview(agent="auto", title="Render the bracket"):
+    return {"title": title, "description": "", "type": "other", "agent": agent}
+
+
+def test_auto_shows_a_tool_hint_when_the_words_match(client, fake_tool, nudge_rules):
+    page = client.post("/projects/1/brief", data=_preview()).text
+    assert '"render" looks like a <strong>faketool</strong> job' in page
+    assert 'data-nudge-tool="faketool"' in page
+
+
+@pytest.mark.parametrize("data", [
+    _preview(agent="claude_code"),           # an agent picked by hand: never
+    _preview(agent="faketool"),
+    _preview(title="Write the save code"),   # the rule says agent
+    _preview(title="Rendering notes"),       # whole words only
+])
+def test_no_tool_hint_otherwise(client, fake_tool, nudge_rules, data):
+    assert "data-nudge-tool" not in client.post("/projects/1/brief", data=data).text
+
+
+def test_no_tool_hint_for_a_tool_that_is_down(client, fake_tool, nudge_rules, monkeypatch):
+    monkeypatch.setattr(main, "tool_health", {"faketool": False})
+    assert "data-nudge-tool" not in client.post("/projects/1/brief", data=_preview()).text
