@@ -712,6 +712,8 @@ def send_task(
     }
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+    if not getattr(tools.get(agent), "in_plans", True) and request.headers.get("HX-Request") != "true":
+        raise HTTPException(status_code=403, detail="Run the installer from the hub's own pages")
     run_id, plan = _start_task(background, project, form)
     if run_id is None:
         context = {"project": project, **plan, "brief": None, **_task_context(form, project)}

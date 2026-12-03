@@ -676,3 +676,9 @@ def test_the_installer_is_never_a_plan_worker(installer_hub):
     plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
     assert plan["steps"][0]["verdict"] == "blocked"
     assert "- installer:" not in Planner.last_brief
+
+
+def test_the_installer_cant_be_started_by_a_plain_form_post(installer_hub):
+    data = {"title": "Install", "description": "id=wan21-t2v-1.3b", "type": "other", "agent": "installer"}
+    assert installer_hub.post("/projects/1/tasks", data=data).status_code == 403
+    assert installer_hub.post("/projects/1/tasks", data=data, headers={"HX-Request": "true"}).headers["HX-Redirect"]

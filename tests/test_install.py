@@ -38,7 +38,9 @@ def setup(tmp_path, monkeypatch):
     settings = tmp_path / "settings.yaml"
     settings.write_text(f"tool_install:\n  comfyui_models: {(tmp_path / 'models').as_posix()}\n"
                         f"  tools_root: {(tmp_path / 'tools').as_posix()}\n  min_free_gb: 30\n", encoding="utf-8")
-    monkeypatch.setattr(tf, "_free_gb", lambda folder: 500.0)
+    monkeypatch.setattr(install, "_free_gb", lambda folder: 500.0)
+    monkeypatch.setattr(install, "sleep", lambda seconds: sleeps.append(seconds))
+    sleeps = []
     calls = []
 
     def opener(request, timeout):
@@ -51,6 +53,7 @@ def setup(tmp_path, monkeypatch):
         return install.main(["--catalog", str(catalog), "--settings", str(settings), *extra], opener=open_with)
 
     run.calls, run.models, run.tools, run.project = calls, tmp_path / "models", tmp_path / "tools", project
+    run.sleeps = sleeps
     return run
 
 
@@ -98,7 +101,7 @@ def test_bad_requests_are_refused_before_any_download(setup, capsys, text, args,
 
 
 def test_an_install_that_would_eat_the_reserve_is_refused(setup, monkeypatch, capsys):
-    monkeypatch.setattr(tf, "_free_gb", lambda folder: 29.9)
+    monkeypatch.setattr(install, "_free_gb", lambda folder: 29.9)
     assert setup(catalog_text(), "--id", "vid") == 3
     assert "under the 30 GB kept free" in capsys.readouterr().err
 
@@ -135,7 +138,7 @@ def test_a_redirect_to_plain_http_is_refused():
 
 
 def test_free_space_that_cant_be_read_stops_the_install(setup, monkeypatch, capsys):
-    monkeypatch.setattr(tf, "_free_gb", lambda folder: None)
+    monkeypatch.setattr(install, "_free_gb", lambda folder: None)
     assert setup(catalog_text(), "--id", "vid") == 3
     assert "couldn't be read" in capsys.readouterr().err
 
@@ -244,3 +247,47 @@ def test_the_shipped_settings_keep_automatic_installs_off_until_g7():
     from app.settings import ROOT
     rules = tf.load_auto_rules(ROOT / "config" / "settings.yaml")
     assert rules.enabled is False and rules.licences == ("MIT", "Apache-2.0")
+
+
+def test_network_failures_are_retried_with_backoff_and_retry_after(setup, capsys):
+    import email.message
+    tries = []
+
+    def flaky(request, timeout):
+        tries.append(1)
+        if len(tries) == 1:
+            raise OSError("connection reset")
+        if len(tries) == 2:
+            headers = email.message.Message()
+            headers["Retry-After"] = "7"
+            raise install.urllib.error.HTTPError(request.full_url, 503, "busy", headers, None)
+        return io.BytesIO(DATA)
+    assert setup(catalog_text(), "--id", "vid", open_with=flaky) == 0
+    assert len(tries) == 3 and setup.sleeps[0] >= 5 and setup.sleeps[1] == 7
+
+
+def test_a_missing_file_on_the_server_is_not_retried(setup, capsys):
+    def gone(request, timeout):
+        raise install.urllib.error.HTTPError(request.full_url, 404, "Not Found", None, None)
+    assert setup(catalog_text(), "--id", "vid", open_with=gone) == 4
+    assert "HTTP 404" in capsys.readouterr().err and setup.sleeps == []
+
+
+def test_a_file_that_appears_during_the_download_is_left_alone(setup, capsys):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
+
+    def racing(request, timeout):
+        dest.write_bytes(b"someone else's")
+        return io.BytesIO(DATA)
+    assert setup(catalog_text(), "--id", "vid", open_with=racing) == 4
+    assert dest.read_bytes() == b"someone else's"
+    assert "appeared during the download" in capsys.readouterr().err
+    assert not (setup.tools / "installs.jsonl").exists()
+
+
+def test_a_journal_that_cant_be_written_fails_and_removes_the_file(setup, monkeypatch, capsys):
+    def no_journal(*args):
+        raise install.InstallError("the install log couldn't be written", 4)
+    monkeypatch.setattr(install, "journal", no_journal)
+    assert setup(catalog_text(), "--id", "vid") == 4
+    assert not (setup.models / "diffusion_models" / "m.safetensors").exists()

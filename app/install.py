@@ -31,8 +31,12 @@ import argparse
 import hashlib
 import json
 import os
+import random
+import shutil
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -47,12 +51,25 @@ CHUNK = 1024 * 1024
 GB = 1024 ** 3
 USER_AGENT = "AgentHub-installer"
 SIZE_SLACK = 0.1            # a download may differ from the catalog's size by this much
+ROOM_EVERY = 256 * 1024 * 1024  # free disk is checked again after this many bytes
+ATTEMPTS = 3                # a download that fails on the network is tried this often
+BACKOFF_S = 5               # then 5, 10 s (plus up to half again), or the server's Retry-After
+MAX_WAIT_S = 120
+sleep = time.sleep          # tests replace it
 
 
 class InstallError(Exception):
     def __init__(self, message: str, code: int = 2):
         super().__init__(message)
         self.code = code
+
+
+class Retry(Exception):
+    """A network failure worth trying again; `after` is the server's Retry-After."""
+
+    def __init__(self, message: str, after: float | None = None):
+        super().__init__(message)
+        self.after = after
 
 
 class HttpsOnly(urllib.request.HTTPRedirectHandler):
@@ -85,17 +102,16 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
             raise InstallError("its install folder isn't set (config/settings.yaml tool_install)")
         log = (settings.tools_root or folder) / "installs.jsonl"
         with install_lock(settings.tools_root or folder):
-            done: list[dict] = []
+            done: list[dict] = []    # each also in the journal as soon as it is done
             try:
                 if args.uninstall:
                     uninstall(option, folder, log, done)
                 else:
-                    install(option, folder, settings.min_free_gb, opener, done)
-            except InstallError:
-                if done:        # the files finished before a later one failed
-                    record(option, action, done, Path(args.notes), log)
-                raise
-            record(option, action, done, Path(args.notes), log)
+                    install(option, folder, settings.min_free_gb, opener, log, done)
+            except OSError as exc:
+                raise InstallError(str(exc), 4) from None
+            finally:
+                note(option, action, done, Path(args.notes))
     except InstallError as exc:
         print(f"FAILED: {exc}", file=sys.stderr)
         return exc.code
@@ -132,7 +148,7 @@ def destinations(option: toolfinder.Option, folder: Path) -> list[tuple[dict, Pa
     return pairs
 
 
-def install(option, folder: Path, min_free_gb: float, opener, done: list[dict]) -> None:
+def install(option, folder: Path, min_free_gb: float, opener, log: Path, done: list[dict]) -> None:
     pairs = destinations(option, folder)
     missing = [(entry, dest) for entry, dest in pairs if not dest.is_file()]
     need_gb = sum(toolfinder._number(entry.get("size_gb")) or 0 for entry, _ in missing)
@@ -148,11 +164,17 @@ def install(option, folder: Path, min_free_gb: float, opener, done: list[dict]) 
             continue
         got, size = download(str(entry["url"]), dest, expected,
                              toolfinder._number(entry.get("size_gb")), min_free_gb, opener)
-        done.append({"file": str(dest), "sha256": got, "bytes": size})
+        item = {"file": str(dest), "sha256": got, "bytes": size}
+        try:
+            journal(log, "install", option.id, [item])
+        except InstallError:
+            dest.unlink(missing_ok=True)    # never leave a file the hub can't account for
+            raise
+        done.append(item)
 
 
 def check_room(folder: Path, need_gb: float, min_free_gb: float) -> None:
-    free_gb = toolfinder._free_gb(folder)
+    free_gb = _free_gb(folder)
     if free_gb is None:
         raise InstallError(f"the free disk space at {folder} couldn't be read", 3)
     if free_gb - need_gb < min_free_gb:
@@ -160,14 +182,41 @@ def check_room(folder: Path, need_gb: float, min_free_gb: float) -> None:
                            f"under the {min_free_gb:g} GB kept free", 3)
 
 
+def _free_gb(folder: Path) -> float | None:
+    """Free disk at the folder (or its nearest existing parent), not rounded."""
+    path = Path(folder)
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    try:
+        return shutil.disk_usage(path).free / GB
+    except OSError:
+        return None
+
+
 def download(url: str, dest: Path, expected: str, size_gb: float | None, min_free_gb: float,
              opener) -> tuple[str, int]:
-    """Download into a new temporary file beside dest, check it, then move
-    it into place. Returns (sha256, bytes)."""
+    """Download into a new temporary file beside dest, check it, then put it
+    in place. A network failure is tried again (ATTEMPTS, with backoff);
+    a size, hash or disk failure is not. Returns (sha256, bytes)."""
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            return _fetch(url, dest, expected, size_gb, min_free_gb, opener)
+        except Retry as exc:
+            if attempt == ATTEMPTS:
+                raise InstallError(f"download of {url} failed after {ATTEMPTS} tries: {exc}", 4) from None
+            wait = exc.after if exc.after is not None else BACKOFF_S * 2 ** (attempt - 1) * (1 + random.random() / 2)
+            wait = min(wait, MAX_WAIT_S)
+            print(f"  {exc}; trying again in {wait:.0f} s", flush=True)
+            sleep(wait)
+    raise AssertionError("unreachable")
+
+
+def _fetch(url: str, dest: Path, expected: str, size_gb: float | None, min_free_gb: float,
+           opener) -> tuple[str, int]:
     dest.parent.mkdir(parents=True, exist_ok=True)
     handle, temp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".partial")
     temp = Path(temp_name)
-    digest, size, next_check = hashlib.sha256(), 0, GB
+    digest, size, next_check = hashlib.sha256(), 0, ROOM_EVERY
     print(f"GET {url}", flush=True)
     try:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -180,24 +229,40 @@ def download(url: str, dest: Path, expected: str, size_gb: float | None, min_fre
                 digest.update(chunk)
                 size += len(chunk)
                 if size >= next_check:
-                    print(f"  {size / GB:.1f} GB", flush=True)
+                    if size // GB != (size - len(chunk)) // GB:
+                        print(f"  {size / GB:.1f} GB", flush=True)
                     check_room(dest.parent, 0, min_free_gb)
-                    next_check += GB
+                    next_check += ROOM_EVERY
         if length is not None and size != length:
-            raise InstallError(f"{dest.name}: got {size} bytes, the server said {length}", 4)
+            raise Retry(f"got {size} bytes, the server said {length}")
         if size_gb and abs(size / GB - size_gb) > max(SIZE_SLACK * size_gb, 0.01):
             raise InstallError(f"{dest.name}: got {size / GB:.2f} GB, the catalog says {size_gb:g}", 4)
         got = digest.hexdigest()
         if expected and got != expected:
             raise InstallError(f"{dest.name}: sha256 {got} doesn't match the catalog's {expected}", 4)
-        os.replace(temp, dest)
-    except OSError as exc:      # urllib's errors are OSErrors
-        raise InstallError(f"download of {url} failed: {exc}", 4) from None
+        check_room(dest.parent, 0, min_free_gb)
+        try:
+            os.link(temp, dest)     # only if nothing is there: never replaces a file
+        except FileExistsError:
+            raise InstallError(f"{dest} appeared during the download; it was left as it is", 4) from None
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429 or exc.code >= 500:
+            raise Retry(f"HTTP {exc.code}", _retry_after(exc)) from None
+        raise InstallError(f"download of {url} failed: HTTP {exc.code} {exc.reason}", 4) from None
+    except OSError as exc:      # a dropped connection, a timeout, DNS
+        raise Retry(str(exc)) from None
     finally:
         temp.unlink(missing_ok=True)
     print(f"FILE {dest} {size / GB:.2f} GB sha256 {got}"
           + ("" if expected else " (not in the catalog yet: check it, then add it)"), flush=True)
     return got, size
+
+
+def _retry_after(exc) -> float | None:
+    try:
+        return float(exc.headers.get("Retry-After"))
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 def _length(response) -> int | None:
@@ -251,6 +316,7 @@ def uninstall(option, folder: Path, log: Path, done: list[dict]) -> None:
         if ours.get(str(dest)) and sha256(dest) == ours[str(dest)]:
             dest.unlink()
             print(f"DELETED {dest}")
+            journal(log, "uninstall", option.id, [{"file": str(dest)}])
             done.append({"file": str(dest)})
         else:
             print(f"KEPT {dest}: the hub didn't install it, or it changed since")
@@ -294,10 +360,24 @@ def _unlock(lock) -> None:
         fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
-def record(option, action: str, done: list[dict], notes: Path, log: Path) -> None:
-    """A line in the project's notes and in the hub's install log."""
+def journal(log: Path, action: str, option_id: str, files: list[dict]) -> None:
+    """One line in the hub's install log, written as each file is done; the
+    daily limit and uninstall read it. Raises InstallError when it can't."""
+    entry = {"time": datetime.now(timezone.utc).isoformat(), "action": action, "id": option_id,
+             "new_gb": round(sum(item.get("bytes", 0) for item in files) / GB, 4), "files": files}
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with open(log, "a", encoding="utf-8") as out:
+            out.write(json.dumps(entry) + "\n")
+            out.flush()
+            os.fsync(out.fileno())
+    except OSError as exc:
+        raise InstallError(f"the install log {log} couldn't be written: {exc}", 4) from None
+
+
+def note(option, action: str, done: list[dict], notes: Path) -> None:
+    """A line in the project's notes/installs.md (for people; the log above counts)."""
     now = datetime.now(timezone.utc)
-    new_gb = round(sum(item.get("bytes", 0) for item in done) / GB, 3)
     line = (f"- {now:%Y-%m-%d %H:%M} UTC: {action} {option.id} ({option.licence or 'licence unknown'}), "
             + (", ".join(Path(d["file"]).name for d in done) or "nothing to do") + "\n")
     try:
@@ -308,13 +388,6 @@ def record(option, action: str, done: list[dict], notes: Path, log: Path) -> Non
             out.write(line)
     except OSError as exc:
         print(f"Could not write {notes}: {exc}", file=sys.stderr)
-    try:
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with open(log, "a", encoding="utf-8") as out:
-            out.write(json.dumps({"time": now.isoformat(), "action": action, "id": option.id,
-                                  "new_gb": new_gb, "files": done}) + "\n")
-    except OSError as exc:
-        print(f"Could not write the install log: {exc}", file=sys.stderr)
 
 
 if __name__ == "__main__":

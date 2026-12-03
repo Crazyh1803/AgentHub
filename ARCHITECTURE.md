@@ -1022,16 +1022,21 @@ https only (redirects too, `HttpsOnly`), into ComfyUI's models folder under
 its `to` (never outside it), downloaded to a new temporary file beside it,
 checked (length against the server's Content-Length and the catalog's
 `size_gb`, sha256 against the catalog's; an entry with none prints the one it
-got), then moved into place. It refuses to leave less than `min_free_gb`
-(checked before and during the download; an unreadable free space refuses
-too). One install runs at a time: an OS lock on `<tools_root>/install.lock`
-held through the logging, released by the OS if the process dies. Each run
-is a line in the project's `notes/installs.md` and in
-`<tools_root>/installs.jsonl` with the files it wrote (sha256, bytes), also
-those finished before a later file failed. Uninstall deletes only files an
-install logged and that still have that sha256; a model that was already
-there is kept. The Install route answers only htmx requests (`HX-Request`),
-so a form on another site can't start a download.
+got), then hard-linked into place only if nothing is there (a file that
+appears meanwhile is left alone). A dropped connection, a short body, HTTP
+429 or 5xx is tried again (3 tries, backoff, the server's Retry-After); a
+4xx, size or hash failure is not. It refuses to leave less than
+`min_free_gb` (checked before, every 256 MB and before publishing; an
+unreadable free space refuses too). One install runs at a time: an OS lock
+on `<tools_root>/install.lock` held to the end, released by the OS if the
+process dies. Each file is a line in `<tools_root>/installs.jsonl` (sha256,
+bytes) as soon as it is in place; if that line can't be written the file is
+removed and the run fails. The project's `notes/installs.md` gets one line
+per run, for people. Uninstall deletes only files an install logged and
+that still have that sha256; a model that was already there is kept. The
+Install route, and a task sent to a tool kept out of plans (the installer),
+answer only htmx requests (`HX-Request`), so a form on another site can't
+start one.
 It is `hub_only` (never offered over MCP) and `in_plans = False`:
 `_hub_tools()` gives it no drivers, so plans can't use it and the planner
 isn't told of it. The plan page shows **Install <id> (free, <size> GB,
