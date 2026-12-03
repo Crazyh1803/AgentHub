@@ -257,6 +257,7 @@ def test_the_brief_gives_the_digital_dan_recipe_only_with_both_recipes():
     brief = planner_brief("A teaser", {"name": "Social"}, workers, [], 12)
     assert "## Recipe: a Digital Dan video" in brief
     assert "dan_video: script=posts/<date>-<slug>/script.yaml" in brief
+    assert "must be unique" in brief
     assert "Digital Dan" not in planner_brief("A teaser", {"name": "Social"}, {"dan_voice": "voice"}, [], 12)
 
 

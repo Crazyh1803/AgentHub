@@ -393,9 +393,10 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
                   "Then sprites: file=assets/models/<model>.glb for a 2D game. For quick filler",
                   "(crate, rock, tree, terrain) use blender_make instead."]
     if "dan_voice" in workers and "dan_video" in workers:
-        lines += ["", "## Recipe: a Digital Dan video (only the script and captions cost tokens)",
+        lines += ["", "## Recipe: a Digital Dan video (the voice and video steps cost no tokens)",
                   "1. agent (task_type docs): write posts/<date>-<slug>/script.yaml in the format of",
-                  "   tools/local_avatar/dan_script.py: name, then lines with id, text and pause",
+                  "   tools/local_avatar/dan_script.py: name (use <date>-<slug>: voice takes are kept",
+                  "   by name, so it must be unique), then lines with id, text and pause",
                   "   (optional label, deadpan, brow, image for a cut-away, music). Short lines.",
                   "2. dan_voice: script=posts/<date>-<slug>/script.yaml (after step 1).",
                   "3. dan_video: script=posts/<date>-<slug>/script.yaml (after step 2).",
