@@ -40,6 +40,7 @@ HUB_FILES = {"installs.jsonl", "install.lock"}
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__"}
 SIDECAR_MAX_BYTES = 512 * 1024
 GB = 1024 ** 3
+CACHE_VERSION = 2               # bump when Item changes: an older cache is rescanned at once
 
 
 @dataclass
@@ -110,16 +111,12 @@ def _hub_items(src: Sources) -> list[Item]:
     items = []
     for option_id in info:
         try:
-            present = install.current_files(src.log, option_id)
+            present, token = install.confirm_snapshot(src.log, option_id)   # one read: what is shown is what is confirmed
         except install.InstallError:
             return []
         if not present:
             continue
         sizes = [_size(Path(p)) for p in present]
-        try:
-            token = install.confirm_token(src.log, option_id)
-        except install.InstallError:
-            token = ""
         items.append(Item(
             key=f"hub:{option_id}", kind="hub", name=option_id, paths=present, sizes=sizes,
             size_bytes=sum(sizes), hub=True, catalog_id=option_id,
@@ -479,16 +476,19 @@ def load_settings(path: Path) -> Settings:
 
 def save(path: Path, items: list[Item], when: datetime) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = {"scanned_at": when.isoformat(), "items": [asdict(item) for item in items]}
+    data = {"version": CACHE_VERSION, "scanned_at": when.isoformat(), "items": [asdict(item) for item in items]}
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(data, indent=1), encoding="utf-8")
     os.replace(temp, path)
 
 
 def load(path: Path) -> tuple[str, list[Item]]:
-    """(scan time, items); ("", []) if there is no readable cache."""
+    """(scan time, items); ("", []) if there is no readable cache, or one
+    an older hub wrote (then it is stale, and rescanned)."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("version") != CACHE_VERSION:
+            return "", []
         items = [Item(**item) for item in data["items"]]
         return str(data["scanned_at"]), items
     except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError):

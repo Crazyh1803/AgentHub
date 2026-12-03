@@ -629,17 +629,24 @@ def comfy_lock():
 
 def current_files(log: Path, option_id: str) -> list[str]:
     """The files installs of this option logged that are still there."""
-    return sorted(f for f in written_by_installer(log, option_id) if Path(f).is_file())
+    return confirm_snapshot(log, option_id)[0]
+
+
+def confirm_snapshot(log: Path, option_id: str) -> tuple[list[str], str]:
+    """(files, token) from one read of the log: the files installs of this
+    option logged that are still there, and what a Remove confirmation for
+    exactly those is: each file with the install that logged it (sha256,
+    file ID and the random mark), so a reinstall at the same paths needs a
+    new confirmation."""
+    ours = written_by_installer(log, option_id)
+    files = sorted(f for f in ours if Path(f).is_file())
+    parts = [[os.path.normcase(f), ours[f].get("sha256"), ours[f].get("dev"), ours[f].get("ino"),
+              ours[f].get("mark")] for f in files]
+    return files, hashlib.sha256(json.dumps(sorted(parts)).encode("utf-8")).hexdigest()
 
 
 def confirm_token(log: Path, option_id: str) -> str:
-    """What a Remove confirmation was for: the files still there, each with
-    the install that logged it (sha256, file ID and the random mark), so a
-    reinstall at the same paths needs a new confirmation."""
-    ours = written_by_installer(log, option_id)
-    parts = [[os.path.normcase(f), ours[f].get("sha256"), ours[f].get("dev"), ours[f].get("ino"),
-              ours[f].get("mark")] for f in current_files(log, option_id)]
-    return hashlib.sha256(json.dumps(sorted(parts)).encode("utf-8")).hexdigest()
+    return confirm_snapshot(log, option_id)[1]
 
 
 def written_by_installer(log: Path, option_id: str) -> dict[str, dict]:

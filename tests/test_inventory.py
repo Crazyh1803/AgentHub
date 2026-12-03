@@ -207,3 +207,10 @@ def test_hub_installs_are_found_with_the_journal_in_comfyuis_folder(tmp_path):
                    encoding="utf-8")
     found = inv.scan(inv.Sources(log=log, comfy_models=models))
     assert [i.key for i in found] == ["hub:vid"]
+
+
+def test_a_cache_an_older_hub_wrote_counts_as_never_scanned(tmp_path):
+    path = tmp_path / "inventory.json"
+    old = {"scanned_at": NOW.isoformat(), "items": [{"key": "a", "kind": "comfy", "name": "a", "paths": ["x"]}]}
+    path.write_text(json.dumps(old), encoding="utf-8")
+    assert inv.load(path) == ("", []) and inv.stale("", NOW, 24)

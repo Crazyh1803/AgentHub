@@ -764,7 +764,7 @@ def test_a_step_that_doesnt_fit_for_disk_says_what_cleanup_would_free(tools_hub,
 
 def test_a_cache_time_without_a_timezone_still_triggers_a_rescan(tools_hub, monkeypatch, settings, tmp_path):
     cache = settings.db_path.parent / "inventory.json"
-    cache.write_text(json.dumps({"scanned_at": "2026-01-01T00:00:00", "items": []}), encoding="utf-8")
+    cache.write_text(json.dumps({"version": main.inventory.CACHE_VERSION, "scanned_at": "2026-01-01T00:00:00", "items": []}), encoding="utf-8")
     scans = []
     monkeypatch.setattr(main, "refresh_inventory", lambda: scans.append(1))
     main._scan_if_stale()                                         # the install log is newer: no TypeError
