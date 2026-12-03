@@ -1040,16 +1040,19 @@ run killed in between is settled at the next run, under the lock: the file
 counts as installed only if it is that same file with that sha256. Each
 temporary file (a download, a file moved aside) gets a new random name,
 made with O_EXCL and logged before it exists and again with its identity;
-one a dead run left is removed or put back at the next run, only while it
-is still that file (an interrupted put-back is finished). A log that can't
+at the next run, a file a dead run moved aside is put back (never over
+another file; an interrupted put-back is finished), and a download it left
+is removed only while it is that file, or still empty if the run stopped
+before logging its identity. A log that can't
 be read stops the run; a line cut off by a killed run is kept apart from
 the next one. The project's `notes/installs.md` gets one line per run, for
 people. Uninstall deletes only files an install logged that are still the
 same file, with the hub's mark and that sha256 (moved aside first, checked,
 then deleted or put back), so a model that was already there, or a copy put
-back by hand, is kept. Files logged before identities were are listed as
-LEGACY and deleted only with `action=uninstall-legacy` (`--legacy`) when
-their sha256 matches. A cut-off body (`IncompleteRead`) is retried;
+back by hand, is kept. Files logged without the mark (older entries, or a
+file system that can't keep one, which the install warns about) are listed
+as LEGACY and deleted only with `action=uninstall-legacy` (`--legacy`), when
+the logged file ID (if any) and sha256 still match. A cut-off body (`IncompleteRead`) is retried;
 Retry-After is read as seconds or an HTTP date, anything else falls back to
 the backoff. The
 Install route, and a task sent to a tool kept out of plans (the installer),

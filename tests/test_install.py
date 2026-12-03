@@ -407,14 +407,18 @@ def test_a_restore_that_stopped_after_linking_is_finished(setup, capsys):
 
 def test_a_temp_file_that_cant_be_logged_is_removed_and_closed(setup, monkeypatch):
     real = install.journal
+    temps = []
 
-    def no_temp(log, action, *args):
+    def no_temp(log, action, option_id, files):
         if action == "temp":
-            raise install.InstallError("the install log couldn't be written", 4)
-        real(log, action, *args)
+            temps.append(files)
+            if len(temps) == 2:                                   # the line with its identity
+                raise install.InstallError("the install log couldn't be written", 4)
+        real(log, action, option_id, files)
     monkeypatch.setattr(install, "journal", no_temp)
     assert setup(catalog_text(), "--id", "vid") == 4
-    assert not list((setup.models / "diffusion_models").iterdir())
+    assert len(temps) == 2                                        # the file was opened
+    assert not list((setup.models / "diffusion_models").iterdir())   # closed, so it could go
 
 
 def test_a_failed_check_during_uninstall_puts_the_file_back(setup, monkeypatch):
@@ -503,6 +507,34 @@ def test_files_logged_before_identities_are_listed_and_removed_only_on_request(s
     assert not dest.exists() and "DELETED" in capsys.readouterr().out
 
 
+def test_a_legacy_entry_with_a_file_id_must_match_it(setup, capsys):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(DATA)
+    st = dest.stat()
+    setup.tools.mkdir()
+    line = json.dumps({"time": "2026-12-01T00:00:00+00:00", "action": "install", "id": "vid",
+                       "files": [{"file": str(dest), "sha256": SHA, "bytes": len(DATA),
+                                  "dev": st.st_dev, "ino": st.st_ino + 1}]})   # another file
+    (setup.tools / "installs.jsonl").write_text(line + chr(10), encoding="utf-8")
+    assert setup(catalog_text(), "--id", "vid", "--uninstall", "--legacy") == 0
+    assert dest.read_bytes() == DATA and "KEPT" in capsys.readouterr().out
+
+
+def test_a_file_that_couldnt_be_marked_needs_legacy_to_remove(setup, monkeypatch, capsys):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
+
+    def no_mark(path, token):
+        raise OSError("not supported")
+    monkeypatch.setattr(install, "_store_mark", no_mark)
+    assert setup(catalog_text(), "--id", "vid") == 0
+    assert "WARNING" in capsys.readouterr().out
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    assert dest.exists() and "LEGACY" in capsys.readouterr().out
+    assert setup(catalog_text(), "--id", "vid", "--uninstall", "--legacy") == 0
+    assert not dest.exists()
+
+
 def test_a_legacy_file_that_changed_is_kept_even_with_legacy(setup, capsys):
     dest = setup.models / "diffusion_models" / "m.safetensors"
     dest.parent.mkdir(parents=True)
@@ -517,6 +549,42 @@ def test_a_temp_file_made_but_not_yet_logged_with_its_identity_is_removed(setup)
     folder.mkdir(parents=True)
     left = folder / ".m.safetensors.0123.partial"
     install._temp(setup.tools / "installs.jsonl", "vid", left)    # logged before it existed
-    left.write_bytes(b"x" * 100)                                  # killed right after creating it
+    left.write_bytes(b"")                                         # killed right after creating it
     setup(catalog_text(), "--id", "vid", "--uninstall")
     assert not left.exists()
+
+
+def test_a_file_at_a_path_logged_only_by_intent_is_kept_unless_empty(setup):
+    folder = setup.models / "diffusion_models"
+    folder.mkdir(parents=True)
+    left = folder / ".m.safetensors.0123.partial"
+    install._temp(setup.tools / "installs.jsonl", "vid", left)
+    left.write_bytes(b"someone else's")
+    setup(catalog_text(), "--id", "vid", "--uninstall")
+    assert left.read_bytes() == b"someone else's"
+
+
+def test_a_path_taken_before_creation_is_not_claimed(setup, monkeypatch):
+    real_open = install.os.open
+
+    def taken(path, *args):
+        Path(path).write_bytes(b"")                               # someone got there first
+        return real_open(path, *args)
+    monkeypatch.setattr(install.os, "open", taken)
+    assert setup(catalog_text(), "--id", "vid") == 4
+    monkeypatch.setattr(install.os, "open", real_open)
+    left = list((setup.models / "diffusion_models").glob("*.partial"))
+    setup(catalog_text(), "--id", "vid", "--uninstall")
+    assert left and all(path.exists() for path in left)          # intent cancelled: not ours
+
+
+def test_a_rollback_that_stopped_puts_the_moved_file_back(setup, capsys):
+    folder = setup.models / "diffusion_models"
+    folder.mkdir(parents=True)
+    spare, dest = folder / ".m.safetensors.x.rollback", folder / "m.safetensors"
+    spare.write_bytes(b"someone else's")                          # a replacement the rollback moved
+    other = folder / "other"
+    other.write_bytes(b"the download")
+    install._temp(setup.tools / "installs.jsonl", "vid", spare, back=dest, same_as=other)
+    setup(catalog_text(), "--id", "vid", "--uninstall")
+    assert dest.read_bytes() == b"someone else's" and not spare.exists()

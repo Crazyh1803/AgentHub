@@ -28,8 +28,9 @@ logged before it exists; one a dead run left is removed, or put back where
 it came from, at the next run. Only those logged paths are ever touched. The automatic-install limit reads the log, and uninstall
 deletes only those files, and only while they are the same file, unchanged:
 a model that was already there, or a copy put back by hand, is never deleted.
-Files logged before identities were are listed as LEGACY and deleted only
-with --legacy (and a matching sha256).
+Files logged without the mark (before marks were, or where it couldn't be
+written) are listed as LEGACY and deleted only with --legacy, and then only
+if the logged file ID (when there is one) and sha256 still match.
 
 Exit codes: 0 done, 2 can't be done (bad id, method, path), 3 doesn't fit or
 another install is running, 4 a download failed or didn't check out.
@@ -45,6 +46,7 @@ import os
 import random
 import re
 import shutil
+import stat
 import sys
 import time
 import urllib.error
@@ -186,27 +188,29 @@ def install(option, folder: Path, min_free_gb: float, opener, log: Path, done: l
             try:
                 journal(log, "install", option.id, [item])
             except InstallError:
-                _roll_back(dest, temp, spare)   # never leave a file the hub can't account for
+                if _roll_back(dest, temp, spare):   # never leave a file the hub can't account for
+                    _temp_done(log, option.id, spare)
                 raise
         finally:
             _drop(temp, item)                   # the second link, kept until the file is logged
             _temp_done(log, option.id, temp)
-            _temp_done(log, option.id, spare)
+        _temp_done(log, option.id, spare)
         done.append(item)
 
 
-def _roll_back(dest: Path, temp: Path, spare: Path) -> None:
+def _roll_back(dest: Path, temp: Path, spare: Path) -> bool:
     """Take back a published file: move it aside (to a path logged before it
     was published), delete it only if it is the downloaded file, else put
-    it back."""
+    it back. True when finished; if the run stops first, the next one puts
+    whatever was moved back (settle_pending)."""
     try:
         os.rename(dest, spare)
     except FileNotFoundError:
-        return
+        return True
     if os.path.samefile(spare, temp):
         spare.unlink()
-    else:
-        _put_back(spare, dest)
+        return True
+    return _put_back(spare, dest)
 
 
 def _drop(temp: Path, item: dict) -> None:
@@ -262,7 +266,11 @@ def _fetch(url: str, dest: Path, expected: str, size_gb: float | None, min_free_
     dest.parent.mkdir(parents=True, exist_ok=True)
     temp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.partial")
     _temp(log, option_id, temp)                 # logged before it exists
-    handle = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        handle = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    except OSError:
+        _temp_done(log, option_id, temp)        # not made: whatever is there isn't ours
+        raise
     try:
         _temp(log, option_id, temp, same_as=temp)   # and again with its identity
     except BaseException:
@@ -381,16 +389,22 @@ def _write_mark(path: Path) -> str | None:
     file system can't keep one (then the identity alone decides)."""
     token = uuid.uuid4().hex
     try:
-        if os.name == "nt":
-            with open(f"{path}:{MARK}", "w", encoding="ascii") as out:
-                out.write(token)
-        elif hasattr(os, "setxattr"):
-            os.setxattr(path, f"user.{MARK}", token.encode("ascii"))
-        else:
-            return None
-    except OSError:
+        _store_mark(path, token)
+    except OSError as exc:
+        print(f"WARNING: {path.name} couldn't be marked as the hub's ({exc}); "
+              "uninstall will need action=uninstall-legacy for it", flush=True)
         return None
     return token
+
+
+def _store_mark(path: Path, token: str) -> None:
+    if os.name == "nt":
+        with open(f"{path}:{MARK}", "w", encoding="ascii") as out:
+            out.write(token)
+    elif hasattr(os, "setxattr"):
+        os.setxattr(path, f"user.{MARK}", token.encode("ascii"))
+    else:
+        raise OSError("this system keeps no extra data on files")
 
 
 def read_mark(path: Path) -> str | None:
@@ -450,8 +464,8 @@ def settle_pending(log: Path) -> None:
         elif action == "temp_done":
             temps.pop(item["file"], None)
     for file, (option_id, item) in temps.items():
-        _settle_temp(Path(file), item)
-        _temp_done(log, option_id, Path(file))
+        if _settle_temp(Path(file), item):
+            _temp_done(log, option_id, Path(file))
     for (option_id, file), item in open_items.items():
         path = Path(file)
         try:
@@ -489,33 +503,42 @@ def _temp_done(log: Path, option_id: str, path: Path | None) -> None:
         pass                    # the next run checks it again: harmless
 
 
-def _settle_temp(path: Path, item: dict) -> None:
-    """A temporary file a dead run left: a download is removed, a file moved
-    aside goes back where it was. Only while it is that file; a path logged
-    only before it existed is the installer's own random name."""
-    if "ino" in item:
-        if not _same_file(path, item):
-            return
-    elif not path.is_file():
-        return
+def _settle_temp(path: Path, item: dict) -> bool:
+    """A temporary file a dead run left. A file moved aside goes back where
+    it was, whatever it is (putting back never overwrites or deletes). A
+    download is removed only while it is that file, or, if the run stopped
+    before logging its identity, while it is still empty (nothing was
+    written before that line). True when settled."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return True
     if item.get("back"):
-        _put_back(path, Path(item["back"]))
+        return _put_back(path, Path(item["back"]))
+    if "ino" in item:
+        ours = _same_file(path, item)
     else:
+        ours = stat.S_ISREG(st.st_mode) and st.st_size == 0
+    if ours:
         path.unlink()
         print(f"REMOVED {path}: left by a run that stopped")
+    else:
+        print(f"KEPT {path}: not the file the hub left there")
+    return True
 
 
-def _put_back(held: Path, dest: Path) -> None:
+def _put_back(held: Path, dest: Path) -> bool:
+    """True when held is back at dest; False when another file is there now
+    (held stays, and its log entry stays open, so each run reports it)."""
     try:
         os.link(held, dest)     # never over a file that appeared meanwhile
-        held.unlink()
-        print(f"RESTORED {dest}")
     except FileExistsError:
-        if os.path.samefile(held, dest):    # a restore that stopped after the link
-            held.unlink()
-            print(f"RESTORED {dest}")
-            return
-        print(f"KEPT {held}: {dest} appeared meanwhile, so it stays under that name")
+        if not os.path.samefile(held, dest):
+            print(f"KEPT {held}: {dest} appeared meanwhile, so it stays under that name")
+            return False
+    held.unlink()               # also finishes a restore that stopped after the link
+    print(f"RESTORED {dest}")
+    return True
 
 
 def _same_file(path: Path, item: dict) -> bool:
@@ -530,8 +553,19 @@ def _same_file(path: Path, item: dict) -> bool:
 
 
 def _legacy(item: dict) -> bool:
-    """Logged before the hub recorded file identity and mark."""
-    return "ino" not in item or "mark" not in item
+    """Logged without the hub's mark: before marks were, or on a file the
+    mark couldn't be written to."""
+    return not item.get("mark")
+
+
+def _legacy_check(item: dict):
+    """For --legacy: the logged file identity must match when there is one;
+    only entries without any are judged by sha256 alone."""
+    def check(held: Path) -> bool:
+        if "ino" in item and identity(held) != {"dev": item.get("dev"), "ino": item.get("ino")}:
+            return False
+        return sha256(held) == item["sha256"]
+    return check
 
 
 def written_by_installer(log: Path, option_id: str) -> dict[str, dict]:
@@ -562,10 +596,10 @@ def uninstall(option, folder: Path, log: Path, done: list[dict], legacy: bool = 
         if item and _legacy(item):
             if not legacy:
                 waiting.append(dest)
-                print(f"LEGACY {dest}: installed before the hub logged file identity; "
+                print(f"LEGACY {dest}: installed without the hub's mark; "
                       f"delete it with the installer tool, action=uninstall-legacy (or --uninstall --legacy)")
                 continue
-            check = lambda held, item=item: sha256(held) == item["sha256"]   # noqa: E731
+            check = _legacy_check(item)
         elif item and _same_file(dest, item):
             check = lambda held, item=item: _same_file(held, item) and sha256(held) == item["sha256"]  # noqa: E731
         else:
@@ -588,16 +622,18 @@ def _remove_if_ours(dest: Path, check, log: Path, option_id: str) -> bool:
     held = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.uninstall")
     _temp(log, option_id, held, back=dest, same_as=dest)
     os.rename(dest, held)
-    deleted = False
     try:
-        if check(held):
-            held.unlink()
-            deleted = True
-    finally:
-        if not deleted:
-            _put_back(held, dest)
-        _temp_done(log, option_id, held)
-    return deleted
+        ours = check(held)
+    except BaseException:
+        if _put_back(held, dest):
+            _temp_done(log, option_id, held)
+        raise
+    if ours:
+        held.unlink()
+    elif not _put_back(held, dest):
+        return False            # left under its held name; the log entry stays open
+    _temp_done(log, option_id, held)
+    return ours
 
 
 @contextmanager
