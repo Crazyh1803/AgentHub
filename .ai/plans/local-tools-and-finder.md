@@ -272,6 +272,18 @@ The installer uses fixed methods only:
 - Takes the heavy-job lock for model downloads that touch ComfyUI's
   folders.
 
+Built 2026-12-03 (part): the installer (`comfy_models` only; the other
+methods refuse with "doesn't do yet" until a catalog entry needs one), the
+Install button with "not automatic" reasons, and the auto rules, shipped with
+`enabled: false`. The licence allow-list is in `settings.yaml`
+`auto_install.licences` (Dan: MIT, Apache-2.0), not the catalog header, so
+the catalog stays one list per capability. Left for after G7: starting an
+eligible install by itself before its step runs, and "will install X first"
+in the cost column. Also left: writing `becomes` (the workflow file) and
+routing an installed option to its worker; every current entry is
+`not_ready` until G6. The installer does not take the GPU lock: downloads
+use no GPU and files appear only when complete (`.partial`, then a rename).
+
 **G4. Not in the catalog: an agent researches, Dan reviews.** If `resolve()`
 finds nothing, the step offers **Look for a free tool (uses tokens)**. A
 cheap agent with web search gets the capability, the machine limits and the

@@ -188,3 +188,11 @@ blender_script:                 # app/tools/blender_script.py: rerun a project's
   cost: free
   run_timeout_minutes: 15
   can_drive: [hub]              # hub only: it runs any code (never offered over MCP anyway)
+
+installer:                      # app/tools/installer.py: a free tool from config/tool_catalog.yaml (G3)
+  route: cli
+  check: python --version       # the hub's own Python; no executable setting needed
+  auth: none
+  cost: free
+  run_timeout_minutes: 180      # downloads of several GB
+  can_drive: [hub]              # hub only: it writes outside the project

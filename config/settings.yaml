@@ -20,3 +20,14 @@ tool_install:
   comfyui_models: C:/AI/ComfyUI_windows_portable/ComfyUI/models   # where ComfyUI models go
   tools_root: C:/AI/hub-tools       # where other installed tools go
   min_free_gb: 30                   # disk always left free after an install
+
+# Automatic installs (G3, Dan 2026-12-03). A free catalog option is installed
+# without a click only when every rule holds; otherwise the plan page shows
+# an Install button and why it wasn't automatic. Off until the Tools & disk
+# panel (G7) is built. Read at each use.
+auto_install:
+  enabled: false
+  max_gb: 10                        # one install, all files together
+  per_day_gb: 25                    # all installs in 24 hours together
+  methods: [comfy_models]           # winget needs an agreement: always a click
+  licences: [MIT, Apache-2.0]       # anything else (or unknown) always needs a click

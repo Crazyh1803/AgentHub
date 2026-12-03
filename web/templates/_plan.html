@@ -66,6 +66,12 @@
           {% if step.status == "dropped" %}<span class="muted">dropped: {{ step.note }}</span>
           {% elif step.verdict == "blocked" and not ran %}<span class="failed">can't run now: {{ step.note }}</span>
           {% elif step.verdict == "needs tool" and not ran %}<span class="failed">{{ step.note }}</span>
+            {% if installs.get(n) %}{% set offer = installs[n] %}
+            <br><button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/install/{{ offer.id }}"
+                    hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
+                    hx-confirm="{{ offer.label }}? It downloads into ComfyUI's models folder.">{{ offer.label }}</button>
+            {% if offer.why %}<span class="muted">Not automatic: {{ offer.why|join("; ") }}.</span>{% endif %}
+            {% endif %}
           {% elif step.verdict == "moved to agent" and not ran %}<span class="failed">moved to an agent: {{ step.note }}</span>
           {% elif step.note %}<span class="muted">{{ step.note }}</span>
           {% else %}<span class="muted">ok</span>{% endif %}

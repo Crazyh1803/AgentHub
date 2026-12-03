@@ -58,6 +58,7 @@ agent-hub/
     pipeline.py      # (added, v0.3 step 5) runs a project type's pipeline as chained tool runs
     planner.py       # (added, v0.4 steps 1-3) reads and checks a plan, keyword rules, the planner's brief; runs nothing
     toolfinder.py    # (added, 2026-12-03, G2) the tool catalog: installed, free to install, doesn't fit, paid
+    install.py       # (added, 2026-12-03, G3) installs or uninstalls one catalog option, as its own process
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
     quality.py       # (added, v0.4 step 6b) the speed/quality setting
     play.py          # (added, v0.4 W3) which project files the Play button may serve
@@ -94,6 +95,7 @@ agent-hub/
       model3d.py     # (v0.4 step 6) image -> raw 3D model, TRELLIS.2 on ComfyUI
       mesh_finish.py # (v0.4 step 6) raw mesh -> game model: remesh, reduce, bake colours (Blender)
       sprites.py     # (v0.4 step 6) model -> sprites from N angles (Blender)
+      installer.py   # (added, 2026-12-03, G3) runs app/install.py; hub only, never a plan worker
       blender_make.py # (v0.4 step 6) crate, rock, tree, terrain generators (Blender)
       blender_script.py # (v0.4 step 6) reruns a project's own Blender script; hub only
       scripts/       # run inside other programs, never imported by the hub (no __init__.py)
@@ -1011,6 +1013,29 @@ An entry's `not_ready` says why the hub can't run it even once installed
 (today: the comfyui tool saves images only, so video and audio wait for G6);
 an installed option with no such gap is preferred. Paths that can't be read
 count as missing; relative install folders are under the repo root.
+
+**Installing** *(added, 2026-12-03, G3)*: the `installer` tool
+(`app/tools/installer.py`, `id=`, `action=install|uninstall`) runs
+`app/install.py` with the project as its folder, so every install is a run
+with its log. Fixed methods only; today `comfy_models`: each catalog file,
+https only, into ComfyUI's models folder under its `to` (never outside it),
+downloaded to `.partial`, its sha256 checked against the catalog (a
+mismatch deletes it and fails; an entry with none prints the one it got),
+then moved into place. It refuses to leave less than `min_free_gb`, and one
+install runs at a time (`<tools_root>/install.lock`, cleared when its pid is
+dead). Uninstall deletes only the catalog's files. Each install is a line in
+the project's `notes/installs.md` and in `<tools_root>/installs.jsonl`.
+It is `hub_only` (never offered over MCP) and `in_plans = False`:
+`_hub_tools()` gives it no drivers, so plans can't use it and the planner
+isn't told of it. The plan page shows **Install <id> (free, <size> GB,
+<licence>)** on a pending `needs tool` step whose free option fits
+(`_install_offers()`, route `POST /projects/<id>/plans/<plan>/install/<option>`,
+which only installs an option offered for that plan), with why it isn't
+automatic: `toolfinder.auto_reasons()` checks `auto_install:` in
+`settings.yaml` (enabled, max_gb, per_day_gb from `installs.jsonl`, methods,
+licences), the entry's `checked` and sha256s, and `not_ready`. Automatic
+installs are off (`enabled: false`) until the Tools & disk panel (G7) exists;
+starting them by themselves before a step runs comes then too.
 
 **Making a plan** (step 3): the Plans panel on the project page
 (`_plans.html`, `POST /projects/<id>/plans`) asks a cheap agent, not Qwen

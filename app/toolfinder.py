@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import functools
+import json
 import math
 import os
 import re
@@ -17,6 +18,7 @@ import shutil
 import subprocess
 import threading
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -67,6 +69,16 @@ class Settings:
     comfyui_models: Path | None = None
     tools_root: Path | None = None
     min_free_gb: float = 30
+
+
+@dataclass
+class AutoRules:
+    """`auto_install:` in config/settings.yaml (G3)."""
+    enabled: bool = False
+    max_gb: float = 10
+    per_day_gb: float = 25
+    methods: tuple[str, ...] = ("comfy_models",)
+    licences: tuple[str, ...] = ("MIT", "Apache-2.0")
 
 
 @dataclass
@@ -158,6 +170,69 @@ def load_settings(path: Path = SETTINGS_FILE) -> Settings:
 
     reserve = _number(raw.get("min_free_gb"))
     return Settings(folder("comfyui_models"), folder("tools_root"), 30 if reserve is None else reserve)
+
+
+def load_auto_rules(path: Path = SETTINGS_FILE) -> AutoRules:
+    """`auto_install:`; anything missing or bad keeps the safe default."""
+    try:
+        raw = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("auto_install") or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, AttributeError):
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    rules = AutoRules(enabled=raw.get("enabled") is True)
+    for key in ("max_gb", "per_day_gb"):
+        if _number(raw.get(key)) is not None:
+            setattr(rules, key, _number(raw[key]))
+    for key in ("methods", "licences"):
+        if isinstance(raw.get(key), list):
+            setattr(rules, key, tuple(str(item) for item in raw[key]))
+    return rules
+
+
+def installed_gb_since(log: Path | None, since: datetime) -> float:
+    """GB downloaded by installs logged since then (`installs.jsonl`)."""
+    total = 0.0
+    try:
+        lines = log.read_text(encoding="utf-8").splitlines() if log else []
+    except (OSError, UnicodeDecodeError):
+        return 0.0
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            if entry.get("action") == "install" and datetime.fromisoformat(entry["time"]) >= since:
+                total += _number(entry.get("new_gb")) or 0
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return total
+
+
+def auto_reasons(option: Option, rules: AutoRules, settings: Settings,
+                 now: datetime | None = None) -> list[str]:
+    """Why this free option would not be installed without a click; empty
+    when every rule holds (it must also fit the machine: `fits()`)."""
+    reasons = []
+    if not rules.enabled:
+        reasons.append("automatic installs are off (config/settings.yaml auto_install)")
+    if not option.checked:
+        reasons.append("its catalog entry isn't checked yet")
+    if any(not f.get("sha256") for f in option.files):
+        reasons.append("not every file has a sha256 in the catalog")
+    if option.method not in rules.methods:
+        reasons.append(f"{option.method or 'no method'} installs always need a click")
+    if option.licence not in rules.licences:
+        reasons.append(f"its licence ({option.licence or 'unknown'}) isn't one of {', '.join(rules.licences)}")
+    if option.not_ready:
+        reasons.append(f"the hub can't run it yet: {option.not_ready}")
+    if option.size_gb > rules.max_gb:
+        reasons.append(f"{option.size_gb:g} GB, over the {rules.max_gb:g} GB limit")
+    now = now or datetime.now(timezone.utc)
+    log = settings.tools_root / "installs.jsonl" if settings.tools_root else None
+    used = installed_gb_since(log, now - timedelta(days=1))
+    if used + option.size_gb > rules.per_day_gb:
+        reasons.append(f"{used:g} GB installed in the last 24 hours; this would pass the "
+                       f"{rules.per_day_gb:g} GB a day")
+    return reasons
 
 
 def target(option: Option, settings: Settings) -> Path | None:

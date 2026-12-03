@@ -612,3 +612,64 @@ def test_a_needs_step_shows_what_the_catalog_offers(hub, monkeypatch, tmp_path):
     page = hub.post(f"/projects/1/plans/{plan_id}/save", data=form).text
     assert "free options don&#39;t fit this machine: wan21-t2v-1.3b: needs 8 GB of GPU memory" in page
     assert "Paid: sora-api" in page
+
+
+class FakeInstaller(FakeTool):
+    name = "installer"
+    hub_only = True
+    in_plans = False
+
+
+@pytest.fixture
+def installer_hub(hub, monkeypatch, tmp_path):
+    """The hub with a stand-in installer (nothing is downloaded) and a
+    catalog option that fits."""
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text(caps.read_text(encoding="utf-8") + "installer:\n  can_drive: [hub]\n", encoding="utf-8")
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": FakeInstaller()})
+    monkeypatch.setattr(main, "tool_health", {"faketool": True, "installer": True})
+    monkeypatch.setattr(main.toolfinder, "load_settings",
+                        lambda: main.toolfinder.Settings(comfyui_models=tmp_path / "models", tools_root=tmp_path / "t"))
+    monkeypatch.setattr(main.toolfinder, "machine", lambda folder: main.toolfinder.Machine(8, 16, 500))
+    return hub
+
+
+def _needs_plan(client):
+    plan_id = make_plan(client)
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "", "after_1": ""}
+    return plan_id, client.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+
+
+def test_a_needs_step_with_a_free_fit_gets_an_install_button_and_why_not_automatic(installer_hub):
+    plan_id, page = _needs_plan(installer_hub)
+    assert f'hx-post="/projects/1/plans/{plan_id}/install/wan21-t2v-1.3b"' in page
+    assert "Install wan21-t2v-1.3b (free, 10 GB, Apache-2.0)" in page
+    assert "Not automatic: automatic installs are off" in page
+    assert "its catalog entry isn&#39;t checked yet" in page
+
+
+def test_the_install_button_starts_an_installer_run(installer_hub, settings):
+    plan_id, _ = _needs_plan(installer_hub)
+    response = installer_hub.post(f"/projects/1/plans/{plan_id}/install/wan21-t2v-1.3b")
+    run_id = int(response.headers["HX-Redirect"].rsplit("/", 1)[1])
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    assert (run["agent"], run["title"]) == ("installer", "Install wan21-t2v-1.3b")
+    folder = next(settings.projects_root.glob("*"))
+    assert (folder / "out" / "params.txt").read_text() == "id=wan21-t2v-1.3b"
+
+
+def test_only_an_offered_option_can_be_installed(installer_hub):
+    plan_id, _ = _needs_plan(installer_hub)
+    page = installer_hub.post(f"/projects/1/plans/{plan_id}/install/stable-audio-open-1.0").text
+    assert "stable-audio-open-1.0 isn&#39;t offered for this plan now" in page
+
+
+def test_the_installer_is_never_a_plan_worker(installer_hub):
+    plan_id, page = _needs_plan(installer_hub)
+    assert '<option value="installer"' not in page
+    form = {"title_1": "Sneaky", "worker_1": "installer", "input_1": "id=wan21-t2v-1.3b", "after_1": ""}
+    installer_hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    assert plan["steps"][0]["verdict"] == "blocked"
+    assert "- installer:" not in Planner.last_brief

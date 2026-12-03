@@ -928,6 +928,28 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
     return templates.TemplateResponse(request, "_plan.html", context)
 
 
+@app.post("/projects/{project_id}/plans/{plan_id}/install/{option_id}")
+def install_for_plan(request: Request, background: BackgroundTasks, project_id: int, plan_id: int,
+                     option_id: str) -> Response:
+    """The plan page's Install button (G3): run the installer for a free
+    catalog option this plan's steps need, as a run of this project."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    plan = _plan_or_404(project, plan_id)
+    error = None
+    if option_id not in {offer["id"] for offer in _install_offers(plan).values()}:
+        error = f"{option_id} isn't offered for this plan now. Press Recheck."
+    else:
+        form = {"title": f"Install {option_id}", "description": f"id={option_id}", "type": "other",
+                "agent": "installer", "model": "", "follows": "", "quality": ""}
+        run_id, started = _start_task(background, project, form)
+        if run_id is not None:
+            return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+        error = started["error"]
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
 @app.post("/projects/{project_id}/plans/{plan_id}/run", response_class=HTMLResponse)
 def run_plan(request: Request, background: BackgroundTasks, project_id: int, plan_id: int) -> HTMLResponse:
     """Approve a draft plan and run it (v0.4 step 5)."""
@@ -1646,10 +1668,12 @@ def _plan_or_404(project, plan_id: int) -> dict:
 
 
 def _hub_tools(project=None) -> dict[str, list[str]]:
-    """Each tool's can_drive; with a project, a recipe its type doesn't list
-    gets none, so plans can't run it there."""
-    return {name: can_drive(name, CAPABILITIES_FILE) if project is None else _drivers(project, name)
-            for name in tools}
+    """Each tool's can_drive, for plans; with a project, a recipe its type
+    doesn't list gets none, so plans can't run it there. A tool kept out of
+    plans (`in_plans = False`, the installer) gets none either."""
+    return {name: [] if not getattr(tool, "in_plans", True)
+            else can_drive(name, CAPABILITIES_FILE) if project is None else _drivers(project, name)
+            for name, tool in tools.items()}
 
 
 def _drivers(project, name: str) -> list[str]:
@@ -1687,6 +1711,28 @@ def _plan_checker(project):
         _add_finder_notes(steps, Path(project["path"]))
         return steps
     return check
+
+
+def _install_offers(plan: dict) -> dict[int, dict]:
+    """For each pending `needs tool` step with a free catalog option that fits
+    this machine: the Install button (G3) and why it isn't automatic."""
+    needing = [s for s in plan["steps"] if s["verdict"] == planner.NEEDS and s.get("needs")
+               and s["status"] == plans.PENDING]
+    if not needing or not tool_health.get("installer"):
+        return {}
+    catalog, finder_settings = toolfinder.load_catalog(), toolfinder.load_settings()
+    rules = toolfinder.load_auto_rules()
+    offers = {}
+    for step in needing:
+        found = toolfinder.resolve(step["needs"], catalog, finder_settings, toolfinder.machine)
+        if found.kind == toolfinder.FREE_FIT:
+            option = found.option
+            offers[step["number"]] = {
+                "id": option.id,
+                "label": f"Install {option.id} (free, {option.size_gb:g} GB, {option.licence or 'licence unknown'})",
+                "why": toolfinder.auto_reasons(option, rules, finder_settings),
+            }
+    return offers
 
 
 def _add_finder_notes(steps: list, folder: Path) -> None:
@@ -1954,6 +2000,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "plan_id": plan_id,
         "plan": plan,
         "costs": costs,
+        "installs": _install_offers(plan),
         "agents_up": _agents_up(),
         "no_reviewer": NO_REVIEWER,
         "review_warning": (finals and plan["status"] == plans.DRAFT and len(_agents_up()) < 2),
