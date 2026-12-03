@@ -18,9 +18,13 @@ download. One install at a time: an OS file lock on
 
 Every install and uninstall is a line in the project's notes/installs.md and
 in `<tools_root>/installs.jsonl`: the files the installer itself wrote, with
-their sha256 and size. The automatic-install limit reads it, and uninstall
-deletes only those files, and only while they are unchanged: a model that
-was already there is never deleted.
+their sha256, size and file identity (device and inode). A file is logged as
+"pending" before it is put in place and as "install" after; a run that died
+in between is settled at the next run (under the lock) by that identity.
+Leftover temporary files of a dead run are removed before the next install
+of that option. The automatic-install limit reads the log, and uninstall
+deletes only those files, and only while they are the same file, unchanged:
+a model that was already there, or a copy put back by hand, is never deleted.
 
 Exit codes: 0 done, 2 can't be done (bad id, method, path), 3 doesn't fit or
 another install is running, 4 a download failed or didn't check out.
@@ -28,7 +32,9 @@ another install is running, 4 a download failed or didn't check out.
 from __future__ import annotations
 
 import argparse
+import email.utils
 import hashlib
+import http.client
 import json
 import os
 import random
@@ -37,6 +43,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import uuid
 import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -104,6 +111,7 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
         with install_lock(settings.tools_root or folder):
             done: list[dict] = []    # each also in the journal as soon as it is done
             try:
+                settle_pending(log)
                 if args.uninstall:
                     uninstall(option, folder, log, done)
                 else:
@@ -150,6 +158,10 @@ def destinations(option: toolfinder.Option, folder: Path) -> list[tuple[dict, Pa
 
 def install(option, folder: Path, min_free_gb: float, opener, log: Path, done: list[dict]) -> None:
     pairs = destinations(option, folder)
+    for _, dest in pairs:       # a dead run's temporary files (we hold the lock: none are live)
+        if dest.parent.is_dir():
+            for left in dest.parent.glob(f".{dest.name}.*.partial"):
+                left.unlink(missing_ok=True)
     missing = [(entry, dest) for entry, dest in pairs if not dest.is_file()]
     need_gb = sum(toolfinder._number(entry.get("size_gb")) or 0 for entry, _ in missing)
     check_room(folder, need_gb, min_free_gb)
@@ -162,9 +174,8 @@ def install(option, folder: Path, min_free_gb: float, opener, log: Path, done: l
             print(f"HAVE {dest} (already there; the hub won't delete it)"
                   + ("" if expected else ", no sha256 in the catalog to check it against"))
             continue
-        got, size = download(str(entry["url"]), dest, expected,
-                             toolfinder._number(entry.get("size_gb")), min_free_gb, opener)
-        item = {"file": str(dest), "sha256": got, "bytes": size}
+        item = download(str(entry["url"]), dest, expected,
+                        toolfinder._number(entry.get("size_gb")), min_free_gb, opener, log, option.id)
         try:
             journal(log, "install", option.id, [item])
         except InstallError:
@@ -194,13 +205,14 @@ def _free_gb(folder: Path) -> float | None:
 
 
 def download(url: str, dest: Path, expected: str, size_gb: float | None, min_free_gb: float,
-             opener) -> tuple[str, int]:
+             opener, log: Path, option_id: str) -> dict:
     """Download into a new temporary file beside dest, check it, then put it
     in place. A network failure is tried again (ATTEMPTS, with backoff);
-    a size, hash or disk failure is not. Returns (sha256, bytes)."""
+    a size, hash or disk failure is not. Returns the journal item: file,
+    sha256, bytes, dev, ino."""
     for attempt in range(1, ATTEMPTS + 1):
         try:
-            return _fetch(url, dest, expected, size_gb, min_free_gb, opener)
+            return _fetch(url, dest, expected, size_gb, min_free_gb, opener, log, option_id)
         except Retry as exc:
             if attempt == ATTEMPTS:
                 raise InstallError(f"download of {url} failed after {ATTEMPTS} tries: {exc}", 4) from None
@@ -212,7 +224,7 @@ def download(url: str, dest: Path, expected: str, size_gb: float | None, min_fre
 
 
 def _fetch(url: str, dest: Path, expected: str, size_gb: float | None, min_free_gb: float,
-           opener) -> tuple[str, int]:
+           opener, log: Path, option_id: str) -> dict:
     dest.parent.mkdir(parents=True, exist_ok=True)
     handle, temp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".partial")
     temp = Path(temp_name)
@@ -241,28 +253,52 @@ def _fetch(url: str, dest: Path, expected: str, size_gb: float | None, min_free_
         if expected and got != expected:
             raise InstallError(f"{dest.name}: sha256 {got} doesn't match the catalog's {expected}", 4)
         check_room(dest.parent, 0, min_free_gb)
+        # the link keeps the temporary file's identity, so a run that dies
+        # after it can be settled by settle_pending()
+        item = {"file": str(dest), "sha256": got, "bytes": size, **identity(temp)}
+        journal(log, "pending", option_id, [item])
         try:
             os.link(temp, dest)     # only if nothing is there: never replaces a file
         except FileExistsError:
+            _abort(log, option_id, item)
             raise InstallError(f"{dest} appeared during the download; it was left as it is", 4) from None
+        except OSError:
+            _abort(log, option_id, item)
+            raise
     except urllib.error.HTTPError as exc:
         if exc.code == 429 or exc.code >= 500:
             raise Retry(f"HTTP {exc.code}", _retry_after(exc)) from None
         raise InstallError(f"download of {url} failed: HTTP {exc.code} {exc.reason}", 4) from None
-    except OSError as exc:      # a dropped connection, a timeout, DNS
-        raise Retry(str(exc)) from None
+    except (OSError, http.client.HTTPException) as exc:   # a dropped connection, a cut-off body, DNS
+        raise Retry(str(exc) or type(exc).__name__) from None
     finally:
         temp.unlink(missing_ok=True)
     print(f"FILE {dest} {size / GB:.2f} GB sha256 {got}"
           + ("" if expected else " (not in the catalog yet: check it, then add it)"), flush=True)
-    return got, size
+    return item
 
 
-def _retry_after(exc) -> float | None:
+def _abort(log: Path, option_id: str, item: dict) -> None:
     try:
-        return float(exc.headers.get("Retry-After"))
-    except (TypeError, ValueError, AttributeError):
+        journal(log, "abort", option_id, [item])
+    except InstallError:
+        pass                    # settle_pending() finds the file isn't that one
+
+
+def _retry_after(exc, now: datetime | None = None) -> float | None:
+    """The server's Retry-After: whole seconds or an HTTP date; None if
+    missing or malformed (then the usual backoff applies)."""
+    headers = getattr(exc, "headers", None)
+    value = str(headers.get("Retry-After") or "").strip() if headers is not None else ""
+    if value.isdigit():
+        return float(value)
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
         return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0.0, (when - (now or datetime.now(timezone.utc))).total_seconds())
 
 
 def _length(response) -> int | None:
@@ -283,38 +319,93 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def written_by_installer(log: Path, option_id: str) -> dict[str, str]:
-    """file -> sha256 for the files installs of this option wrote, less
-    those uninstalled since."""
-    files: dict[str, str] = {}
+def identity(path: Path) -> dict:
+    """The file itself, not its name: a copy put there later has another."""
+    st = os.lstat(path)
+    return {"dev": st.st_dev, "ino": st.st_ino}
+
+
+def read_journal(log: Path) -> list[dict]:
+    """The install log's entries; none if there is no log yet. A log that
+    can't be read stops the run (it decides what may be deleted)."""
     try:
         lines = log.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return files
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError) as exc:
+        raise InstallError(f"the install log {log} couldn't be read: {exc}", 4) from None
+    entries = []
     for line in lines:
         try:
             entry = json.loads(line)
-            if entry.get("id") != option_id:
-                continue
-            for item in entry.get("files") or []:
-                if entry.get("action") == "install" and item.get("sha256"):
-                    files[item["file"]] = item["sha256"]
-                elif entry.get("action") == "uninstall":
-                    files.pop(item.get("file"), None)
-        except (ValueError, AttributeError, TypeError):
+        except ValueError:
             continue
+        if isinstance(entry, dict) and isinstance(entry.get("files"), list):
+            entries.append(entry)
+    return entries
+
+
+def _items(entries: list[dict]):
+    for entry in entries:
+        for item in entry["files"]:
+            if isinstance(item, dict) and isinstance(item.get("file"), str):
+                yield entry.get("action"), entry.get("id"), item
+
+
+def settle_pending(log: Path) -> None:
+    """A run that died between "pending" and "install": the file counts as
+    the hub's only if it is that same file with that sha256."""
+    open_items: dict[tuple, dict] = {}
+    for action, option_id, item in _items(read_journal(log)):
+        key = (option_id, item["file"])
+        if action == "pending":
+            open_items[key] = item
+        elif action in ("install", "abort"):
+            open_items.pop(key, None)
+    for (option_id, file), item in open_items.items():
+        path = Path(file)
+        try:
+            ours = _same_file(path, item) and sha256(path) == item.get("sha256")
+        except OSError:
+            ours = False
+        if ours:
+            journal(log, "install", option_id, [item])
+            print(f"RECOVERED {path}: put in place by a run that stopped before logging it")
+        else:
+            journal(log, "abort", option_id, [item])
+
+
+def _same_file(path: Path, item: dict) -> bool:
+    try:
+        return path.is_file() and identity(path) == {"dev": item.get("dev"), "ino": item.get("ino")}
+    except OSError:
+        return False
+
+
+def written_by_installer(log: Path, option_id: str) -> dict[str, dict]:
+    """file -> journal item (sha256, dev, ino) for the files installs of this
+    option wrote, less those uninstalled since. Items logged without an
+    identity can't be told from a copy, so they don't count."""
+    files: dict[str, dict] = {}
+    for action, entry_id, item in _items(read_journal(log)):
+        if entry_id != option_id:
+            continue
+        if action == "install" and item.get("sha256") and "ino" in item:
+            files[item["file"]] = item
+        elif action == "uninstall":
+            files.pop(item["file"], None)
     return files
 
 
 def uninstall(option, folder: Path, log: Path, done: list[dict]) -> None:
-    """Delete the catalog's files that the installer wrote and that are
-    unchanged since; keep any other file at those paths."""
+    """Delete the catalog's files that the installer wrote, while they are
+    the same file and unchanged; keep any other file at those paths."""
     ours = written_by_installer(log, option.id)
     for _, dest in destinations(option, folder):
         if not dest.is_file():
             continue
-        if ours.get(str(dest)) and sha256(dest) == ours[str(dest)]:
-            dest.unlink()
+        item = ours.get(str(dest))
+        if item and _same_file(dest, item) and _remove_if_ours(dest, item):
             print(f"DELETED {dest}")
             journal(log, "uninstall", option.id, [{"file": str(dest)}])
             done.append({"file": str(dest)})
@@ -322,6 +413,22 @@ def uninstall(option, folder: Path, log: Path, done: list[dict]) -> None:
             print(f"KEPT {dest}: the hub didn't install it, or it changed since")
     if not done:
         print(f"Nothing of {option.id} that the hub installed is there.")
+
+
+def _remove_if_ours(dest: Path, item: dict) -> bool:
+    """Move the file aside first, so what is checked is what gets deleted;
+    put it back if it isn't the hub's."""
+    held = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.uninstall")
+    os.rename(dest, held)
+    if _same_file(held, item) and sha256(held) == item["sha256"]:
+        held.unlink()
+        return True
+    try:
+        os.link(held, dest)     # never over a file that appeared meanwhile
+        held.unlink()
+    except FileExistsError:
+        print(f"KEPT {held}: {dest} appeared meanwhile, so it stays under that name")
+    return False
 
 
 @contextmanager

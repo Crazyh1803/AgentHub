@@ -29,6 +29,11 @@ video_generation:
 """
 
 
+def entries(setup):
+    lines = (setup.tools / "installs.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines]
+
+
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
     """A catalog, settings and a project folder; downloads come from memory."""
@@ -61,14 +66,16 @@ def test_install_downloads_checks_the_hash_and_records_it(setup, capsys):
     assert setup(catalog_text(), "--id", "vid") == 0
     dest = setup.models / "diffusion_models" / "m.safetensors"
     assert dest.read_bytes() == DATA
-    assert not dest.with_name("m.safetensors.partial").exists()
+    assert not list(dest.parent.glob("*.partial"))
     assert setup.calls == ["https://x/model.bin"]
     assert f"sha256 {SHA}" in capsys.readouterr().out
     notes = (setup.project / "notes" / "installs.md").read_text(encoding="utf-8")
     assert "install vid (MIT), m.safetensors" in notes
-    logged = json.loads((setup.tools / "installs.jsonl").read_text(encoding="utf-8"))
-    assert (logged["action"], logged["id"]) == ("install", "vid")
-    assert logged["files"][0]["bytes"] == len(DATA) and logged["files"][0]["sha256"] == SHA
+    logged = entries(setup)
+    assert [e["action"] for e in logged] == ["pending", "install"]
+    item = logged[-1]["files"][0]
+    assert item["bytes"] == len(DATA) and item["sha256"] == SHA
+    assert (item["dev"], item["ino"]) == (dest.stat().st_dev, dest.stat().st_ino)
 
     assert setup(catalog_text(), "--id", "vid") == 0               # again: nothing downloaded
     assert len(setup.calls) == 1
@@ -149,8 +156,8 @@ def test_files_finished_before_a_failure_are_recorded(setup):
         '        - {url: "https://x/second.bin", to: vae/s.safetensors, size_gb: 0.00001, sha256: "' + "0" * 64 + '"}\n'
         '      licence: MIT').replace("files: [{", "files:\n        - {").replace(SHA + '"}]', SHA + '"}')
     assert setup(two, "--id", "vid") == 4
-    logged = json.loads((setup.tools / "installs.jsonl").read_text(encoding="utf-8"))
-    assert [Path(f["file"]).name for f in logged["files"]] == ["m.safetensors"]
+    installed = [e for e in entries(setup) if e["action"] == "install"]
+    assert [Path(f["file"]).name for e in installed for f in e["files"]] == ["m.safetensors"]
 
 
 def test_one_install_at_a_time(setup, capsys):
@@ -282,12 +289,103 @@ def test_a_file_that_appears_during_the_download_is_left_alone(setup, capsys):
     assert setup(catalog_text(), "--id", "vid", open_with=racing) == 4
     assert dest.read_bytes() == b"someone else's"
     assert "appeared during the download" in capsys.readouterr().err
-    assert not (setup.tools / "installs.jsonl").exists()
+    assert [e["action"] for e in entries(setup)] == ["pending", "abort"]
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    assert dest.read_bytes() == b"someone else's"
 
 
 def test_a_journal_that_cant_be_written_fails_and_removes_the_file(setup, monkeypatch, capsys):
-    def no_journal(*args):
-        raise install.InstallError("the install log couldn't be written", 4)
+    real = install.journal
+
+    def no_journal(log, action, *args):
+        if action == "install":
+            raise install.InstallError("the install log couldn't be written", 4)
+        real(log, action, *args)
     monkeypatch.setattr(install, "journal", no_journal)
     assert setup(catalog_text(), "--id", "vid") == 4
     assert not (setup.models / "diffusion_models" / "m.safetensors").exists()
+
+
+def test_a_copy_put_back_by_hand_is_not_uninstalled(setup, capsys):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
+    assert setup(catalog_text(), "--id", "vid") == 0
+    dest.unlink()
+    dest.write_bytes(DATA)                                        # same bytes, another file
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    assert dest.read_bytes() == DATA and "KEPT" in capsys.readouterr().out
+
+
+def test_a_file_swapped_in_while_uninstalling_is_put_back(setup, monkeypatch, capsys):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
+    assert setup(catalog_text(), "--id", "vid") == 0
+    real_rename = install.os.rename
+
+    def swap_then_rename(src, dst):                               # replaced just before the move
+        Path(src).unlink()
+        Path(src).write_bytes(DATA)
+        real_rename(src, dst)
+    monkeypatch.setattr(install.os, "rename", swap_then_rename)
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    assert dest.read_bytes() == DATA
+    assert not list(dest.parent.glob("*.uninstall"))
+
+
+def test_a_run_that_died_after_publishing_is_settled_next_time(setup, monkeypatch, capsys):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
+    real = install.journal
+
+    def die_after_link(log, action, *args):
+        if action == "install":
+            raise KeyboardInterrupt                               # killed: nothing else runs
+        real(log, action, *args)
+    monkeypatch.setattr(install, "journal", die_after_link)
+    with pytest.raises(KeyboardInterrupt):
+        setup(catalog_text(), "--id", "vid")
+    monkeypatch.setattr(install, "journal", real)
+    assert dest.exists()
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    out = capsys.readouterr().out
+    assert "RECOVERED" in out and "DELETED" in out and not dest.exists()
+
+
+def test_a_dead_runs_partial_file_is_removed_before_the_next_install(setup):
+    left = setup.models / "diffusion_models" / ".m.safetensors.abc.partial"
+    left.parent.mkdir(parents=True)
+    left.write_bytes(b"x" * 100)
+    assert setup(catalog_text(), "--id", "vid") == 0
+    assert not left.exists()
+
+
+def test_a_log_that_cant_be_read_stops_uninstall(setup, capsys):
+    assert setup(catalog_text(), "--id", "vid") == 0
+    (setup.tools / "installs.jsonl").write_bytes(b"\xff\xfe not utf-8")
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 4
+    assert "couldn't be read" in capsys.readouterr().err
+    assert (setup.models / "diffusion_models" / "m.safetensors").exists()
+
+
+def test_a_body_cut_off_mid_chunk_is_retried(setup):
+    tries = []
+
+    class Cut(io.BytesIO):
+        def read(self, n=-1):
+            raise install.http.client.IncompleteRead(b"partial", 10)
+
+    def flaky(request, timeout):
+        tries.append(1)
+        return Cut() if len(tries) == 1 else io.BytesIO(DATA)
+    assert setup(catalog_text(), "--id", "vid", open_with=flaky) == 0
+    assert len(tries) == 2
+
+
+@pytest.mark.parametrize("value, wait", [
+    ("7", 7.0), ("-3", None), ("nan", None), ("soon", None), ("", None),
+    ("Thu, 03 Dec 2026 12:00:30 GMT", 30.0), ("Thu, 03 Dec 2026 11:00:00 GMT", 0.0),
+])
+def test_retry_after_takes_seconds_or_a_date(value, wait):
+    import email.message
+    headers = email.message.Message()
+    headers["Retry-After"] = value
+    error = install.urllib.error.HTTPError("https://x", 503, "busy", headers, None)
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    assert install._retry_after(error, now) == wait

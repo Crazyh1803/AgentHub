@@ -1029,11 +1029,19 @@ appears meanwhile is left alone). A dropped connection, a short body, HTTP
 `min_free_gb` (checked before, every 256 MB and before publishing; an
 unreadable free space refuses too). One install runs at a time: an OS lock
 on `<tools_root>/install.lock` held to the end, released by the OS if the
-process dies. Each file is a line in `<tools_root>/installs.jsonl` (sha256,
-bytes) as soon as it is in place; if that line can't be written the file is
-removed and the run fails. The project's `notes/installs.md` gets one line
-per run, for people. Uninstall deletes only files an install logged and
-that still have that sha256; a model that was already there is kept. The
+process dies. Each file is logged in `<tools_root>/installs.jsonl` (sha256,
+bytes, file identity: device and inode) as "pending" before it is put in
+place and "install" after; if that line can't be written the file is
+removed and the run fails. A run killed in between is settled at the next
+run, under the lock: the file counts as installed only if it is that same
+file with that sha256. A dead run's temporary files are removed before the
+next install of that option. A log that can't be read stops the run. The
+project's `notes/installs.md` gets one line per run, for people. Uninstall
+deletes only files an install logged that are still the same file with that
+sha256 (moved aside first, checked, then deleted or put back), so a model
+that was already there, or a copy put back by hand, is kept. A cut-off
+body (`IncompleteRead`) is retried; Retry-After is read as seconds or an
+HTTP date, anything else falls back to the backoff. The
 Install route, and a task sent to a tool kept out of plans (the installer),
 answer only htmx requests (`HX-Request`), so a form on another site can't
 start one.
