@@ -18,7 +18,9 @@ download. One install at a time: an OS file lock on
 
 Every install and uninstall is a line in the project's notes/installs.md and
 in `<tools_root>/installs.jsonl`: the files the installer itself wrote, with
-their sha256, size and file identity (device and inode). A file is logged as
+their sha256, size, file identity (device and file ID) and a random mark
+stored on the file itself (an NTFS stream or xattr, kept by links and
+renames, never on a new file). A file is logged as
 "pending" before it is put in place and as "install" after; a run that died
 in between is settled at the next run (under the lock) by that identity.
 Every temporary file (a download, a file moved aside to uninstall) is
@@ -26,6 +28,8 @@ logged before it exists; one a dead run left is removed, or put back where
 it came from, at the next run. Only those logged paths are ever touched. The automatic-install limit reads the log, and uninstall
 deletes only those files, and only while they are the same file, unchanged:
 a model that was already there, or a copy put back by hand, is never deleted.
+Files logged before identities were are listed as LEGACY and deleted only
+with --legacy (and a matching sha256).
 
 Exit codes: 0 done, 2 can't be done (bad id, method, path), 3 doesn't fit or
 another install is running, 4 a download failed or didn't check out.
@@ -42,7 +46,6 @@ import random
 import re
 import shutil
 import sys
-import tempfile
 import time
 import urllib.error
 import uuid
@@ -60,6 +63,7 @@ CHUNK = 1024 * 1024
 GB = 1024 ** 3
 USER_AGENT = "AgentHub-installer"
 SIZE_SLACK = 0.1            # a download may differ from the catalog's size by this much
+MARK = "agenthub.owner"     # the stream (or xattr) that tags a file the hub installed
 ROOM_EVERY = 256 * 1024 * 1024  # free disk is checked again after this many bytes
 ATTEMPTS = 3                # a download that fails on the network is tried this often
 BACKOFF_S = 5               # then 5, 10 s (plus up to half again), or the server's Retry-After
@@ -98,6 +102,9 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
     parser = argparse.ArgumentParser(description="Install a free tool from config/tool_catalog.yaml")
     parser.add_argument("--id", required=True)
     parser.add_argument("--uninstall", action="store_true")
+    parser.add_argument("--legacy", action="store_true",
+                        help="with --uninstall: also delete files logged before identities were, "
+                             "if their sha256 still matches")
     parser.add_argument("--notes", default="notes/installs.md")
     parser.add_argument("--catalog", default=str(toolfinder.CATALOG_FILE))
     parser.add_argument("--settings", default=str(toolfinder.SETTINGS_FILE))
@@ -115,7 +122,7 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
             try:
                 settle_pending(log)
                 if args.uninstall:
-                    uninstall(option, folder, log, done)
+                    uninstall(option, folder, log, done, legacy=args.legacy)
                 else:
                     install(option, folder, settings.min_free_gb, opener, log, done)
             except OSError as exc:
@@ -172,15 +179,41 @@ def install(option, folder: Path, min_free_gb: float, opener, log: Path, done: l
             print(f"HAVE {dest} (already there; the hub won't delete it)"
                   + ("" if expected else ", no sha256 in the catalog to check it against"))
             continue
-        item = download(str(entry["url"]), dest, expected,
-                        toolfinder._number(entry.get("size_gb")), min_free_gb, opener, log, option.id)
+        item, temp, spare = download(str(entry["url"]), dest, expected,
+                                     toolfinder._number(entry.get("size_gb")), min_free_gb,
+                                     opener, log, option.id)
         try:
-            journal(log, "install", option.id, [item])
-        except InstallError:
-            if _same_file(dest, item):      # never leave a file the hub can't account for
-                dest.unlink(missing_ok=True)
-            raise
+            try:
+                journal(log, "install", option.id, [item])
+            except InstallError:
+                _roll_back(dest, temp, spare)   # never leave a file the hub can't account for
+                raise
+        finally:
+            _drop(temp, item)                   # the second link, kept until the file is logged
+            _temp_done(log, option.id, temp)
+            _temp_done(log, option.id, spare)
         done.append(item)
+
+
+def _roll_back(dest: Path, temp: Path, spare: Path) -> None:
+    """Take back a published file: move it aside (to a path logged before it
+    was published), delete it only if it is the downloaded file, else put
+    it back."""
+    try:
+        os.rename(dest, spare)
+    except FileNotFoundError:
+        return
+    if os.path.samefile(spare, temp):
+        spare.unlink()
+    else:
+        _put_back(spare, dest)
+
+
+def _drop(temp: Path, item: dict) -> None:
+    """Remove the installer's own temporary file: a new random name, made
+    with O_EXCL, logged before it existed, and still that file."""
+    if _same_file(temp, item):
+        temp.unlink(missing_ok=True)
 
 
 def check_room(folder: Path, need_gb: float, min_free_gb: float) -> None:
@@ -204,11 +237,13 @@ def _free_gb(folder: Path) -> float | None:
 
 
 def download(url: str, dest: Path, expected: str, size_gb: float | None, min_free_gb: float,
-             opener, log: Path, option_id: str) -> dict:
+             opener, log: Path, option_id: str) -> tuple[dict, Path, Path]:
     """Download into a new temporary file beside dest, check it, then put it
     in place. A network failure is tried again (ATTEMPTS, with backoff);
-    a size, hash or disk failure is not. Returns the journal item: file,
-    sha256, bytes, dev, ino."""
+    a size, hash or disk failure is not. Returns the journal item (file,
+    sha256, bytes, dev, ino, mark), the temporary file (a second link to
+    it, kept until the item is logged) and the logged spare path a rollback
+    moves it to."""
     for attempt in range(1, ATTEMPTS + 1):
         try:
             return _fetch(url, dest, expected, size_gb, min_free_gb, opener, log, option_id)
@@ -223,17 +258,19 @@ def download(url: str, dest: Path, expected: str, size_gb: float | None, min_fre
 
 
 def _fetch(url: str, dest: Path, expected: str, size_gb: float | None, min_free_gb: float,
-           opener, log: Path, option_id: str) -> dict:
+           opener, log: Path, option_id: str) -> tuple[dict, Path, Path]:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    handle, temp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".partial")
-    temp = Path(temp_name)
+    temp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.partial")
+    _temp(log, option_id, temp)                 # logged before it exists
+    handle = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
-        _temp(log, option_id, temp, same_as=temp)
+        _temp(log, option_id, temp, same_as=temp)   # and again with its identity
     except BaseException:
         os.close(handle)
         temp.unlink(missing_ok=True)
         raise
     digest, size, next_check = hashlib.sha256(), 0, ROOM_EVERY
+    spare, published = None, False
     print(f"GET {url}", flush=True)
     try:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -258,9 +295,11 @@ def _fetch(url: str, dest: Path, expected: str, size_gb: float | None, min_free_
         if expected and got != expected:
             raise InstallError(f"{dest.name}: sha256 {got} doesn't match the catalog's {expected}", 4)
         check_room(dest.parent, 0, min_free_gb)
-        # the link keeps the temporary file's identity, so a run that dies
+        # the link keeps the file's identity and mark, so a run that dies
         # after it can be settled by settle_pending()
-        item = {"file": str(dest), "sha256": got, "bytes": size, **identity(temp)}
+        item = {"file": str(dest), "sha256": got, "bytes": size, **identity(temp), "mark": _write_mark(temp)}
+        spare = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.rollback")
+        _temp(log, option_id, spare, back=dest, same_as=temp)
         journal(log, "pending", option_id, [item])
         try:
             os.link(temp, dest)     # only if nothing is there: never replaces a file
@@ -270,6 +309,7 @@ def _fetch(url: str, dest: Path, expected: str, size_gb: float | None, min_free_
         except OSError:
             _abort(log, option_id, item)
             raise
+        published = True
     except urllib.error.HTTPError as exc:
         if exc.code == 429 or exc.code >= 500:
             raise Retry(f"HTTP {exc.code}", _retry_after(exc)) from None
@@ -277,11 +317,14 @@ def _fetch(url: str, dest: Path, expected: str, size_gb: float | None, min_free_
     except (OSError, http.client.HTTPException) as exc:   # a dropped connection, a cut-off body, DNS
         raise Retry(str(exc) or type(exc).__name__) from None
     finally:
-        temp.unlink(missing_ok=True)
-        _temp_done(log, option_id, temp)
+        if not published:
+            temp.unlink(missing_ok=True)
+            _temp_done(log, option_id, temp)
+            if spare:
+                _temp_done(log, option_id, spare)
     print(f"FILE {dest} {size / GB:.2f} GB sha256 {got}"
           + ("" if expected else " (not in the catalog yet: check it, then add it)"), flush=True)
-    return item
+    return item, temp, spare
 
 
 def _abort(log: Path, option_id: str, item: dict) -> None:
@@ -326,9 +369,40 @@ def sha256(path: Path) -> str:
 
 
 def identity(path: Path) -> dict:
-    """The file itself, not its name: a copy put there later has another."""
+    """The file itself, not its name: device and file ID (on NTFS the ID
+    carries a sequence number, so a reused record gets a new one)."""
     st = os.lstat(path)
     return {"dev": st.st_dev, "ino": st.st_ino}
+
+
+def _write_mark(path: Path) -> str | None:
+    """Tag the file with a random token that links and renames keep and a
+    new file never has: an NTFS stream, or an xattr elsewhere. None if the
+    file system can't keep one (then the identity alone decides)."""
+    token = uuid.uuid4().hex
+    try:
+        if os.name == "nt":
+            with open(f"{path}:{MARK}", "w", encoding="ascii") as out:
+                out.write(token)
+        elif hasattr(os, "setxattr"):
+            os.setxattr(path, f"user.{MARK}", token.encode("ascii"))
+        else:
+            return None
+    except OSError:
+        return None
+    return token
+
+
+def read_mark(path: Path) -> str | None:
+    try:
+        if os.name == "nt":
+            with open(f"{path}:{MARK}", encoding="ascii") as source:
+                return source.read().strip()
+        if hasattr(os, "getxattr"):
+            return os.getxattr(path, f"user.{MARK}").decode("ascii")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return None
 
 
 def read_journal(log: Path) -> list[dict]:
@@ -359,8 +433,10 @@ def _items(entries: list[dict]):
 
 
 def settle_pending(log: Path) -> None:
-    """A run that died between "pending" and "install": the file counts as
-    the hub's only if it is that same file with that sha256."""
+    """Settle what a run that died left: its temporary files first (removed,
+    or put back where they came from), then files published but not yet
+    logged as installed, which count as the hub's only if they are that
+    same file with that sha256."""
     open_items: dict[tuple, dict] = {}
     temps: dict[str, tuple[str, dict]] = {}
     for action, option_id, item in _items(read_journal(log)):
@@ -370,7 +446,7 @@ def settle_pending(log: Path) -> None:
         elif action in ("install", "abort"):
             open_items.pop(key, None)
         elif action == "temp":
-            temps[item["file"]] = (option_id, item)
+            temps[item["file"]] = (option_id, item)     # a later line (with identity) wins
         elif action == "temp_done":
             temps.pop(item["file"], None)
     for file, (option_id, item) in temps.items():
@@ -391,15 +467,22 @@ def settle_pending(log: Path) -> None:
 
 def _temp(log: Path, option_id: str, path: Path, back: Path | None = None,
           same_as: Path | None = None) -> None:
-    """Log a temporary file with the identity of the file it is (`same_as`),
-    so only that file is ever cleaned up or put back."""
-    item = {"file": str(path), **identity(same_as)}
+    """Log a temporary file: first before it exists (a new random name, so
+    only the installer makes it), then with the identity of the file it is
+    (`same_as`), so only that file is ever cleaned up or put back."""
+    item = {"file": str(path), **(identity(same_as) if same_as else {})}
+    if same_as:
+        mark = read_mark(same_as)
+        if mark:
+            item["mark"] = mark
     if back:
         item["back"] = str(back)
     journal(log, "temp", option_id, [item])
 
 
-def _temp_done(log: Path, option_id: str, path: Path) -> None:
+def _temp_done(log: Path, option_id: str, path: Path | None) -> None:
+    if path is None:
+        return
     try:
         journal(log, "temp_done", option_id, [{"file": str(path)}])
     except InstallError:
@@ -408,8 +491,12 @@ def _temp_done(log: Path, option_id: str, path: Path) -> None:
 
 def _settle_temp(path: Path, item: dict) -> None:
     """A temporary file a dead run left: a download is removed, a file moved
-    aside to uninstall goes back where it was. Only while it is that file."""
-    if not _same_file(path, item):
+    aside goes back where it was. Only while it is that file; a path logged
+    only before it existed is the installer's own random name."""
+    if "ino" in item:
+        if not _same_file(path, item):
+            return
+    elif not path.is_file():
         return
     if item.get("back"):
         _put_back(path, Path(item["back"]))
@@ -432,55 +519,78 @@ def _put_back(held: Path, dest: Path) -> None:
 
 
 def _same_file(path: Path, item: dict) -> bool:
+    """The same file as logged: device and file ID, and the hub's mark when
+    one was logged."""
     try:
-        return path.is_file() and identity(path) == {"dev": item.get("dev"), "ino": item.get("ino")}
+        if not path.is_file() or identity(path) != {"dev": item.get("dev"), "ino": item.get("ino")}:
+            return False
+        return not item.get("mark") or read_mark(path) == item["mark"]
     except OSError:
         return False
 
 
+def _legacy(item: dict) -> bool:
+    """Logged before the hub recorded file identity and mark."""
+    return "ino" not in item or "mark" not in item
+
+
 def written_by_installer(log: Path, option_id: str) -> dict[str, dict]:
-    """file -> journal item (sha256, dev, ino) for the files installs of this
-    option wrote, less those uninstalled since. Items logged without an
-    identity can't be told from a copy, so they don't count."""
+    """file -> journal item for the files installs of this option wrote,
+    less those uninstalled since."""
     files: dict[str, dict] = {}
     for action, entry_id, item in _items(read_journal(log)):
         if entry_id != option_id:
             continue
-        if action == "install" and item.get("sha256") and "ino" in item:
+        if action == "install" and item.get("sha256"):
             files[item["file"]] = item
         elif action == "uninstall":
             files.pop(item["file"], None)
     return files
 
 
-def uninstall(option, folder: Path, log: Path, done: list[dict]) -> None:
+def uninstall(option, folder: Path, log: Path, done: list[dict], legacy: bool = False) -> None:
     """Delete the catalog's files that the installer wrote, while they are
-    the same file and unchanged; keep any other file at those paths."""
+    the same file and unchanged; keep any other file at those paths. A file
+    logged before identities were (legacy) is deleted only with --legacy,
+    and then only if its sha256 still matches."""
     ours = written_by_installer(log, option.id)
+    waiting = []
     for _, dest in destinations(option, folder):
         if not dest.is_file():
             continue
         item = ours.get(str(dest))
-        if item and _same_file(dest, item) and _remove_if_ours(dest, item, log, option.id):
+        if item and _legacy(item):
+            if not legacy:
+                waiting.append(dest)
+                print(f"LEGACY {dest}: installed before the hub logged file identity; "
+                      f"delete it with the installer tool, action=uninstall-legacy (or --uninstall --legacy)")
+                continue
+            check = lambda held, item=item: sha256(held) == item["sha256"]   # noqa: E731
+        elif item and _same_file(dest, item):
+            check = lambda held, item=item: _same_file(held, item) and sha256(held) == item["sha256"]  # noqa: E731
+        else:
+            print(f"KEPT {dest}: the hub didn't install it, or it changed since")
+            continue
+        if _remove_if_ours(dest, check, log, option.id):
             print(f"DELETED {dest}")
             journal(log, "uninstall", option.id, [{"file": str(dest)}])
             done.append({"file": str(dest)})
         else:
-            print(f"KEPT {dest}: the hub didn't install it, or it changed since")
-    if not done:
+            print(f"KEPT {dest}: it changed since the hub installed it")
+    if not done and not waiting:
         print(f"Nothing of {option.id} that the hub installed is there.")
 
 
-def _remove_if_ours(dest: Path, item: dict, log: Path, option_id: str) -> bool:
+def _remove_if_ours(dest: Path, check, log: Path, option_id: str) -> bool:
     """Move the file aside first, so what is checked is what gets deleted;
-    put it back if it isn't the hub's or the check fails. The move is logged
-    first, so a run that dies meanwhile puts it back next time."""
+    put it back if `check` fails or raises. The move is logged first, so a
+    run that dies meanwhile puts it back next time."""
     held = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.uninstall")
     _temp(log, option_id, held, back=dest, same_as=dest)
     os.rename(dest, held)
     deleted = False
     try:
-        if _same_file(held, item) and sha256(held) == item["sha256"]:
+        if check(held):
             held.unlink()
             deleted = True
     finally:

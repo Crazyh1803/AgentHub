@@ -77,6 +77,7 @@ def test_install_downloads_checks_the_hash_and_records_it(setup, capsys):
     item = logged[-1]["files"][0]
     assert item["bytes"] == len(DATA) and item["sha256"] == SHA
     assert (item["dev"], item["ino"]) == (dest.stat().st_dev, dest.stat().st_ino)
+    assert item["mark"] and install.read_mark(dest) == item["mark"]
 
     assert setup(catalog_text(), "--id", "vid") == 0               # again: nothing downloaded
     assert len(setup.calls) == 1
@@ -193,6 +194,8 @@ def test_the_installer_tool_builds_its_command(tmp_path):
     args = tool.command_args({"id": "wan21-t2v-1.3b"}, tmp_path)
     assert args[0].endswith("install.py") and args[1:] == ["--id", "wan21-t2v-1.3b"]
     assert tool.command_args({"id": "x", "action": "uninstall"}, tmp_path)[-1] == "--uninstall"
+    assert tool.command_args({"id": "x", "action": "uninstall-legacy"}, tmp_path)[-2:] == [
+        "--uninstall", "--legacy"]
     for params in ({}, {"id": "a b"}, {"id": "x", "action": "zap"}, {"id": "x", "url": "https://evil"}):
         with pytest.raises(ParamError):
             tool.command_args(params, tmp_path)
@@ -305,6 +308,7 @@ def test_a_journal_that_cant_be_written_fails_and_removes_the_file(setup, monkey
     monkeypatch.setattr(install, "journal", no_journal)
     assert setup(catalog_text(), "--id", "vid") == 4
     assert not (setup.models / "diffusion_models" / "m.safetensors").exists()
+    assert not list((setup.models / "diffusion_models").glob(".*"))      # nothing left aside
 
 
 def test_a_failed_log_write_never_removes_a_file_swapped_in(setup, monkeypatch):
@@ -466,3 +470,53 @@ def test_retry_after_takes_seconds_or_a_date(value, wait):
     error = install.urllib.error.HTTPError("https://x", 503, "busy", headers, None)
     now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
     assert install._retry_after(error, now) == wait
+
+
+def test_a_reused_file_id_without_the_hubs_mark_is_kept(setup, monkeypatch, capsys):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
+    assert setup(catalog_text(), "--id", "vid") == 0
+    logged = entries(setup)[-1]["files"][0]
+    dest.unlink()
+    dest.write_bytes(DATA)                                        # same bytes, a new file
+    monkeypatch.setattr(install, "identity",                     # and the same file ID
+                        lambda path: {"dev": logged["dev"], "ino": logged["ino"]})
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    assert dest.read_bytes() == DATA and "KEPT" in capsys.readouterr().out
+
+
+def legacy_log(setup, dest):
+    setup.tools.mkdir(exist_ok=True)
+    line = json.dumps({"time": "2026-12-01T00:00:00+00:00", "action": "install", "id": "vid",
+                       "new_gb": 0, "files": [{"file": str(dest), "sha256": SHA, "bytes": len(DATA)}]})
+    (setup.tools / "installs.jsonl").write_text(line + chr(10), encoding="utf-8")
+
+
+def test_files_logged_before_identities_are_listed_and_removed_only_on_request(setup, capsys):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(DATA)
+    legacy_log(setup, dest)
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    out = capsys.readouterr().out
+    assert "LEGACY" in out and "uninstall-legacy" in out and "Nothing" not in out and dest.exists()
+    assert setup(catalog_text(), "--id", "vid", "--uninstall", "--legacy") == 0
+    assert not dest.exists() and "DELETED" in capsys.readouterr().out
+
+
+def test_a_legacy_file_that_changed_is_kept_even_with_legacy(setup, capsys):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"changed")
+    legacy_log(setup, dest)
+    assert setup(catalog_text(), "--id", "vid", "--uninstall", "--legacy") == 0
+    assert dest.read_bytes() == b"changed" and not list(dest.parent.glob(".*"))
+
+
+def test_a_temp_file_made_but_not_yet_logged_with_its_identity_is_removed(setup):
+    folder = setup.models / "diffusion_models"
+    folder.mkdir(parents=True)
+    left = folder / ".m.safetensors.0123.partial"
+    install._temp(setup.tools / "installs.jsonl", "vid", left)    # logged before it existed
+    left.write_bytes(b"x" * 100)                                  # killed right after creating it
+    setup(catalog_text(), "--id", "vid", "--uninstall")
+    assert not left.exists()

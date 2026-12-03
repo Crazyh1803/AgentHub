@@ -1030,22 +1030,28 @@ appears meanwhile is left alone). A dropped connection, a short body, HTTP
 unreadable free space refuses too). One install runs at a time: an OS lock
 on `<tools_root>/install.lock` held to the end, released by the OS if the
 process dies. Each file is logged in `<tools_root>/installs.jsonl` (sha256,
-bytes, file identity: device and inode) as "pending" before it is put in
-place and "install" after; if that line can't be written the file is
-removed and the run fails. A run killed in between is settled at the next
-run, under the lock: the file counts as installed only if it is that same
-file with that sha256. Each temporary file (a download, a file moved aside
-to uninstall) is logged with its file identity; one a dead run left is
-removed or put back at the next run, only while it is still that file. A log that can't be
-read stops the run; a line cut off by a killed run is kept apart from the
-next one. A failed log write removes the new file only if it is still that
-same file. The
-project's `notes/installs.md` gets one line per run, for people. Uninstall
-deletes only files an install logged that are still the same file with that
-sha256 (moved aside first, checked, then deleted or put back), so a model
-that was already there, or a copy put back by hand, is kept. A cut-off
-body (`IncompleteRead`) is retried; Retry-After is read as seconds or an
-HTTP date, anything else falls back to the backoff. The
+bytes, file identity: device and file ID, and a random mark stored on the
+file itself: an NTFS stream or xattr that links and renames keep and a new
+file never has) as "pending" before it is put in place and "install" after.
+The download's temporary file stays linked until that line is written; if
+it can't be, the published file is moved aside (to a path logged earlier)
+and deleted only if it is still the downloaded file, and the run fails. A
+run killed in between is settled at the next run, under the lock: the file
+counts as installed only if it is that same file with that sha256. Each
+temporary file (a download, a file moved aside) gets a new random name,
+made with O_EXCL and logged before it exists and again with its identity;
+one a dead run left is removed or put back at the next run, only while it
+is still that file (an interrupted put-back is finished). A log that can't
+be read stops the run; a line cut off by a killed run is kept apart from
+the next one. The project's `notes/installs.md` gets one line per run, for
+people. Uninstall deletes only files an install logged that are still the
+same file, with the hub's mark and that sha256 (moved aside first, checked,
+then deleted or put back), so a model that was already there, or a copy put
+back by hand, is kept. Files logged before identities were are listed as
+LEGACY and deleted only with `action=uninstall-legacy` (`--legacy`) when
+their sha256 matches. A cut-off body (`IncompleteRead`) is retried;
+Retry-After is read as seconds or an HTTP date, anything else falls back to
+the backoff. The
 Install route, and a task sent to a tool kept out of plans (the installer),
 answer only htmx requests (`HX-Request`), so a form on another site can't
 start one.

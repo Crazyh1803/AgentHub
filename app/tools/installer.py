@@ -5,8 +5,10 @@ the project's notes/installs.md.
 
 Parameters (one name=value per line):
   id=      required: the catalog id, e.g. wan21-t2v-1.3b
-  action=  install (default) or uninstall (deletes only the files the
-           catalog lists for it)
+  action=  install (default), uninstall (deletes only files the hub
+           installed, while unchanged) or uninstall-legacy (also files
+           logged before the hub recorded file identity, if their sha256
+           still matches)
 
 Hub only: never offered to agents over MCP.
 """
@@ -34,6 +36,8 @@ class Installer(Tool):
             raise ParamError(f"installer has no parameter {sorted(params)[0]} (it takes: id, action)")
         if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", option_id):
             raise ParamError("id= is required: a tool catalog id, e.g. wan21-t2v-1.3b")
-        if action not in ("install", "uninstall"):
-            raise ParamError("action must be install or uninstall")
-        return [str(SCRIPT), "--id", option_id, *(["--uninstall"] if action == "uninstall" else [])]
+        flags = {"install": [], "uninstall": ["--uninstall"],
+                 "uninstall-legacy": ["--uninstall", "--legacy"]}
+        if action not in flags:
+            raise ParamError("action must be install, uninstall or uninstall-legacy")
+        return [str(SCRIPT), "--id", option_id, *flags[action]]
