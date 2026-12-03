@@ -44,19 +44,22 @@ one Tool, found by `load_tools()` like the Python tools:
 dan_voice:
   about: Digital Dan's voice. One WAV per line of a script.yaml, local Chatterbox.   # the help text Qwen, the planner and MCP see
   executable: C:/AI/AppsByDanAvatar/venv-voice312/Scripts/python.exe
-  script: "{project}/tools/local_avatar/dan_voice.py"      # read from the project, never copied
-  args: [--script, "{script}", --out, "{out}", --seed, "{seed}", --device, "{device}"]
+  args: ["{project}/tools/local_avatar/dan_voice.py", --script, "{script}", --out, "{out}",
+         --seed, "{seed}", --device, "{device}", [--lines, "{lines}"]]   # [...] is left out when empty
   params:                       # the only names accepted; anything else is ParamError
     script: {file: [.yaml], required: true}
     out:    {folder: true, default: "{script_dir}/voice"}
     seed:   {int: [0, 2147483647], default: 7}
     device: {choice: [cuda, cpu], default: cuda}
-    lines:  {text: true, default: ""}                     # redo only these line ids
+    lines:  {text: true}                                  # redo only these line ids
   heavy_job: voice              # the shared GPU lock (agent-kit's "voice" name)
   run_timeout_minutes: 20
   can_drive: [hub, claude_code, codex, gemini]
-  projects: [Social Media Manager]   # empty = every project
 ```
+
+(Built 2026-12-03. Changed from the draft: no `projects:` field; which
+projects see a tool is the project type's `tools:` list, as for the other
+tools.)
 
 - Arguments are lists. `{name}` is replaced only inside list items, never
   joined into a shell string. File and folder params go through the same

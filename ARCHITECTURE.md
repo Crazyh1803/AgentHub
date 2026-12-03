@@ -113,6 +113,7 @@ agent-hub/
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
     access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
+    recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
@@ -605,6 +606,40 @@ fail. Now:
   Send. The Qwen call is not a run of its own: like a brief preview, it
   only fills the form.
 - Without Ollama the old "Line 1 is not name=value" error stays.
+
+### Recipes *(added, 2026-12-03)*
+
+`app/tools/recipe.py`. A tool defined by an entry in `config/recipes.yaml`
+instead of a Python file: one program (`executable`, no placeholders) with
+a fixed `args` list and the `params` a task may set. Used for the Digital
+Dan scripts and, later, tools the hub installs itself
+(`.ai/plans/local-tools-and-finder.md`).
+
+- **Loading:** `load_tools(capabilities_file)` adds each usable entry of the
+  `recipes.yaml` beside that file as a `Recipe` (a `Tool`). A bad entry is
+  skipped with a warning in the hub's log (`entry_problem()`). A recipe
+  never replaces a Python tool of the same name. `Recipe` has no
+  class-level `name`, so the subclass scan skips it.
+- **Parameters:** each is exactly one of `file: [suffixes]` (must exist
+  inside the project), `folder: true` (inside the project), `int` /
+  `number: [low, high]`, `choice: [...]`, `text: true`; plus `required`,
+  `default` and `about`. Unknown names are refused. Files and folders are
+  passed project-relative (posix); the run's working folder is the project.
+- **Arguments:** `{project}`, `{<param>}` and `{<param>_dir}` (a file or
+  folder parameter's folder) are replaced inside each list item; nothing
+  goes through a shell. A nested list is a group, left out when any value
+  in it is empty; a lone item with an empty value is refused.
+- **Settings:** `check` (args for the health check; default: the
+  executable exists), `heavy_job` (the GPU lock, any name), `hub_only`
+  (never offered over MCP), `run_timeout_minutes`, `can_drive`. A
+  `capabilities.yaml` entry of the same name overrides any of them
+  (`_entry()` in `app/tools/__init__.py`; `timeout_s()` replaces the
+  adapters' `run_timeout_s()` for tool runs, same default).
+- **Help:** `help_text()` in `app/tools/__init__.py` is a recipe's `about`
+  plus its parameter list, else the tool module's docstring. The planner,
+  Qwen's rewrites and the MCP tool list use it.
+- Deleting `recipe.py` and the `_recipes()` call removes recipes and
+  nothing else; no `recipes.yaml` means no recipes.
 
 ### OpenSCAD *(v0.3 step 3)*
 

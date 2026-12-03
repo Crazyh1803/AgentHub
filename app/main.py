@@ -67,7 +67,7 @@ from app.runs import (
 from app.usage import read_usage, write_usage
 from app.settings import (ROOT, SETTINGS_FILE, ensure_folders, load_settings,
                           save_close_with_browser, save_theme)
-from app.tools import can_drive, check_tools, load_tools
+from app.tools import can_drive, check_tools, help_text, load_tools, timeout_s
 from app.tools.base import ParamError, parse_params
 
 WEB_DIR = ROOT / "web"
@@ -390,7 +390,7 @@ def rewrite_sketch(request: Request, project_id: int, prompt: str = Form(""), co
         error = "Write what you want first."
     else:
         previous = f"prompt={sketchbook.one_line(based['prompt'])}" if based else ""
-        tool_help = (sys.modules[type(tools["comfyui"]).__module__].__doc__ or "comfyui").strip()
+        tool_help = help_text(tools["comfyui"])
         brief = tool_rewrite.rewrite_brief("comfyui", tool_help, previous, prompt)
         result = _ask_qwen(brief, Path(project["path"]))
         new_prompt = sketchbook.prompt_of(result.stdout)
@@ -674,7 +674,7 @@ def rewrite_tool_params(
         error = "Write what you want first."
     else:
         previous = _previous_params(project, followed) if followed and followed["agent"] == agent else ""
-        tool_help = (sys.modules[tools[agent].__class__.__module__].__doc__ or agent).strip()
+        tool_help = help_text(tools[agent])
         brief = tool_rewrite.rewrite_brief(agent, tool_help, previous, description)
         result = _ask_qwen(brief, Path(project["path"]))
         try:
@@ -1527,7 +1527,7 @@ def _pipeline_error(conn, project, all_steps, steps: list[tuple[str, str]]) -> s
 def _tool_for_run(name: str):
     """A copy of the tool with its time limit, so a run's settings never leak."""
     tool = copy.copy(tools[name])
-    tool.run_timeout_s = run_timeout_s(name, CAPABILITIES_FILE)
+    tool.run_timeout_s = timeout_s(name, CAPABILITIES_FILE)
     return tool
 
 
@@ -1624,7 +1624,7 @@ def _plan_workers(project_type: dict) -> dict[str, str]:
     the hub-run tools the project type lists (all of them when it lists none)."""
     listed = set(project_type.get("tools") or tools)
     drivers = _hub_tools()
-    return {name: (sys.modules[type(tool).__module__].__doc__ or name).strip()
+    return {name: help_text(tool)
             for name, tool in tools.items() if name in listed and "hub" in drivers[name]}
 
 

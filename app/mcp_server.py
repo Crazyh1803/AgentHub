@@ -21,7 +21,7 @@ from pathlib import Path
 
 from app.heavy_lock import run_with_lock
 from app.settings import ROOT
-from app.tools import can_drive, load_tools
+from app.tools import can_drive, help_text, load_tools
 from app.tools.base import Tool
 
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
@@ -78,7 +78,7 @@ class Server:
 
 def describe(name: str, tool: Tool) -> dict:
     """The MCP tool entry: the tool module's docstring says its parameters."""
-    doc = (sys.modules[type(tool).__module__].__doc__ or "").strip()
+    doc = help_text(tool)
     return {
         "name": name,
         "description": f"Run {name} in the project (no tokens). {doc}",
