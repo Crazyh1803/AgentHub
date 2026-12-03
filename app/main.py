@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
+from app import access, autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
@@ -744,6 +744,7 @@ def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int |
         if _agent_tools_on(Path(project["path"])):
             mcp_config.refresh(Path(project["path"]))
             adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, Path(project["path"]))]
+        _grant_access(adapter, route.agent, project)
     background.add_task(
         _run_and_rescan, run_id, project_id, adapter, text, Path(project["path"]), note
     )
@@ -1474,6 +1475,11 @@ def _has_printer(project) -> bool:
     return "printer" in tools and "printer" in (load_types(TYPES_DIR).get(project["type"], {}).get("tools") or [])
 
 
+def _grant_access(adapter, agent: str, project) -> None:
+    """Give the run the project's extra folders and commands (config/access.yaml)."""
+    adapter.run_args = access.extend(agent, adapter.run_args, access.for_project(project["name"]))
+
+
 def _agent_tools_on(folder: Path) -> bool:
     try:
         return mcp_config.is_enabled(folder)
@@ -1807,6 +1813,7 @@ def _prepare_step(project, step: dict, plan: dict):
     if _agent_tools_on(folder):
         mcp_config.refresh(folder)
         adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, folder)]
+    _grant_access(adapter, route.agent, project)
     notes = [route.reason, *route.skipped, f"quality: {position}"]
     if authors and step.get("final"):
         notes.append(f"not {', '.join(sorted(authors))}: they worked on this plan")

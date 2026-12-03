@@ -70,6 +70,7 @@ agent-hub/
     social_schedule.py # (added, S3 M4) the schedule run: Drive links, brief, Metricool result lines
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
+    access.py        # (added, 2026-12-03) per-project extra folders and commands for agent runs
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
     usage_tap.py     # (added, v0.2) Claude Code status-line command: saves Claude's quota
     heavy_lock.py    # (added) one heavy local job at a time, shared with agent-kit's lock
@@ -111,6 +112,7 @@ agent-hub/
     gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
+    access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
@@ -1094,6 +1096,27 @@ third-party blender-mcp / openscad-mcp / comfyui-mcp-server).
 - **Safety**: only the hub's own tools, which run fixed programs on files
   inside the project (the Blender tool runs only the hub's script, not
   arbitrary Python).
+
+## Extra access for agent runs *(added, Dan 2026-12-03)*
+
+A headless agent can't ask for permission, so it is refused anything outside
+its project folder and any command it would have to ask about (Claude Code's
+`acceptEdits` refuses python, ffmpeg...). `config/access.yaml` lists, per
+project name, the `folders` outside the project and the `commands` its agent
+runs may use; `app/access.py` turns the entry into flags for each run, on a
+copy of the adapter, after the Agent tools flags (task runs and plan steps):
+
+- Claude Code: `--add-dir <folder>` for each folder, and each command as a
+  `Bash(<command>:*)` rule in one `--allowedTools` (joined with the Agent
+  tools' `mcp__agent-hub`, one tool per argument).
+- Codex: `--add-dir <folder>` (writable); it already runs commands without
+  asking, inside its sandbox.
+- agy and Ollama: nothing (agy already allows commands; Ollama runs none).
+
+Folders that don't exist are skipped. Read at each run. No entry, no file:
+runs are as before. A project's own `.claude/settings.json` still applies
+to Claude Code runs too; the hub's file covers every agent and stays out of
+the project's git.
 
 ## Standing projects: Ideas and Sketchbook *(added, Dan 2026-12-02)*
 

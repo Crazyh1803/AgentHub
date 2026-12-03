@@ -1,0 +1,22 @@
+# Extra access for agent runs, per project (keyed by the project's name).
+# A headless agent can't ask for permission, so it is refused anything
+# outside its project folder and any command it would ask about. List here
+# what a project's runs may use. Read at each run; no restart needed.
+#   folders:  outside the project; Claude Code and Codex may read and edit them
+#   commands: Claude Code may run them without asking (a command and anything
+#             after it, e.g. "ffmpeg" allows "ffmpeg -i ..."). Codex and agy
+#             already run commands without asking.
+# Keep the lists short: everything here runs unattended.
+projects:
+  Social Media Manager:
+    folders:
+      - C:/AI/AppsByDanAvatar               # Digital Dan voice, portrait, lip-sync
+      - ~/AgentHubProjects/Mediocrity       # songs in assets/audio, game screens
+    commands:
+      - C:/AI/AppsByDanAvatar/venv-voice/Scripts/python.exe
+      - C:/AI/AppsByDanAvatar/venv-voice312/Scripts/python.exe
+      - python
+      - ffmpeg
+      - ffprobe
+      - ak-comfy
+      - ak-qwen

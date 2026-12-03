@@ -681,6 +681,24 @@ def test_turning_agent_tools_on_gives_agent_runs_the_hub_server(client, fake_age
     assert not (folder / ".mcp.json").exists()
 
 
+def test_a_projects_access_entry_reaches_its_agent_runs(client, fake_agent, settings, tmp_path, monkeypatch):
+    from app import access
+    songs = tmp_path / "songs"
+    songs.mkdir()
+    config = tmp_path / "access.yaml"
+    config.write_text(f"projects:\n  MyGame:\n    folders: ['{songs.as_posix()}']\n"
+                      "    commands: [ffmpeg]\n", encoding="utf-8")
+    monkeypatch.setattr(access, "CONFIG_FILE", config)
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+
+    client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
+
+    args = type(fake_agent).last_run_args
+    assert args[args.index("--add-dir") + 1] == songs.as_posix()
+    assert "Bash(ffmpeg:*)" in args
+    assert fake_agent.run_args == []            # the shared adapter is left alone
+
+
 def test_a_3d_print_project_shows_the_printer_panel(client, monkeypatch):
     from app.tools.printer import Printer
     monkeypatch.setattr(main, "tools", {"printer": Printer()})      # no address set
