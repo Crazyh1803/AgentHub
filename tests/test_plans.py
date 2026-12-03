@@ -965,16 +965,21 @@ def _installed_video_plan(client):
     return _video_plan(client)
 
 
-def test_a_done_routed_step_stays_done_when_its_model_is_removed(auto_hub, settings):
+def test_a_done_routed_step_stays_done_when_its_model_is_removed(auto_hub, settings, monkeypatch):
     plan_id, _ = _installed_video_plan(auto_hub)
     auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX)
     folder = next(settings.projects_root.glob("*"))
     run_id = plans.read_plan(folder, plan_id, 1)["steps"][0]["run_id"]
     AutoInstaller.target.unlink()
-    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "clip=5", "after_1": ""}
+    monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "clip=5  ",
+            "after_1": "", "title_2": "Notes", "worker_2": "faketool", "input_2": "mode=x", "after_2": "1"}
     auto_hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
-    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
-    assert (step["status"], step["run_id"]) == ("done", run_id)
+    steps = plans.read_plan(folder, plan_id, 1)["steps"]
+    assert (steps[0]["status"], steps[0]["run_id"]) == ("done", run_id)
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text     # the done step doesn't block
+    assert "Some steps can&#39;t run now" not in page
+    assert plans.read_plan(folder, plan_id, 1)["steps"][1]["status"] == "done"
 
 
 def test_the_draft_form_posts_what_was_asked_for_a_routed_step(auto_hub, settings):
@@ -1006,3 +1011,13 @@ def test_stopping_during_an_install_that_fails_still_cancels_the_step(auto_hub, 
     auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
     step = plans.read_plan(folder, plan_id, 1)["steps"][0]
     assert step["status"] == "cancelled" and "installing vid failed" in step["note"]
+
+
+def test_a_step_that_ran_is_matched_with_what_it_needs(auto_hub, settings):
+    plan_id, _ = _installed_video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX)
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "clip=5", "after_1": "",
+            "title_2": "Trailer", "worker_2": "none", "needs_2": "image_generation", "input_2": "clip=5", "after_2": ""}
+    auto_hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    steps = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"]
+    assert [s["status"] for s in steps] == ["done", "pending"]

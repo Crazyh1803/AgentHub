@@ -976,8 +976,8 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
             plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
         except planner.PlanError as exc:
             error = str(exc)
-        blocked = [s for s in plan["steps"] if s["verdict"] == planner.BLOCKED
-                   or (s["verdict"] == planner.NEEDS and not s.get("install"))]
+        blocked = [s for s in plan["steps"] if s["status"] not in plans.FINISHED_OK and (
+                   s["verdict"] == planner.BLOCKED or (s["verdict"] == planner.NEEDS and not s.get("install")))]
         if not error and blocked:
             error = ("Some steps can't run now: "
                      + "; ".join(f"step {s['number']}: {s['note']}" for s in blocked)

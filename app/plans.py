@@ -173,9 +173,10 @@ def _same(step: dict) -> tuple:
     """What makes an edited step the same step that ran. A step given to an
     installed tool (G3b) is matched by what was asked, so it stays done if
     the tool is removed or its parameters change."""
+    needs = step.get("needs") or ""
     if step.get("uses"):
-        return step["title"], NO_WORKER, step.get("given_input") or ""
-    return step["title"], step["worker"], step["input"]
+        return step["title"], NO_WORKER, (step.get("given_input") or "").strip(), needs
+    return step["title"], step["worker"], (step["input"] or "").strip(), needs
 
 
 SUMMARY_CHARS = 80
