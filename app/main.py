@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
+from app import access, autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
@@ -1681,9 +1681,24 @@ def _plan_checker(project):
     drivers = _hub_tools(project)
 
     def check(raw: list[dict]) -> list:
-        return planner.check_plan(raw, tool_health, drivers, health.get("ollama", False),
-                                  config.max_steps, rules, config.capabilities)
+        steps = planner.check_plan(raw, tool_health, drivers, health.get("ollama", False),
+                                   config.max_steps, rules, config.capabilities)
+        _add_finder_notes(steps)
+        return steps
     return check
+
+
+def _add_finder_notes(steps: list) -> None:
+    """A step that needs a tool nobody here has gets what the catalog says
+    (G2): installed already, a free option to install, why the free ones
+    don't fit, or the paid ones. Advice only; nothing is installed."""
+    needing = [s for s in steps if s.verdict == planner.NEEDS and s.needs]
+    if not needing:
+        return
+    catalog, finder_settings = toolfinder.load_catalog(), toolfinder.load_settings()
+    for step in needing:
+        found = toolfinder.resolve(step.needs, catalog, finder_settings, toolfinder.machine)
+        step.note += f" Catalog: {found.note(step.needs)}."
 
 
 def _route_agent_step(project, task_type: str, exclude: frozenset | set = frozenset(),

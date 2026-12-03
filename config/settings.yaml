@@ -13,3 +13,10 @@ heavy_jobs:
   wait_minutes: 30                  # then the run fails with exit code 4, not run
   ollama_url: http://localhost:11434    # asked to unload its models before ComfyUI/Blender
   comfyui_url: http://127.0.0.1:8188    # asked to free its models before Qwen/Blender
+
+# Tools the hub can find for a plan step that needs one (G2; installing is
+# G3). Read at each use, no restart needed.
+tool_install:
+  comfyui_models: C:/AI/ComfyUI_windows_portable/ComfyUI/models   # where ComfyUI models go
+  tools_root: C:/AI/hub-tools       # where other installed tools go
+  min_free_gb: 30                   # disk always left free after an install

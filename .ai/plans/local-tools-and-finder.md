@@ -211,6 +211,16 @@ when each entry is added. `app/toolfinder.py` (pure) does three things:
 
 Tests with a fake catalog and fake machines.
 
+Built 2026-12-03. Changes from the draft: `resolve(capability, ...)` takes a
+capability, not a step, and its answer is added to the step's note by the
+plan checker. Settings are `tool_install:` in `config/settings.yaml`
+(`comfyui_models`, `tools_root`, `min_free_gb`). Three free entries, each
+`checked: false` with no sha256 yet: wan21-t2v-1.3b (video), ace-step-v1
+(music), stable-audio-open-1.0 (sound effects, non-Apache licence). Before
+G3 installs any of them: check each url, size, licence and hash on the
+model's own page and set `checked: true`. "Installed" means every file is in
+place; G3 also needs the `becomes` workflow file.
+
 **G3. Install: automatic under a limit (Dan, 2026-12-03).** When a plan
 is checked, a `needs tool` step whose best free fit passes every rule below
 is installed automatically, before the step runs. Anything else shows

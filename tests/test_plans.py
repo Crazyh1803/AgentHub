@@ -596,3 +596,19 @@ def test_a_needs_step_that_ran_keeps_its_run_when_its_tool_goes_down(hub, monkey
     hub.post(f"/projects/1/plans/{plan_id}/save", data=form | {"worker_1": "faketool"})
     step = plans.read_plan(folder, plan_id, 1)["steps"][0]
     assert (step["worker"], step["status"], step["run_id"]) == ("faketool", "done", first["run_id"])
+
+
+def test_a_needs_step_shows_what_the_catalog_offers(hub, monkeypatch, tmp_path):
+    monkeypatch.setattr(main.toolfinder, "load_settings",
+                        lambda: main.toolfinder.Settings(comfyui_models=tmp_path / "models"))
+    monkeypatch.setattr(main.toolfinder, "machine", lambda folder: main.toolfinder.Machine(8, 16, 500))
+    plan_id = make_plan(hub)
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "", "after_1": "",
+            "title_2": "Jingle", "worker_2": "none", "needs_2": "speech_to_text", "input_2": "", "after_2": ""}
+    page = hub.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+    assert "Catalog: free option: wan21-t2v-1.3b" in page
+    assert "Catalog: no free option for speech_to_text" in page
+    monkeypatch.setattr(main.toolfinder, "machine", lambda folder: main.toolfinder.Machine(4, 16, 500))
+    page = hub.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+    assert "free options don&#39;t fit this machine: wan21-t2v-1.3b: needs 8 GB of GPU memory" in page
+    assert "Paid: sora-api" in page

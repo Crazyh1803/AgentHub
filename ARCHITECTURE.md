@@ -57,6 +57,7 @@ agent-hub/
     tool_rewrite.py  # (added, v0.4) Qwen turns plain words into a tool's name=value parameters
     pipeline.py      # (added, v0.3 step 5) runs a project type's pipeline as chained tool runs
     planner.py       # (added, v0.4 steps 1-3) reads and checks a plan, keyword rules, the planner's brief; runs nothing
+    toolfinder.py    # (added, 2026-12-03, G2) the tool catalog: installed, free to install, doesn't fit, paid
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
     quality.py       # (added, v0.4 step 6b) the speed/quality setting
     play.py          # (added, v0.4 W3) which project files the Play button may serve
@@ -108,12 +109,13 @@ agent-hub/
   config/
     routing.yaml
     capabilities.yaml
-    settings.yaml    # (added) projects_root, db_path, default_theme, close_with_browser, heavy_jobs
+    settings.yaml    # (added) projects_root, db_path, default_theme, close_with_browser, heavy_jobs, tool_install
     gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
     access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
     recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
+    tool_catalog.yaml  # (added, 2026-12-03, G2) per capability: free tools to install, paid ones as advice
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
@@ -987,6 +989,19 @@ written for that tool, and a step that ran stays matched to its run). If that
 tool goes down the step is `blocked` and the note names any other listed tool
 that is up, to pick by hand. Any check that would move a `needs` step to an
 agent (`_move()`) blocks it instead.
+
+**The tool catalog** *(added, 2026-12-03, G2)*: `config/tool_catalog.yaml`,
+edited by people, lists per capability the free options to install (method,
+files with url, target and size, needs, licence, what it `becomes`, and
+`checked` once a person has checked it) and the paid ones (advice only).
+`app/toolfinder.py` reads it and installs nothing: `resolve()` returns
+`installed` (every file in place), `free fit` (the first free option that
+fits), `free, doesn't fit` (why, per option) or `none`, plus the paid options.
+`fits()` checks GPU memory (`nvidia-smi`, read once), RAM and the disk left
+after the download against `tool_install.min_free_gb` in `settings.yaml`,
+which also sets where ComfyUI's models and other tools go. The plan checker
+in `main.py` (`_add_finder_notes()`) appends that to each `needs tool`
+step's note, so the plan page says what could be done. Installing is G3.
 
 **Making a plan** (step 3): the Plans panel on the project page
 (`_plans.html`, `POST /projects/<id>/plans`) asks a cheap agent, not Qwen

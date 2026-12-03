@@ -1,0 +1,95 @@
+# Tools the hub could add for what a plan step needs (G2). Read at each use.
+#
+# One list per capability (the names in config/planner.yaml `capabilities:`):
+# `free` options first choice first, then `paid` ones (advice only, never
+# installed). Edited by people; an agent's proposals go to
+# notes/tool-proposals.md first (G4), never straight in here.
+#
+# A free option:
+#   id:       short name, unique in the file
+#   what:     one line, what it does
+#   method:   how it is installed (G3): comfy_models, ollama_pull, venv_pip,
+#             git_pinned or winget
+#   files:    for comfy_models: each file's url, `to` (under ComfyUI's models
+#             folder, config/settings.yaml tool_install.comfyui_models),
+#             size_gb, and sha256 once checked. All files there = installed.
+#   needs:    vram_gb, ram_gb, disk_gb (all files together), each optional
+#   licence:  as the model's own page states it
+#   becomes:  how a plan uses it once installed (worker and its input)
+#   checked:  true once a person has checked the urls, sizes, licence and
+#             hashes against the model's own pages. G3 never installs an
+#             unchecked entry by itself.
+#   source:   where the facts came from
+#
+# Entries below were added 2026-12-03 from the model pages and ComfyUI's docs.
+# Sizes marked "about" and every sha256 still need checking (checked: false).
+
+video_generation:
+  free:
+    - id: wan21-t2v-1.3b
+      what: Wan 2.1 text-to-video, 1.3B (short 480p clips), in ComfyUI
+      method: comfy_models
+      files:
+        - url: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors
+          to: diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors
+          size_gb: 2.84
+        - url: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors
+          to: text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors
+          size_gb: 6.7       # about
+        - url: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors
+          to: vae/wan_2.1_vae.safetensors
+          size_gb: 0.25      # about
+      needs: {vram_gb: 8, disk_gb: 10}
+      licence: Apache-2.0
+      becomes: comfyui workflow=wan21-t2v
+      checked: false
+      source: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged
+  paid:
+    - id: sora-api
+      what: OpenAI's video model, through its API
+      cost: per second of video
+      integration: an API key in config/, an HTTP tool like comfyui.py, a confirm before each run
+    - id: runway-api
+      what: Runway's video models, through its API
+      cost: credits per second of video
+      integration: an API key in config/, an HTTP tool, a confirm before each run
+
+music:
+  free:
+    - id: ace-step-v1
+      what: ACE-Step v1 (3.5B), songs and instrumentals from a text prompt and lyrics, in ComfyUI
+      method: comfy_models
+      files:
+        - url: https://huggingface.co/Comfy-Org/ACE-Step_ComfyUI_repackaged/resolve/main/all_in_one/ace_step_v1_3.5b.safetensors
+          to: checkpoints/ace_step_v1_3.5b.safetensors
+          size_gb: 6.71
+      needs: {vram_gb: 8, disk_gb: 7}
+      licence: Apache-2.0
+      becomes: comfyui workflow=ace-step-music
+      checked: false
+      source: https://docs.comfy.org/tutorials/audio/ace-step/ace-step-v1
+  paid:
+    - id: elevenlabs-music
+      what: ElevenLabs music generation, through its API
+      cost: per minute of audio, by plan
+      integration: an API key in config/, an HTTP tool, a confirm before each run
+
+sound_effects:
+  free:
+    - id: stable-audio-open-1.0
+      what: Stable Audio Open 1.0, sound effects and short clips up to 47 s, in ComfyUI
+      method: comfy_models
+      files:
+        - url: https://huggingface.co/Comfy-Org/stable-audio-open-1.0_repackaged/resolve/main/stable-audio-open-1.0.safetensors
+          to: checkpoints/stable-audio-open-1.0.safetensors
+          size_gb: 4.85
+      needs: {vram_gb: 7, disk_gb: 5}
+      licence: Stability AI Community License (free under $1M a year revenue)
+      becomes: comfyui workflow=stable-audio-sfx
+      checked: false
+      source: https://docs.comfy.org/tutorials/audio/stable-audio/stable-audio-1
+  paid:
+    - id: elevenlabs-sfx
+      what: ElevenLabs sound effects, through its API
+      cost: per generation, by plan
+      integration: an API key in config/, an HTTP tool, a confirm before each run
