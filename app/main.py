@@ -1701,7 +1701,7 @@ def _add_finder_notes(steps: list, folder: Path) -> None:
     folders = [folder / "workflows", *getattr(comfyui, "workflow_dirs", [])]
 
     def workflow_found(name: str) -> bool:
-        return comfyui is not None and any((f / f"{name}.json").is_file() for f in folders)
+        return comfyui is not None and any(toolfinder.is_file(f / f"{name}.json") for f in folders)
 
     for step in needing:
         found = toolfinder.resolve(step.needs, catalog, finder_settings, toolfinder.machine, workflow_found)

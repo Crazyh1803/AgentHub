@@ -150,3 +150,53 @@ def test_a_ram_need_that_cant_be_checked_doesnt_pass():
     option = tf.Option(id="x", what="", free=True, needs={"ram_gb": 32})
     assert tf.fits(option, tf.Machine(8, None, 100), 30) == [
         "needs 32 GB of RAM, and this machine's RAM couldn't be read"]
+
+
+TWO = """
+music:
+  free:
+    - {id: first, what: a, method: comfy_models, becomes: comfyui workflow=one,
+       files: [{url: "https://x/1", to: checkpoints/one.safetensors, size_gb: 1}]}
+    - {id: second, what: b, method: comfy_models, becomes: comfyui workflow=two,
+       files: [{url: "https://x/2", to: checkpoints/two.safetensors, size_gb: 1}]}
+    - {id: third, what: c, method: comfy_models, becomes: comfyui workflow=three, not_ready: saves images only,
+       files: [{url: "https://x/3", to: checkpoints/three.safetensors, size_gb: 1}]}
+"""
+
+
+def _install_all(settings):
+    (settings.comfyui_models / "checkpoints").mkdir(parents=True)
+    for name in ("one", "two", "three"):
+        (settings.comfyui_models / "checkpoints" / f"{name}.safetensors").write_bytes(b"x")
+
+
+def test_an_installed_option_the_hub_can_run_is_preferred(tmp_path):
+    catalog, settings = setup(tmp_path, TWO)
+    _install_all(settings)
+    found = tf.resolve("music", catalog, settings, lambda folder: LAPTOP, lambda name: name == "two")
+    assert (found.option.id, found.missing_workflow) == ("second", "")
+    found = tf.resolve("music", catalog, settings, lambda folder: LAPTOP, lambda name: name == "three")
+    assert (found.option.id, found.missing_workflow) == ("first", "one")
+
+
+def test_an_installed_option_that_isnt_ready_says_why(tmp_path):
+    catalog, settings = setup(tmp_path, TWO)
+    _install_all(settings)
+    catalog["music"] = catalog["music"][2:]
+    note = tf.resolve("music", catalog, settings, lambda folder: LAPTOP).note("music")
+    assert note == "third's model files are in place, but the hub can't run it yet: saves images only"
+
+
+def test_a_path_that_cant_be_read_is_not_installed(tmp_path, monkeypatch):
+    catalog, settings = setup(tmp_path, TWO)
+
+    def refuse(self):
+        raise PermissionError("no")
+    monkeypatch.setattr(Path, "is_file", refuse)
+    assert not tf.installed(catalog["music"][0], settings)
+
+
+def test_relative_install_folders_are_under_the_repo(tmp_path):
+    path = tmp_path / "settings.yaml"
+    path.write_text("tool_install:\n  tools_root: data/hub-tools\n", encoding="utf-8")
+    assert tf.load_settings(path).tools_root == ROOT / "data" / "hub-tools"

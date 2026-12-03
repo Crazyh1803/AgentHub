@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -43,6 +44,7 @@ class Option:
     licence: str = ""
     becomes: str = ""
     checked: bool = False
+    not_ready: str = ""         # why the hub can't run it yet, even once installed
     cost: str = ""
     integration: str = ""
 
@@ -77,6 +79,9 @@ class Resolution:
 
     def note(self, capability: str) -> str:
         """One line for the plan page."""
+        if self.kind == INSTALLED and self.option.not_ready:
+            return (f"{self.option.id}'s model files are in place, but the hub can't run it yet: "
+                    f"{self.option.not_ready}")
         if self.kind == INSTALLED and self.missing_workflow:
             return (f"{self.option.id}'s model files are in place, but its workflow "
                     f"{self.missing_workflow} isn't in ComfyUI's workflow folders; add it, "
@@ -130,7 +135,7 @@ def _option(entry, free: bool) -> Option | None:
         files=[f for f in files if isinstance(f, dict)] if isinstance(files, list) else [],
         needs=needs if isinstance(needs, dict) else {},
         licence=str(entry.get("licence") or ""), becomes=str(entry.get("becomes") or ""),
-        checked=entry.get("checked") is True,
+        checked=entry.get("checked") is True, not_ready=str(entry.get("not_ready") or ""),
         cost=str(entry.get("cost") or ""), integration=str(entry.get("integration") or ""),
     )
 
@@ -146,7 +151,10 @@ def load_settings(path: Path = SETTINGS_FILE) -> Settings:
 
     def folder(key):
         value = raw.get(key)
-        return Path(os.path.expanduser(str(value))) if value else None
+        if not value:
+            return None
+        path = Path(os.path.expanduser(str(value)))
+        return path if path.is_absolute() else ROOT / path     # like the rest of settings.yaml
 
     reserve = _number(raw.get("min_free_gb"))
     return Settings(folder("comfyui_models"), folder("tools_root"), 30 if reserve is None else reserve)
@@ -162,7 +170,15 @@ def installed(option: Option, settings: Settings) -> bool:
     folder = target(option, settings)
     if option.method != "comfy_models" or folder is None or not option.files:
         return False
-    return all(f.get("to") and (folder / str(f["to"])).is_file() for f in option.files)
+    return all(f.get("to") and is_file(folder / str(f["to"])) for f in option.files)
+
+
+def is_file(path: Path) -> bool:
+    """False also when the path can't be read (no permission, bad drive)."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
 
 
 def fits(option: Option, machine: Machine, min_free_gb: float) -> list[str]:
@@ -202,11 +218,12 @@ def resolve(capability: str, catalog: dict[str, list[Option]], settings: Setting
     options = catalog.get(capability, [])
     free = [o for o in options if o.free]
     paid = [o for o in options if not o.free]
-    for option in free:
-        if installed(option, settings):
-            workflow = workflow_of(option)
-            return Resolution(INSTALLED, option,
-                              missing_workflow=workflow if workflow and not workflow_found(workflow) else "")
+    present = [o for o in free if installed(o, settings)]
+    missing = {o.id: w for o in present if (w := workflow_of(o)) and not workflow_found(w)}
+    ready = [o for o in present if o.id not in missing and not o.not_ready]
+    if present:     # one the hub can run beats one that still lacks something
+        option = (ready or present)[0]
+        return Resolution(INSTALLED, option, missing_workflow=missing.get(option.id, ""))
     why_not = []
     for option in free:
         reasons = fits(option, machine_for(target(option, settings)), settings.min_free_gb)
@@ -223,9 +240,17 @@ def machine(folder: Path | None) -> Machine:
     return Machine(_vram_gb(), _ram_gb(), _free_gb(folder))
 
 
-@functools.lru_cache(maxsize=1)
+_probe = threading.Lock()     # one nvidia-smi at a time: a second caller waits for the first's answer
+
+
 def _vram_gb() -> float | None:
     """The largest NVIDIA GPU's memory, read once per hub start."""
+    with _probe:
+        return _read_vram_gb()
+
+
+@functools.lru_cache(maxsize=1)
+def _read_vram_gb() -> float | None:
     if not shutil.which("nvidia-smi"):
         return None
     try:

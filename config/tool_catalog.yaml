@@ -19,6 +19,8 @@
 #   checked:  true once a person has checked the urls, sizes, licence and
 #             hashes against the model's own pages. G3 never installs an
 #             unchecked entry by itself.
+#   not_ready: why the hub can't run it yet even once installed (removed
+#             when that is fixed)
 #   source:   where the facts came from
 #
 # Entries below were added 2026-12-03 from the model pages and ComfyUI's docs.
@@ -42,6 +44,7 @@ video_generation:
       needs: {vram_gb: 8, disk_gb: 10}
       licence: Apache-2.0
       becomes: comfyui workflow=wan21-t2v
+      not_ready: the hub's comfyui tool saves images only, not video yet
       checked: false
       source: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged
   paid:
@@ -66,6 +69,7 @@ music:
       needs: {vram_gb: 8, disk_gb: 7}
       licence: Apache-2.0
       becomes: comfyui workflow=ace-step-music
+      not_ready: the hub's comfyui tool saves images only, not audio yet
       checked: false
       source: https://docs.comfy.org/tutorials/audio/ace-step/ace-step-v1
   paid:
@@ -86,6 +90,7 @@ sound_effects:
       needs: {vram_gb: 7, disk_gb: 5}
       licence: Stability AI Community License (free under $1M a year revenue)
       becomes: comfyui workflow=stable-audio-sfx
+      not_ready: the hub's comfyui tool saves images only, not audio yet
       checked: false
       source: https://docs.comfy.org/tutorials/audio/stable-audio/stable-audio-1
   paid:

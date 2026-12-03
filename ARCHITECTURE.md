@@ -1007,6 +1007,10 @@ the project's `workflows/` or ComfyUI's workflow folders says so instead of
 `use it`. The GPU and RAM are read once in a thread at the hub's start
 (`toolfinder.warm()`), not on a request. Numbers that aren't finite and zero
 or more are ignored (the reserve falls back to 30 GB).
+An entry's `not_ready` says why the hub can't run it even once installed
+(today: the comfyui tool saves images only, so video and audio wait for G6);
+an installed option with no such gap is preferred. Paths that can't be read
+count as missing; relative install folders are under the repo root.
 
 **Making a plan** (step 3): the Plans panel on the project page
 (`_plans.html`, `POST /projects/<id>/plans`) asks a cheap agent, not Qwen
