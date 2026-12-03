@@ -617,6 +617,31 @@ def test_a_failed_delete_during_uninstall_puts_the_file_back(setup, monkeypatch)
     dest = setup.models / "diffusion_models" / "m.safetensors"
     assert setup(catalog_text(), "--id", "vid") == 0
     real_unlink = Path.unlink
+    fails = []
+
+    def locked_once(self, *args, **kwargs):
+        if self.name.endswith(".uninstall") and not fails:
+            fails.append(self)
+            raise PermissionError("in use")
+        return real_unlink(self, *args, **kwargs)
+    monkeypatch.setattr(Path, "unlink", locked_once)
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 4
+    assert dest.read_bytes() == DATA
+    assert not list(dest.parent.glob(".*"))                       # the held link is gone
+    held = [e for e in (json.loads(line) for line in
+            (setup.tools / "installs.jsonl").read_text(encoding="utf-8").splitlines())
+            if e["files"][0]["file"].endswith(".uninstall")]
+    assert [e["action"] for e in held] == ["temp", "temp_done"]
+
+
+def test_a_destination_whose_restore_is_stuck_is_left_alone(setup, monkeypatch, capsys):
+    folder = setup.models / "diffusion_models"
+    dest = folder / "m.safetensors"
+    assert setup(catalog_text(), "--id", "vid") == 0
+    held = folder / ".m.safetensors.x.uninstall"
+    install._temp(setup.tools / "installs.jsonl", "vid", held, back=dest, same_as=dest)
+    install.os.link(dest, held)                                   # restored, held not removed yet
+    real_unlink = Path.unlink
 
     def locked(self, *args, **kwargs):
         if self.name.endswith(".uninstall"):
@@ -624,5 +649,9 @@ def test_a_failed_delete_during_uninstall_puts_the_file_back(setup, monkeypatch)
         return real_unlink(self, *args, **kwargs)
     monkeypatch.setattr(Path, "unlink", locked)
     assert setup(catalog_text(), "--id", "vid", "--uninstall") == 4
-    monkeypatch.setattr(Path, "unlink", real_unlink)
-    assert dest.read_bytes() == DATA
+    assert "isn't settled yet" in capsys.readouterr().err and dest.exists()
+    monkeypatch.setattr(Path, "unlink", real_unlink)              # the lock clears
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    assert not dest.exists() and not held.exists()
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    assert not dest.exists()                                      # and it doesn't come back

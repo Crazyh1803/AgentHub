@@ -122,7 +122,11 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
         with install_lock(settings.tools_root or folder):
             done: list[dict] = []    # each also in the journal as soon as it is done
             try:
-                settle_pending(log)
+                stuck = settle_pending(log)
+                for _, dest in destinations(option, folder):
+                    if str(dest) in stuck:
+                        raise InstallError(f"{dest}: a file the hub moved aside ({stuck[str(dest)]}) "
+                                           "isn't settled yet; nothing was changed, try again", 4)
                 if args.uninstall:
                     uninstall(option, folder, log, done, legacy=args.legacy)
                 else:
@@ -446,7 +450,7 @@ def _items(entries: list[dict]):
                 yield entry.get("action"), entry.get("id"), item
 
 
-def settle_pending(log: Path) -> None:
+def settle_pending(log: Path) -> dict[str, str]:
     """Settle what a run that died left: its temporary files first (removed,
     or put back where they came from), then files published but not yet
     logged as installed, which count as the hub's only if they are that
@@ -463,11 +467,14 @@ def settle_pending(log: Path) -> None:
             temps[item["file"]] = (option_id, item)     # a later line (with identity) wins
         elif action == "temp_done":
             temps.pop(item["file"], None)
+    stuck: dict[str, str] = {}     # destination -> the moved-aside file not settled yet
     for file, (option_id, item) in temps.items():
         try:
             settled = _settle_temp(Path(file), item)
-        except OSError as exc:      # report it, and let the other entries and this run go on
+        except OSError as exc:      # report it; runs that don't touch it go on
             print(f"KEPT {file}: couldn't settle it ({exc}); it is checked again next run")
+            if item.get("back"):
+                stuck[item["back"]] = file
             continue
         if settled:
             _temp_done(log, option_id, Path(file))
@@ -482,6 +489,7 @@ def settle_pending(log: Path) -> None:
             print(f"RECOVERED {path}: put in place by a run that stopped before logging it")
         else:
             journal(log, "abort", option_id, [item])
+    return stuck
 
 
 def _temp(log: Path, option_id: str, path: Path, back: Path | None = None,
@@ -536,7 +544,7 @@ def _put_back(held: Path, dest: Path) -> bool:
     """True when held is back at dest; False when another file is there now
     (held stays, and its log entry stays open, so each run reports it)."""
     if stat.S_ISDIR(os.lstat(held).st_mode):    # a folder swapped in: no hard links
-        if os.path.lexists(dest):
+        if os.name != "nt" or os.path.lexists(dest):    # only Windows' rename never replaces
             print(f"KEPT {held}: {dest} appeared meanwhile, so it stays under that name")
             return False
         os.rename(held, dest)
