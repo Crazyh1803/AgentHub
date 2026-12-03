@@ -973,7 +973,8 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
             plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
         except planner.PlanError as exc:
             error = str(exc)
-        blocked = [s for s in plan["steps"] if s["verdict"] in (planner.BLOCKED, planner.NEEDS)]
+        blocked = [s for s in plan["steps"] if s["verdict"] == planner.BLOCKED
+                   or (s["verdict"] == planner.NEEDS and not s.get("install"))]
         if not error and blocked:
             error = ("Some steps can't run now: "
                      + "; ".join(f"step {s['number']}: {s['note']}" for s in blocked)
@@ -981,6 +982,7 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
         for step in plan["steps"]:      # a step run alone that failed runs again
             if step["status"] == plans.FAILED:
                 step["status"] = plans.PENDING
+            step.pop("install_tried", None)     # one automatic install try per run
         if not error and not any(s["status"] == plans.PENDING for s in plan["steps"]):
             error = "The plan has no steps to run."
         if error:
@@ -1720,9 +1722,69 @@ def _plan_checker(project):
     def check(raw: list[dict]) -> list:
         steps = planner.check_plan(raw, tool_health, drivers, health.get("ollama", False),
                                    config.max_steps, rules, config.capabilities)
+        routed = _route_installed(steps, raw, Path(project["path"]), drivers)
+        if routed is not None:      # a needed tool is installed now: check those steps as its steps
+            steps = planner.check_plan(routed, tool_health, drivers, health.get("ollama", False),
+                                       config.max_steps, rules, config.capabilities)
         _add_finder_notes(steps, Path(project["path"]))
         return steps
     return check
+
+
+def _needs_finder(folder: Path):
+    """(catalog, finder settings, workflow_found) for a project's needs steps."""
+    comfyui = tools.get("comfyui")
+    folders = [folder / "workflows", *getattr(comfyui, "workflow_dirs", [])]
+
+    def workflow_found(name: str) -> bool:
+        return comfyui is not None and any(toolfinder.is_file(f / f"{name}.json") for f in folders)
+    return toolfinder.load_catalog(), toolfinder.load_settings(), workflow_found
+
+
+def _installed_route(found, drivers: dict) -> tuple[str, str] | None:
+    """(worker, parameters) when the catalog option for a need is installed,
+    ready, and what it `becomes` is a tool that is up and the hub may run."""
+    if found.kind != toolfinder.INSTALLED or found.option.not_ready or found.missing_workflow:
+        return None
+    worker, params = toolfinder.becomes_of(found.option)
+    if worker not in tools or not tool_health.get(worker) or "hub" not in drivers.get(worker, []):
+        return None
+    return worker, params
+
+
+def _with_params(params: str, given: str) -> str:
+    """The option's parameters, then the step's own; the step's win."""
+    names = {line.split("=", 1)[0].strip() for line in given.splitlines() if "=" in line}
+    extra = [line for line in params.splitlines() if line.split("=", 1)[0].strip() not in names]
+    return "\n".join([*extra, given] if given else extra)
+
+
+def _route_installed(steps: list, raw: list[dict], folder: Path, drivers: dict) -> list[dict] | None:
+    """raw with each `needs` step whose tool is now installed given to that
+    tool (G3b), or None if there is none."""
+    needing = [s for s in steps if s.verdict == planner.NEEDS and s.needs and s.number <= len(raw)]
+    if not needing:
+        return None
+    catalog, finder, workflow_found = _needs_finder(folder)
+    routed, changed = [dict(entry) for entry in raw], False
+    for step in needing:
+        found = toolfinder.resolve(step.needs, catalog, finder, toolfinder.machine, workflow_found)
+        route = _installed_route(found, drivers)
+        if route is not None:
+            entry = routed[step.number - 1]
+            entry["worker"], entry["input"] = route[0], _with_params(route[1], str(entry.get("input") or ""))
+            changed = True
+    return routed if changed else None
+
+
+def _auto_option(found):
+    """The option the hub installs by itself for a need (G3b), or None: a
+    free option that fits, passes every `auto_install` rule, and the
+    installer is up."""
+    if found.kind != toolfinder.FREE_FIT or not tool_health.get("installer"):
+        return None
+    reasons = toolfinder.auto_reasons(found.option, toolfinder.load_auto_rules(), toolfinder.load_settings())
+    return None if reasons else found.option
 
 
 def _install_offers(plan: dict) -> dict[int, dict]:
@@ -1754,16 +1816,14 @@ def _add_finder_notes(steps: list, folder: Path) -> None:
     needing = [s for s in steps if s.verdict == planner.NEEDS and s.needs]
     if not needing:
         return
-    catalog, finder_settings = toolfinder.load_catalog(), toolfinder.load_settings()
-    comfyui = tools.get("comfyui")
-    folders = [folder / "workflows", *getattr(comfyui, "workflow_dirs", [])]
-
-    def workflow_found(name: str) -> bool:
-        return comfyui is not None and any(toolfinder.is_file(f / f"{name}.json") for f in folders)
-
+    catalog, finder_settings, workflow_found = _needs_finder(folder)
     for step in needing:
         found = toolfinder.resolve(step.needs, catalog, finder_settings, toolfinder.machine, workflow_found)
         step.note += f" Catalog: {found.note(step.needs)}."
+        auto = _auto_option(found)
+        if auto is not None:
+            step.install = auto.id
+            step.note += f" The hub installs {auto.id} by itself when this step runs ({auto.size_gb:g} GB, free)."
         target = _disk_short_target(found, catalog.get(step.needs, []), finder_settings)
         if target is not None:
             freeable = inventory.freeable_gb(inventory.load(_inventory_file())[1], on=target)
@@ -1880,6 +1940,7 @@ def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict
         note = f": {step['note']}" if step and step["verdict"] in (planner.BLOCKED, planner.NEEDS) else ""
         return f"Step {number} can't run now{note}."
     step["status"] = plans.PENDING
+    step.pop("install_tried", None)
     return _start_plan(background, project, plan_id, plan, single=number)
 
 
@@ -1908,6 +1969,8 @@ def _prepare_step(project, step: dict, plan: dict):
     """What runs a plan step: (runner, text, asked, agent, model, note)."""
     folder = Path(project["path"])
     worker = step["worker"]
+    if worker == planner.NO_WORKER and step.get("needs"):
+        return _prepare_needs_step(project, step, plan)
     settings_quality = quality.load(QUALITY_FILE)
     position = settings_quality.pick(plan.get("quality"))
     if worker not in (planner.AGENT, planner.OLLAMA) and worker not in tools:
@@ -1975,6 +2038,32 @@ def _prepare_step(project, step: dict, plan: dict):
     return adapter, brief.text, AUTO, route.agent, model, "; ".join(notes)
 
 
+def _prepare_needs_step(project, step: dict, plan: dict):
+    """A step that needs a tool (G3b): if its catalog option is installed and
+    ready, it becomes that tool's step; else, once per run of the plan, the
+    installer runs first (the rules are checked again now), and the step is
+    prepared again after it."""
+    catalog, finder, workflow_found = _needs_finder(Path(project["path"]))
+    found = toolfinder.resolve(step["needs"], catalog, finder, toolfinder.machine, workflow_found)
+    route = _installed_route(found, _hub_tools(project))
+    if route is not None:
+        step["worker"], step["input"] = route[0], _with_params(route[1], step["input"])
+        step["verdict"], step["note"] = planner.OK, f"uses {found.option.id}, installed"
+        return _prepare_step(project, step, plan)
+    if step.get("install_tried"):
+        raise plans.StepError(f"{step['install_tried']} was installed, but this step still has no worker: "
+                              f"{found.note(step['needs'])}")
+    option = _auto_option(found)
+    if option is None or option.id != step.get("install"):
+        why = (", ".join(toolfinder.auto_reasons(found.option, toolfinder.load_auto_rules(), finder))
+               if found.kind == toolfinder.FREE_FIT else found.note(step["needs"]))
+        raise plans.StepError(f"needs a tool for {step['needs']}, and it can't be installed by itself now: "
+                              f"{why}. Install it from the plan page, or pick a worker")
+    step["phase"], step["install_tried"] = "install", option.id
+    return (_tool_for_run("installer"), f"id={option.id}", "installer", "installer", None,
+            f"installs {option.id} first (automatic install, {option.size_gb:g} GB, free)")
+
+
 def _prepare_qwen_step(step: dict, folder: Path, assets):
     """A Qwen step: Ollama answers; with `file`, the answer is written there."""
     if not health.get("ollama") or "ollama" not in adapters:
@@ -2001,7 +2090,8 @@ def _plan_page_context(project, plan_id: int) -> dict:
         given = _plan_agents(conn, plan)
     for step in plan["steps"]:
         if step["worker"] == planner.NO_WORKER:
-            costs[step["number"]] = "no worker yet"
+            costs[step["number"]] = (f"will install {step['install']} first (free), then no tokens"
+                                     if step.get("install") else "no worker yet")
             continue
         if step["worker"] != "agent":
             costs[step["number"]] = "no tokens"

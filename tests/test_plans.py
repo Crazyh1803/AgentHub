@@ -780,3 +780,116 @@ def test_cleanup_advice_uses_the_option_that_ran_short_of_disk(tmp_path, monkeyp
     found = tf.Resolution(kind=tf.NO_FIT)
     assert main._disk_short_target(found, [gpu_hungry, tool], finder) == tmp_path / "tools"
     assert main._disk_short_target(found, [gpu_hungry], finder) is None
+
+
+
+# ---------- automatic installs (G3b) ----------
+
+class AutoInstaller(FakeInstaller):
+    """Stands in for app/install.py: puts the model file in place (or not)."""
+    target = None
+
+    def command_args(self, params, workdir):
+        script = (f"import pathlib; p = pathlib.Path(r'{self.target}'); "
+                  "p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(b'model')") if self.target else "pass"
+        return ["-c", script]
+
+
+READY = """
+video_generation:
+  free:
+    - id: vid
+      what: a video model
+      method: comfy_models
+      files: [{url: "https://x/v.bin", to: diffusion_models/v.safetensors, size_gb: 1, sha256: "%s"}]
+      licence: MIT
+      checked: true
+      becomes: faketool mode=video
+""" % ("a" * 64)
+
+
+@pytest.fixture
+def auto_hub(installer_hub, monkeypatch, tmp_path):
+    catalog = tmp_path / "ready-catalog.yaml"
+    catalog.write_text(READY, encoding="utf-8")
+    real_load = main.toolfinder.load_catalog
+    monkeypatch.setattr(main.toolfinder, "load_catalog", lambda path=catalog: real_load(catalog))
+    monkeypatch.setattr(main.toolfinder, "load_auto_rules",
+                        lambda path=None: main.toolfinder.AutoRules(enabled=True))
+    AutoInstaller.target = tmp_path / "models" / "diffusion_models" / "v.safetensors"
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": AutoInstaller()})
+    return installer_hub
+
+
+def _video_plan(client, text="Trailer"):
+    plan_id = make_plan(client)
+    form = {"title_1": text, "worker_1": "none", "needs_1": "video_generation", "input_1": "clip=5", "after_1": ""}
+    return plan_id, client.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+
+
+def test_an_allowed_install_is_promised_then_runs_before_its_step(auto_hub, settings):
+    plan_id, page = _video_plan(auto_hub)
+    assert "will install vid first (free), then no tokens" in page
+    assert "installs it by itself when the step runs" in page
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    step = plan["steps"][0]
+    assert (step["status"], step["worker"], step["verdict"]) == ("done", "faketool", "ok")
+    assert step["input"] == "mode=video" + chr(10) + "clip=5"
+    with closing(connect(settings.db_path)) as conn:
+        titles = [r["title"] for r in conn.execute("SELECT t.title FROM runs r JOIN tasks t ON t.id = r.task_id "
+                                                   "ORDER BY r.id")]
+    assert [t for t in titles if t.startswith(f"Plan {plan_id}, step")] == [
+        f"Plan {plan_id}, step 1: install vid", f"Plan {plan_id}, step 1: Trailer"]
+    assert (folder / "out" / "params.txt").read_text() == "clip=5 mode=video"
+
+
+def test_an_installed_option_makes_the_step_its_tools_step(auto_hub):
+    AutoInstaller.target.parent.mkdir(parents=True)
+    AutoInstaller.target.write_bytes(b"model")
+    _, page = _video_plan(auto_hub)
+    assert "will install" not in page and "no worker yet" not in page
+    assert "mode=video" in page
+
+
+def test_an_install_that_leaves_no_worker_fails_the_step(auto_hub, settings):
+    AutoInstaller.target = None                                   # the run "succeeds" but puts nothing there
+    plan_id, _ = _video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run")
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert plan["steps"][0]["status"] == "failed"
+    assert "vid was installed, but this step still has no worker" in plan["steps"][0]["note"]
+
+
+def test_a_failed_install_fails_the_step(auto_hub, monkeypatch, settings):
+    class Broken(AutoInstaller):
+        def command_args(self, params, workdir):
+            return ["-c", "import sys; sys.exit(1)"]
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": Broken()})
+    plan_id, _ = _video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run")
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert plan["steps"][0]["status"] == "failed" and "installing vid failed" in plan["steps"][0]["note"]
+
+
+def test_with_the_rules_off_the_step_still_blocks_approval(auto_hub, monkeypatch):
+    monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
+    plan_id, page = _video_plan(auto_hub)
+    assert "no worker yet" in page and "Not automatic: automatic installs are off" in page
+    assert "Some steps can&#39;t run now" in auto_hub.post(f"/projects/1/plans/{plan_id}/run").text
+
+
+def test_the_rules_are_checked_again_when_the_step_runs(auto_hub, monkeypatch, settings):
+    plan_id, _ = _video_plan(auto_hub)
+    real = main.plans.finish
+
+    def rules_off_then_finish(*args, **kwargs):
+        monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
+        return real(*args, **kwargs)
+    monkeypatch.setattr(main.plans, "finish", rules_off_then_finish)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run")
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert plan["steps"][0]["status"] == "failed"
+    assert "can&#39;t be installed by itself now" in auto_hub.get(f"/projects/1/plans/{plan_id}").text
+    assert not AutoInstaller.target.exists()

@@ -135,6 +135,7 @@ class Step:
     final: bool = False         # the hub's independent review of the whole plan (W2)
     agent: str = ""             # an agent step's agent picked on the plan page; "" = the router picks
     needs: str = ""             # G1: what the step needs a tool for, e.g. video_generation
+    install: str = ""           # G3b: the catalog option installed by itself before it runs
 
 
 FINAL_TITLE = "Independent review"

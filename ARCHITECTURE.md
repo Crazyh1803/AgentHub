@@ -1068,8 +1068,23 @@ which only installs an option offered for that plan), with why it isn't
 automatic: `toolfinder.auto_reasons()` checks `auto_install:` in
 `settings.yaml` (enabled, max_gb, per_day_gb from `installs.jsonl`, methods,
 licences), the entry's `checked` and sha256s, and `not_ready`. Automatic
-installs are off (`enabled: false`) until the Tools & disk panel (G7) exists;
-starting them by themselves before a step runs comes then too.
+installs are off (`enabled: false`) in the shipped config.
+
+**Automatic installs** *(added, 2026-12-03, G3b)*: the plan checker
+(`_plan_checker`) re-checks a `needs` step whose catalog option is installed
+and ready as a step of the tool it `becomes` (`toolfinder.becomes_of()`,
+`main._route_installed()`; the option's parameters come first, the step's
+own win). A `needs` step whose free option fits, passes every
+`auto_install` rule and has the installer up gets `Step.install = <id>`
+(`main._auto_option()`): it can be approved, its cost reads "will install
+<id> first (free), then no tokens", and its note says the hub installs it.
+When it runs, `main._prepare_needs_step()` routes it to its worker if the
+option is installed by then; otherwise it checks the rules again and runs
+the installer as its own run (`phase: install`, `install_tried`, title
+"... install <id>"). `plans.finish` then sets the step back to pending (or
+failed if the install failed) and the step is prepared again. One install
+try per run of the plan; an install that still leaves no worker fails the
+step with why.
 
 **Tools & disk** *(added, 2026-12-03, G7)*: a Settings tab (`tools`,
 `_inventory.html`) listing what is installed for the hub's tools, with its

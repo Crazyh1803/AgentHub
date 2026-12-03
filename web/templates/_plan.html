@@ -70,7 +70,8 @@
             <br><button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/install/{{ offer.id }}"
                     hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
                     hx-confirm="{{ offer.label }}? It downloads into ComfyUI's models folder.">{{ offer.label }}</button>
-            {% if offer.why %}<span class="muted">Not automatic: {{ offer.why|join("; ") }}.</span>{% endif %}
+            {% if offer.why %}<span class="muted">Not automatic: {{ offer.why|join("; ") }}.</span>
+            {% else %}<span class="muted">Or leave it: the hub installs it by itself when the step runs.</span>{% endif %}
             {% endif %}
           {% elif step.verdict == "moved to agent" and not ran %}<span class="failed">moved to an agent: {{ step.note }}</span>
           {% elif step.note %}<span class="muted">{{ step.note }}</span>

@@ -284,6 +284,30 @@ routing an installed option to its worker; every current entry is
 `not_ready` until G6. The installer does not take the GPU lock: downloads
 use no GPU and files appear only when complete (`.partial`, then a rename).
 
+**G3b. Automatic installs (Dan, 2026-12-03, after G7).** Build split:
+1. `toolfinder.becomes_of(option)`: the worker and parameters an installed
+   option `becomes` (`comfyui workflow=wan21-t2v` -> comfyui,
+   `workflow=wan21-t2v`). The plan checker turns a `needs` step whose option
+   is installed and ready (not `not_ready`, workflow found, worker up) into
+   a normal step for that worker, with those parameters before its input.
+2. A `needs` step whose free option fits and passes every `auto_install`
+   rule (and the installer is up) gets `install: <id>`: it can be approved,
+   the cost column says "will install <id> first (N GB, free), then no
+   tokens", and the plan page says it installs by itself.
+3. Running it: the step's first run is the installer (its own run, title
+   "... install <id>"); the rules are checked again then (the day's limit
+   may have filled). Then the step is checked again and runs as its
+   worker. A failed install fails the step; an install that still leaves
+   the step without a worker fails it with why. One install try per run of
+   the plan.
+4. Tests with a fake ready catalog entry and the rules turned on; the real
+   config stays `enabled: false`, and every real entry is still unchecked
+   and `not_ready`, so nothing changes for Dan until G6 and a person checks
+   an entry.
+
+Built 2026-12-03 as planned. Difference: the cost column says "will install
+<id> first (free), then no tokens" (the size is in the step's note).
+
 **G4. Not in the catalog: an agent researches, Dan reviews.** If `resolve()`
 finds nothing, the step offers **Look for a free tool (uses tokens)**. A
 cheap agent with web search gets the capability, the machine limits and the

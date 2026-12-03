@@ -288,6 +288,15 @@ def fits(option: Option, machine: Machine, min_free_gb: float) -> list[str]:
     return reasons
 
 
+def becomes_of(option: Option) -> tuple[str, str]:
+    """(worker, parameters one name=value per line) an installed option
+    `becomes`: "comfyui workflow=wan21-t2v" -> ("comfyui", "workflow=wan21-t2v")."""
+    words = option.becomes.split()
+    if not words:
+        return "", ""
+    return words[0], "\n".join(word for word in words[1:] if "=" in word)
+
+
 def workflow_of(option: Option) -> str:
     """The ComfyUI workflow an option `becomes`, or ""."""
     found = re.search(r"\bworkflow=(\S+)", option.becomes)

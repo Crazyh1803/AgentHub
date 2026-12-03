@@ -256,7 +256,8 @@ def next_step(plan: dict) -> dict | None:
 def can_run_alone(plan: dict, step: dict) -> list[int] | None:
     """For one step of a draft: None if it can run now, else the steps it
     still waits for (empty if it can't run for another reason)."""
-    if step["status"] not in (PENDING, FAILED) or step["verdict"] in ("blocked", "needs tool"):
+    if step["status"] not in (PENDING, FAILED) or step["verdict"] == "blocked" or (
+            step["verdict"] == "needs tool" and not step.get("install")):
         return []
     status = {s["number"]: s["status"] for s in plan["steps"]}
     waits = [n for n in step["after"] if status.get(n) not in FINISHED_OK]
@@ -319,6 +320,8 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                     continue
                 with closing(connect(db_path)) as conn:
                     title = f"Plan {plan_id}, step {step['number']}: {step['title']}"
+                    if step.get("phase") == "install":
+                        title = f"Plan {plan_id}, step {step['number']}: install {step['install_tried']}"
                     task_id = create_task(conn, project_id, title, step["input"] or step["title"],
                                           step["task_type"] if step["worker"] == "agent" else "other",
                                           asked, plan.get("last_run_id"))
@@ -337,7 +340,11 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                 for saved in plan["steps"]:
                     if saved["number"] != step["number"]:
                         continue
-                    if limited:
+                    if saved.pop("phase", None) == "install":     # G3b: the step itself runs next
+                        saved["status"] = PENDING if ok else FAILED
+                        saved["note"] = (f"installed {saved['install_tried']} (run #{run_id})" if ok else
+                                         f"installing {saved['install_tried']} failed: see run #{run_id}")
+                    elif limited:
                         saved["status"] = PENDING
                         saved["note"] = (f"{run['agent']} hit its usage limit (run #{run_id}), "
                                          "so another agent takes it")
