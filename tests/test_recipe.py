@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import pytest
 import yaml
@@ -243,9 +244,33 @@ def test_a_nul_character_is_refused(project):
 def test_reload_recipes_on_recheck(config):
     tools = load_tools(config)
     (config.parent / "recipes.yaml").write_text(dump({"other": ENTRY}), encoding="utf-8")
-    reload_recipes(tools, config)
-    assert "other" in tools and "writer" not in tools and "comfyui" in tools
-    assert list(tools) == sorted(tools)
+    reloaded = reload_recipes(tools, config)
+    assert "other" in reloaded and "writer" not in reloaded
+    assert reloaded["comfyui"] is tools["comfyui"]          # Python tools kept as they are
+    assert "writer" in tools                                 # the old registry is untouched
+    assert list(reloaded) == sorted(reloaded)
+
+
+def test_every_capabilities_override_reaches_the_recipe(config):
+    config.write_text(dump({"writer": {"check": ["--version"], "heavy_job": "comfy",
+                                       "executable": "C:/no/such.exe"}}), encoding="utf-8")
+    tool = load_tools(config)["writer"]
+    assert (tool.check_args, tool.heavy_job) == (["--version"], "comfy")
+    assert Path(tool.executable) == Path("C:/no/such.exe")
+    assert not tool.available()
+
+
+def test_an_invalid_timeout_override_is_ignored_the_same_everywhere(config):
+    config.write_text(dump({"writer": {"run_timeout_minutes": "soon"}}), encoding="utf-8")
+    assert timeout_s("writer", config) == 120
+    assert load_tools(config)["writer"].run_timeout_s == 120
+    assert tools_for("claude_code", config)["writer"].run_timeout_s == 120
+
+
+@pytest.mark.parametrize("param", ["project", "file_dir", "Out"])
+def test_reserved_and_generated_param_names_are_refused(param):
+    entry = {**ENTRY, "args": [], "params": {param: {"text": True}}}
+    assert "names are lower case" in entry_problem("writer", entry)
 
 
 def test_mcp_offers_a_recipe_only_where_the_project_type_lists_it(config, project, tmp_path, monkeypatch):

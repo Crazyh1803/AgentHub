@@ -620,14 +620,17 @@ Dan scripts and, later, tools the hub installs itself
   skipped with a warning in the hub's log (`entry_problem()`). A recipe
   never replaces a Python tool of the same name, and a Python tool never
   takes settings from `recipes.yaml`. `Recipe` has no class-level `name`,
-  so the subclass scan skips it. Recheck reads `recipes.yaml` again
-  (`reload_recipes()`), so added, changed or removed recipes apply without
-  a restart.
+  so the subclass scan skips it. Recheck reads `recipes.yaml` again:
+  `reload_recipes()` returns a new registry (same Python tool instances),
+  and `main.py` swaps it and its health in together, so added, changed or
+  removed recipes apply without a restart and no request sees half a
+  registry.
 - **Parameters:** each is exactly one of `file: [suffixes]` (must exist
   inside the project), `folder: true` (inside the project), `int` /
   `number: [low, high]`, `choice: [...]`, `text: true`; plus `required`,
-  `default` and `about`. A default may use only parameters listed above
-  it. Unknown names and NUL characters are refused. Files and folders are
+  `default` and `about`. Names are lower case, not `project` and not
+  ending in `_dir` (those are placeholders). A default may use only
+  parameters listed above it. Unknown names and NUL characters are refused. Files and folders are
   passed project-relative (posix); the run's working folder is the project.
   `file` must be a list of suffixes (`[.wav]`).
 - **Arguments:** `{project}`, `{<param>}` and `{<param>_dir}` (a file or
@@ -637,21 +640,24 @@ Dan scripts and, later, tools the hub installs itself
 - **Settings:** `check` (args for the health check; default: the
   executable exists), `heavy_job` (the GPU lock, any name), `hub_only`
   (never offered over MCP), `run_timeout_minutes`, `can_drive`. A
-  `capabilities.yaml` entry of the same name overrides any of them, on
-  the tool itself too (`Recipe.configure()`; `_entry()` in
-  `app/tools/__init__.py`; `timeout_s()` replaces the adapters'
-  `run_timeout_s()` for tool runs, same 30-minute default).
+  `capabilities.yaml` entry of the same name overrides any of them. There
+  is one merge, `_entry()` in `app/tools/__init__.py` (an invalid
+  `run_timeout_minutes` there is ignored, not a reset), and recipes are
+  built from it, so hub runs, MCP and `timeout_s()` (which replaces the
+  adapters' `run_timeout_s()` for tool runs, same 30-minute default) agree.
 - **Only where the type lists it:** a recipe may run the project's own
   scripts, so it is offered only in projects whose type lists it in
   `tools:`: the task form's Tools list and its check (`_tool_allowed()` in
-  `main.py`), plan steps (`_hub_tools(project)` gives it no drivers) and
-  the planner's worker list, and over MCP (`tools_for(agent, folder=...)`).
+  `main.py`), the pipeline, plan steps and the Agent tools panel
+  (`_drivers(project, name)` gives it no drivers), the planner's worker
+  list, and over MCP (`tools_for(agent, folder=...)`).
   The MCP server takes the project's type from the hub's database, matched
   on the folder, and the type by name from `types/`, never from the
   project's own editable `project.yaml`. Python tools are offered as before.
-- **Recheck safety:** a direct task resolves its tool before the run is
-  recorded, so a Recheck that drops a recipe meanwhile refuses the task
-  instead of leaving a run unfinished.
+- **Recheck safety:** a direct task and a pipeline resolve their tools
+  before any run is recorded, so a Recheck that drops a recipe meanwhile
+  refuses them instead of leaving a run unfinished. A plan step whose tool
+  is gone fails (`StepError`); it never falls through to an agent.
 - **Help:** `help_text()` in `app/tools/__init__.py` is a recipe's `about`
   plus its parameter list, else the tool module's docstring. The planner,
   Qwen's rewrites and the MCP tool list use it.

@@ -44,28 +44,22 @@ def load_tools(capabilities_file: Path | None = None) -> dict[str, Tool]:
     return dict(sorted(tools.items()))
 
 
-def reload_recipes(tools: dict[str, Tool], capabilities_file: Path) -> None:
-    """Recheck: read recipes.yaml again, in place. Recipes added, changed or
-    removed since startup take effect; the Python tools are left as they are."""
-    from app.tools.recipe import Recipe
-    for name in [name for name, tool in tools.items() if isinstance(tool, Recipe)]:
-        del tools[name]
-    tools.update(_loaded_recipes(capabilities_file, set(tools)))
-    ordered = dict(sorted(tools.items()))
-    tools.clear()
-    tools.update(ordered)
+def reload_recipes(tools: dict[str, Tool], capabilities_file: Path) -> dict[str, Tool]:
+    """Recheck: a new registry with recipes.yaml read again and the same
+    Python tool instances. The caller swaps it in whole, so nothing ever
+    sees a half-reloaded one."""
+    kept = {name: tool for name, tool in tools.items() if not getattr(tool, "is_recipe", False)}
+    return dict(sorted({**kept, **_loaded_recipes(capabilities_file, set(kept))}.items()))
 
 
 def _loaded_recipes(capabilities_file: Path, taken: set[str]) -> dict[str, Tool]:
-    """The recipes beside the capabilities file, each with its
-    capabilities.yaml entry (if any) on top; never one named like a tool
+    """The recipes beside the capabilities file, each built from its
+    recipes.yaml entry with its capabilities.yaml entry on top (_entry(), the
+    same merge every other lookup uses); never one named like a tool
     written in Python."""
-    recipes = {}
-    for name, recipe in _recipes(capabilities_file).items():
-        if name not in taken and name not in _python_tool_names():
-            recipe.configure(_capabilities(name, capabilities_file))
-            recipes[name] = recipe
-    return recipes
+    names = [name for name in _recipes(capabilities_file)
+             if name not in taken and name not in _python_tool_names()]
+    return _recipes(capabilities_file, {name: _entry(name, capabilities_file) for name in names})
 
 
 def check_tools(tools: dict[str, Tool]) -> dict[str, bool]:
@@ -104,7 +98,14 @@ def _entry(name: str, capabilities_file: Path) -> dict:
     own = _capabilities(name, capabilities_file)
     if name in _python_tool_names():
         return own
-    return {**_recipe_entry(name, capabilities_file), **own}
+    recipe = _recipe_entry(name, capabilities_file)
+    if recipe and not _positive(own.get("run_timeout_minutes")):
+        own = {key: value for key, value in own.items() if key != "run_timeout_minutes"}
+    return {**recipe, **own}
+
+
+def _positive(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
 
 
 def _capabilities(name: str, capabilities_file: Path) -> dict:
@@ -130,11 +131,12 @@ def _python_tool_names() -> set[str]:
     return names
 
 
-def _recipes(capabilities_file: Path) -> dict:
-    """The recipes beside the capabilities file. Imported here so that
-    deleting recipe.py (and this call) removes recipes and nothing else."""
+def _recipes(capabilities_file: Path, entries: dict[str, dict] | None = None) -> dict:
+    """The recipes beside the capabilities file (only `entries`' names, built
+    from those merged entries, when given). Imported here so that deleting
+    recipe.py (and this call) removes recipes and nothing else."""
     from app.tools.recipe import load_recipes
-    return load_recipes(capabilities_file.parent / RECIPES)
+    return load_recipes(capabilities_file.parent / RECIPES, entries)
 
 
 def _read_entry(name: str, path: Path) -> dict:

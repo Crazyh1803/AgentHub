@@ -773,11 +773,13 @@ async def run_pipeline(request: Request, background: BackgroundTasks, project_id
         if error:
             context = {"project": project, **context, "pipeline_error": error}
             return templates.TemplateResponse(request, "_pipeline.html", context)
+        # Every step's tool, resolved now: a Recheck may reload recipes meanwhile.
+        runners = {tool: _tool_for_run(tool) for tool, _ in steps}
         first_run_id = pipeline.start(conn, project_id, title, steps)
     folder = Path(project["path"])
     background.add_task(
         pipeline.finish, settings.db_path, project_id, folder, title, steps, first_run_id,
-        _tool_for_run, lambda: _rescan(project_id, folder),
+        lambda name: copy.copy(runners[name]), lambda: _rescan(project_id, folder),
     )
     return Response(headers={"HX-Redirect": f"/runs/{first_run_id}"})
 
@@ -1110,10 +1112,12 @@ def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
 @app.post("/health/recheck", response_class=HTMLResponse)
 def recheck_health(request: Request) -> HTMLResponse:
     """Run the adapter and tool checks again, then return the header list for htmx."""
+    global tools, tool_health
     health.update(check_health(adapters))
-    reload_recipes(tools, CAPABILITIES_FILE)        # recipes.yaml edits apply on Recheck
-    tool_health.clear()
-    tool_health.update(check_tools(tools))
+    # recipes.yaml edits apply on Recheck: a whole new registry and health,
+    # swapped in together, so a request never sees half of either.
+    reloaded = reload_recipes(tools, CAPABILITIES_FILE)
+    tools, tool_health = reloaded, check_tools(reloaded)
     context = {"health": health, "tool_health": tool_health}
     return templates.TemplateResponse(request, "_health.html", context)
 
@@ -1475,8 +1479,7 @@ def _pipeline_context(project, form: dict | None = None) -> dict:
     """The project type's pipeline steps for the project page; empty for a
     type without one."""
     project_type = load_types(TYPES_DIR).get(project["type"], {})
-    steps = pipeline.load_steps(project_type, tools, tool_health,
-                                lambda tool: can_drive(tool, CAPABILITIES_FILE))
+    steps = pipeline.load_steps(project_type, tools, tool_health, lambda tool: _drivers(project, tool))
     return {"pipeline_steps": steps, "pipeline_form": form or {}, "pipeline_error": None}
 
 
@@ -1499,8 +1502,8 @@ def _agent_tools_on(folder: Path) -> bool:
 
 def _agent_tools_context(project) -> dict:
     """The Agent tools panel: on or off, and which tools each agent gets."""
-    names = list(tools)
-    drivers = {name: can_drive(name, CAPABILITIES_FILE) for name in names}
+    names = [name for name, tool in tools.items() if not getattr(tool, "hub_only", False)]
+    drivers = {name: _drivers(project, name) for name in names}
     per_agent = {agent: [name for name in names if agent in drivers[name]]
                  for agent in adapters if mcp_config.agent_args(agent, Path(project["path"]))}
     return {"agent_tools_on": _agent_tools_on(Path(project["path"])),
@@ -1627,8 +1630,14 @@ def _plan_or_404(project, plan_id: int) -> dict:
 def _hub_tools(project=None) -> dict[str, list[str]]:
     """Each tool's can_drive; with a project, a recipe its type doesn't list
     gets none, so plans can't run it there."""
-    return {name: can_drive(name, CAPABILITIES_FILE) if project is None or _tool_allowed(project, name) else []
+    return {name: can_drive(name, CAPABILITIES_FILE) if project is None else _drivers(project, name)
             for name in tools}
+
+
+def _drivers(project, name: str) -> list[str]:
+    """Who may run the tool in this project: its can_drive, or nobody for a
+    recipe the project's type doesn't list."""
+    return can_drive(name, CAPABILITIES_FILE) if _tool_allowed(project, name) else []
 
 
 def _tool_allowed(project, name: str) -> bool:
@@ -1782,8 +1791,11 @@ def _prepare_step(project, step: dict, plan: dict):
     worker = step["worker"]
     settings_quality = quality.load(QUALITY_FILE)
     position = settings_quality.pick(plan.get("quality"))
+    if worker not in (planner.AGENT, planner.OLLAMA) and worker not in tools:
+        # A tool step never falls through to an agent (that would spend tokens).
+        raise plans.StepError(f"{worker} is not a hub tool any more (recipes.yaml changed?); press Recheck")
     if worker in tools:
-        route = pick_tool(worker, tool_health, can_drive(worker, CAPABILITIES_FILE))
+        route = pick_tool(worker, tool_health, _drivers(project, worker))
         if route.agent is None:
             raise plans.StepError(route.reason)
         params = settings_quality.tool_params(worker, step["input"], position)

@@ -134,9 +134,12 @@ class Recipe(Tool):
         return args
 
 
-def load_recipes(path: Path) -> dict[str, Recipe]:
-    """Every usable entry in recipes.yaml. A bad entry is skipped with a
-    warning in the hub's log; a missing file means no recipes."""
+def load_recipes(path: Path, entries: dict[str, dict] | None = None) -> dict[str, Recipe]:
+    """Every usable entry in recipes.yaml, or, with `entries`, those names
+    built from the given (merged) entries instead. A bad entry is skipped
+    with a warning in the hub's log; a missing file means no recipes."""
+    if entries is not None:
+        return _usable(entries)
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except FileNotFoundError:
@@ -144,8 +147,12 @@ def load_recipes(path: Path) -> dict[str, Recipe]:
     except (OSError, yaml.YAMLError) as exc:
         log.warning("recipes: can't read %s: %s", path, exc)
         return {}
+    return _usable(data if isinstance(data, dict) else {})
+
+
+def _usable(entries: dict) -> dict[str, Recipe]:
     recipes = {}
-    for name, entry in (data.items() if isinstance(data, dict) else ()):
+    for name, entry in entries.items():
         problem = entry_problem(str(name), entry)
         if problem:
             log.warning("recipes: skipped %s: %s", name, problem)
@@ -171,6 +178,8 @@ def entry_problem(name: str, entry) -> str:
     if not isinstance(params, dict):
         return "params must be a mapping"
     for param, spec in params.items():
+        if not NAME.fullmatch(str(param)) or param == "project" or str(param).endswith("_dir"):
+            return f"param {param}: names are lower case, not 'project' and not ending in _dir"
         if not isinstance(spec, dict) or sum(kind in spec for kind in KINDS) != 1:
             return f"param {param} needs exactly one of: {', '.join(KINDS)}"
         for kind in ("int", "number"):

@@ -899,3 +899,39 @@ def test_a_listed_recipe_runs_with_its_own_time_limit(client, recipe_tool, monke
         "title": "Make", "description": "", "type": "other", "agent": "writer"})
     assert response.headers["HX-Redirect"] == "/runs/1"
     assert seen["timeout"] == 120
+
+
+def test_a_recipe_the_type_doesnt_list_never_runs_in_its_pipeline(client, recipe_tool):
+    text = recipe_tool.read_text(encoding="utf-8")
+    recipe_tool.write_text(text.replace("pipeline:", "pipeline:\n  - writer: a recipe step"), encoding="utf-8")
+    page = client.get("/projects/1").text
+    assert "writer" in page and "not set up to be run by the hub" in page
+    response = client.post("/projects/1/pipeline", data={"title": "Go"})
+    assert "Can&#39;t run the pipeline" in response.text
+    assert client.get("/runs/1").status_code == 404
+
+
+def test_the_agent_tools_panel_shows_only_what_mcp_offers(client, recipe_tool, monkeypatch):
+    (recipe_tool.parent.parent / "recipes.yaml").write_text(
+        "writer:\n  executable: python\n  args: []\n  can_drive: [hub, claude_code]\n", encoding="utf-8")
+    assert "writer" not in str(main._agent_tools_context(_project(1))["agent_tools"])
+    recipe_tool.write_text(recipe_tool.read_text(encoding="utf-8").replace("tools: [", "tools: [writer, "),
+                           encoding="utf-8")
+    assert "writer" in main._agent_tools_context(_project(1))["agent_tools"]["claude_code"]
+    monkeypatch.setattr(main.tools["writer"], "hub_only", True)
+    assert "writer" not in str(main._agent_tools_context(_project(1))["agent_tools"])
+
+
+def test_a_plan_step_whose_tool_is_gone_fails_instead_of_going_to_an_agent(client, recipe_tool):
+    from app import plans
+    step = {"worker": "gone_recipe", "input": "", "title": "Make it"}
+    with pytest.raises(plans.StepError, match="not a hub tool any more"):
+        main._prepare_step(_project(1), step, {"quality": None, "steps": [step]})
+    step["worker"] = "writer"                      # exists, but the type doesn't list it
+    with pytest.raises(plans.StepError):
+        main._prepare_step(_project(1), step, {"quality": None, "steps": [step]})
+
+
+def _project(project_id: int):
+    with closing(connect(main.settings.db_path)) as conn:
+        return conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
