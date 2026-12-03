@@ -67,7 +67,7 @@ from app.runs import (
 from app.usage import read_usage, write_usage
 from app.settings import (ROOT, SETTINGS_FILE, ensure_folders, load_settings,
                           save_close_with_browser, save_theme)
-from app.tools import can_drive, check_tools, help_text, load_tools, timeout_s
+from app.tools import can_drive, check_tools, help_text, load_tools, reload_recipes, timeout_s
 from app.tools.base import ParamError, parse_params
 
 WEB_DIR = ROOT / "web"
@@ -1106,6 +1106,8 @@ def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
 def recheck_health(request: Request) -> HTMLResponse:
     """Run the adapter and tool checks again, then return the header list for htmx."""
     health.update(check_health(adapters))
+    reload_recipes(tools, CAPABILITIES_FILE)        # recipes.yaml edits apply on Recheck
+    tool_health.clear()
     tool_health.update(check_tools(tools))
     context = {"health": health, "tool_health": tool_health}
     return templates.TemplateResponse(request, "_health.html", context)

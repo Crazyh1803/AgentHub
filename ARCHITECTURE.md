@@ -618,23 +618,32 @@ Dan scripts and, later, tools the hub installs itself
 - **Loading:** `load_tools(capabilities_file)` adds each usable entry of the
   `recipes.yaml` beside that file as a `Recipe` (a `Tool`). A bad entry is
   skipped with a warning in the hub's log (`entry_problem()`). A recipe
-  never replaces a Python tool of the same name. `Recipe` has no
-  class-level `name`, so the subclass scan skips it.
+  never replaces a Python tool of the same name, and a Python tool never
+  takes settings from `recipes.yaml`. `Recipe` has no class-level `name`,
+  so the subclass scan skips it. Recheck reads `recipes.yaml` again
+  (`reload_recipes()`), so added, changed or removed recipes apply without
+  a restart.
 - **Parameters:** each is exactly one of `file: [suffixes]` (must exist
   inside the project), `folder: true` (inside the project), `int` /
   `number: [low, high]`, `choice: [...]`, `text: true`; plus `required`,
-  `default` and `about`. Unknown names are refused. Files and folders are
+  `default` and `about`. A default may use only parameters listed above
+  it. Unknown names and NUL characters are refused. Files and folders are
   passed project-relative (posix); the run's working folder is the project.
 - **Arguments:** `{project}`, `{<param>}` and `{<param>_dir}` (a file or
-  folder parameter's folder) are replaced inside each list item; nothing
+  folder parameter's folder, `.` at the project root) are replaced inside each list item; nothing
   goes through a shell. A nested list is a group, left out when any value
   in it is empty; a lone item with an empty value is refused.
 - **Settings:** `check` (args for the health check; default: the
   executable exists), `heavy_job` (the GPU lock, any name), `hub_only`
   (never offered over MCP), `run_timeout_minutes`, `can_drive`. A
-  `capabilities.yaml` entry of the same name overrides any of them
-  (`_entry()` in `app/tools/__init__.py`; `timeout_s()` replaces the
-  adapters' `run_timeout_s()` for tool runs, same default).
+  `capabilities.yaml` entry of the same name overrides any of them, on
+  the tool itself too (`Recipe.configure()`; `_entry()` in
+  `app/tools/__init__.py`; `timeout_s()` replaces the adapters'
+  `run_timeout_s()` for tool runs, same 30-minute default).
+- **Over MCP:** a recipe may run the project's own scripts, so
+  `tools_for(agent, folder=...)` offers it only when the project's type
+  (its `project.yaml` `type`) lists it in `tools:`. Python tools are
+  offered as before.
 - **Help:** `help_text()` in `app/tools/__init__.py` is a recipe's `about`
   plus its parameter list, else the tool module's docstring. The planner,
   Qwen's rewrites and the MCP tool list use it.

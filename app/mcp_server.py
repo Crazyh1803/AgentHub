@@ -19,12 +19,15 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yaml
+
 from app.heavy_lock import run_with_lock
 from app.settings import ROOT
 from app.tools import can_drive, help_text, load_tools
 from app.tools.base import Tool
 
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
+TYPES_DIR = ROOT / "types"
 SERVER_NAME = "agent-hub"
 PROTOCOL_VERSION = "2025-06-18"
 CALL_LOG = "runs/tool-calls.md"
@@ -92,12 +95,29 @@ def describe(name: str, tool: Tool) -> dict:
     }
 
 
-def tools_for(agent: str, capabilities_file: Path = CAPABILITIES_FILE) -> dict[str, Tool]:
+def tools_for(agent: str, capabilities_file: Path = CAPABILITIES_FILE,
+              folder: Path | None = None) -> dict[str, Tool]:
     """The tools this agent may drive, configured as the hub's own. A
     `hub_only` tool (one that runs any code, e.g. blender_script) is never
-    offered, whatever capabilities.yaml says."""
+    offered, whatever capabilities.yaml says. With the project folder, a
+    recipe is offered only when the project's type lists it in `tools:`
+    (a recipe may run the project's own scripts)."""
+    listed = _type_tools(folder) if folder is not None else None
     return {name: tool for name, tool in load_tools(capabilities_file).items()
-            if agent in can_drive(name, capabilities_file) and not getattr(tool, "hub_only", False)}
+            if agent in can_drive(name, capabilities_file) and not getattr(tool, "hub_only", False)
+            and (listed is None or not getattr(tool, "is_recipe", False) or name in listed)}
+
+
+def _type_tools(folder: Path) -> set[str]:
+    """The `tools:` of the project's type (project.yaml `type`); empty when
+    either can't be read."""
+    try:
+        project = yaml.safe_load((folder / "project.yaml").read_text(encoding="utf-8")) or {}
+        kind = yaml.safe_load((TYPES_DIR / f"{project.get('type')}.yaml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError, AttributeError):
+        return set()
+    tools = kind.get("tools") if isinstance(kind, dict) else None
+    return {str(name) for name in tools} if isinstance(tools, list) else set()
 
 
 def log_call(folder: Path, name: str, text: str, exit_code: int, command: str) -> None:
@@ -140,7 +160,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
-    serve(Server(args.folder.resolve(), tools_for(args.agent)), sys.stdin, sys.stdout)
+    serve(Server(args.folder.resolve(), tools_for(args.agent, folder=args.folder.resolve())), sys.stdin, sys.stdout)
 
 
 if __name__ == "__main__":

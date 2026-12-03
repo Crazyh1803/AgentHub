@@ -4,7 +4,7 @@ import pytest
 import yaml
 
 from app.mcp_server import tools_for
-from app.tools import can_drive, help_text, load_tools, timeout_s
+from app.tools import can_drive, help_text, load_tools, reload_recipes, timeout_s
 from app.tools.base import EXIT_BAD_INPUT, ParamError
 from app.tools.recipe import Recipe, entry_problem, load_recipes
 
@@ -193,3 +193,67 @@ def test_mcp_offers_a_recipe_unless_hub_only(config):
     (config.parent / "recipes.yaml").write_text(
         yaml.safe_dump({"writer": {**ENTRY, "hub_only": True}}), encoding="utf-8")
     assert "writer" not in tools_for("claude_code", config)
+
+
+# Review round 1 (Codex, 2026-12-03).
+
+def test_capabilities_overrides_reach_the_tool_itself(config):
+    config.write_text(yaml.safe_dump({"writer": {"run_timeout_minutes": 5}}), encoding="utf-8")
+    assert tools_for("claude_code", config)["writer"].run_timeout_s == 300
+    config.write_text(yaml.safe_dump({"writer": {"hub_only": True}}), encoding="utf-8")
+    assert "writer" not in tools_for("claude_code", config)
+
+
+def test_a_recipe_with_no_timeout_gets_the_hub_default():
+    entry = {key: value for key, value in ENTRY.items() if key != "run_timeout_minutes"}
+    assert Recipe("writer", entry).run_timeout_s == 1800
+
+
+def test_a_file_at_the_project_root(project):
+    (project / "line.txt").write_text("x", encoding="utf-8")
+    values = recipe().values({"file": "line.txt"}, project)
+    assert values["file_dir"] == "."
+    assert values["out"] == "made.txt"
+
+
+def test_recipes_yaml_never_changes_a_python_tool(config):
+    (config.parent / "recipes.yaml").write_text(
+        yaml.safe_dump({"comfyui": {**ENTRY, "can_drive": ["hub", "codex"]}}), encoding="utf-8")
+    tool = load_tools(config)["comfyui"]
+    assert tool.executable != sys.executable
+    assert can_drive("comfyui", config) == []
+    assert timeout_s("comfyui", config) == 1800
+
+
+def test_a_default_may_only_use_parameters_above_it():
+    params = {"out": {"folder": True, "default": "{file_dir}/x"}, "file": {"file": [".txt"]}}
+    entry = {**ENTRY, "args": ["{file}"], "params": params}
+    assert "isn't a parameter listed above it" in entry_problem("writer", entry)
+
+
+def test_a_nul_character_is_refused(project):
+    with pytest.raises(ParamError, match="NUL"):
+        recipe().commands({"file": "posts/line.txt", "seed": "1\x00"}, project)
+
+
+def test_reload_recipes_on_recheck(config):
+    tools = load_tools(config)
+    (config.parent / "recipes.yaml").write_text(yaml.safe_dump({"other": ENTRY}), encoding="utf-8")
+    reload_recipes(tools, config)
+    assert "other" in tools and "writer" not in tools and "comfyui" in tools
+    assert list(tools) == sorted(tools)
+
+
+def test_mcp_offers_a_recipe_only_where_the_project_type_lists_it(config, project, tmp_path, monkeypatch):
+    import app.mcp_server as mcp
+    types = tmp_path / "types"
+    types.mkdir()
+    (types / "social.yaml").write_text("name: social\ntools: [git, writer]\n", encoding="utf-8")
+    (types / "game.yaml").write_text("name: game\ntools: [git, comfyui]\n", encoding="utf-8")
+    monkeypatch.setattr(mcp, "TYPES_DIR", types)
+    (project / "project.yaml").write_text("type: social\n", encoding="utf-8")
+    assert "writer" in tools_for("claude_code", config, folder=project)
+    (project / "project.yaml").write_text("type: game\n", encoding="utf-8")
+    assert "writer" not in tools_for("claude_code", config, folder=project)
+    (project / "project.yaml").unlink()
+    assert "writer" not in tools_for("claude_code", config, folder=project)

@@ -40,11 +40,32 @@ def load_tools(capabilities_file: Path | None = None) -> dict[str, Tool]:
                     tool.configure(_entry(value.name, capabilities_file))
                 tools[value.name] = tool
     if capabilities_file is not None:
-        for name, recipe in _recipes(capabilities_file).items():
-            if name not in tools:
-                recipe.configure(_capabilities(name, capabilities_file))
-                tools[name] = recipe
+        tools.update(_loaded_recipes(capabilities_file, set(tools)))
     return dict(sorted(tools.items()))
+
+
+def reload_recipes(tools: dict[str, Tool], capabilities_file: Path) -> None:
+    """Recheck: read recipes.yaml again, in place. Recipes added, changed or
+    removed since startup take effect; the Python tools are left as they are."""
+    from app.tools.recipe import Recipe
+    for name in [name for name, tool in tools.items() if isinstance(tool, Recipe)]:
+        del tools[name]
+    tools.update(_loaded_recipes(capabilities_file, set(tools)))
+    ordered = dict(sorted(tools.items()))
+    tools.clear()
+    tools.update(ordered)
+
+
+def _loaded_recipes(capabilities_file: Path, taken: set[str]) -> dict[str, Tool]:
+    """The recipes beside the capabilities file, each with its
+    capabilities.yaml entry (if any) on top; never one named like a tool
+    written in Python."""
+    recipes = {}
+    for name, recipe in _recipes(capabilities_file).items():
+        if name not in taken and name not in _python_tool_names():
+            recipe.configure(_capabilities(name, capabilities_file))
+            recipes[name] = recipe
+    return recipes
 
 
 def check_tools(tools: dict[str, Tool]) -> dict[str, bool]:
@@ -78,8 +99,12 @@ def help_text(tool: Tool) -> str:
 
 def _entry(name: str, capabilities_file: Path) -> dict:
     """The tool's settings: its recipes.yaml entry (if any) with its
-    capabilities.yaml entry on top. {} if neither has one."""
-    return {**_recipe_entry(name, capabilities_file), **_capabilities(name, capabilities_file)}
+    capabilities.yaml entry on top. {} if neither has one. A tool written in
+    Python never takes settings from recipes.yaml."""
+    own = _capabilities(name, capabilities_file)
+    if name in _python_tool_names():
+        return own
+    return {**_recipe_entry(name, capabilities_file), **own}
 
 
 def _capabilities(name: str, capabilities_file: Path) -> dict:
@@ -89,6 +114,20 @@ def _capabilities(name: str, capabilities_file: Path) -> dict:
 
 def _recipe_entry(name: str, capabilities_file: Path) -> dict:
     return _read_entry(name, capabilities_file.parent / RECIPES)
+
+
+def _python_tool_names() -> set[str]:
+    """The names of the tools written in Python (modules are imported once)."""
+    names = set()
+    for module_info in pkgutil.iter_modules(__path__):
+        if module_info.name == "base":
+            continue
+        module = importlib.import_module(f"{__name__}.{module_info.name}")
+        for value in vars(module).values():
+            if (isinstance(value, type) and issubclass(value, Tool)
+                    and isinstance(getattr(value, "name", None), str)):
+                names.add(value.name)
+    return names
 
 
 def _recipes(capabilities_file: Path) -> dict:

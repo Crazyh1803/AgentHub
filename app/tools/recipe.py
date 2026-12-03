@@ -43,11 +43,14 @@ log = logging.getLogger(__name__)
 NAME = re.compile(r"[a-z][a-z0-9_]*")
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
 KINDS = ("file", "folder", "int", "number", "choice", "text")
+DEFAULT_TIMEOUT_S = 1800        # as for every tool run (app/tools/__init__.py)
 
 
 class Recipe(Tool):
     """One recipes.yaml entry. Built by recipe_from_entry(), never found by
     load_tools() on its own (it has no class-level `name`)."""
+
+    is_recipe = True                # the MCP server offers it only where the project type lists it
 
     def __init__(self, name: str, entry: dict):
         self.name = name
@@ -58,7 +61,19 @@ class Recipe(Tool):
         check = entry.get("check")
         self.check_args = [str(item) for item in check] if isinstance(check, list) else None
         self.heavy_job = str(entry.get("heavy_job") or "")
-        self.hub_only = bool(entry.get("hub_only", False))
+        self.hub_only = False
+        self.run_timeout_s = DEFAULT_TIMEOUT_S
+        self._settings(entry)
+
+    def configure(self, entry: dict) -> None:
+        """A capabilities.yaml entry of the same name overrides the recipe's
+        executable, hub_only and run_timeout_minutes."""
+        super().configure(entry)
+        self._settings(entry)
+
+    def _settings(self, entry: dict) -> None:
+        if "hub_only" in entry:
+            self.hub_only = bool(entry["hub_only"])
         minutes = entry.get("run_timeout_minutes")
         if isinstance(minutes, (int, float)) and not isinstance(minutes, bool) and minutes > 0:
             self.run_timeout_s = float(minutes) * 60
@@ -90,6 +105,8 @@ class Recipe(Tool):
         values: dict[str, str] = {}
         for name, spec in self.params.items():
             raw = params.get(name, "").strip()
+            if "\x00" in raw:
+                raise ParamError(f"{self.name}: {name} contains a NUL character")
             if not raw and spec.get("default") not in (None, ""):
                 raw = _fill(str(spec["default"]), values, workdir, f"{name}'s default")
             if not raw:
@@ -99,8 +116,7 @@ class Recipe(Tool):
                 continue
             values[name] = _check(self.name, name, spec, raw, workdir)
             if "file" in spec or "folder" in spec:
-                parent = PurePosixPath(values[name]).parent.as_posix()
-                values[f"{name}_dir"] = "" if parent == "." else parent
+                values[f"{name}_dir"] = PurePosixPath(values[name]).parent.as_posix()   # "." at the root
         return values
 
     def build_args(self, values: dict[str, str], workdir: Path) -> list[str]:
@@ -166,11 +182,16 @@ def entry_problem(name: str, entry) -> str:
             return f"param {param}: choice needs a list"
     known = {"project", *params, *(f"{p}_dir" for p, s in params.items() if "file" in s or "folder" in s)}
     templates = [str(part) for item in args for part in (item if isinstance(item, list) else [item])]
-    templates += [str(spec["default"]) for spec in params.values() if spec.get("default") is not None]
     for template in templates:
         for key in PLACEHOLDER.findall(template):
             if key not in known:
                 return f"unknown placeholder {{{key}}}"
+    earlier = {"project"}       # a default may only use parameters listed above it
+    for param, spec in params.items():
+        for key in PLACEHOLDER.findall(str(spec.get("default") or "")):
+            if key not in earlier:
+                return f"param {param}: its default uses {{{key}}}, which isn't a parameter listed above it"
+        earlier |= {param, f"{param}_dir"} if ("file" in spec or "folder" in spec) else {param}
     return ""
 
 
