@@ -1083,8 +1083,16 @@ option is installed by then; otherwise it checks the rules again and runs
 the installer as its own run (`phase: install`, `install_tried`, title
 "... install <id>"). `plans.finish` then sets the step back to pending (or
 failed if the install failed) and the step is prepared again. One install
-try per run of the plan; an install that still leaves no worker fails the
-step with why.
+try per run of the plan (Retry tries again); an install that still leaves no
+worker fails the step with why. Details: the install is promised only if
+what the option `becomes` is up and allowed in the project and its workflow
+is found (`main._auto_reasons()`); the installer runs with `action=auto`
+(`install.py --auto`), which checks the `auto_install` rules again under
+its lock, against the journal `toolfinder.install_log()` names; a routed
+step keeps `uses` and `given_input`, so `plans.raw_steps()` gives the
+checker what was asked and a removed model is offered again; such a plan
+starts only from the plan page (htmx), not a cross-site form; Stop during
+the install cancels the step.
 
 **Tools & disk** *(added, 2026-12-03, G7)*: a Settings tab (`tools`,
 `_inventory.html`) listing what is installed for the hub's tools, with its

@@ -5,7 +5,8 @@ the project's notes/installs.md.
 
 Parameters (one name=value per line):
   id=      required: the catalog id, e.g. wan21-t2v-1.3b
-  action=  install (default), uninstall (deletes only files the hub
+  action=  install (default), auto (an automatic install: the
+           auto_install rules are checked again first), uninstall (deletes only files the hub
            installed, while unchanged) or uninstall-legacy (also files
            logged before the hub recorded file identity, if their sha256
            still matches)
@@ -41,9 +42,9 @@ class Installer(Tool):
             raise ParamError("expect= is the 64-character token of the files a Remove confirmed")
         if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", option_id):
             raise ParamError("id= is required: a tool catalog id, e.g. wan21-t2v-1.3b")
-        flags = {"install": [], "uninstall": ["--uninstall"],
+        flags = {"install": [], "auto": ["--auto"], "uninstall": ["--uninstall"],
                  "uninstall-legacy": ["--uninstall", "--legacy"]}
         if action not in flags:
-            raise ParamError("action must be install, uninstall or uninstall-legacy")
+            raise ParamError("action must be install, auto, uninstall or uninstall-legacy")
         return [str(SCRIPT), "--id", option_id, *flags[action],
                 *(["--expect", expect] if expect and action != "install" else [])]

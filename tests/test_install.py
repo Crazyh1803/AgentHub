@@ -722,3 +722,18 @@ def test_a_reinstall_at_the_same_paths_needs_a_new_confirmation(setup, capsys):
     assert install.confirm_token(log, "vid") != old
     assert setup(catalog_text(), "--id", "vid", "--uninstall", "--expect", old) == 4
     assert (setup.models / "diffusion_models" / "m.safetensors").exists()
+
+
+def test_an_automatic_install_checks_the_rules_again_under_the_lock(setup, capsys):
+    assert setup(catalog_text(), "--id", "vid", "--auto") == 4      # auto_install is off in these settings
+    assert "not installed by itself: automatic installs are off" in capsys.readouterr().err
+    assert setup.calls == [] and not (setup.models / "diffusion_models" / "m.safetensors").exists()
+
+
+def test_the_daily_limit_reads_the_journal_in_comfyui_models_without_tools_root(tmp_path):
+    now = datetime(2026, 12, 3, 12, tzinfo=timezone.utc)
+    line = {"time": (now - timedelta(hours=2)).isoformat(), "action": "install", "id": "a", "new_gb": 24}
+    (tmp_path / "installs.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
+    big = option(files=[{"url": "https://x", "to": "a", "size_gb": 2, "sha256": "ab"}])
+    reasons = tf.auto_reasons(big, tf.AutoRules(enabled=True), tf.Settings(comfyui_models=tmp_path), now)
+    assert reasons == ["24 GB installed in the last 24 hours; this would pass the 25 GB a day"]

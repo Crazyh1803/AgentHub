@@ -785,6 +785,9 @@ def test_cleanup_advice_uses_the_option_that_ran_short_of_disk(tmp_path, monkeyp
 
 # ---------- automatic installs (G3b) ----------
 
+HX = {"HX-Request": "true"}
+
+
 class AutoInstaller(FakeInstaller):
     """Stands in for app/install.py: puts the model file in place (or not)."""
     target = None
@@ -831,7 +834,7 @@ def test_an_allowed_install_is_promised_then_runs_before_its_step(auto_hub, sett
     plan_id, page = _video_plan(auto_hub)
     assert "will install vid first (free), then no tokens" in page
     assert "installs it by itself when the step runs" in page
-    auto_hub.post(f"/projects/1/plans/{plan_id}/run")
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
     folder = next(settings.projects_root.glob("*"))
     plan = plans.read_plan(folder, plan_id, 1)
     step = plan["steps"][0]
@@ -856,7 +859,7 @@ def test_an_installed_option_makes_the_step_its_tools_step(auto_hub):
 def test_an_install_that_leaves_no_worker_fails_the_step(auto_hub, settings):
     AutoInstaller.target = None                                   # the run "succeeds" but puts nothing there
     plan_id, _ = _video_plan(auto_hub)
-    auto_hub.post(f"/projects/1/plans/{plan_id}/run")
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
     assert plan["steps"][0]["status"] == "failed"
     assert "vid was installed, but this step still has no worker" in plan["steps"][0]["note"]
@@ -868,7 +871,7 @@ def test_a_failed_install_fails_the_step(auto_hub, monkeypatch, settings):
             return ["-c", "import sys; sys.exit(1)"]
     monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": Broken()})
     plan_id, _ = _video_plan(auto_hub)
-    auto_hub.post(f"/projects/1/plans/{plan_id}/run")
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
     assert plan["steps"][0]["status"] == "failed" and "installing vid failed" in plan["steps"][0]["note"]
 
@@ -877,7 +880,7 @@ def test_with_the_rules_off_the_step_still_blocks_approval(auto_hub, monkeypatch
     monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
     plan_id, page = _video_plan(auto_hub)
     assert "no worker yet" in page and "Not automatic: automatic installs are off" in page
-    assert "Some steps can&#39;t run now" in auto_hub.post(f"/projects/1/plans/{plan_id}/run").text
+    assert "Some steps can&#39;t run now" in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
 
 
 def test_the_rules_are_checked_again_when_the_step_runs(auto_hub, monkeypatch, settings):
@@ -888,8 +891,63 @@ def test_the_rules_are_checked_again_when_the_step_runs(auto_hub, monkeypatch, s
         monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
         return real(*args, **kwargs)
     monkeypatch.setattr(main.plans, "finish", rules_off_then_finish)
-    auto_hub.post(f"/projects/1/plans/{plan_id}/run")
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
     assert plan["steps"][0]["status"] == "failed"
     assert "can&#39;t be installed by itself now" in auto_hub.get(f"/projects/1/plans/{plan_id}").text
     assert not AutoInstaller.target.exists()
+
+
+def test_a_plan_that_installs_by_itself_starts_only_from_the_plan_page(auto_hub):
+    plan_id, _ = _video_plan(auto_hub)
+    assert "start it from the plan page" in auto_hub.post(f"/projects/1/plans/{plan_id}/run").text
+    assert "start it from the plan page" in auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run").text
+    assert not AutoInstaller.target.exists()
+
+
+def test_no_install_is_promised_when_the_tool_it_becomes_is_down(auto_hub, monkeypatch):
+    monkeypatch.setattr(main, "tool_health", {"faketool": False, "installer": True})
+    _, page = _video_plan(auto_hub)
+    assert "will install" not in page and "installs vid by itself" not in page
+
+
+def test_retry_after_a_failed_install_installs_again(auto_hub, monkeypatch, settings):
+    class Broken(AutoInstaller):
+        def command_args(self, params, workdir):
+            return ["-c", "import sys; sys.exit(1)"]
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": Broken()})
+    plan_id, _ = _video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": AutoInstaller()})
+    auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/retry", headers=HX)
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert plan["steps"][0]["status"] == "done" and AutoInstaller.target.exists()
+
+
+def test_stopping_during_an_install_cancels_the_step(auto_hub, monkeypatch, settings):
+    plan_id, _ = _video_plan(auto_hub)
+    folder = next(settings.projects_root.glob("*"))
+    real = plans.execute_run
+
+    def stop_then_run(*args, **kwargs):
+        plans.stop(folder, plan_id)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(plans, "execute_run", stop_then_run)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert step["status"] == "cancelled" and "stopped before the step ran" in step["note"]
+    assert not (folder / "out" / "params.txt").exists()
+
+
+def test_a_removed_model_is_offered_again_not_kept_as_the_steps_worker(auto_hub, settings):
+    AutoInstaller.target.parent.mkdir(parents=True)
+    AutoInstaller.target.write_bytes(b"model")
+    plan_id, _ = _video_plan(auto_hub)
+    folder = next(settings.projects_root.glob("*"))
+    raw = plans.raw_steps(plans.read_plan(folder, plan_id, 1))
+    assert (raw[0]["worker"], raw[0]["input"]) == ("", "clip=5")      # what was asked, not the routing
+    AutoInstaller.target.unlink()
+    auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX)
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert step["status"] == "done" and AutoInstaller.target.exists()
+    assert step["input"] == "mode=video" + chr(10) + "clip=5"

@@ -121,9 +121,19 @@ def step_dict(step: Step, status: str | None = None, run_id: int | None = None) 
 
 
 def raw_steps(plan: dict) -> list[dict]:
-    """The plan's kept steps as the checker reads them, for a recheck."""
+    """The plan's kept steps as the checker reads them, for a recheck. A step
+    given to an installed tool (G3b, `uses`) goes back to what was asked, so
+    the tool is found again (or offered again if it was removed)."""
     keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent", "needs")
-    return [{key: step.get(key) for key in keys} for step in plan["steps"] if step["status"] != DROPPED]
+    raw = []
+    for step in plan["steps"]:
+        if step["status"] == DROPPED:
+            continue
+        entry = {key: step.get(key) for key in keys}
+        if step.get("uses"):
+            entry["worker"], entry["input"] = "", step.get("given_input") or ""
+        raw.append(entry)
+    return raw
 
 
 def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step]]) -> None:
@@ -344,6 +354,9 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                         saved["status"] = PENDING if ok else FAILED
                         saved["note"] = (f"installed {saved['install_tried']} (run #{run_id})" if ok else
                                          f"installing {saved['install_tried']} failed: see run #{run_id}")
+                        if ok and plan["status"] == STOPPED:      # Stop: the step itself never starts
+                            saved["status"] = CANCELLED
+                            saved["note"] += "; the plan was stopped before the step ran"
                     elif limited:
                         saved["status"] = PENDING
                         saved["note"] = (f"{run['agent']} hit its usage limit (run #{run_id}), "

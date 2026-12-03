@@ -111,6 +111,9 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
     parser.add_argument("--legacy", action="store_true",
                         help="with --uninstall: also delete files logged before identities were, "
                              "if their sha256 still matches")
+    parser.add_argument("--auto", action="store_true",
+                        help="an automatic install (G3b): every auto_install rule is checked "
+                             "again under the install lock; nothing is installed if one fails")
     parser.add_argument("--notes", default="notes/installs.md")
     parser.add_argument("--catalog", default=str(toolfinder.CATALOG_FILE))
     parser.add_argument("--settings", default=str(toolfinder.SETTINGS_FILE))
@@ -139,6 +142,11 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
                                                "scan again and confirm what is there now", 4)
                         uninstall(option, pairs, log, done, legacy=args.legacy)
                 else:
+                    if args.auto:
+                        reasons = toolfinder.auto_reasons(
+                            option, toolfinder.load_auto_rules(Path(args.settings)), settings)
+                        if reasons:
+                            raise InstallError("not installed by itself: " + "; ".join(reasons), 4)
                     install(option, folder, pairs, settings.min_free_gb, opener, log, done)
             except OSError as exc:
                 raise InstallError(str(exc), 4) from None

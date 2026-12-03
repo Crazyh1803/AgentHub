@@ -229,8 +229,7 @@ def auto_reasons(option: Option, rules: AutoRules, settings: Settings,
     if option.size_gb > rules.max_gb:
         reasons.append(f"{option.size_gb:g} GB, over the {rules.max_gb:g} GB limit")
     now = now or datetime.now(timezone.utc)
-    log = settings.tools_root / "installs.jsonl" if settings.tools_root else None
-    used = installed_gb_since(log, now - timedelta(days=1))
+    used = installed_gb_since(install_log(settings), now - timedelta(days=1))
     if used + option.size_gb > rules.per_day_gb:
         reasons.append(f"{used:g} GB installed in the last 24 hours; this would pass the "
                        f"{rules.per_day_gb:g} GB a day")

@@ -899,7 +899,7 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
         if not plans.set_agent(folder, plan_id, number, picked):
             error = "That step can't be changed now."
     elif action == "run":
-        error = _run_one_step(background, project, plan_id, plan, number)
+        error = _run_one_step(background, project, plan_id, plan, number, _htmx(request))
     elif action == "reviewer":
         if not (plan["status"] == plans.ATTENTION and step["status"] == plans.FAILED and step.get("final")):
             error = "That step can't be changed now."
@@ -908,7 +908,7 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
         else:
             step["reviewer"], step["status"] = form["agent"], plans.PENDING
             step["note"] = f"{form['agent']} picked on the plan page, though it worked on this plan"
-            error = _start_plan(background, project, plan_id, plan)
+            error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request))
     elif plan["status"] == plans.DRAFT and action == "agent":
         step["worker"] = "agent"
         try:
@@ -926,8 +926,9 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
         if action == "retry" and picked:
             step["agent"] = picked
             step.pop("reviewer", None)
+        step.pop("install_tried", None)     # Retry may install again
         step["status"] = plans.SKIPPED if action == "skip" else plans.PENDING
-        error = _start_plan(background, project, plan_id, plan)
+        error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request))
     else:
         error = "That step can't be changed now."
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
@@ -989,7 +990,7 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
             plans.write_plan(folder, plan_id, plan)
         else:
             plan["approved_at"] = plans.now()
-            error = _start_plan(background, project, plan_id, plan)
+            error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request))
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
     return templates.TemplateResponse(request, "_plan.html", context)
 
@@ -1724,9 +1725,13 @@ def _plan_checker(project):
                                    config.max_steps, rules, config.capabilities)
         routed = _route_installed(steps, raw, Path(project["path"]), drivers)
         if routed is not None:      # a needed tool is installed now: check those steps as its steps
-            steps = planner.check_plan(routed, tool_health, drivers, health.get("ollama", False),
+            routed_raw, uses = routed
+            steps = planner.check_plan(routed_raw, tool_health, drivers, health.get("ollama", False),
                                        config.max_steps, rules, config.capabilities)
-        _add_finder_notes(steps, Path(project["path"]))
+            for step in steps:      # kept, so a recheck starts again from what was asked
+                if step.number in uses:
+                    step.uses, step.given_input = uses[step.number]
+        _add_finder_notes(steps, Path(project["path"]), drivers)
         return steps
     return check
 
@@ -1759,32 +1764,48 @@ def _with_params(params: str, given: str) -> str:
     return "\n".join([*extra, given] if given else extra)
 
 
-def _route_installed(steps: list, raw: list[dict], folder: Path, drivers: dict) -> list[dict] | None:
+def _route_installed(steps: list, raw: list[dict], folder: Path,
+                     drivers: dict) -> tuple[list[dict], dict[int, tuple[str, str]]] | None:
     """raw with each `needs` step whose tool is now installed given to that
-    tool (G3b), or None if there is none."""
+    tool (G3b), and for each such step number (option id, its own input);
+    None if there is none."""
     needing = [s for s in steps if s.verdict == planner.NEEDS and s.needs and s.number <= len(raw)]
     if not needing:
         return None
     catalog, finder, workflow_found = _needs_finder(folder)
-    routed, changed = [dict(entry) for entry in raw], False
+    routed, uses = [dict(entry) for entry in raw], {}
     for step in needing:
         found = toolfinder.resolve(step.needs, catalog, finder, toolfinder.machine, workflow_found)
         route = _installed_route(found, drivers)
         if route is not None:
             entry = routed[step.number - 1]
-            entry["worker"], entry["input"] = route[0], _with_params(route[1], str(entry.get("input") or ""))
-            changed = True
-    return routed if changed else None
+            given = str(entry.get("input") or "")
+            entry["worker"], entry["input"] = route[0], _with_params(route[1], given)
+            uses[step.number] = (found.option.id, given)
+    return (routed, uses) if uses else None
 
 
-def _auto_option(found):
-    """The option the hub installs by itself for a need (G3b), or None: a
-    free option that fits, passes every `auto_install` rule, and the
-    installer is up."""
-    if found.kind != toolfinder.FREE_FIT or not tool_health.get("installer"):
-        return None
+def _auto_reasons(found, drivers: dict, workflow_found) -> list[str]:
+    """Why the hub won't install a need's free option by itself (G3b); empty
+    when it will: it fits, passes every `auto_install` rule, the installer
+    is up, and what it `becomes` could then run here."""
+    if found.kind != toolfinder.FREE_FIT:
+        return ["no free option fits this machine"]
     reasons = toolfinder.auto_reasons(found.option, toolfinder.load_auto_rules(), toolfinder.load_settings())
-    return None if reasons else found.option
+    if not tool_health.get("installer"):
+        reasons.append("the installer isn't up")
+    worker, _ = toolfinder.becomes_of(found.option)
+    if worker not in tools or not tool_health.get(worker) or "hub" not in drivers.get(worker, []):
+        reasons.append(f"{worker or 'the tool it becomes'} isn't up or isn't allowed in this project")
+    workflow = toolfinder.workflow_of(found.option)
+    if workflow and not workflow_found(workflow):
+        reasons.append(f"its workflow {workflow} isn't in ComfyUI's workflow folders")
+    return reasons
+
+
+def _auto_option(found, drivers: dict, workflow_found):
+    """The option the hub installs by itself for a need (G3b), or None."""
+    return None if _auto_reasons(found, drivers, workflow_found) else found.option
 
 
 def _install_offers(plan: dict) -> dict[int, dict]:
@@ -1809,7 +1830,7 @@ def _install_offers(plan: dict) -> dict[int, dict]:
     return offers
 
 
-def _add_finder_notes(steps: list, folder: Path) -> None:
+def _add_finder_notes(steps: list, folder: Path, drivers: dict) -> None:
     """A step that needs a tool nobody here has gets what the catalog says
     (G2): installed already, a free option to install, why the free ones
     don't fit, or the paid ones. Advice only; nothing is installed."""
@@ -1820,7 +1841,7 @@ def _add_finder_notes(steps: list, folder: Path) -> None:
     for step in needing:
         found = toolfinder.resolve(step.needs, catalog, finder_settings, toolfinder.machine, workflow_found)
         step.note += f" Catalog: {found.note(step.needs)}."
-        auto = _auto_option(found)
+        auto = _auto_option(found, drivers, workflow_found)
         if auto is not None:
             step.install = auto.id
             step.note += f" The hub installs {auto.id} by itself when this step runs ({auto.size_gb:g} GB, free)."
@@ -1921,8 +1942,13 @@ def _rows_from_form(form: dict) -> list[dict]:
     return rows
 
 
+def _htmx(request: Request) -> bool:
+    """A request from the hub's own page (htmx), not a cross-site form."""
+    return request.headers.get("HX-Request") == "true"
+
+
 def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict,
-                  number: int) -> str | None:
+                  number: int, htmx: bool) -> str | None:
     """Run one step of a draft (v0.4 W4): checked again first, and only
     once the steps it waits for are done. Why not, or None."""
     if plan["status"] != plans.DRAFT:
@@ -1941,14 +1967,20 @@ def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict
         return f"Step {number} can't run now{note}."
     step["status"] = plans.PENDING
     step.pop("install_tried", None)
-    return _start_plan(background, project, plan_id, plan, single=number)
+    return _start_plan(background, project, plan_id, plan, single=number, htmx=htmx)
 
 
 def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
-                single: int | None = None) -> str | None:
+                single: int | None = None, htmx: bool = False) -> str | None:
     """Mark the plan running and start it in the background; why not, or
-    None. With `single`, only that step runs and the plan stays a draft."""
+    None. With `single`, only that step runs and the plan stays a draft.
+    A step that installs a tool by itself (G3b) starts only from the plan
+    page (`htmx`), never from a cross-site form."""
     folder = Path(project["path"])
+    installs = [s for s in plan["steps"] if s.get("install") and s["status"] == plans.PENDING
+                and (single is None or s["number"] == single)]
+    if installs and not htmx:
+        return "A step here installs a tool by itself: start it from the plan page."
     with closing(connect(settings.db_path)) as conn:
         if project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"]):
             return "This project already has a run in progress. Wait for it to finish."
@@ -2045,22 +2077,27 @@ def _prepare_needs_step(project, step: dict, plan: dict):
     prepared again after it."""
     catalog, finder, workflow_found = _needs_finder(Path(project["path"]))
     found = toolfinder.resolve(step["needs"], catalog, finder, toolfinder.machine, workflow_found)
-    route = _installed_route(found, _hub_tools(project))
+    drivers = _hub_tools(project)
+    route = _installed_route(found, drivers)
     if route is not None:
+        step["uses"], step["given_input"] = found.option.id, step["input"]
         step["worker"], step["input"] = route[0], _with_params(route[1], step["input"])
         step["verdict"], step["note"] = planner.OK, f"uses {found.option.id}, installed"
         return _prepare_step(project, step, plan)
     if step.get("install_tried"):
         raise plans.StepError(f"{step['install_tried']} was installed, but this step still has no worker: "
                               f"{found.note(step['needs'])}")
-    option = _auto_option(found)
-    if option is None or option.id != step.get("install"):
-        why = (", ".join(toolfinder.auto_reasons(found.option, toolfinder.load_auto_rules(), finder))
-               if found.kind == toolfinder.FREE_FIT else found.note(step["needs"]))
+    reasons = _auto_reasons(found, drivers, workflow_found)
+    if not reasons and found.option.id != step.get("install"):
+        reasons = [f"the catalog now offers {found.option.id}, not {step.get('install') or 'an install'}"]
+    if reasons:
+        why = ", ".join(reasons) if found.kind == toolfinder.FREE_FIT else found.note(step["needs"])
         raise plans.StepError(f"needs a tool for {step['needs']}, and it can't be installed by itself now: "
                               f"{why}. Install it from the plan page, or pick a worker")
+    option = found.option
     step["phase"], step["install_tried"] = "install", option.id
-    return (_tool_for_run("installer"), f"id={option.id}", "installer", "installer", None,
+    # action=auto: the installer checks the rules again under its lock (the day's limit may have filled)
+    return (_tool_for_run("installer"), f"id={option.id}\naction=auto", "installer", "installer", None,
             f"installs {option.id} first (automatic install, {option.size_gb:g} GB, free)")
 
 
