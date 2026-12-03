@@ -1018,13 +1018,20 @@ count as missing; relative install folders are under the repo root.
 (`app/tools/installer.py`, `id=`, `action=install|uninstall`) runs
 `app/install.py` with the project as its folder, so every install is a run
 with its log. Fixed methods only; today `comfy_models`: each catalog file,
-https only, into ComfyUI's models folder under its `to` (never outside it),
-downloaded to `.partial`, its sha256 checked against the catalog (a
-mismatch deletes it and fails; an entry with none prints the one it got),
-then moved into place. It refuses to leave less than `min_free_gb`, and one
-install runs at a time (`<tools_root>/install.lock`, cleared when its pid is
-dead). Uninstall deletes only the catalog's files. Each install is a line in
-the project's `notes/installs.md` and in `<tools_root>/installs.jsonl`.
+https only (redirects too, `HttpsOnly`), into ComfyUI's models folder under
+its `to` (never outside it), downloaded to a new temporary file beside it,
+checked (length against the server's Content-Length and the catalog's
+`size_gb`, sha256 against the catalog's; an entry with none prints the one it
+got), then moved into place. It refuses to leave less than `min_free_gb`
+(checked before and during the download; an unreadable free space refuses
+too). One install runs at a time: an OS lock on `<tools_root>/install.lock`
+held through the logging, released by the OS if the process dies. Each run
+is a line in the project's `notes/installs.md` and in
+`<tools_root>/installs.jsonl` with the files it wrote (sha256, bytes), also
+those finished before a later file failed. Uninstall deletes only files an
+install logged and that still have that sha256; a model that was already
+there is kept. The Install route answers only htmx requests (`HX-Request`),
+so a form on another site can't start a download.
 It is `hub_only` (never offered over MCP) and `in_plans = False`:
 `_hub_tools()` gives it no drivers, so plans can't use it and the planner
 isn't told of it. The plan page shows **Install <id> (free, <size> GB,

@@ -1,8 +1,8 @@
 import hashlib
 import io
 import json
-import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -21,7 +21,7 @@ video_generation:
     - id: vid
       what: a video model
       method: {method}
-      files: [{{url: "{url}", to: "{to}", size_gb: 1, sha256: "{sha}"}}]
+      files: [{{url: "{url}", to: "{to}", size_gb: 0.00001, sha256: "{sha}"}}]
       licence: MIT
       becomes: comfyui workflow=vid
   paid:
@@ -64,8 +64,8 @@ def test_install_downloads_checks_the_hash_and_records_it(setup, capsys):
     notes = (setup.project / "notes" / "installs.md").read_text(encoding="utf-8")
     assert "install vid (MIT), m.safetensors" in notes
     logged = json.loads((setup.tools / "installs.jsonl").read_text(encoding="utf-8"))
-    assert (logged["action"], logged["id"], logged["new_gb"]) == ("install", "vid", 1)
-    assert not (setup.tools / "install.lock").exists()
+    assert (logged["action"], logged["id"]) == ("install", "vid")
+    assert logged["files"][0]["bytes"] == len(DATA) and logged["files"][0]["sha256"] == SHA
 
     assert setup(catalog_text(), "--id", "vid") == 0               # again: nothing downloaded
     assert len(setup.calls) == 1
@@ -74,7 +74,7 @@ def test_install_downloads_checks_the_hash_and_records_it(setup, capsys):
 
 def test_a_hash_mismatch_deletes_the_file_and_fails(setup, capsys):
     assert setup(catalog_text(sha="0" * 64), "--id", "vid") == 4
-    assert not list(setup.models.rglob("m.safetensors*"))
+    assert not list(setup.models.rglob("*m.safetensors*"))
     assert "doesn't match the catalog" in capsys.readouterr().err
     assert not (setup.tools / "installs.jsonl").exists()
 
@@ -98,7 +98,7 @@ def test_bad_requests_are_refused_before_any_download(setup, capsys, text, args,
 
 
 def test_an_install_that_would_eat_the_reserve_is_refused(setup, monkeypatch, capsys):
-    monkeypatch.setattr(tf, "_free_gb", lambda folder: 30.5)
+    monkeypatch.setattr(tf, "_free_gb", lambda folder: 29.9)
     assert setup(catalog_text(), "--id", "vid") == 3
     assert "under the 30 GB kept free" in capsys.readouterr().err
 
@@ -110,23 +110,71 @@ def test_a_failed_download_leaves_no_partial_file(setup, capsys):
     assert not list(setup.models.rglob("*.partial"))
 
 
-def test_one_install_at_a_time_but_a_dead_lock_is_cleared(setup, monkeypatch, capsys):
-    setup.tools.mkdir()
-    (setup.tools / "install.lock").write_text(str(os.getpid()), encoding="utf-8")
+class Response(io.BytesIO):
+    def __init__(self, data, length=None):
+        super().__init__(data)
+        self.headers = {} if length is None else {"Content-Length": str(length)}
+
+
+def test_a_short_download_is_not_published_even_with_no_hash(setup, capsys):
+    def short(request, timeout):
+        return Response(DATA[:100], length=len(DATA))
+    assert setup(catalog_text(sha=""), "--id", "vid", open_with=short) == 4
+    assert "the server said" in capsys.readouterr().err
+    assert not list(setup.models.rglob("*.safetensors*"))
+    big = catalog_text(sha="").replace("size_gb: 0.00001", "size_gb: 2")
+    assert setup(big, "--id", "vid") == 4                       # no length header: the catalog's size
+    assert "the catalog says 2" in capsys.readouterr().err
+
+
+def test_a_redirect_to_plain_http_is_refused():
+    handler = install.HttpsOnly()
+    request = install.urllib.request.Request("https://x/model.bin")
+    with pytest.raises(install.InstallError, match="isn't https"):
+        handler.redirect_request(request, None, 302, "Found", {}, "http://x/model.bin")
+
+
+def test_free_space_that_cant_be_read_stops_the_install(setup, monkeypatch, capsys):
+    monkeypatch.setattr(tf, "_free_gb", lambda folder: None)
     assert setup(catalog_text(), "--id", "vid") == 3
+    assert "couldn't be read" in capsys.readouterr().err
+
+
+def test_files_finished_before_a_failure_are_recorded(setup):
+    two = catalog_text().replace(
+        '      licence: MIT',
+        '        - {url: "https://x/second.bin", to: vae/s.safetensors, size_gb: 0.00001, sha256: "' + "0" * 64 + '"}\n'
+        '      licence: MIT').replace("files: [{", "files:\n        - {").replace(SHA + '"}]', SHA + '"}')
+    assert setup(two, "--id", "vid") == 4
+    logged = json.loads((setup.tools / "installs.jsonl").read_text(encoding="utf-8"))
+    assert [Path(f["file"]).name for f in logged["files"]] == ["m.safetensors"]
+
+
+def test_one_install_at_a_time(setup, capsys):
+    with install.install_lock(setup.tools):
+        assert setup(catalog_text(), "--id", "vid") == 3
     assert "another install is running" in capsys.readouterr().err
-    monkeypatch.setattr(install, "pid_alive", lambda pid: False)
+    assert setup(catalog_text(), "--id", "vid") == 0              # released
+
+
+def test_uninstall_deletes_only_what_the_installer_wrote_and_is_unchanged(setup, capsys):
+    mine = setup.models / "diffusion_models" / "m.safetensors"
+    mine.parent.mkdir(parents=True)
+    mine.write_bytes(DATA)                                        # already there: not the hub's
     assert setup(catalog_text(), "--id", "vid") == 0
-
-
-def test_uninstall_deletes_only_the_catalog_files(setup):
-    setup(catalog_text(), "--id", "vid")
-    other = setup.models / "diffusion_models" / "keep.safetensors"
-    other.write_bytes(b"x")
     assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
-    assert not (setup.models / "diffusion_models" / "m.safetensors").exists()
-    assert other.exists()
+    assert mine.exists() and "KEPT" in capsys.readouterr().out
+
+    mine.unlink()
+    setup(catalog_text(), "--id", "vid")                          # now the hub writes it
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    assert not mine.exists()
     assert "uninstall vid" in (setup.project / "notes" / "installs.md").read_text(encoding="utf-8")
+
+    setup(catalog_text(), "--id", "vid")
+    mine.write_bytes(b"changed by hand")
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    assert mine.read_bytes() == b"changed by hand"
 
 
 def test_the_installer_tool_builds_its_command(tmp_path):

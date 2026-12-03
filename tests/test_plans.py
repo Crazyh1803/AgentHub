@@ -650,7 +650,9 @@ def test_a_needs_step_with_a_free_fit_gets_an_install_button_and_why_not_automat
 
 def test_the_install_button_starts_an_installer_run(installer_hub, settings):
     plan_id, _ = _needs_plan(installer_hub)
-    response = installer_hub.post(f"/projects/1/plans/{plan_id}/install/wan21-t2v-1.3b")
+    assert installer_hub.post(f"/projects/1/plans/{plan_id}/install/wan21-t2v-1.3b").status_code == 403
+    response = installer_hub.post(f"/projects/1/plans/{plan_id}/install/wan21-t2v-1.3b",
+                                  headers={"HX-Request": "true"})
     run_id = int(response.headers["HX-Redirect"].rsplit("/", 1)[1])
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
@@ -661,7 +663,8 @@ def test_the_install_button_starts_an_installer_run(installer_hub, settings):
 
 def test_only_an_offered_option_can_be_installed(installer_hub):
     plan_id, _ = _needs_plan(installer_hub)
-    page = installer_hub.post(f"/projects/1/plans/{plan_id}/install/stable-audio-open-1.0").text
+    page = installer_hub.post(f"/projects/1/plans/{plan_id}/install/stable-audio-open-1.0",
+                              headers={"HX-Request": "true"}).text
     assert "stable-audio-open-1.0 isn&#39;t offered for this plan now" in page
 
 

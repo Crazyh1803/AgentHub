@@ -935,6 +935,8 @@ def install_for_plan(request: Request, background: BackgroundTasks, project_id: 
     catalog option this plan's steps need, as a run of this project."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+    if request.headers.get("HX-Request") != "true":    # only the plan page's button (htmx), not a cross-site form
+        raise HTTPException(status_code=403, detail="Install from the plan page")
     plan = _plan_or_404(project, plan_id)
     error = None
     if option_id not in {offer["id"] for offer in _install_offers(plan).values()}:
