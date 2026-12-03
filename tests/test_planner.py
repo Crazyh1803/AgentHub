@@ -301,3 +301,60 @@ def test_a_config_that_isnt_utf8_gives_defaults(tmp_path):
     path = tmp_path / "planner.yaml"
     path.write_bytes(b"max_plan_steps: 5\nrules: {social: [{worker: x, words: [caf\xe9]}]}\n")
     assert load_config(path).rules == {}
+
+
+CAPS = {"image_generation": ("blender", "comfyui"), "printing": ("printer",), "video_generation": ()}
+
+
+def test_a_needs_step_with_no_tool_gets_the_needs_verdict_not_an_agent():
+    from app.planner import NEEDS, NO_WORKER
+    steps = check([{"title": "Trailer", "needs": "Video generation", "after": []},
+                   {"title": "Post it", "worker": "agent", "task_type": "docs", "after": [1]}],
+                  capabilities=CAPS)
+    assert (steps[0].worker, steps[0].verdict, steps[0].needs) == (NO_WORKER, NEEDS, "video_generation")
+    assert "nothing here can do it" in steps[0].note
+    assert steps[2].final and steps[2].after == (2,)      # the hub's review doesn't count it as agent work
+
+
+def test_a_needs_step_gets_the_first_tool_that_is_up_and_hub_run():
+    health = HEALTH | {"blender": False}
+    step = check_plan([{"title": "Concept", "needs": "image_generation", "input": "prompt=a barn"}],
+                      health, DRIVERS, True, capabilities=CAPS)[0]
+    assert (step.worker, step.verdict) == ("comfyui", OK)
+
+
+def test_a_needs_step_whose_tool_is_down_is_blocked_with_the_reason():
+    step = check([{"title": "Print", "needs": "printing"}], capabilities=CAPS)[0]
+    assert (step.worker, step.verdict) == ("printer", BLOCKED)
+
+
+def test_a_tool_the_hub_may_not_run_doesnt_count():
+    from app.planner import NEEDS
+    drivers = DRIVERS | {"comfyui": ["claude_code"], "blender": []}
+    step = check_plan([{"title": "Concept", "needs": "image_generation"}], HEALTH, drivers, True,
+                      capabilities=CAPS)[0]
+    assert step.verdict == NEEDS
+
+
+def test_an_unknown_capability_says_so_and_a_worker_picked_by_hand_wins():
+    from app.planner import NEEDS
+    step = check([{"title": "Song", "needs": "music"}], capabilities=CAPS)[0]
+    assert step.verdict == NEEDS and "music is not a capability" in step.note
+    step = check([{"title": "Song", "needs": "music", "worker": "agent", "task_type": "docs"}],
+                 capabilities=CAPS)[0]
+    assert (step.worker, step.verdict, step.needs) == ("agent", OK, "music")
+
+
+def test_the_brief_lists_the_capabilities_and_the_format_has_needs():
+    from app.planner import planner_brief
+    brief = planner_brief("A trailer", {"name": "Farm"}, {}, [], 12, capabilities=["video_generation", "music"])
+    assert "## What no agent can do" in brief
+    assert 'set "needs" to one of: video_generation, music.' in brief
+    assert '"needs":' in brief
+    assert "set \"needs\"" not in planner_brief("A trailer", {"name": "Farm"}, {}, [], 12)
+
+
+def test_the_shipped_config_has_capabilities():
+    config = load_config(ROOT / "config" / "planner.yaml")
+    assert config.capabilities["image_generation"] == ("comfyui",)
+    assert config.capabilities["video_generation"] == ()

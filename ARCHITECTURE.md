@@ -970,6 +970,19 @@ two buttons (`web/nudge.js`): run it as a tool (picks the tool and previews
 it) or make a plan instead (copies the task into the plan form). Neither
 sends anything, and an agent picked by hand never gets the hint.
 
+**Steps only a tool can do** *(added, 2026-12-03, G1)*: `capabilities:` in
+`config/planner.yaml` maps a capability (`video_generation`, `speech`, ...)
+to the tools that provide it, first choice first. The planner's brief says
+agents can't make images, sound or video and lists the capability names; a
+step no worker can do comes back with `"needs": "<capability>"` and no
+worker. `check_plan()` gives it the first listed tool that is up and the hub
+may run in this project (`_tool_for()`), else the first the hub may run (then
+`blocked`, with the reason), else worker `none` and the verdict `needs tool`.
+Like `blocked`, that step stops Approve and Run, and it is never given to an
+agent by itself: only a worker picked on the plan page, or "Give to an
+agent", replaces it. `needs` is kept on the step (and in the page's hidden
+`needs_<n>` field), so a Recheck after a tool is added finds it.
+
 **Making a plan** (step 3): the Plans panel on the project page
 (`_plans.html`, `POST /projects/<id>/plans`) asks a cheap agent, not Qwen
 (Dan, 2026-11-27). The router picks it as for a `planner_task_type` task

@@ -122,7 +122,7 @@ def step_dict(step: Step, status: str | None = None, run_id: int | None = None) 
 
 def raw_steps(plan: dict) -> list[dict]:
     """The plan's kept steps as the checker reads them, for a recheck."""
-    keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent")
+    keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent", "needs")
     return [{key: step.get(key) for key in keys} for step in plan["steps"] if step["status"] != DROPPED]
 
 
@@ -256,7 +256,7 @@ def next_step(plan: dict) -> dict | None:
 def can_run_alone(plan: dict, step: dict) -> list[int] | None:
     """For one step of a draft: None if it can run now, else the steps it
     still waits for (empty if it can't run for another reason)."""
-    if step["status"] not in (PENDING, FAILED) or step["verdict"] == "blocked":
+    if step["status"] not in (PENDING, FAILED) or step["verdict"] in ("blocked", "needs tool"):
         return []
     status = {s["number"]: s["status"] for s in plan["steps"]}
     waits = [n for n in step["after"] if status.get(n) not in FINISHED_OK]

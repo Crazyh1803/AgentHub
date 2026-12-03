@@ -546,3 +546,21 @@ def test_an_agent_step_s_brief_carries_the_plan_s_last_two_runs(hub, settings):
     assert f"### Run {plan['steps'][0]['run_id']}: Plan {plan_id}, step 1: Crop sprites" in brief
     assert f"### Run {plan['steps'][1]['run_id']}: Plan {plan_id}, step 2: Item names" in brief
     assert "notes/items.md" in brief                            # what step 2 changed
+
+
+def test_a_needs_step_stops_approval_and_finds_a_tool_once_there_is_one(hub, monkeypatch):
+    plan_id = make_plan(hub)
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "", "after_1": ""}
+    page = hub.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+    assert "needs a tool for video_generation, and nothing here can do it" in page
+    assert 'name="needs_1" value="video_generation"' in page
+    assert "no worker yet" in page
+    assert "Some steps can&#39;t run now: step 1: needs a tool" in hub.post(f"/projects/1/plans/{plan_id}/run").text
+    assert "Step 1 can&#39;t run now: needs a tool" in hub.post(f"/projects/1/plans/{plan_id}/steps/1/run").text
+
+    config = main.planner.load_config()
+    config.capabilities["video_generation"] = ("faketool",)
+    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    assert (plan["steps"][0]["worker"], plan["steps"][0]["verdict"]) == ("faketool", "ok")

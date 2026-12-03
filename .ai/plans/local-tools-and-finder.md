@@ -174,6 +174,11 @@ Like `blocked`, it is never moved to an agent silently, and the plan can't
 run that step until it is resolved. Test: a `needs` step with no matching
 worker gets the verdict; one with a matching worker gets that worker.
 
+Built 2026-12-03: the capability names and their tools live in
+`config/planner.yaml` `capabilities:` (G2's catalog adds what can be installed
+for each). The worker of an unresolved step is `none`; a worker picked by hand
+wins over `needs`.
+
 **G2. The catalog: `config/tool_catalog.yaml`.** Curated, in git, edited by
 people (or proposed by G4, then reviewed). Per capability, free options in
 order, then paid ones:

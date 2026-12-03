@@ -815,7 +815,7 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
         brief = planner.planner_brief(
             description, dict(project), _plan_workers(project_type),
             config.rules_for(project["type"]), config.max_steps,
-            [asset["path"] for asset in list_assets(conn, project_id)][:60])
+            [asset["path"] for asset in list_assets(conn, project_id)][:60], list(config.capabilities))
         first_line = description.strip().splitlines()[0][:60]
         task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
                               config.task_type, AUTO)
@@ -942,7 +942,7 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
             plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
         except planner.PlanError as exc:
             error = str(exc)
-        blocked = [s for s in plan["steps"] if s["verdict"] == planner.BLOCKED]
+        blocked = [s for s in plan["steps"] if s["verdict"] in (planner.BLOCKED, planner.NEEDS)]
         if not error and blocked:
             error = ("Some steps can't run now: "
                      + "; ".join(f"step {s['number']}: {s['note']}" for s in blocked)
@@ -1682,7 +1682,7 @@ def _plan_checker(project):
 
     def check(raw: list[dict]) -> list:
         return planner.check_plan(raw, tool_health, drivers, health.get("ollama", False),
-                                  config.max_steps, rules)
+                                  config.max_steps, rules, config.capabilities)
     return check
 
 
@@ -1754,6 +1754,7 @@ def _rows_from_form(form: dict) -> list[dict]:
             "task_type": form.get(f"task_type_{key}", ""),
             "final": form.get(f"final_{key}") == "1",
             "agent": form.get(f"agent_{key}", ""),
+            "needs": form.get(f"needs_{key}", ""),
             "delete": bool(form.get(f"delete_{key}")),
         })
     return rows
@@ -1775,7 +1776,7 @@ def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict
     if waits:
         return f"Step {number} waits for step {', '.join(map(str, waits))}. Run that first."
     if waits is not None:
-        note = f": {step['note']}" if step and step["verdict"] == planner.BLOCKED else ""
+        note = f": {step['note']}" if step and step["verdict"] in (planner.BLOCKED, planner.NEEDS) else ""
         return f"Step {number} can't run now{note}."
     step["status"] = plans.PENDING
     return _start_plan(background, project, plan_id, plan, single=number)
@@ -1898,6 +1899,9 @@ def _plan_page_context(project, plan_id: int) -> dict:
     with closing(connect(settings.db_path)) as conn:
         given = _plan_agents(conn, plan)
     for step in plan["steps"]:
+        if step["worker"] == planner.NO_WORKER:
+            costs[step["number"]] = "no worker yet"
+            continue
         if step["worker"] != "agent":
             costs[step["number"]] = "no tokens"
             continue
