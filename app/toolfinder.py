@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import ctypes
 import functools
+import math
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -71,9 +73,14 @@ class Resolution:
     option: Option | None = None        # the one to use or install
     why_not: list[str] = field(default_factory=list)    # NO_FIT: one line per free option
     paid: list[Option] = field(default_factory=list)
+    missing_workflow: str = ""          # INSTALLED, but the workflow it `becomes` isn't found
 
     def note(self, capability: str) -> str:
         """One line for the plan page."""
+        if self.kind == INSTALLED and self.missing_workflow:
+            return (f"{self.option.id}'s model files are in place, but its workflow "
+                    f"{self.missing_workflow} isn't in ComfyUI's workflow folders; add it, "
+                    f"then use {self.option.becomes}")
         if self.kind == INSTALLED:
             return f"{self.option.id} is installed for {capability}: use it as {self.option.becomes}"
         if self.kind == FREE_FIT:
@@ -168,7 +175,9 @@ def fits(option: Option, machine: Machine, min_free_gb: float) -> list[str]:
         elif machine.vram_gb + 0.25 < vram:     # an 8 GB card reports a little under 8
             reasons.append(f"needs {vram:g} GB of GPU memory, this one has {machine.vram_gb:g}")
     ram = _number(option.needs.get("ram_gb"))
-    if ram and machine.ram_gb is not None and machine.ram_gb < ram:
+    if ram and machine.ram_gb is None:
+        reasons.append(f"needs {ram:g} GB of RAM, and this machine's RAM couldn't be read")
+    elif ram and machine.ram_gb < ram:
         reasons.append(f"needs {ram:g} GB of RAM, this machine has {machine.ram_gb:g}")
     size = option.size_gb
     if machine.free_gb is None:
@@ -179,15 +188,25 @@ def fits(option: Option, machine: Machine, min_free_gb: float) -> list[str]:
     return reasons
 
 
+def workflow_of(option: Option) -> str:
+    """The ComfyUI workflow an option `becomes`, or ""."""
+    found = re.search(r"\bworkflow=(\S+)", option.becomes)
+    return found.group(1) if found else ""
+
+
 def resolve(capability: str, catalog: dict[str, list[Option]], settings: Settings,
-            machine_for: Callable[[Path | None], Machine]) -> Resolution:
-    """What the hub can do about a capability nothing here provides."""
+            machine_for: Callable[[Path | None], Machine],
+            workflow_found: Callable[[str], bool] = lambda name: True) -> Resolution:
+    """What the hub can do about a capability nothing here provides.
+    `workflow_found` says whether ComfyUI has a workflow of that name."""
     options = catalog.get(capability, [])
     free = [o for o in options if o.free]
     paid = [o for o in options if not o.free]
     for option in free:
         if installed(option, settings):
-            return Resolution(INSTALLED, option)
+            workflow = workflow_of(option)
+            return Resolution(INSTALLED, option,
+                              missing_workflow=workflow if workflow and not workflow_found(workflow) else "")
     why_not = []
     for option in free:
         reasons = fits(option, machine_for(target(option, settings)), settings.min_free_gb)
@@ -251,10 +270,18 @@ def _free_gb(folder: Path | None) -> float | None:
         return None
 
 
+def warm() -> None:
+    """Read the GPU and RAM once, off the request path (the hub's start)."""
+    _vram_gb()
+    _ram_gb()
+
+
 def _number(value) -> float | None:
+    """A finite number, zero or more; None for anything else."""
     if isinstance(value, bool):
         return None
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return None
+    return number if math.isfinite(number) and number >= 0 else None

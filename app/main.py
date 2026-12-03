@@ -149,6 +149,7 @@ async def lifespan(app: FastAPI):
             print(f"Agent Hub: could not create a standing project: {problem}", file=sys.stderr)
     health.update(check_health(adapters))
     tool_health.update(check_tools(tools))
+    threading.Thread(target=toolfinder.warm, daemon=True).start()   # nvidia-smi, off the request path
     if settings.close_with_browser:
         autoclose.watch(presence, _run_in_progress)
     yield
@@ -1683,12 +1684,12 @@ def _plan_checker(project):
     def check(raw: list[dict]) -> list:
         steps = planner.check_plan(raw, tool_health, drivers, health.get("ollama", False),
                                    config.max_steps, rules, config.capabilities)
-        _add_finder_notes(steps)
+        _add_finder_notes(steps, Path(project["path"]))
         return steps
     return check
 
 
-def _add_finder_notes(steps: list) -> None:
+def _add_finder_notes(steps: list, folder: Path) -> None:
     """A step that needs a tool nobody here has gets what the catalog says
     (G2): installed already, a free option to install, why the free ones
     don't fit, or the paid ones. Advice only; nothing is installed."""
@@ -1696,8 +1697,14 @@ def _add_finder_notes(steps: list) -> None:
     if not needing:
         return
     catalog, finder_settings = toolfinder.load_catalog(), toolfinder.load_settings()
+    comfyui = tools.get("comfyui")
+    folders = [folder / "workflows", *getattr(comfyui, "workflow_dirs", [])]
+
+    def workflow_found(name: str) -> bool:
+        return comfyui is not None and any((f / f"{name}.json").is_file() for f in folders)
+
     for step in needing:
-        found = toolfinder.resolve(step.needs, catalog, finder_settings, toolfinder.machine)
+        found = toolfinder.resolve(step.needs, catalog, finder_settings, toolfinder.machine, workflow_found)
         step.note += f" Catalog: {found.note(step.needs)}."
 
 

@@ -1002,6 +1002,11 @@ after the download against `tool_install.min_free_gb` in `settings.yaml`,
 which also sets where ComfyUI's models and other tools go. The plan checker
 in `main.py` (`_add_finder_notes()`) appends that to each `needs tool`
 step's note, so the plan page says what could be done. Installing is G3.
+An installed option whose `becomes` names a ComfyUI workflow that isn't in
+the project's `workflows/` or ComfyUI's workflow folders says so instead of
+`use it`. The GPU and RAM are read once in a thread at the hub's start
+(`toolfinder.warm()`), not on a request. Numbers that aren't finite and zero
+or more are ignored (the reserve falls back to 30 GB).
 
 **Making a plan** (step 3): the Plans panel on the project page
 (`_plans.html`, `POST /projects/<id>/plans`) asks a cheap agent, not Qwen

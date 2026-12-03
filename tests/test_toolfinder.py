@@ -124,3 +124,29 @@ def test_the_shipped_catalog_loads_and_names_planner_capabilities():
         for option in options:
             assert option.what and (option.cost if not option.free else option.becomes and option.files)
             assert all(f.get("url", "").startswith("https://") and f.get("to") for f in option.files)
+
+
+def test_installed_files_without_their_workflow_say_so(tmp_path):
+    catalog, settings = setup(tmp_path)
+    for name in ("diffusion_models/a.safetensors", "vae/b.safetensors"):
+        (settings.comfyui_models / name).parent.mkdir(parents=True, exist_ok=True)
+        (settings.comfyui_models / name).write_bytes(b"x")
+    found = tf.resolve("video_generation", catalog, settings, lambda folder: LAPTOP, lambda name: False)
+    assert found.missing_workflow == "small"
+    assert "model files are in place, but its workflow small isn't" in found.note("video_generation")
+    assert tf.workflow_of(tf.Option(id="x", what="", free=True, becomes="ollama model=x")) == ""
+
+
+def test_bad_numbers_are_ignored_and_a_bad_reserve_is_30(tmp_path):
+    path = tmp_path / "settings.yaml"
+    for reserve in (".nan", "-5", ".inf", "lots"):
+        path.write_text(f"tool_install:\n  min_free_gb: {reserve}\n", encoding="utf-8")
+        assert tf.load_settings(path).min_free_gb == 30, reserve
+    option = tf.Option(id="x", what="", free=True, needs={"vram_gb": ".nan", "disk_gb": -50})
+    assert option.size_gb == 0 and tf.fits(option, tf.Machine(None, 8, 100), 30) == []
+
+
+def test_a_ram_need_that_cant_be_checked_doesnt_pass():
+    option = tf.Option(id="x", what="", free=True, needs={"ram_gb": 32})
+    assert tf.fits(option, tf.Machine(8, None, 100), 30) == [
+        "needs 32 GB of RAM, and this machine's RAM couldn't be read"]
