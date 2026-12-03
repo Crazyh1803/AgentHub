@@ -967,9 +967,13 @@ def _installed_video_plan(client):
 
 def test_a_done_routed_step_stays_done_when_its_model_is_removed(auto_hub, settings, monkeypatch):
     plan_id, _ = _installed_video_plan(auto_hub)
+    spaced = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "clip=5  ",
+              "after_1": ""}
+    auto_hub.post(f"/projects/1/plans/{plan_id}/save", data=spaced)     # saved and run with trailing spaces
     auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX)
     folder = next(settings.projects_root.glob("*"))
     run_id = plans.read_plan(folder, plan_id, 1)["steps"][0]["run_id"]
+    assert run_id
     AutoInstaller.target.unlink()
     monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
     form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "clip=5  ",
