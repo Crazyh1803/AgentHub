@@ -724,6 +724,8 @@ def test_remove_starts_an_uninstall_run_in_the_installing_project(tools_hub, set
     stale = tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b", data={"files": "0" * 64},
                            headers={"HX-Request": "true"}).text
     assert "changed since this page was shown" in stale
+    empty = tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b", headers={"HX-Request": "true"}).text
+    assert "changed since this page was shown" in empty                      # no token: refused
     response = tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b", data={"files": token},
                               headers={"HX-Request": "true"})
     run_id = int(response.headers["HX-Redirect"].rsplit("/", 1)[1])
@@ -758,3 +760,23 @@ def test_a_step_that_doesnt_fit_for_disk_says_what_cleanup_would_free(tools_hub,
     monkeypatch.setattr(main.toolfinder, "machine", lambda folder: main.toolfinder.Machine(8, 16, 35))
     _, page = _needs_plan(tools_hub)
     assert "would free 0.1 GB" in page and "Tools &amp; disk" in page
+
+
+def test_a_cache_time_without_a_timezone_still_triggers_a_rescan(tools_hub, monkeypatch, settings, tmp_path):
+    cache = settings.db_path.parent / "inventory.json"
+    cache.write_text(json.dumps({"scanned_at": "2026-01-01T00:00:00", "items": []}), encoding="utf-8")
+    scans = []
+    monkeypatch.setattr(main, "refresh_inventory", lambda: scans.append(1))
+    main._scan_if_stale()                                         # the install log is newer: no TypeError
+    assert scans == [1]
+
+
+def test_cleanup_advice_uses_the_option_that_ran_short_of_disk(tmp_path, monkeypatch):
+    tf = main.toolfinder
+    gpu_hungry = tf.Option(id="big", what="", free=True, method="comfy_models", needs={"vram_gb": 24})
+    tool = tf.Option(id="tool", what="", free=True, method="winget", needs={"disk_gb": 20})
+    finder = tf.Settings(comfyui_models=tmp_path / "models", tools_root=tmp_path / "tools", min_free_gb=30)
+    monkeypatch.setattr(tf, "machine", lambda folder: tf.Machine(8, 16, 40))
+    found = tf.Resolution(kind=tf.NO_FIT)
+    assert main._disk_short_target(found, [gpu_hungry, tool], finder) == tmp_path / "tools"
+    assert main._disk_short_target(found, [gpu_hungry], finder) is None

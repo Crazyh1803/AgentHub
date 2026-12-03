@@ -59,17 +59,22 @@ def test_unexplained_files_are_orphans_and_outside_installs_unknown():
     assert explained[0] == inv.UNKNOWN and folder[0] == inv.ORPHAN and ollama[0] == inv.UNKNOWN
 
 
-def test_freeable_counts_only_what_can_go_once_and_on_that_disk(tmp_path, monkeypatch):
-    folder = tmp_path / "tools" / "venv"
-    items = [item(key="a", size_bytes=2 * inv.GB, paths=[str(tmp_path / "a.bin")]),
-             item(key="b", size_bytes=5 * inv.GB, depends=["x"], paths=[str(tmp_path / "b.bin")]),
-             item(key="c", kind="folder", size_bytes=3 * inv.GB, paths=[str(folder)], use_keys=[]),
-             item(key="d", size_bytes=1 * inv.GB, paths=[str(folder / "inner.bin")])]
+def test_freeable_counts_each_path_once_and_only_on_that_disk(tmp_path, monkeypatch):
+    tools, other = tmp_path / "tools", tmp_path / "other"
+    folder = tools / "venv"
+    items = [item(key="a", paths=[str(other / "a.bin")], sizes=[2]),
+             item(key="b", paths=[str(other / "b.bin")], sizes=[5], depends=["x"]),      # kept
+             item(key="c", kind="folder", paths=[str(folder)], sizes=[3], use_keys=[]),
+             item(key="d", kind="hub", hub=True, installed_at=days_ago(90),
+                  paths=[str(folder / "inner.bin"), str(tools / "own.bin")], sizes=[1, 4])]
+    for i in items:
+        i.size_bytes = sum(i.sizes) * inv.GB
+        i.sizes = [n * inv.GB for n in i.sizes]
     inv.judge(items, {}, set(), {}, NOW, 30)
-    assert inv.freeable_gb(items) == 5                          # d is inside c: counted once
-    assert inv.freeable_gb(items, on=tmp_path) == 5
+    assert inv.freeable_gb(items) == 2 + 3 + 4                  # inner.bin is inside venv: once
     monkeypatch.setattr(inv, "_device", lambda path: 1 if "tools" in str(path) else 2)
-    assert inv.freeable_gb(items, on=tmp_path / "tools") == 3   # only what is on that disk
+    assert inv.freeable_gb(items, on=tools) == 3 + 4             # a.bin is on another disk
+    assert inv.freeable_gb(items, on=other) == 2
 
 
 # ---------- scan ----------
@@ -107,7 +112,7 @@ def test_scan_finds_hub_installs_models_folders_and_recipes(tmp_path):
     assert found["hub:vid"].hub and found["hub:vid"].size_bytes == 10 and found["hub:vid"].project == "C:/p"
     assert found["comfy:vae/mine.safetensors"].depends == ["workflow make"]
     assert found["hub:vid"].depends == ["tool model3d"]
-    assert found["hub:vid"].token == install.files_token([str(hub_file)])
+    assert found["hub:vid"].token == install.confirm_token(log, "vid")
     assert found[f"recipe:{venv}"].depends == ["recipe dan_voice", "project type social"]
     assert found[f"recipe:{venv}"].size_bytes == 8
     assert found["ollama:qwen"].depends and found["folder:old-thing"].size_bytes == 5

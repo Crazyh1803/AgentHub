@@ -5,6 +5,7 @@ import inspect
 from html import escape
 import dataclasses
 import json
+import re
 import sys
 import threading
 import time
@@ -1763,17 +1764,27 @@ def _add_finder_notes(steps: list, folder: Path) -> None:
     for step in needing:
         found = toolfinder.resolve(step.needs, catalog, finder_settings, toolfinder.machine, workflow_found)
         step.note += f" Catalog: {found.note(step.needs)}."
-        if found.kind == toolfinder.NO_FIT and any("kept free" in why for why in found.why_not):
-            freeable = inventory.freeable_gb(inventory.load(_inventory_file())[1],
-                                             on=toolfinder.target(found.option or _first_free(catalog, step.needs),
-                                                                  finder_settings))
+        target = _disk_short_target(found, catalog.get(step.needs, []), finder_settings)
+        if target is not None:
+            freeable = inventory.freeable_gb(inventory.load(_inventory_file())[1], on=target)
             if freeable >= 0.1:
                 step.note += (f" Removing the unused, superseded and orphan items in Settings >"
                               f" Tools & disk would free {freeable:.1f} GB.")
 
 
-def _first_free(catalog: dict, capability: str):
-    return next((o for o in catalog.get(capability, []) if o.free), toolfinder.Option(id="", what="", free=True))
+def _disk_short_target(found, options: list, finder_settings) -> Path | None:
+    """The install folder of the first free option that doesn't fit only
+    because of disk space (None if none does, or it has no folder)."""
+    if found.kind != toolfinder.NO_FIT:
+        return None
+    for option in options:
+        folder = toolfinder.target(option, finder_settings) if option.free else None
+        if folder is None:
+            continue
+        reasons = toolfinder.fits(option, toolfinder.machine(folder), finder_settings.min_free_gb)
+        if reasons and all("kept free" in why for why in reasons):
+            return folder
+    return None
 
 
 def _route_agent_step(project, task_type: str, exclude: frozenset | set = frozenset(),
@@ -2104,7 +2115,10 @@ def refresh_inventory() -> bool:
 def _scan_loop() -> None:
     """Scan at startup and whenever the cache gets stale while the hub runs."""
     while True:
-        _scan_if_stale()
+        try:
+            _scan_if_stale()
+        except Exception as exc:     # a scan must never stop the hub; try again later
+            print(f"Agent Hub: the Tools & disk scan failed: {exc}", file=sys.stderr)
         time.sleep(600)
 
 
@@ -2114,16 +2128,14 @@ def _scan_if_stale() -> None:
     scanned_at, _ = inventory.load(_inventory_file())
     hours = inventory.load_settings(SETTINGS_FILE).scan_hours
     log = toolfinder.install_log(toolfinder.load_settings())
+    scanned = inventory.when(scanned_at)
     try:
-        changed = log is not None and scanned_at != "" and (
-            datetime.fromtimestamp(log.stat().st_mtime, timezone.utc) > datetime.fromisoformat(scanned_at))
-    except (OSError, ValueError):
+        changed = log is not None and scanned is not None and (
+            datetime.fromtimestamp(log.stat().st_mtime, timezone.utc) > scanned)
+    except OSError:
         changed = False
     if changed or inventory.stale(scanned_at, datetime.now(timezone.utc), hours):
-        try:
-            refresh_inventory()
-        except Exception as exc:     # a scan must never stop the hub
-            print(f"Agent Hub: the Tools & disk scan failed: {exc}", file=sys.stderr)
+        refresh_inventory()
 
 
 def _disk_folders() -> list[tuple[str, Path]]:
@@ -2147,7 +2159,7 @@ def _current_token(option_id: str) -> str:
     not the cached scan); the installer checks it again under its locks."""
     log = toolfinder.install_log(toolfinder.load_settings())
     try:
-        return installer_cli.files_token(installer_cli.current_files(log, option_id)) if log else ""
+        return installer_cli.confirm_token(log, option_id) if log else ""
     except installer_cli.InstallError:
         return ""
 
@@ -2205,7 +2217,7 @@ def remove_tool(request: Request, background: BackgroundTasks, option_id: str,
         error = f"{option_id} isn't a tool the hub installed. Scan again."
     elif row["blocked"]:
         error = f"Not now: {row['blocked']}. Try again when it has finished."
-    elif files != _current_token(option_id):
+    elif not re.fullmatch(r"[0-9a-f]{64}", files) or files != _current_token(option_id):
         error = (f"{option_id}'s files changed since this page was shown. Scan now, check what Remove "
                  "will delete, and try again.")
     elif row["project"] is None:

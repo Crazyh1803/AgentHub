@@ -690,7 +690,7 @@ def test_uninstall_deletes_nothing_if_the_files_changed_since_confirmed(setup, c
     log = setup.tools / "installs.jsonl"
     assert setup(catalog_text(), "--id", "vid", "--uninstall", "--expect", "0" * 64) == 4
     assert dest.exists() and "changed since you confirmed" in capsys.readouterr().err
-    token = install.files_token(install.current_files(log, "vid"))
+    token = install.confirm_token(log, "vid")
     assert setup(catalog_text(), "--id", "vid", "--uninstall", "--expect", token) == 0
     assert not dest.exists()
 
@@ -711,3 +711,14 @@ def test_the_journal_lives_in_comfyuis_folder_without_a_tools_root(tmp_path):
     assert tf.install_log(settings) == tmp_path / "models" / "installs.jsonl"
     assert tf.install_log(tf.Settings()) is None
     assert tf.install_log(tf.Settings(comfyui_models=tmp_path, tools_root=tmp_path / "t")) == tmp_path / "t" / "installs.jsonl"
+
+
+def test_a_reinstall_at_the_same_paths_needs_a_new_confirmation(setup, capsys):
+    log = setup.tools / "installs.jsonl"
+    assert setup(catalog_text(), "--id", "vid") == 0
+    old = install.confirm_token(log, "vid")
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    assert setup(catalog_text(), "--id", "vid") == 0                  # same path, a new install
+    assert install.confirm_token(log, "vid") != old
+    assert setup(catalog_text(), "--id", "vid", "--uninstall", "--expect", old) == 4
+    assert (setup.models / "diffusion_models" / "m.safetensors").exists()

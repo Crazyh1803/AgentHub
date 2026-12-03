@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
     parser.add_argument("--id", required=True)
     parser.add_argument("--uninstall", action="store_true")
     parser.add_argument("--expect", default="",
-                        help="with --uninstall: the files_token() of the files the person confirmed; "
+                        help="with --uninstall: the confirm_token() of the files the person confirmed; "
                              "nothing is deleted if they changed since")
     parser.add_argument("--legacy", action="store_true",
                         help="with --uninstall: also delete files logged before identities were, "
@@ -134,7 +134,7 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
                                            "isn't settled yet; nothing was changed, try again", 4)
                 if args.uninstall:
                     with comfy_lock():      # no ComfyUI job (any project, agent or ak-comfy) meanwhile
-                        if args.expect and files_token(current_files(log, option.id)) != args.expect:
+                        if args.expect and confirm_token(log, option.id) != args.expect:
                             raise InstallError(f"{option.id}'s files changed since you confirmed; "
                                                "scan again and confirm what is there now", 4)
                         uninstall(option, pairs, log, done, legacy=args.legacy)
@@ -632,10 +632,14 @@ def current_files(log: Path, option_id: str) -> list[str]:
     return sorted(f for f in written_by_installer(log, option_id) if Path(f).is_file())
 
 
-def files_token(files: list[str]) -> str:
-    """What a Remove confirmation was for: the exact list of files."""
-    joined = "\n".join(sorted(os.path.normcase(f) for f in files))
-    return hashlib.sha256(joined.encode("utf-8")).hexdigest()
+def confirm_token(log: Path, option_id: str) -> str:
+    """What a Remove confirmation was for: the files still there, each with
+    the install that logged it (sha256, file ID and the random mark), so a
+    reinstall at the same paths needs a new confirmation."""
+    ours = written_by_installer(log, option_id)
+    parts = [[os.path.normcase(f), ours[f].get("sha256"), ours[f].get("dev"), ours[f].get("ino"),
+              ours[f].get("mark")] for f in current_files(log, option_id)]
+    return hashlib.sha256(json.dumps(sorted(parts)).encode("utf-8")).hexdigest()
 
 
 def written_by_installer(log: Path, option_id: str) -> dict[str, dict]:

@@ -48,13 +48,14 @@ class Item:
     kind: str                   # hub, comfy, ollama, recipe, folder
     name: str
     paths: list[str] = field(default_factory=list)
+    sizes: list[int] = field(default_factory=list)      # each path's size, same order
     size_bytes: int = 0
     hub: bool = False           # installed by the hub: Remove can delete it
     catalog_id: str = ""
     project: str = ""           # the project folder its install ran in ("" if unknown)
     installed_at: str = ""      # ISO time, hub installs
     use_keys: list[str] = field(default_factory=list)   # what usage() records count for it
-    token: str = ""             # hub installs: install.files_token() of paths, for Remove
+    token: str = ""             # hub installs: install.confirm_token(), for Remove
     explained: bool = False     # a catalog entry or install accounts for it
     depends: list[str] = field(default_factory=list)
     last_used: str = ""
@@ -114,12 +115,17 @@ def _hub_items(src: Sources) -> list[Item]:
             return []
         if not present:
             continue
+        sizes = [_size(Path(p)) for p in present]
+        try:
+            token = install.confirm_token(src.log, option_id)
+        except install.InstallError:
+            token = ""
         items.append(Item(
-            key=f"hub:{option_id}", kind="hub", name=option_id, paths=present,
-            size_bytes=sum(_size(Path(p)) for p in present), hub=True, catalog_id=option_id,
+            key=f"hub:{option_id}", kind="hub", name=option_id, paths=present, sizes=sizes,
+            size_bytes=sum(sizes), hub=True, catalog_id=option_id,
             project=info[option_id]["project"], installed_at=info[option_id]["time"],
             use_keys=[f"file:{Path(p).name.lower()}" for p in present], explained=True,
-            token=install.files_token(present)))
+            token=token))
     return items
 
 
@@ -147,8 +153,9 @@ def _comfy_items(models: Path | None, claimed: set[str], catalog_files: set[str]
         if os.path.normcase(str(path)) in claimed:
             continue
         relative = path.relative_to(models).as_posix()
+        size = _size(path)
         items.append(Item(key=f"comfy:{relative}", kind="comfy", name=relative, paths=[str(path)],
-                          size_bytes=_size(path), use_keys=[f"file:{path.name.lower()}"],
+                          sizes=[size], size_bytes=size, use_keys=[f"file:{path.name.lower()}"],
                           explained=path.name.lower() in catalog_files))
     return items
 
@@ -168,8 +175,9 @@ def _recipe_items(recipes: dict[str, str]) -> list[Item]:
         folder = _program_folder(executable)
         if folder is not None:
             folders.setdefault(str(folder), []).append(name)
+    sized = {folder: _folder_size(Path(folder)) for folder in folders}
     return [Item(key=f"recipe:{folder}", kind="recipe", name=Path(folder).name, paths=[folder],
-                 size_bytes=_folder_size(Path(folder)), use_keys=[f"tool:{n}" for n in names],
+                 sizes=[sized[folder]], size_bytes=sized[folder], use_keys=[f"tool:{n}" for n in names],
                  explained=True, depends=[f"recipe {n}" for n in sorted(names)])
             for folder, names in folders.items()]
 
@@ -198,7 +206,7 @@ def _folder_items(root: Path | None, listed: set[str]) -> list[Item]:
             continue
         size = _folder_size(child) if child.is_dir() else _size(child)
         items.append(Item(key=f"folder:{child.name}", kind="folder", name=child.name,
-                          paths=[str(child)], size_bytes=size))
+                          paths=[str(child)], sizes=[size], size_bytes=size))
     return items
 
 
@@ -407,8 +415,12 @@ def judge(items: list[Item], uses: dict[str, str], installed_ids: set[str], cata
             item.verdict, item.reason = UNKNOWN, "installed outside the hub, never seen used"
 
 
-def _when(value: str) -> datetime | None:
-    return datetime.fromisoformat(value) if _iso(value) else None
+def when(value: str) -> datetime | None:
+    """A stored time, timezone-aware (naive ones are UTC); None if unreadable."""
+    return datetime.fromisoformat(_iso(value)) if _iso(value) else None
+
+
+_when = when
 
 
 def freeable_gb(items: list[Item], on: Path | None = None) -> float:
@@ -416,16 +428,19 @@ def freeable_gb(items: list[Item], on: Path | None = None) -> float:
     `on`, only those on that folder's disk. A path inside another counted
     one is counted once."""
     device = _device(on) if on is not None else None
+    if on is not None and device is None:
+        return 0.0
+    pairs = [(os.path.normcase(os.path.abspath(path)), path, size) for item in items
+             if item.verdict in CLEANABLE for path, size in zip(item.paths, item.sizes)]
     counted: list[str] = []
     total = 0
-    for item in sorted((i for i in items if i.verdict in CLEANABLE and i.paths), key=lambda i: len(i.paths[0])):
-        paths = [os.path.normcase(os.path.abspath(p)) for p in item.paths]
-        if on is not None and (device is None or _device(Path(item.paths[0])) != device):
+    for key, path, size in sorted(pairs, key=lambda pair: len(pair[0])):    # folders before what is in them
+        if on is not None and _device(Path(path)) != device:
             continue
-        if any(p == c or p.startswith(c.rstrip(os.sep) + os.sep) for p in paths for c in counted):
+        if any(key == c or key.startswith(c.rstrip(os.sep) + os.sep) for c in counted):
             continue
-        counted += paths
-        total += item.size_bytes
+        counted.append(key)
+        total += size
     return total / GB
 
 

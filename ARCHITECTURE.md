@@ -1094,8 +1094,10 @@ installer writes it (`toolfinder.install_log()`: `tools_root`, else
 ComfyUI's models folder). **Remove** is offered only for hub installs: an
 `installer` run with `action=uninstall` in the project that installed it
 (the journal records the project folder), after a confirm naming the files.
-The button sends `install.files_token()` of those files; the route checks it
-against the log, and the installer checks it again (`expect=`) while holding
+The button sends `install.confirm_token()` (the files still there, each with
+its install's sha256, file ID and mark, so a reinstall at the same paths
+needs a new confirm); the route refuses a missing or different token, and
+the installer checks it again (`expect=`) while holding
 its own lock and the machine-wide heavy-job lock as `comfy`, which every
 ComfyUI job takes (comfyui, model3d, agents' MCP calls, ak-comfy), so
 nothing is deleted while one runs or if the files changed since the confirm.
@@ -1103,8 +1105,9 @@ The panel also refuses while a plan, a comfyui, model3d or installer run is
 active. Everything else says it wasn't installed by the hub. The header
 shows a line when free disk at ComfyUI's models or `tools_root` is under
 `min_free_gb`, and a plan step whose free option doesn't fit for disk says
-what removing the unused, superseded and orphan items on that disk would
-free (a path inside another counted once).
+what removing the unused, superseded and orphan items on the disk of the
+first free option that is short only of disk would free (each path counted
+once, a path inside a counted folder not again).
 
 **Making a plan** (step 3): the Plans panel on the project page
 (`_plans.html`, `POST /projects/<id>/plans`) asks a cheap agent, not Qwen
