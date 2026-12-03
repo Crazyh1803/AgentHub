@@ -31,7 +31,8 @@ video_generation:
 
 def entries(setup):
     lines = (setup.tools / "installs.jsonl").read_text(encoding="utf-8").splitlines()
-    return [json.loads(line) for line in lines]
+    logged = [json.loads(line) for line in lines]
+    return [e for e in logged if e["action"] not in ("temp", "temp_done")]
 
 
 @pytest.fixture
@@ -86,7 +87,7 @@ def test_a_hash_mismatch_deletes_the_file_and_fails(setup, capsys):
     assert setup(catalog_text(sha="0" * 64), "--id", "vid") == 4
     assert not list(setup.models.rglob("*m.safetensors*"))
     assert "doesn't match the catalog" in capsys.readouterr().err
-    assert not (setup.tools / "installs.jsonl").exists()
+    assert entries(setup) == []
 
 
 def test_an_entry_with_no_hash_prints_the_one_it_got(setup, capsys):
@@ -306,6 +307,21 @@ def test_a_journal_that_cant_be_written_fails_and_removes_the_file(setup, monkey
     assert not (setup.models / "diffusion_models" / "m.safetensors").exists()
 
 
+def test_a_failed_log_write_never_removes_a_file_swapped_in(setup, monkeypatch):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
+    real = install.journal
+
+    def swap_then_fail(log, action, *args):
+        if action == "install":
+            dest.unlink()
+            dest.write_bytes(b"someone else's")
+            raise install.InstallError("the install log couldn't be written", 4)
+        real(log, action, *args)
+    monkeypatch.setattr(install, "journal", swap_then_fail)
+    assert setup(catalog_text(), "--id", "vid") == 4
+    assert dest.read_bytes() == b"someone else's"
+
+
 def test_a_copy_put_back_by_hand_is_not_uninstalled(setup, capsys):
     dest = setup.models / "diffusion_models" / "m.safetensors"
     assert setup(catalog_text(), "--id", "vid") == 0
@@ -348,12 +364,38 @@ def test_a_run_that_died_after_publishing_is_settled_next_time(setup, monkeypatc
     assert "RECOVERED" in out and "DELETED" in out and not dest.exists()
 
 
-def test_a_dead_runs_partial_file_is_removed_before_the_next_install(setup):
-    left = setup.models / "diffusion_models" / ".m.safetensors.abc.partial"
-    left.parent.mkdir(parents=True)
-    left.write_bytes(b"x" * 100)
+def test_only_logged_temporary_files_of_a_dead_run_are_cleaned_up(setup):
+    folder = setup.models / "diffusion_models"
+    folder.mkdir(parents=True)
+    left, users = folder / ".m.safetensors.abc.partial", folder / ".m.safetensors.mine.partial"
+    held, dest = folder / ".m.safetensors.x.uninstall", folder / "m.safetensors"
+    for path in (left, users, held):
+        path.write_bytes(b"x" * 100)
+    install._temp(setup.tools / "installs.jsonl", "vid", left)
+    install._temp(setup.tools / "installs.jsonl", "vid", held, back=dest)
+    setup(catalog_text(), "--id", "vid", "--uninstall")
+    assert not left.exists() and users.exists()
+    assert not held.exists() and dest.read_bytes() == b"x" * 100  # put back
+
+
+def test_a_failed_check_during_uninstall_puts_the_file_back(setup, monkeypatch):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
     assert setup(catalog_text(), "--id", "vid") == 0
-    assert not left.exists()
+
+    def unreadable(path):
+        raise OSError("read error")
+    monkeypatch.setattr(install, "sha256", unreadable)
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 4
+    assert dest.read_bytes() == DATA
+    assert not list(dest.parent.glob(".*"))
+
+
+def test_an_entry_after_a_torn_log_line_is_readable(setup):
+    setup.tools.mkdir()
+    (setup.tools / "installs.jsonl").write_text('{"action": "inst', encoding="utf-8")
+    assert setup(catalog_text(), "--id", "vid") == 0
+    assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
+    assert not (setup.models / "diffusion_models" / "m.safetensors").exists()
 
 
 def test_a_log_that_cant_be_read_stops_uninstall(setup, capsys):
@@ -379,7 +421,7 @@ def test_a_body_cut_off_mid_chunk_is_retried(setup):
 
 
 @pytest.mark.parametrize("value, wait", [
-    ("7", 7.0), ("-3", None), ("nan", None), ("soon", None), ("", None),
+    ("7", 7.0), ("-3", None), ("\u00b2", None), ("nan", None), ("soon", None), ("", None),
     ("Thu, 03 Dec 2026 12:00:30 GMT", 30.0), ("Thu, 03 Dec 2026 11:00:00 GMT", 0.0),
 ])
 def test_retry_after_takes_seconds_or_a_date(value, wait):

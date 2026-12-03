@@ -21,8 +21,9 @@ in `<tools_root>/installs.jsonl`: the files the installer itself wrote, with
 their sha256, size and file identity (device and inode). A file is logged as
 "pending" before it is put in place and as "install" after; a run that died
 in between is settled at the next run (under the lock) by that identity.
-Leftover temporary files of a dead run are removed before the next install
-of that option. The automatic-install limit reads the log, and uninstall
+Every temporary file (a download, a file moved aside to uninstall) is
+logged before it exists; one a dead run left is removed, or put back where
+it came from, at the next run. Only those logged paths are ever touched. The automatic-install limit reads the log, and uninstall
 deletes only those files, and only while they are the same file, unchanged:
 a model that was already there, or a copy put back by hand, is never deleted.
 
@@ -38,6 +39,7 @@ import http.client
 import json
 import os
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -158,10 +160,6 @@ def destinations(option: toolfinder.Option, folder: Path) -> list[tuple[dict, Pa
 
 def install(option, folder: Path, min_free_gb: float, opener, log: Path, done: list[dict]) -> None:
     pairs = destinations(option, folder)
-    for _, dest in pairs:       # a dead run's temporary files (we hold the lock: none are live)
-        if dest.parent.is_dir():
-            for left in dest.parent.glob(f".{dest.name}.*.partial"):
-                left.unlink(missing_ok=True)
     missing = [(entry, dest) for entry, dest in pairs if not dest.is_file()]
     need_gb = sum(toolfinder._number(entry.get("size_gb")) or 0 for entry, _ in missing)
     check_room(folder, need_gb, min_free_gb)
@@ -179,7 +177,8 @@ def install(option, folder: Path, min_free_gb: float, opener, log: Path, done: l
         try:
             journal(log, "install", option.id, [item])
         except InstallError:
-            dest.unlink(missing_ok=True)    # never leave a file the hub can't account for
+            if _same_file(dest, item):      # never leave a file the hub can't account for
+                dest.unlink(missing_ok=True)
             raise
         done.append(item)
 
@@ -231,6 +230,7 @@ def _fetch(url: str, dest: Path, expected: str, size_gb: float | None, min_free_
     digest, size, next_check = hashlib.sha256(), 0, ROOM_EVERY
     print(f"GET {url}", flush=True)
     try:
+        _temp(log, option_id, temp)
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with os.fdopen(handle, "wb") as out, opener(request, timeout=60) as response:
             length = _length(response)
@@ -273,6 +273,7 @@ def _fetch(url: str, dest: Path, expected: str, size_gb: float | None, min_free_
         raise Retry(str(exc) or type(exc).__name__) from None
     finally:
         temp.unlink(missing_ok=True)
+        _temp_done(log, option_id, temp)
     print(f"FILE {dest} {size / GB:.2f} GB sha256 {got}"
           + ("" if expected else " (not in the catalog yet: check it, then add it)"), flush=True)
     return item
@@ -290,7 +291,7 @@ def _retry_after(exc, now: datetime | None = None) -> float | None:
     missing or malformed (then the usual backoff applies)."""
     headers = getattr(exc, "headers", None)
     value = str(headers.get("Retry-After") or "").strip() if headers is not None else ""
-    if value.isdigit():
+    if re.fullmatch(r"[0-9]+", value):
         return float(value)
     try:
         when = email.utils.parsedate_to_datetime(value)
@@ -356,12 +357,20 @@ def settle_pending(log: Path) -> None:
     """A run that died between "pending" and "install": the file counts as
     the hub's only if it is that same file with that sha256."""
     open_items: dict[tuple, dict] = {}
+    temps: dict[str, tuple[str, dict]] = {}
     for action, option_id, item in _items(read_journal(log)):
         key = (option_id, item["file"])
         if action == "pending":
             open_items[key] = item
         elif action in ("install", "abort"):
             open_items.pop(key, None)
+        elif action == "temp":
+            temps[item["file"]] = (option_id, item)
+        elif action == "temp_done":
+            temps.pop(item["file"], None)
+    for file, (option_id, item) in temps.items():
+        _settle_temp(Path(file), item.get("back"))
+        _temp_done(log, option_id, Path(file))
     for (option_id, file), item in open_items.items():
         path = Path(file)
         try:
@@ -373,6 +382,39 @@ def settle_pending(log: Path) -> None:
             print(f"RECOVERED {path}: put in place by a run that stopped before logging it")
         else:
             journal(log, "abort", option_id, [item])
+
+
+def _temp(log: Path, option_id: str, path: Path, back: Path | None = None) -> None:
+    """Log a temporary file before it exists, so only it is ever cleaned up."""
+    journal(log, "temp", option_id, [{"file": str(path), **({"back": str(back)} if back else {})}])
+
+
+def _temp_done(log: Path, option_id: str, path: Path) -> None:
+    try:
+        journal(log, "temp_done", option_id, [{"file": str(path)}])
+    except InstallError:
+        pass                    # the next run checks it again: harmless
+
+
+def _settle_temp(path: Path, back: str | None) -> None:
+    """A temporary file a dead run left: a download is removed, a file moved
+    aside to uninstall goes back where it was."""
+    if not path.is_file():
+        return
+    if back:
+        _put_back(path, Path(back))
+    else:
+        path.unlink()
+        print(f"REMOVED {path}: left by a run that stopped")
+
+
+def _put_back(held: Path, dest: Path) -> None:
+    try:
+        os.link(held, dest)     # never over a file that appeared meanwhile
+        held.unlink()
+        print(f"RESTORED {dest}")
+    except FileExistsError:
+        print(f"KEPT {held}: {dest} appeared meanwhile, so it stays under that name")
 
 
 def _same_file(path: Path, item: dict) -> bool:
@@ -405,7 +447,7 @@ def uninstall(option, folder: Path, log: Path, done: list[dict]) -> None:
         if not dest.is_file():
             continue
         item = ours.get(str(dest))
-        if item and _same_file(dest, item) and _remove_if_ours(dest, item):
+        if item and _same_file(dest, item) and _remove_if_ours(dest, item, log, option.id):
             print(f"DELETED {dest}")
             journal(log, "uninstall", option.id, [{"file": str(dest)}])
             done.append({"file": str(dest)})
@@ -415,20 +457,23 @@ def uninstall(option, folder: Path, log: Path, done: list[dict]) -> None:
         print(f"Nothing of {option.id} that the hub installed is there.")
 
 
-def _remove_if_ours(dest: Path, item: dict) -> bool:
+def _remove_if_ours(dest: Path, item: dict, log: Path, option_id: str) -> bool:
     """Move the file aside first, so what is checked is what gets deleted;
-    put it back if it isn't the hub's."""
+    put it back if it isn't the hub's or the check fails. The move is logged
+    first, so a run that dies meanwhile puts it back next time."""
     held = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.uninstall")
+    _temp(log, option_id, held, back=dest)
     os.rename(dest, held)
-    if _same_file(held, item) and sha256(held) == item["sha256"]:
-        held.unlink()
-        return True
+    deleted = False
     try:
-        os.link(held, dest)     # never over a file that appeared meanwhile
-        held.unlink()
-    except FileExistsError:
-        print(f"KEPT {held}: {dest} appeared meanwhile, so it stays under that name")
-    return False
+        if _same_file(held, item) and sha256(held) == item["sha256"]:
+            held.unlink()
+            deleted = True
+    finally:
+        if not deleted:
+            _put_back(held, dest)
+        _temp_done(log, option_id, held)
+    return deleted
 
 
 @contextmanager
@@ -474,8 +519,12 @@ def journal(log: Path, action: str, option_id: str, files: list[dict]) -> None:
              "new_gb": round(sum(item.get("bytes", 0) for item in files) / GB, 4), "files": files}
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
-        with open(log, "a", encoding="utf-8") as out:
-            out.write(json.dumps(entry) + "\n")
+        with open(log, "a+b") as out:
+            if out.seek(0, os.SEEK_END):
+                out.seek(-1, os.SEEK_END)
+                if out.read(1) != b"\n":
+                    out.write(b"\n")      # a line cut off by a killed run stays apart
+            out.write((json.dumps(entry) + "\n").encode("utf-8"))
             out.flush()
             os.fsync(out.fileno())
     except OSError as exc:

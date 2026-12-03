@@ -1034,8 +1034,12 @@ bytes, file identity: device and inode) as "pending" before it is put in
 place and "install" after; if that line can't be written the file is
 removed and the run fails. A run killed in between is settled at the next
 run, under the lock: the file counts as installed only if it is that same
-file with that sha256. A dead run's temporary files are removed before the
-next install of that option. A log that can't be read stops the run. The
+file with that sha256. Each temporary file (a download, a file moved aside
+to uninstall) is logged before it exists; one a dead run left is removed or
+put back at the next run, and no other file is touched. A log that can't be
+read stops the run; a line cut off by a killed run is kept apart from the
+next one. A failed log write removes the new file only if it is still that
+same file. The
 project's `notes/installs.md` gets one line per run, for people. Uninstall
 deletes only files an install logged that are still the same file with that
 sha256 (moved aside first, checked, then deleted or put back), so a model
