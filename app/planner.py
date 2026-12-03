@@ -88,7 +88,7 @@ def load_config(path: Path = CONFIG_FILE) -> PlannerConfig:
         for type_name, entries in rules.items():
             config.rules[str(type_name)] = [
                 Rule(str(entry["worker"]).lower(), tuple(str(word).lower() for word in entry.get("words") or []))
-                for entry in entries or []
+                for entry in (entries if isinstance(entries, list) else [])
                 if isinstance(entry, dict) and entry.get("worker") and isinstance(entry.get("words"), list)
             ]
     return config

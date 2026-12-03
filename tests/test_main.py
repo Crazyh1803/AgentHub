@@ -968,3 +968,25 @@ def test_no_tool_hint_otherwise(client, fake_tool, nudge_rules, data):
 def test_no_tool_hint_for_a_tool_that_is_down(client, fake_tool, nudge_rules, monkeypatch):
     monkeypatch.setattr(main, "tool_health", {"faketool": False})
     assert "data-nudge-tool" not in client.post("/projects/1/brief", data=_preview()).text
+
+
+def test_a_description_alone_can_bring_the_hint(client, fake_tool, nudge_rules):
+    data = _preview(title="The bracket") | {"description": "Render it at 40 mm"}
+    assert 'data-nudge-tool="faketool"' in client.post("/projects/1/brief", data=data).text
+
+
+def test_no_tool_hint_for_a_tool_the_hub_may_not_run(client, fake_tool, nudge_rules):
+    fake_tool.write_text("faketool:\n  can_drive: [claude_code]\n", encoding="utf-8")
+    assert "data-nudge-tool" not in client.post("/projects/1/brief", data=_preview()).text
+
+
+def test_no_tool_hint_for_a_recipe_the_type_doesnt_list(client, recipe_tool, monkeypatch):
+    from app.planner import PlannerConfig, Rule
+    config = PlannerConfig()
+    config.rules = {"3d-print": [Rule("writer", ("write",))]}
+    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    data = _preview(title="Write the notes")
+    assert "data-nudge-tool" not in client.post("/projects/1/brief", data=data).text
+    recipe_tool.write_text(recipe_tool.read_text(encoding="utf-8").replace("tools: [", "tools: [writer, "),
+                           encoding="utf-8")
+    assert 'data-nudge-tool="writer"' in client.post("/projects/1/brief", data=data).text

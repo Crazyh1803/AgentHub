@@ -288,3 +288,10 @@ def test_the_shipped_dan_recipes_load_with_their_args(tmp_path):
     assert args(voice, script="s.yaml", lines="4")[-2:] == ["--lines", "4"]
     rendered = args(video, script="s.yaml")
     assert "--overwrite" in rendered and "--out" not in rendered
+
+
+def test_a_rule_group_that_isnt_a_list_is_skipped(tmp_path):
+    path = tmp_path / "planner.yaml"
+    path.write_text("rules:\n  default: 1\n  social: [{worker: dan_video, words: [dan video]}]\n", encoding="utf-8")
+    config = load_config(path)
+    assert config.rules["default"] == [] and config.rules["social"][0].worker == "dan_video"

@@ -1324,12 +1324,14 @@ def _task_context(form: dict, project) -> dict:
 def _tool_nudge(form: dict, project, allowed: list[str]) -> dict | None:
     """With the agent on auto, a hint when the planner's keyword rules say
     the task looks like a job for a tool this project may run, and it is up:
-    {"tool", "word"}. Only a hint; nothing switches by itself."""
+    {"tool", "word"}. Only a tool the hub may run (as on the preview). Only
+    a hint; nothing switches by itself."""
     if form.get("agent", AUTO) != AUTO:
         return None
     text = form.get("title", "") + "\n" + form.get("description", "")
     rules = planner.load_config().rules_for(project["type"])
-    usable = [rule for rule in rules if rule.worker in allowed and tool_health.get(rule.worker)]
+    usable = [rule for rule in rules if rule.worker in allowed and tool_health.get(rule.worker)
+              and "hub" in _drivers(project, rule.worker)]
     found = planner.suggest_worker(text, usable)
     return {"tool": found[0], "word": found[1]} if found else None
 
