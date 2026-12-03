@@ -1035,8 +1035,8 @@ place and "install" after; if that line can't be written the file is
 removed and the run fails. A run killed in between is settled at the next
 run, under the lock: the file counts as installed only if it is that same
 file with that sha256. Each temporary file (a download, a file moved aside
-to uninstall) is logged before it exists; one a dead run left is removed or
-put back at the next run, and no other file is touched. A log that can't be
+to uninstall) is logged with its file identity; one a dead run left is
+removed or put back at the next run, only while it is still that file. A log that can't be
 read stops the run; a line cut off by a killed run is kept apart from the
 next one. A failed log write removes the new file only if it is still that
 same file. The

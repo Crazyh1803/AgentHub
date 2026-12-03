@@ -371,11 +371,46 @@ def test_only_logged_temporary_files_of_a_dead_run_are_cleaned_up(setup):
     held, dest = folder / ".m.safetensors.x.uninstall", folder / "m.safetensors"
     for path in (left, users, held):
         path.write_bytes(b"x" * 100)
-    install._temp(setup.tools / "installs.jsonl", "vid", left)
-    install._temp(setup.tools / "installs.jsonl", "vid", held, back=dest)
+    install._temp(setup.tools / "installs.jsonl", "vid", left, same_as=left)
+    install._temp(setup.tools / "installs.jsonl", "vid", held, back=dest, same_as=held)
     setup(catalog_text(), "--id", "vid", "--uninstall")
     assert not left.exists() and users.exists()
     assert not held.exists() and dest.read_bytes() == b"x" * 100  # put back
+
+
+def test_a_logged_temporary_path_holding_another_file_is_left_alone(setup):
+    folder = setup.models / "diffusion_models"
+    folder.mkdir(parents=True)
+    left = folder / ".m.safetensors.abc.partial"
+    left.write_bytes(b"x")
+    install._temp(setup.tools / "installs.jsonl", "vid", left, same_as=left)
+    left.unlink()
+    left.write_bytes(b"someone else's")                           # another file at that path
+    setup(catalog_text(), "--id", "vid", "--uninstall")
+    assert left.read_bytes() == b"someone else's"
+
+
+def test_a_restore_that_stopped_after_linking_is_finished(setup, capsys):
+    folder = setup.models / "diffusion_models"
+    folder.mkdir(parents=True)
+    held, dest = folder / ".m.safetensors.x.uninstall", folder / "m.safetensors"
+    held.write_bytes(DATA)
+    install._temp(setup.tools / "installs.jsonl", "vid", held, back=dest, same_as=held)
+    install.os.link(held, dest)                                   # died before unlinking held
+    setup(catalog_text(), "--id", "vid", "--uninstall")
+    assert dest.read_bytes() == DATA and not held.exists()
+
+
+def test_a_temp_file_that_cant_be_logged_is_removed_and_closed(setup, monkeypatch):
+    real = install.journal
+
+    def no_temp(log, action, *args):
+        if action == "temp":
+            raise install.InstallError("the install log couldn't be written", 4)
+        real(log, action, *args)
+    monkeypatch.setattr(install, "journal", no_temp)
+    assert setup(catalog_text(), "--id", "vid") == 4
+    assert not list((setup.models / "diffusion_models").iterdir())
 
 
 def test_a_failed_check_during_uninstall_puts_the_file_back(setup, monkeypatch):

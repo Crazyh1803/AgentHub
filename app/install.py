@@ -227,10 +227,15 @@ def _fetch(url: str, dest: Path, expected: str, size_gb: float | None, min_free_
     dest.parent.mkdir(parents=True, exist_ok=True)
     handle, temp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".partial")
     temp = Path(temp_name)
+    try:
+        _temp(log, option_id, temp, same_as=temp)
+    except BaseException:
+        os.close(handle)
+        temp.unlink(missing_ok=True)
+        raise
     digest, size, next_check = hashlib.sha256(), 0, ROOM_EVERY
     print(f"GET {url}", flush=True)
     try:
-        _temp(log, option_id, temp)
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with os.fdopen(handle, "wb") as out, opener(request, timeout=60) as response:
             length = _length(response)
@@ -369,7 +374,7 @@ def settle_pending(log: Path) -> None:
         elif action == "temp_done":
             temps.pop(item["file"], None)
     for file, (option_id, item) in temps.items():
-        _settle_temp(Path(file), item.get("back"))
+        _settle_temp(Path(file), item)
         _temp_done(log, option_id, Path(file))
     for (option_id, file), item in open_items.items():
         path = Path(file)
@@ -384,9 +389,14 @@ def settle_pending(log: Path) -> None:
             journal(log, "abort", option_id, [item])
 
 
-def _temp(log: Path, option_id: str, path: Path, back: Path | None = None) -> None:
-    """Log a temporary file before it exists, so only it is ever cleaned up."""
-    journal(log, "temp", option_id, [{"file": str(path), **({"back": str(back)} if back else {})}])
+def _temp(log: Path, option_id: str, path: Path, back: Path | None = None,
+          same_as: Path | None = None) -> None:
+    """Log a temporary file with the identity of the file it is (`same_as`),
+    so only that file is ever cleaned up or put back."""
+    item = {"file": str(path), **identity(same_as)}
+    if back:
+        item["back"] = str(back)
+    journal(log, "temp", option_id, [item])
 
 
 def _temp_done(log: Path, option_id: str, path: Path) -> None:
@@ -396,13 +406,13 @@ def _temp_done(log: Path, option_id: str, path: Path) -> None:
         pass                    # the next run checks it again: harmless
 
 
-def _settle_temp(path: Path, back: str | None) -> None:
+def _settle_temp(path: Path, item: dict) -> None:
     """A temporary file a dead run left: a download is removed, a file moved
-    aside to uninstall goes back where it was."""
-    if not path.is_file():
+    aside to uninstall goes back where it was. Only while it is that file."""
+    if not _same_file(path, item):
         return
-    if back:
-        _put_back(path, Path(back))
+    if item.get("back"):
+        _put_back(path, Path(item["back"]))
     else:
         path.unlink()
         print(f"REMOVED {path}: left by a run that stopped")
@@ -414,6 +424,10 @@ def _put_back(held: Path, dest: Path) -> None:
         held.unlink()
         print(f"RESTORED {dest}")
     except FileExistsError:
+        if os.path.samefile(held, dest):    # a restore that stopped after the link
+            held.unlink()
+            print(f"RESTORED {dest}")
+            return
         print(f"KEPT {held}: {dest} appeared meanwhile, so it stays under that name")
 
 
@@ -462,7 +476,7 @@ def _remove_if_ours(dest: Path, item: dict, log: Path, option_id: str) -> bool:
     put it back if it isn't the hub's or the check fails. The move is logged
     first, so a run that dies meanwhile puts it back next time."""
     held = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.uninstall")
-    _temp(log, option_id, held, back=dest)
+    _temp(log, option_id, held, back=dest, same_as=dest)
     os.rename(dest, held)
     deleted = False
     try:
