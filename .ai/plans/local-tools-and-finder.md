@@ -111,6 +111,30 @@ work, done as a hub task in that project, not in the hub repo):
   approved video's timing (same takes in, same cut points out). Old posts
   keep their own scripts; no rewrite of history.
 
+*Built 2026-12-03* (Social Media Manager, merged into
+`codex/digital-dan-dec-02-trend-scripts` as 8063a60; Codex reviewed twice).
+Changed from the draft, and what D2 must know:
+- Files: `dan_script.py` (the format), `dan_voice.py`, `dan_check.py`
+  (runs in `C:/AI/AppsByDanAvatar/bootstrap/Scripts/python.exe`, the only
+  Python with faster-whisper), `dan_video.py`, `gpu_lock.py`,
+  `render_svgs.cjs`. Run with `venv-voice312` (`venv-voice` is broken: its
+  base Python is gone).
+- Takes go to `C:/AI/AppsByDanAvatar/output/<name>/voices`, never the repo.
+- `dan_voice` defaults to the CPU; `--device cuda` takes agent-kit's GPU
+  lock itself. So the `dan_voice` recipe sets no `heavy_job` (the hub
+  would hold the lock and the script would wait on it), or passes
+  `--no-lock` with `heavy_job: voice`. Prefer the latter: the hub's lock
+  also frees Ollama and ComfyUI first.
+- Renders are `<name>.mp4`, `<name>.srt`, `<name>-cover.jpg`,
+  `<name>-contact.jpg`, refused if present without `--overwrite`. The
+  recipe needs an `overwrite` choice param (hub runs are committed, so it
+  can default to yes).
+- Teaser 1's `script.yaml` gives `render_jack.py`'s exact cuts and length
+  from the same takes (test and a real render). Its voice check flagged
+  line 4: heard "that's something like a problem".
+- Gaps: the project's `TEST_CMD` now uses the voice Python (254 -> 260
+  tests, all pass; plain `python` couldn't import numpy).
+
 **D2. Register them.** Add `dan_voice` and `dan_video` recipes, then:
 
 - `types/social.yaml` `tools:` gets both.
