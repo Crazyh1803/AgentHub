@@ -196,6 +196,10 @@ def test_the_installer_tool_builds_its_command(tmp_path):
     assert tool.command_args({"id": "x", "action": "uninstall"}, tmp_path)[-1] == "--uninstall"
     assert tool.command_args({"id": "x", "action": "uninstall-legacy"}, tmp_path)[-2:] == [
         "--uninstall", "--legacy"]
+    assert tool.command_args({"id": "x", "action": "uninstall", "expect": "a" * 64}, tmp_path)[-2:] == [
+        "--expect", "a" * 64]
+    with pytest.raises(ParamError):
+        tool.command_args({"id": "x", "action": "uninstall", "expect": "../x"}, tmp_path)
     for params in ({}, {"id": "a b"}, {"id": "x", "action": "zap"}, {"id": "x", "url": "https://evil"}):
         with pytest.raises(ParamError):
             tool.command_args(params, tmp_path)
@@ -678,3 +682,32 @@ def test_a_stuck_destination_is_matched_whatever_its_case(setup, monkeypatch, ca
     install._temp(setup.tools / "installs.jsonl", "vid", held, back=folder / "M.SAFETENSORS")
     assert setup(catalog_text(), "--id", "vid") == 4
     assert "isn't settled yet" in capsys.readouterr().err
+
+
+def test_uninstall_deletes_nothing_if_the_files_changed_since_confirmed(setup, capsys):
+    dest = setup.models / "diffusion_models" / "m.safetensors"
+    assert setup(catalog_text(), "--id", "vid") == 0
+    log = setup.tools / "installs.jsonl"
+    assert setup(catalog_text(), "--id", "vid", "--uninstall", "--expect", "0" * 64) == 4
+    assert dest.exists() and "changed since you confirmed" in capsys.readouterr().err
+    token = install.files_token(install.current_files(log, "vid"))
+    assert setup(catalog_text(), "--id", "vid", "--uninstall", "--expect", token) == 0
+    assert not dest.exists()
+
+
+def test_uninstall_waits_for_the_gpu_lock_and_gives_up_without_deleting(setup, monkeypatch, tmp_path, capsys):
+    from app import heavy_lock
+    config = heavy_lock.LockConfig(lock_dir=tmp_path / "lock", wait_s=0)
+    monkeypatch.setattr(install.heavy_lock, "load_config", lambda *a, **k: config)
+    assert setup(catalog_text(), "--id", "vid") == 0
+    with heavy_lock.HeavyLock("comfy", config):                  # a ComfyUI job is running
+        assert setup(catalog_text(), "--id", "vid", "--uninstall") == 3
+    assert "heavy job is still running" in capsys.readouterr().err
+    assert (setup.models / "diffusion_models" / "m.safetensors").exists()
+
+
+def test_the_journal_lives_in_comfyuis_folder_without_a_tools_root(tmp_path):
+    settings = tf.Settings(comfyui_models=tmp_path / "models")
+    assert tf.install_log(settings) == tmp_path / "models" / "installs.jsonl"
+    assert tf.install_log(tf.Settings()) is None
+    assert tf.install_log(tf.Settings(comfyui_models=tmp_path, tools_root=tmp_path / "t")) == tmp_path / "t" / "installs.jsonl"

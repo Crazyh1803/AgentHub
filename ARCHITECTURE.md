@@ -1087,16 +1087,24 @@ hub install newer than that), superseded (an installed catalog entry
 `replaces` it), orphan (in `tools_root`, or a ComfyUI file nothing explains;
 ComfyUI's own window may still use it), unused (not used for `keep_days`),
 unknown use (installed outside the hub, never seen used: never called
-unused). Cached in `data/inventory.json`; scanned at startup when older than
-`inventory.scan_hours` and on **Scan now** (htmx only). **Remove** is offered
-only for hub installs: an `installer` run with `action=uninstall` in the
-project that installed it (the journal records the project folder), after a
-confirm naming the files; refused while a plan, a ComfyUI run or an
-installer run is active. Everything else says it wasn't installed by the
-hub. The header shows a line when free disk at ComfyUI's models or
-`tools_root` is under `min_free_gb`, and a plan step whose free option
-doesn't fit for disk says what removing the unused, superseded and orphan
-items would free.
+unused). Cached in `data/inventory.json`; a background loop scans when the
+cache is older than `inventory.scan_hours` or than the install log, and
+**Scan now** (htmx only) scans at once. The install log is where the
+installer writes it (`toolfinder.install_log()`: `tools_root`, else
+ComfyUI's models folder). **Remove** is offered only for hub installs: an
+`installer` run with `action=uninstall` in the project that installed it
+(the journal records the project folder), after a confirm naming the files.
+The button sends `install.files_token()` of those files; the route checks it
+against the log, and the installer checks it again (`expect=`) while holding
+its own lock and the machine-wide heavy-job lock as `comfy`, which every
+ComfyUI job takes (comfyui, model3d, agents' MCP calls, ak-comfy), so
+nothing is deleted while one runs or if the files changed since the confirm.
+The panel also refuses while a plan, a comfyui, model3d or installer run is
+active. Everything else says it wasn't installed by the hub. The header
+shows a line when free disk at ComfyUI's models or `tools_root` is under
+`min_free_gb`, and a plan step whose free option doesn't fit for disk says
+what removing the unused, superseded and orphan items on that disk would
+free (a path inside another counted once).
 
 **Making a plan** (step 3): the Plans panel on the project page
 (`_plans.html`, `POST /projects/<id>/plans`) asks a cheap agent, not Qwen

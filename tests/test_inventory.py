@@ -3,6 +3,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from app import install
 from app import inventory as inv
 from app import toolfinder as tf
 
@@ -58,10 +59,17 @@ def test_unexplained_files_are_orphans_and_outside_installs_unknown():
     assert explained[0] == inv.UNKNOWN and folder[0] == inv.ORPHAN and ollama[0] == inv.UNKNOWN
 
 
-def test_freeable_counts_only_what_can_go():
-    items = [item(key="a", size_bytes=2 * inv.GB), item(key="b", size_bytes=5 * inv.GB, depends=["x"])]
+def test_freeable_counts_only_what_can_go_once_and_on_that_disk(tmp_path, monkeypatch):
+    folder = tmp_path / "tools" / "venv"
+    items = [item(key="a", size_bytes=2 * inv.GB, paths=[str(tmp_path / "a.bin")]),
+             item(key="b", size_bytes=5 * inv.GB, depends=["x"], paths=[str(tmp_path / "b.bin")]),
+             item(key="c", kind="folder", size_bytes=3 * inv.GB, paths=[str(folder)], use_keys=[]),
+             item(key="d", size_bytes=1 * inv.GB, paths=[str(folder / "inner.bin")])]
     inv.judge(items, {}, set(), {}, NOW, 30)
-    assert inv.freeable_gb(items) == 2
+    assert inv.freeable_gb(items) == 5                          # d is inside c: counted once
+    assert inv.freeable_gb(items, on=tmp_path) == 5
+    monkeypatch.setattr(inv, "_device", lambda path: 1 if "tools" in str(path) else 2)
+    assert inv.freeable_gb(items, on=tmp_path / "tools") == 3   # only what is on that disk
 
 
 # ---------- scan ----------
@@ -79,7 +87,7 @@ def test_scan_finds_hub_installs_models_folders_and_recipes(tmp_path):
     (tools / "old-thing" / "a.bin").write_bytes(b"o" * 5)
     log = tools / "installs.jsonl"
     log.write_text(json.dumps({"time": days_ago(1), "action": "install", "id": "vid",
-                               "project": "C:/p", "files": [{"file": str(hub_file)}]}) + "\n",
+                               "project": "C:/p", "files": [{"file": str(hub_file), "sha256": "ab"}]}) + "\n",
                    encoding="utf-8")
     venv = tmp_path / "venv"
     (venv / "Scripts").mkdir(parents=True)
@@ -99,6 +107,7 @@ def test_scan_finds_hub_installs_models_folders_and_recipes(tmp_path):
     assert found["hub:vid"].hub and found["hub:vid"].size_bytes == 10 and found["hub:vid"].project == "C:/p"
     assert found["comfy:vae/mine.safetensors"].depends == ["workflow make"]
     assert found["hub:vid"].depends == ["tool model3d"]
+    assert found["hub:vid"].token == install.files_token([str(hub_file)])
     assert found[f"recipe:{venv}"].depends == ["recipe dan_voice", "project type social"]
     assert found[f"recipe:{venv}"].size_bytes == 8
     assert found["ollama:qwen"].depends and found["folder:old-thing"].size_bytes == 5
@@ -168,3 +177,28 @@ def test_the_catalog_reads_replaces(tmp_path):
     path = tmp_path / "catalog.yaml"
     path.write_text("video:\n  free:\n    - {id: b, what: x, replaces: [a]}\n", encoding="utf-8")
     assert tf.load_catalog(path)["video"][0].replaces == ["a"]
+
+
+def test_workflows_with_the_same_name_in_two_folders_are_both_read(tmp_path):
+    models = tmp_path / "models"
+    models.mkdir()
+    (models / "a.safetensors").write_bytes(b"a")
+    (models / "b.safetensors").write_bytes(b"b")
+    one, two = tmp_path / "one", tmp_path / "two"
+    one.mkdir(), two.mkdir()
+    (one / "make.json").write_text('{"x": "a.safetensors"}')
+    (two / "make.json").write_text('{"x": "b.safetensors"}')
+    found = {i.name: i for i in inv.scan(inv.Sources(comfy_models=models, workflow_dirs=[one, two]))}
+    assert found["a.safetensors"].depends == ["workflow make"] == found["b.safetensors"].depends
+
+
+def test_hub_installs_are_found_with_the_journal_in_comfyuis_folder(tmp_path):
+    models = tmp_path / "models"
+    (models / "vae").mkdir(parents=True)
+    model = models / "vae" / "m.safetensors"
+    model.write_bytes(b"m")
+    log = tf.install_log(tf.Settings(comfyui_models=models))
+    log.write_text(json.dumps({"action": "install", "id": "vid", "files": [{"file": str(model), "sha256": "ab"}]}),
+                   encoding="utf-8")
+    found = inv.scan(inv.Sources(log=log, comfy_models=models))
+    assert [i.key for i in found] == ["hub:vid"]

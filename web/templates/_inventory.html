@@ -31,7 +31,7 @@
           {% if row.blocked %}<span class="muted">Remove: not while {{ row.blocked }}</span>
           {% else %}
           <button type="button" class="quiet" hx-post="/settings/tools/remove/{{ item.catalog_id }}" hx-target="#inventory"
-                  hx-swap="outerHTML" hx-params="none"
+                  hx-swap="outerHTML" hx-vals='{"files": "{{ item.token }}"}'
                   hx-confirm="Remove {{ item.name }} ({{ '%.1f'|format(item.size_gb) }} GB)? This deletes the {{ item.paths|length }} file(s) the hub installed: {{ item.paths|join(', ') }}. Files changed since are kept.">Remove</button>
           {% endif %}
         {% else %}<span class="muted">not installed by the hub: remove it yourself if you want</span>{% endif %}

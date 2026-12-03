@@ -54,6 +54,7 @@ class Item:
     project: str = ""           # the project folder its install ran in ("" if unknown)
     installed_at: str = ""      # ISO time, hub installs
     use_keys: list[str] = field(default_factory=list)   # what usage() records count for it
+    token: str = ""             # hub installs: install.files_token() of paths, for Remove
     explained: bool = False     # a catalog entry or install accounts for it
     depends: list[str] = field(default_factory=list)
     last_used: str = ""
@@ -85,12 +86,13 @@ class Sources:
 def scan(src: Sources) -> list[Item]:
     items = _hub_items(src)
     claimed = {os.path.normcase(p) for item in items for p in item.paths}
+    recipes = _recipe_items(src.recipes)
     catalog_files = {Path(str(f.get("to") or "")).name.lower()
                      for options in src.catalog.values() for o in options for f in o.files}
     items += _comfy_items(src.comfy_models, claimed, catalog_files)
     items += _ollama_items(src.ollama_list)
-    items += _recipe_items(src.recipes)
-    items += _folder_items(src.tools_root)
+    items += recipes
+    items += _folder_items(src.tools_root, {os.path.normcase(p) for r in recipes for p in r.paths})
     _add_depends(items, src)
     return items
 
@@ -98,30 +100,26 @@ def scan(src: Sources) -> list[Item]:
 def _hub_items(src: Sources) -> list[Item]:
     if src.log is None:
         return []
-    entries = _journal(src.log)
-    files: dict[str, dict[str, dict]] = {}      # id -> file -> item
+    from app import install         # the installer's own reading of its log
     info: dict[str, dict] = {}
-    for entry in entries:
-        option_id, action = str(entry.get("id") or ""), entry.get("action")
-        for item in entry.get("files") or []:
-            if not isinstance(item, dict) or not isinstance(item.get("file"), str):
-                continue
-            if action == "install":
-                files.setdefault(option_id, {})[item["file"]] = item
-                info[option_id] = {"time": str(entry.get("time") or ""),
-                                   "project": str(entry.get("project") or "")}
-            elif action == "uninstall":
-                files.get(option_id, {}).pop(item["file"], None)
+    for entry in _journal(src.log):
+        if entry.get("action") == "install" and entry.get("id"):
+            info[str(entry["id"])] = {"time": str(entry.get("time") or ""),
+                                      "project": str(entry.get("project") or "")}
     items = []
-    for option_id, logged in files.items():
-        present = [path for path in logged if Path(path).is_file()]
+    for option_id in info:
+        try:
+            present = install.current_files(src.log, option_id)
+        except install.InstallError:
+            return []
         if not present:
             continue
         items.append(Item(
             key=f"hub:{option_id}", kind="hub", name=option_id, paths=present,
             size_bytes=sum(_size(Path(p)) for p in present), hub=True, catalog_id=option_id,
             project=info[option_id]["project"], installed_at=info[option_id]["time"],
-            use_keys=[f"file:{Path(p).name.lower()}" for p in present], explained=True))
+            use_keys=[f"file:{Path(p).name.lower()}" for p in present], explained=True,
+            token=install.files_token(present)))
     return items
 
 
@@ -190,12 +188,13 @@ def _program_folder(executable: str) -> Path | None:
     return folder
 
 
-def _folder_items(root: Path | None) -> list[Item]:
+def _folder_items(root: Path | None, listed: set[str]) -> list[Item]:
+    """What is in tools_root besides the hub's own files and recipe folders."""
     if root is None or not root.is_dir():
         return []
     items = []
     for child in sorted(root.iterdir()):
-        if child.name in HUB_FILES or child.name.startswith("."):
+        if child.name in HUB_FILES or child.name.startswith(".") or os.path.normcase(str(child)) in listed:
             continue
         size = _folder_size(child) if child.is_dir() else _size(child)
         items.append(Item(key=f"folder:{child.name}", kind="folder", name=child.name,
@@ -207,9 +206,10 @@ def _add_depends(items: list[Item], src: Sources) -> None:
     workflows = _workflow_texts(src.workflow_dirs)
     for item in items:
         names = {Path(p).name.lower() for p in item.paths} if item.kind in ("hub", "comfy") else set()
-        for stem, text in workflows.items():
-            if any(name in text for name in names):
-                item.depends.append(f"workflow {stem}")
+        for stem, text in workflows:
+            label = f"workflow {stem}"
+            if label not in item.depends and any(name in text for name in names):
+                item.depends.append(label)
         for tool, text in sorted(src.tool_sources.items()):
             if any(name in text.lower() for name in names):
                 item.depends.append(f"tool {tool}")
@@ -222,8 +222,9 @@ def _add_depends(items: list[Item], src: Sources) -> None:
             item.depends.append("the hub's Ollama model (capabilities.yaml)")
 
 
-def _workflow_texts(folders: list[Path]) -> dict[str, str]:
-    texts = {}
+def _workflow_texts(folders: list[Path]) -> list[tuple[str, str]]:
+    """(name, text) of every workflow file; two folders may share a name."""
+    texts = []
     for folder in folders:
         try:
             files = sorted(Path(folder).glob("*.json"))
@@ -231,7 +232,7 @@ def _workflow_texts(folders: list[Path]) -> dict[str, str]:
             continue
         for file in files:
             try:
-                texts.setdefault(file.stem, file.read_text(encoding="utf-8").lower())
+                texts.append((file.stem, file.read_text(encoding="utf-8").lower()))
             except (OSError, UnicodeDecodeError):
                 continue
     return texts
@@ -410,9 +411,31 @@ def _when(value: str) -> datetime | None:
     return datetime.fromisoformat(value) if _iso(value) else None
 
 
-def freeable_gb(items: list[Item]) -> float:
-    """What removing the unused, superseded and orphan items would free."""
-    return sum(item.size_bytes for item in items if item.verdict in CLEANABLE) / GB
+def freeable_gb(items: list[Item], on: Path | None = None) -> float:
+    """What removing the unused, superseded and orphan items would free; with
+    `on`, only those on that folder's disk. A path inside another counted
+    one is counted once."""
+    device = _device(on) if on is not None else None
+    counted: list[str] = []
+    total = 0
+    for item in sorted((i for i in items if i.verdict in CLEANABLE and i.paths), key=lambda i: len(i.paths[0])):
+        paths = [os.path.normcase(os.path.abspath(p)) for p in item.paths]
+        if on is not None and (device is None or _device(Path(item.paths[0])) != device):
+            continue
+        if any(p == c or p.startswith(c.rstrip(os.sep) + os.sep) for p in paths for c in counted):
+            continue
+        counted += paths
+        total += item.size_bytes
+    return total / GB
+
+
+def _device(path: Path) -> int | None:
+    while not path.exists() and path.parent != path:
+        path = path.parent
+    try:
+        return os.stat(path).st_dev
+    except OSError:
+        return None
 
 
 # ---------- settings and cache ----------

@@ -152,7 +152,7 @@ async def lifespan(app: FastAPI):
     health.update(check_health(adapters))
     tool_health.update(check_tools(tools))
     threading.Thread(target=toolfinder.warm, daemon=True).start()   # nvidia-smi, off the request path
-    threading.Thread(target=_scan_if_stale, daemon=True).start()     # Tools & disk (G7)
+    threading.Thread(target=_scan_loop, daemon=True).start()         # Tools & disk (G7)
     if settings.close_with_browser:
         autoclose.watch(presence, _run_in_progress)
     yield
@@ -1764,10 +1764,16 @@ def _add_finder_notes(steps: list, folder: Path) -> None:
         found = toolfinder.resolve(step.needs, catalog, finder_settings, toolfinder.machine, workflow_found)
         step.note += f" Catalog: {found.note(step.needs)}."
         if found.kind == toolfinder.NO_FIT and any("kept free" in why for why in found.why_not):
-            freeable = inventory.freeable_gb(inventory.load(_inventory_file())[1])
+            freeable = inventory.freeable_gb(inventory.load(_inventory_file())[1],
+                                             on=toolfinder.target(found.option or _first_free(catalog, step.needs),
+                                                                  finder_settings))
             if freeable >= 0.1:
                 step.note += (f" Removing the unused, superseded and orphan items in Settings >"
                               f" Tools & disk would free {freeable:.1f} GB.")
+
+
+def _first_free(catalog: dict, capability: str):
+    return next((o for o in catalog.get(capability, []) if o.free), toolfinder.Option(id="", what="", free=True))
 
 
 def _route_agent_step(project, task_type: str, exclude: frozenset | set = frozenset(),
@@ -2054,7 +2060,7 @@ def _inventory_sources() -> inventory.Sources:
     recipes = {name: tool.executable for name, tool in tools.items() if getattr(tool, "is_recipe", False)}
     types = {name: list(t.get("tools") or []) for name, t in load_types(TYPES_DIR).items()}
     return inventory.Sources(
-        log=(finder.tools_root / "installs.jsonl") if finder.tools_root else None,
+        log=toolfinder.install_log(finder),
         comfy_models=finder.comfyui_models, tools_root=finder.tools_root, recipes=recipes,
         catalog=toolfinder.load_catalog(), ollama_list=inventory.ollama_list,
         workflow_dirs=[*getattr(comfyui, "workflow_dirs", []), *(p / "workflows" for p in projects)],
@@ -2086,7 +2092,8 @@ def refresh_inventory() -> bool:
         now = datetime.now(timezone.utc)
         items = inventory.scan(src)
         uses = inventory.usage(settings.db_path, [Path(k) for k in _project_folders()], src.ollama_default)
-        installed = {item.catalog_id for item in items if item.hub}
+        finder = toolfinder.load_settings()
+        installed = {o.id for options in src.catalog.values() for o in options if toolfinder.installed(o, finder)}
         inventory.judge(items, uses, installed, src.catalog, now, inventory.load_settings(SETTINGS_FILE).keep_days)
         inventory.save(_inventory_file(), items, now)
         return True
@@ -2094,10 +2101,25 @@ def refresh_inventory() -> bool:
         _scan_lock.release()
 
 
+def _scan_loop() -> None:
+    """Scan at startup and whenever the cache gets stale while the hub runs."""
+    while True:
+        _scan_if_stale()
+        time.sleep(600)
+
+
 def _scan_if_stale() -> None:
+    """Scan when the cache is older than scan_hours, or older than the
+    install log (an install or Remove happened since)."""
     scanned_at, _ = inventory.load(_inventory_file())
     hours = inventory.load_settings(SETTINGS_FILE).scan_hours
-    if inventory.stale(scanned_at, datetime.now(timezone.utc), hours):
+    log = toolfinder.install_log(toolfinder.load_settings())
+    try:
+        changed = log is not None and scanned_at != "" and (
+            datetime.fromtimestamp(log.stat().st_mtime, timezone.utc) > datetime.fromisoformat(scanned_at))
+    except (OSError, ValueError):
+        changed = False
+    if changed or inventory.stale(scanned_at, datetime.now(timezone.utc), hours):
         try:
             refresh_inventory()
         except Exception as exc:     # a scan must never stop the hub
@@ -2120,13 +2142,23 @@ def _disk_low() -> str:
     return ""
 
 
+def _current_token(option_id: str) -> str:
+    """The token of the files Remove would delete now (from the install log,
+    not the cached scan); the installer checks it again under its locks."""
+    log = toolfinder.install_log(toolfinder.load_settings())
+    try:
+        return installer_cli.files_token(installer_cli.current_files(log, option_id)) if log else ""
+    except installer_cli.InstallError:
+        return ""
+
+
 def _removal_blocked() -> str:
     """Why nothing may be removed now ("" when it may)."""
     if plans.any_active():
         return "a plan is running"
     with closing(connect(settings.db_path)) as conn:
         row = conn.execute("SELECT agent FROM runs WHERE finished_at IS NULL "
-                           "AND agent IN ('comfyui', 'installer') LIMIT 1").fetchone()
+                           "AND agent IN ('comfyui', 'model3d', 'installer') LIMIT 1").fetchone()
     return f"a {row['agent']} run is in progress" if row else ""
 
 
@@ -2159,7 +2191,8 @@ def scan_tools(request: Request) -> HTMLResponse:
 
 
 @app.post("/settings/tools/remove/{option_id}")
-def remove_tool(request: Request, background: BackgroundTasks, option_id: str) -> Response:
+def remove_tool(request: Request, background: BackgroundTasks, option_id: str,
+                files: str = Form("")) -> Response:
     """Remove a hub-installed catalog option: an installer run (action
     uninstall) in the project that installed it. It deletes only the files
     its install logged, and only while they are unchanged."""
@@ -2172,11 +2205,15 @@ def remove_tool(request: Request, background: BackgroundTasks, option_id: str) -
         error = f"{option_id} isn't a tool the hub installed. Scan again."
     elif row["blocked"]:
         error = f"Not now: {row['blocked']}. Try again when it has finished."
+    elif files != _current_token(option_id):
+        error = (f"{option_id}'s files changed since this page was shown. Scan now, check what Remove "
+                 "will delete, and try again.")
     elif row["project"] is None:
         error = (f"The project that installed {option_id} isn't known; run "
                  f"python app/install.py --id {option_id} --uninstall from that project's folder.")
     else:
-        form = {"title": f"Remove {option_id}", "description": f"id={option_id}\naction=uninstall",
+        form = {"title": f"Remove {option_id}",
+                "description": f"id={option_id}\naction=uninstall\nexpect={files}",
                 "type": "other", "agent": "installer", "model": "", "follows": "", "quality": ""}
         run_id, started = _start_task(background, row["project"], form)
         if run_id is not None:

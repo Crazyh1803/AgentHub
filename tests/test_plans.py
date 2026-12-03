@@ -695,10 +695,11 @@ def tools_hub(installer_hub, monkeypatch, tmp_path, settings):
     models = tmp_path / "models" / "diffusion_models"
     models.mkdir(parents=True)
     (models / "wan.safetensors").write_bytes(b"w" * 100)
-    (models / "byhand.safetensors").write_bytes(b"b" * 50)
+    with open(models / "byhand.safetensors", "wb") as big:     # 150 MB, not written out
+        big.truncate(150 * 1024 * 1024)
     (tmp_path / "t").mkdir()
     entry = {"time": "2026-10-01T00:00:00+00:00", "action": "install", "id": "wan21-t2v-1.3b",
-             "project": str(folder), "files": [{"file": str(models / "wan.safetensors")}]}
+             "project": str(folder), "files": [{"file": str(models / "wan.safetensors"), "sha256": "ab"}]}
     (tmp_path / "t" / "installs.jsonl").write_text(json.dumps(entry) + chr(10), encoding="utf-8")
     monkeypatch.setattr(main.inventory, "ollama_list", lambda: [])
     monkeypatch.setattr(main, "_tool_sources", lambda: {})       # the fakes live in this file
@@ -717,15 +718,20 @@ def test_the_tools_tab_scans_and_lists_what_is_installed(tools_hub):
 
 
 def test_remove_starts_an_uninstall_run_in_the_installing_project(tools_hub, settings):
-    tools_hub.post("/settings/tools/scan", headers={"HX-Request": "true"})
+    page = tools_hub.post("/settings/tools/scan", headers={"HX-Request": "true"}).text
+    token = page.split('"files": "', 1)[1].split('"', 1)[0]
     assert tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b").status_code == 403
-    response = tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b", headers={"HX-Request": "true"})
+    stale = tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b", data={"files": "0" * 64},
+                           headers={"HX-Request": "true"}).text
+    assert "changed since this page was shown" in stale
+    response = tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b", data={"files": token},
+                              headers={"HX-Request": "true"})
     run_id = int(response.headers["HX-Redirect"].rsplit("/", 1)[1])
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
     assert (run["agent"], run["title"]) == ("installer", "Remove wan21-t2v-1.3b")
     folder = next(settings.projects_root.glob("*"))
-    assert (folder / "out" / "params.txt").read_text() == "action=uninstall id=wan21-t2v-1.3b"
+    assert (folder / "out" / "params.txt").read_text() == f"action=uninstall expect={token} id=wan21-t2v-1.3b"
 
 
 def test_nothing_is_removed_while_comfyui_runs_or_for_a_hand_installed_file(tools_hub, settings):
@@ -750,6 +756,5 @@ def test_low_disk_shows_in_the_header(tools_hub, monkeypatch):
 def test_a_step_that_doesnt_fit_for_disk_says_what_cleanup_would_free(tools_hub, monkeypatch):
     tools_hub.post("/settings/tools/scan", headers={"HX-Request": "true"})    # byhand: an orphan
     monkeypatch.setattr(main.toolfinder, "machine", lambda folder: main.toolfinder.Machine(8, 16, 35))
-    monkeypatch.setattr(main.inventory, "freeable_gb", lambda items: 14.2)
     _, page = _needs_plan(tools_hub)
-    assert "would free 14.2 GB" in page and "Tools &amp; disk" in page
+    assert "would free 0.1 GB" in page and "Tools &amp; disk" in page

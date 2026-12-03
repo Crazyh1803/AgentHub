@@ -59,7 +59,7 @@ from pathlib import Path
 if __package__ in (None, ""):       # run as a script from the project folder
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import toolfinder               # noqa: E402
+from app import heavy_lock, toolfinder   # noqa: E402
 
 CHUNK = 1024 * 1024
 GB = 1024 ** 3
@@ -105,6 +105,9 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
     parser = argparse.ArgumentParser(description="Install a free tool from config/tool_catalog.yaml")
     parser.add_argument("--id", required=True)
     parser.add_argument("--uninstall", action="store_true")
+    parser.add_argument("--expect", default="",
+                        help="with --uninstall: the files_token() of the files the person confirmed; "
+                             "nothing is deleted if they changed since")
     parser.add_argument("--legacy", action="store_true",
                         help="with --uninstall: also delete files logged before identities were, "
                              "if their sha256 still matches")
@@ -119,7 +122,7 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
         folder = toolfinder.target(option, settings)
         if folder is None:
             raise InstallError("its install folder isn't set (config/settings.yaml tool_install)")
-        log = (settings.tools_root or folder) / "installs.jsonl"
+        log = toolfinder.install_log(settings) or folder / "installs.jsonl"
         with install_lock(settings.tools_root or folder):
             done: list[dict] = []    # each also in the journal as soon as it is done
             try:
@@ -130,7 +133,11 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
                         raise InstallError(f"{dest}: a file the hub moved aside ({stuck[_key(dest)]}) "
                                            "isn't settled yet; nothing was changed, try again", 4)
                 if args.uninstall:
-                    uninstall(option, pairs, log, done, legacy=args.legacy)
+                    with comfy_lock():      # no ComfyUI job (any project, agent or ak-comfy) meanwhile
+                        if args.expect and files_token(current_files(log, option.id)) != args.expect:
+                            raise InstallError(f"{option.id}'s files changed since you confirmed; "
+                                               "scan again and confirm what is there now", 4)
+                        uninstall(option, pairs, log, done, legacy=args.legacy)
                 else:
                     install(option, folder, pairs, settings.min_free_gb, opener, log, done)
             except OSError as exc:
@@ -600,6 +607,35 @@ def _legacy_check(item: dict):
             return False
         return sha256(held) == item["sha256"]
     return check
+
+
+@contextmanager
+def comfy_lock():
+    """The machine-wide heavy-job lock (app/heavy_lock.py) as ComfyUI's
+    jobs take it: hub tools, agents' MCP calls and ak-comfy alike."""
+    config = heavy_lock.load_config()
+    if not config.enabled:
+        yield
+        return
+    try:
+        lock = heavy_lock.HeavyLock("comfy", config).__enter__()
+    except heavy_lock.LockTimeout as exc:
+        raise InstallError(f"a heavy job is still running ({exc}); try again when it has finished", 3) from None
+    try:
+        yield
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def current_files(log: Path, option_id: str) -> list[str]:
+    """The files installs of this option logged that are still there."""
+    return sorted(f for f in written_by_installer(log, option_id) if Path(f).is_file())
+
+
+def files_token(files: list[str]) -> str:
+    """What a Remove confirmation was for: the exact list of files."""
+    joined = "\n".join(sorted(os.path.normcase(f) for f in files))
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()
 
 
 def written_by_installer(log: Path, option_id: str) -> dict[str, dict]:

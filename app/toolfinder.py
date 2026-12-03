@@ -237,6 +237,13 @@ def auto_reasons(option: Option, rules: AutoRules, settings: Settings,
     return reasons
 
 
+def install_log(settings: Settings) -> Path | None:
+    """The installer's journal (G3): in tools_root, else ComfyUI's models
+    folder (where comfy_models installs go). The inventory reads the same."""
+    root = settings.tools_root or settings.comfyui_models
+    return root / "installs.jsonl" if root else None
+
+
 def target(option: Option, settings: Settings) -> Path | None:
     """The folder the option's files go in."""
     return settings.comfyui_models if option.method == "comfy_models" else settings.tools_root
