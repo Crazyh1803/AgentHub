@@ -65,6 +65,7 @@ CHUNK = 1024 * 1024
 GB = 1024 ** 3
 USER_AGENT = "AgentHub-installer"
 SIZE_SLACK = 0.1            # a download may differ from the catalog's size by this much
+RENAME_NEVER_REPLACES = os.name == "nt"    # elsewhere a folder rename can replace an empty one
 MARK = "agenthub.owner"     # the stream (or xattr) that tags a file the hub installed
 ROOM_EVERY = 256 * 1024 * 1024  # free disk is checked again after this many bytes
 ATTEMPTS = 3                # a download that fails on the network is tried this often
@@ -123,14 +124,15 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
             done: list[dict] = []    # each also in the journal as soon as it is done
             try:
                 stuck = settle_pending(log)
-                for _, dest in destinations(option, folder):
-                    if str(dest) in stuck:
-                        raise InstallError(f"{dest}: a file the hub moved aside ({stuck[str(dest)]}) "
+                pairs = destinations(option, folder)    # resolved once: what is checked is used
+                for _, dest in pairs:
+                    if _key(dest) in stuck:
+                        raise InstallError(f"{dest}: a file the hub moved aside ({stuck[_key(dest)]}) "
                                            "isn't settled yet; nothing was changed, try again", 4)
                 if args.uninstall:
-                    uninstall(option, folder, log, done, legacy=args.legacy)
+                    uninstall(option, pairs, log, done, legacy=args.legacy)
                 else:
-                    install(option, folder, settings.min_free_gb, opener, log, done)
+                    install(option, folder, pairs, settings.min_free_gb, opener, log, done)
             except OSError as exc:
                 raise InstallError(str(exc), 4) from None
             finally:
@@ -171,8 +173,8 @@ def destinations(option: toolfinder.Option, folder: Path) -> list[tuple[dict, Pa
     return pairs
 
 
-def install(option, folder: Path, min_free_gb: float, opener, log: Path, done: list[dict]) -> None:
-    pairs = destinations(option, folder)
+def install(option, folder: Path, pairs: list[tuple[dict, Path]], min_free_gb: float, opener,
+            log: Path, done: list[dict]) -> None:
     missing = [(entry, dest) for entry, dest in pairs if not dest.is_file()]
     need_gb = sum(toolfinder._number(entry.get("size_gb")) or 0 for entry, _ in missing)
     check_room(folder, need_gb, min_free_gb)
@@ -450,6 +452,11 @@ def _items(entries: list[dict]):
                 yield entry.get("action"), entry.get("id"), item
 
 
+def _key(path: Path) -> str:
+    """A path as the file system compares it (case-insensitive on Windows)."""
+    return os.path.normcase(os.path.abspath(path))
+
+
 def settle_pending(log: Path) -> dict[str, str]:
     """Settle what a run that died left: its temporary files first (removed,
     or put back where they came from), then files published but not yet
@@ -473,11 +480,11 @@ def settle_pending(log: Path) -> dict[str, str]:
             settled = _settle_temp(Path(file), item)
         except OSError as exc:      # report it; runs that don't touch it go on
             print(f"KEPT {file}: couldn't settle it ({exc}); it is checked again next run")
-            if item.get("back"):
-                stuck[item["back"]] = file
-            continue
+            settled = False
         if settled:
             _temp_done(log, option_id, Path(file))
+        elif item.get("back"):      # nothing may be put at its place until it is back
+            stuck[_key(Path(item["back"]))] = file
     for (option_id, file), item in open_items.items():
         path = Path(file)
         try:
@@ -544,7 +551,7 @@ def _put_back(held: Path, dest: Path) -> bool:
     """True when held is back at dest; False when another file is there now
     (held stays, and its log entry stays open, so each run reports it)."""
     if stat.S_ISDIR(os.lstat(held).st_mode):    # a folder swapped in: no hard links
-        if os.name != "nt" or os.path.lexists(dest):    # only Windows' rename never replaces
+        if not RENAME_NEVER_REPLACES or os.path.lexists(dest):
             print(f"KEPT {held}: {dest} appeared meanwhile, so it stays under that name")
             return False
         os.rename(held, dest)
@@ -609,14 +616,15 @@ def written_by_installer(log: Path, option_id: str) -> dict[str, dict]:
     return files
 
 
-def uninstall(option, folder: Path, log: Path, done: list[dict], legacy: bool = False) -> None:
+def uninstall(option, pairs: list[tuple[dict, Path]], log: Path, done: list[dict],
+              legacy: bool = False) -> None:
     """Delete the catalog's files that the installer wrote, while they are
     the same file and unchanged; keep any other file at those paths. A file
     logged before identities were (legacy) is deleted only with --legacy,
     and then only if its sha256 still matches."""
     ours = written_by_installer(log, option.id)
     waiting = []
-    for _, dest in destinations(option, folder):
+    for _, dest in pairs:
         if not dest.is_file():
             continue
         item = ours.get(str(dest))

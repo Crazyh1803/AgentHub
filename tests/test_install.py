@@ -604,7 +604,8 @@ def test_a_symlink_at_the_destination_never_counts_as_put_back(setup, tmp_path):
     assert held.read_bytes() == DATA
 
 
-def test_a_folder_moved_aside_goes_back(setup, capsys):
+def test_a_folder_moved_aside_goes_back(setup, monkeypatch, capsys):
+    monkeypatch.setattr(install, "RENAME_NEVER_REPLACES", True)
     folder = setup.models / "diffusion_models"
     held, dest = folder / ".m.safetensors.x.uninstall", folder / "m.safetensors"
     held.mkdir(parents=True)
@@ -655,3 +656,25 @@ def test_a_destination_whose_restore_is_stuck_is_left_alone(setup, monkeypatch, 
     assert not dest.exists() and not held.exists()
     assert setup(catalog_text(), "--id", "vid", "--uninstall") == 0
     assert not dest.exists()                                      # and it doesn't come back
+
+
+def test_where_a_folder_cant_be_put_back_safely_its_place_stays_blocked(setup, monkeypatch, capsys):
+    monkeypatch.setattr(install, "RENAME_NEVER_REPLACES", False)
+    folder = setup.models / "diffusion_models"
+    held, dest = folder / ".m.safetensors.x.uninstall", folder / "m.safetensors"
+    held.mkdir(parents=True)
+    install._temp(setup.tools / "installs.jsonl", "vid", held, back=dest)
+    assert setup(catalog_text(), "--id", "vid") == 4
+    assert "isn't settled yet" in capsys.readouterr().err
+    assert held.is_dir() and not dest.exists() and setup.calls == []
+
+
+@pytest.mark.skipif(install.os.name != "nt", reason="case-insensitive paths")
+def test_a_stuck_destination_is_matched_whatever_its_case(setup, monkeypatch, capsys):
+    monkeypatch.setattr(install, "RENAME_NEVER_REPLACES", False)
+    folder = setup.models / "diffusion_models"
+    held = folder / ".m.safetensors.x.uninstall"
+    held.mkdir(parents=True)
+    install._temp(setup.tools / "installs.jsonl", "vid", held, back=folder / "M.SAFETENSORS")
+    assert setup(catalog_text(), "--id", "vid") == 4
+    assert "isn't settled yet" in capsys.readouterr().err
