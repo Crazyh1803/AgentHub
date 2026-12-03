@@ -295,3 +295,9 @@ def test_a_rule_group_that_isnt_a_list_is_skipped(tmp_path):
     path.write_text("rules:\n  default: 1\n  social: [{worker: dan_video, words: [dan video]}]\n", encoding="utf-8")
     config = load_config(path)
     assert config.rules["default"] == [] and config.rules["social"][0].worker == "dan_video"
+
+
+def test_a_config_that_isnt_utf8_gives_defaults(tmp_path):
+    path = tmp_path / "planner.yaml"
+    path.write_bytes(b"max_plan_steps: 5\nrules: {social: [{worker: x, words: [caf\xe9]}]}\n")
+    assert load_config(path).rules == {}

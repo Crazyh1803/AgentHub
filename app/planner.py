@@ -71,7 +71,7 @@ def load_config(path: Path = CONFIG_FILE) -> PlannerConfig:
     """`config/planner.yaml`; defaults for anything missing or malformed."""
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         raw = {}
     if not isinstance(raw, dict):
         raw = {}
