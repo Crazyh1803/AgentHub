@@ -15,14 +15,18 @@ call is also written to runs/tool-calls.md in the project.
 
 import argparse
 import json
+import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
 
+from app.db import connect
 from app.heavy_lock import run_with_lock
-from app.settings import ROOT
+from app.projects import load_types
+from app.settings import ROOT, load_settings
 from app.tools import can_drive, help_text, load_tools
 from app.tools.base import Tool
 
@@ -109,15 +113,26 @@ def tools_for(agent: str, capabilities_file: Path = CAPABILITIES_FILE,
 
 
 def _type_tools(folder: Path) -> set[str]:
-    """The `tools:` of the project's type (project.yaml `type`); empty when
-    either can't be read."""
+    """The `tools:` of the project's type as the hub records it: the type
+    from the hub's database (never the project's own, editable files),
+    looked up by name among the hub's types. Empty when either is unknown."""
+    kind = _project_type(folder)
     try:
-        project = yaml.safe_load((folder / "project.yaml").read_text(encoding="utf-8")) or {}
-        kind = yaml.safe_load((TYPES_DIR / f"{project.get('type')}.yaml").read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError, AttributeError):
+        tools = load_types(TYPES_DIR).get(kind or "", {}).get("tools")
+    except (OSError, yaml.YAMLError, KeyError, TypeError):
         return set()
-    tools = kind.get("tools") if isinstance(kind, dict) else None
     return {str(name) for name in tools} if isinstance(tools, list) else set()
+
+
+def _project_type(folder: Path) -> str | None:
+    """The project's type in the hub's database, matched on its folder."""
+    try:
+        with closing(connect(load_settings().db_path)) as conn:
+            rows = conn.execute("SELECT path, type FROM projects").fetchall()
+    except (sqlite3.Error, OSError, KeyError, TypeError, yaml.YAMLError):
+        return None
+    target = folder.resolve()
+    return next((row["type"] for row in rows if Path(row["path"]).resolve() == target), None)
 
 
 def log_call(folder: Path, name: str, text: str, exit_code: int, command: str) -> None:

@@ -629,6 +629,7 @@ Dan scripts and, later, tools the hub installs itself
   `default` and `about`. A default may use only parameters listed above
   it. Unknown names and NUL characters are refused. Files and folders are
   passed project-relative (posix); the run's working folder is the project.
+  `file` must be a list of suffixes (`[.wav]`).
 - **Arguments:** `{project}`, `{<param>}` and `{<param>_dir}` (a file or
   folder parameter's folder, `.` at the project root) are replaced inside each list item; nothing
   goes through a shell. A nested list is a group, left out when any value
@@ -640,10 +641,17 @@ Dan scripts and, later, tools the hub installs itself
   the tool itself too (`Recipe.configure()`; `_entry()` in
   `app/tools/__init__.py`; `timeout_s()` replaces the adapters'
   `run_timeout_s()` for tool runs, same 30-minute default).
-- **Over MCP:** a recipe may run the project's own scripts, so
-  `tools_for(agent, folder=...)` offers it only when the project's type
-  (its `project.yaml` `type`) lists it in `tools:`. Python tools are
-  offered as before.
+- **Only where the type lists it:** a recipe may run the project's own
+  scripts, so it is offered only in projects whose type lists it in
+  `tools:`: the task form's Tools list and its check (`_tool_allowed()` in
+  `main.py`), plan steps (`_hub_tools(project)` gives it no drivers) and
+  the planner's worker list, and over MCP (`tools_for(agent, folder=...)`).
+  The MCP server takes the project's type from the hub's database, matched
+  on the folder, and the type by name from `types/`, never from the
+  project's own editable `project.yaml`. Python tools are offered as before.
+- **Recheck safety:** a direct task resolves its tool before the run is
+  recorded, so a Recheck that drops a recipe meanwhile refuses the task
+  instead of leaving a run unfinished.
 - **Help:** `help_text()` in `app/tools/__init__.py` is a recipe's `about`
   plus its parameter list, else the tool module's docstring. The planner,
   Qwen's rewrites and the MCP tool list use it.

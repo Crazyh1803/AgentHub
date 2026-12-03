@@ -41,8 +41,12 @@ def config(tmp_path):
     folder = tmp_path / "config"
     folder.mkdir()
     (folder / "capabilities.yaml").write_text("{}\n", encoding="utf-8")
-    (folder / "recipes.yaml").write_text(yaml.safe_dump({"writer": ENTRY}), encoding="utf-8")
+    (folder / "recipes.yaml").write_text(dump({"writer": ENTRY}), encoding="utf-8")
     return folder / "capabilities.yaml"
+
+
+def dump(data) -> str:
+    return yaml.safe_dump(data, sort_keys=False)       # params keep their order
 
 
 def recipe(**changes) -> Recipe:
@@ -151,7 +155,7 @@ def test_bad_entries_are_named(name, entry, problem):
 
 def test_load_skips_bad_entries(tmp_path):
     path = tmp_path / "recipes.yaml"
-    path.write_text(yaml.safe_dump({"writer": ENTRY, "broken": {"args": []}}), encoding="utf-8")
+    path.write_text(dump({"writer": ENTRY, "broken": {"args": []}}), encoding="utf-8")
     assert list(load_recipes(path)) == ["writer"]
     assert load_recipes(tmp_path / "missing.yaml") == {}
     path.write_text("# only comments\n", encoding="utf-8")
@@ -169,14 +173,14 @@ def test_load_tools_includes_recipes(config):
 
 
 def test_capabilities_yaml_wins_over_the_recipe(config):
-    config.write_text(yaml.safe_dump({"writer": {"can_drive": ["hub"], "run_timeout_minutes": 5}}),
+    config.write_text(dump({"writer": {"can_drive": ["hub"], "run_timeout_minutes": 5}}),
                       encoding="utf-8")
     assert can_drive("writer", config) == ["hub"]
     assert timeout_s("writer", config) == 300
 
 
 def test_a_recipe_never_replaces_a_python_tool(config):
-    (config.parent / "recipes.yaml").write_text(yaml.safe_dump({"comfyui": ENTRY}), encoding="utf-8")
+    (config.parent / "recipes.yaml").write_text(dump({"comfyui": ENTRY}), encoding="utf-8")
     assert not isinstance(load_tools(config)["comfyui"], Recipe)
 
 
@@ -191,16 +195,16 @@ def test_mcp_offers_a_recipe_unless_hub_only(config):
     assert "writer" in tools_for("claude_code", config)
     assert "writer" not in tools_for("codex", config)
     (config.parent / "recipes.yaml").write_text(
-        yaml.safe_dump({"writer": {**ENTRY, "hub_only": True}}), encoding="utf-8")
+        dump({"writer": {**ENTRY, "hub_only": True}}), encoding="utf-8")
     assert "writer" not in tools_for("claude_code", config)
 
 
 # Review round 1 (Codex, 2026-12-03).
 
 def test_capabilities_overrides_reach_the_tool_itself(config):
-    config.write_text(yaml.safe_dump({"writer": {"run_timeout_minutes": 5}}), encoding="utf-8")
+    config.write_text(dump({"writer": {"run_timeout_minutes": 5}}), encoding="utf-8")
     assert tools_for("claude_code", config)["writer"].run_timeout_s == 300
-    config.write_text(yaml.safe_dump({"writer": {"hub_only": True}}), encoding="utf-8")
+    config.write_text(dump({"writer": {"hub_only": True}}), encoding="utf-8")
     assert "writer" not in tools_for("claude_code", config)
 
 
@@ -218,7 +222,7 @@ def test_a_file_at_the_project_root(project):
 
 def test_recipes_yaml_never_changes_a_python_tool(config):
     (config.parent / "recipes.yaml").write_text(
-        yaml.safe_dump({"comfyui": {**ENTRY, "can_drive": ["hub", "codex"]}}), encoding="utf-8")
+        dump({"comfyui": {**ENTRY, "can_drive": ["hub", "codex"]}}), encoding="utf-8")
     tool = load_tools(config)["comfyui"]
     assert tool.executable != sys.executable
     assert can_drive("comfyui", config) == []
@@ -238,7 +242,7 @@ def test_a_nul_character_is_refused(project):
 
 def test_reload_recipes_on_recheck(config):
     tools = load_tools(config)
-    (config.parent / "recipes.yaml").write_text(yaml.safe_dump({"other": ENTRY}), encoding="utf-8")
+    (config.parent / "recipes.yaml").write_text(dump({"other": ENTRY}), encoding="utf-8")
     reload_recipes(tools, config)
     assert "other" in tools and "writer" not in tools and "comfyui" in tools
     assert list(tools) == sorted(tools)
@@ -251,9 +255,32 @@ def test_mcp_offers_a_recipe_only_where_the_project_type_lists_it(config, projec
     (types / "social.yaml").write_text("name: social\ntools: [git, writer]\n", encoding="utf-8")
     (types / "game.yaml").write_text("name: game\ntools: [git, comfyui]\n", encoding="utf-8")
     monkeypatch.setattr(mcp, "TYPES_DIR", types)
-    (project / "project.yaml").write_text("type: social\n", encoding="utf-8")
+    kind = {"value": "social"}
+    monkeypatch.setattr(mcp, "_project_type", lambda folder: kind["value"])
     assert "writer" in tools_for("claude_code", config, folder=project)
-    (project / "project.yaml").write_text("type: game\n", encoding="utf-8")
-    assert "writer" not in tools_for("claude_code", config, folder=project)
-    (project / "project.yaml").unlink()
-    assert "writer" not in tools_for("claude_code", config, folder=project)
+    for other in ("game", None, "../../etc"):
+        kind["value"] = other
+        assert "writer" not in tools_for("claude_code", config, folder=project)
+
+
+def test_the_project_type_comes_from_the_hub_database_not_project_yaml(project, tmp_path, monkeypatch):
+    import app.mcp_server as mcp
+    from types import SimpleNamespace
+    from contextlib import closing
+    from app.db import connect, init_db
+    db = tmp_path / "hub.db"
+    with closing(connect(db)) as conn:
+        init_db(conn)
+        conn.execute("INSERT INTO projects (name, type, path, created_at) VALUES (?, ?, ?, ?)",
+                     ("P", "game", str(project), "2026-12-03"))
+        conn.commit()
+    monkeypatch.setattr(mcp, "load_settings", lambda: SimpleNamespace(db_path=db))
+    (project / "project.yaml").write_text("type: social\n", encoding="utf-8")    # edited by an agent
+    assert mcp._project_type(project) == "game"
+    assert mcp._project_type(tmp_path) is None
+
+
+@pytest.mark.parametrize("spec", [{"file": True}, {"file": []}, {"file": ["wav"]}, {"file": ".wav"}])
+def test_a_file_param_needs_a_suffix_list(spec):
+    entry = {**ENTRY, "args": ["{x}"], "params": {"x": spec}}
+    assert "file needs a list of suffixes" in entry_problem("writer", entry)

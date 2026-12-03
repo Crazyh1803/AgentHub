@@ -852,3 +852,50 @@ def test_a_failed_run_without_a_usage_limit_offers_no_retry(client, monkeypatch)
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
     assert "Retry with" not in client.get("/runs/1").text
+
+
+@pytest.fixture
+def recipe_tool(client, monkeypatch, tmp_path):
+    """A recipe (`writer`) in a 3d-print project, whose type doesn't list it yet."""
+    import sys
+    from app.tools.recipe import Recipe
+    writer = Recipe("writer", {
+        "executable": sys.executable, "args": ["-c", "print('made')"], "params": {},
+        "run_timeout_minutes": 2,
+    })
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("{}\n", encoding="utf-8")
+    (tmp_path / "recipes.yaml").write_text(
+        "writer:\n  executable: python\n  args: []\n  can_drive: [hub]\n  run_timeout_minutes: 2\n",
+        encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "tools", {"writer": writer})
+    monkeypatch.setattr(main, "tool_health", {"writer": True})
+    types = tmp_path / "types"
+    types.mkdir()
+    for path in main.TYPES_DIR.glob("*.yaml"):
+        (types / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(main, "TYPES_DIR", types)
+    client.post("/projects", data={"name": "Bracket", "type": "3d-print"})
+    return types / "3d-print.yaml"
+
+
+def test_a_recipe_the_type_doesnt_list_is_not_offered_or_run(client, recipe_tool):
+    assert '<option value="writer"' not in client.get("/projects/1").text
+    response = client.post("/projects/1/tasks", data={
+        "title": "Make", "description": "", "type": "other", "agent": "writer"})
+    assert "a recipe this project&#39;s type doesn&#39;t list" in response.text
+    assert client.get("/runs/1").status_code == 404
+
+
+def test_a_listed_recipe_runs_with_its_own_time_limit(client, recipe_tool, monkeypatch):
+    recipe_tool.write_text(recipe_tool.read_text(encoding="utf-8").replace("tools: [", "tools: [writer, "),
+                           encoding="utf-8")
+    assert '<option value="writer"' in client.get("/projects/1").text
+    seen = {}
+    monkeypatch.setattr(main, "_run_and_rescan",
+                        lambda run_id, project_id, runner, *rest: seen.update(timeout=runner.run_timeout_s))
+    response = client.post("/projects/1/tasks", data={
+        "title": "Make", "description": "", "type": "other", "agent": "writer"})
+    assert response.headers["HX-Redirect"] == "/runs/1"
+    assert seen["timeout"] == 120

@@ -180,6 +180,9 @@ def entry_problem(name: str, entry) -> str:
                 return f"param {param}: {kind} needs [low, high]"
         if "choice" in spec and not (isinstance(spec["choice"], list) and spec["choice"]):
             return f"param {param}: choice needs a list"
+        if "file" in spec and not (isinstance(spec["file"], list) and spec["file"]
+                                   and all(isinstance(x, str) and x.startswith(".") for x in spec["file"])):
+            return f"param {param}: file needs a list of suffixes, e.g. [.wav]"
     known = {"project", *params, *(f"{p}_dir" for p, s in params.items() if "file" in s or "folder" in s)}
     templates = [str(part) for item in args for part in (item if isinstance(item, list) else [item])]
     for template in templates:
@@ -203,8 +206,8 @@ def _check(recipe: str, name: str, spec: dict, raw: str, workdir: Path) -> str:
         relative = _inside(raw, workdir, where)
         target = workdir / relative
         if "file" in spec:
-            suffixes = [str(s).lower() for s in (spec["file"] if isinstance(spec["file"], list) else [])]
-            if suffixes and target.suffix.lower() not in suffixes:
+            suffixes = [str(s).lower() for s in spec["file"]]
+            if target.suffix.lower() not in suffixes:
                 raise ParamError(f"{where} must be a {' or '.join(suffixes)} file")
             if not target.is_file():
                 raise ParamError(f"{where} does not exist")
@@ -255,8 +258,7 @@ def _fill(template: str, values: dict[str, str], workdir: Path, where: str) -> s
 
 def _describe(spec: dict) -> str:
     if "file" in spec:
-        suffixes = spec["file"] if isinstance(spec["file"], list) else []
-        kind = f"a {' or '.join(map(str, suffixes))} file in the project" if suffixes else "a file in the project"
+        kind = f"a {' or '.join(map(str, spec['file']))} file in the project"
     elif "folder" in spec:
         kind = "a folder in the project"
     elif "int" in spec:

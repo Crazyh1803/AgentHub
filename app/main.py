@@ -262,7 +262,7 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             "current_project_id": project_id,
             "assets": list_assets(conn, project_id),
             "runs": list_runs(conn, project_id),
-            **_task_context(form),
+            **_task_context(form, project),
             **_pipeline_context(project),
             **_plans_context(project),
             "has_printer": _has_printer(project),
@@ -639,7 +639,7 @@ def preview_brief(
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         plan = _plan_task(conn, project, form)
-    context = {"project": project, **plan, **_task_context(form)}
+    context = {"project": project, **plan, **_task_context(form, project)}
     return templates.TemplateResponse(request, "_task.html", context)
 
 
@@ -687,7 +687,7 @@ def rewrite_tool_params(
         plan = _plan_task(conn, project, form)
     if error:
         plan |= {"error": error, "command": None, "rewrite": False}
-    context = {"project": project, **plan, **_task_context(form)}
+    context = {"project": project, **plan, **_task_context(form, project)}
     return templates.TemplateResponse(request, "_task.html", context)
 
 
@@ -713,7 +713,7 @@ def send_task(
         project = _project_or_404(conn, project_id)
     run_id, plan = _start_task(background, project, form)
     if run_id is None:
-        context = {"project": project, **plan, "brief": None, **_task_context(form)}
+        context = {"project": project, **plan, "brief": None, **_task_context(form, project)}
         return templates.TemplateResponse(request, "_task.html", context)
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
@@ -730,6 +730,10 @@ def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int |
         if plan["error"]:
             return None, plan
         route = plan["route"]
+        # Resolved before the run is recorded: a Recheck may reload recipes meanwhile.
+        runner = tools.get(route.agent) or adapters.get(route.agent)
+        if runner is None:
+            return None, plan | {"error": f"{route.agent} is gone (recipes.yaml changed?). Press Recheck."}
         # A tool gets the task's parameters (with the quality setting's), not a packed brief.
         text = plan["brief"].text if plan["brief"] is not None else plan["params"]
         follows = plan["followed"]["id"] if plan["followed"] is not None else None
@@ -737,8 +741,9 @@ def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int |
         run_id = start_run(conn, task_id, route.agent, plan["model"])
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     # A copy, so the settings for this run never leak into another.
-    adapter = copy.copy(tools.get(route.agent) or adapters[route.agent])
-    adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
+    adapter = copy.copy(runner)
+    adapter.run_timeout_s = (run_timeout_s(route.agent, CAPABILITIES_FILE) if route.agent in adapters
+                             else timeout_s(route.agent, CAPABILITIES_FILE))
     if route.agent in adapters:
         adapter.model = plan["model"]
         if _agent_tools_on(Path(project["path"])):
@@ -1298,12 +1303,12 @@ def _projects_context(conn, form: dict | None = None, error: str | None = None) 
     }
 
 
-def _task_context(form: dict) -> dict:
+def _task_context(form: dict, project) -> dict:
     return {
         "form": form,
         "task_types": TASK_TYPES,
         "agents": [AUTO, *adapters],
-        "tools": list(tools),
+        "tools": [name for name in tools if _tool_allowed(project, name)],
         "quality_positions": quality.POSITIONS,
         "quality_default": quality.load(QUALITY_FILE).default,
         **_model_field_context(form.get("agent", AUTO), form.get("model", "")),
@@ -1395,6 +1400,9 @@ def _plan_task(conn, project, form: dict) -> dict:
     if not folder.is_dir():
         return plan | {"error": f"The project folder is missing: {folder}"}
     if form["agent"] in tools:
+        if not _tool_allowed(project, form["agent"]):
+            return plan | {"error": f"{form['agent']} is a recipe this project's type doesn't list "
+                                    "(add it to the type's tools: to use it here)."}
         return plan | _plan_tool(form, folder, plan["quality"])
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     route = pick_agent(form["agent"], form["type"], project_type, load_routing(ROUTING_FILE),
@@ -1616,15 +1624,25 @@ def _plan_or_404(project, plan_id: int) -> dict:
     return plan
 
 
-def _hub_tools() -> dict[str, list[str]]:
-    """Each tool's can_drive."""
-    return {name: can_drive(name, CAPABILITIES_FILE) for name in tools}
+def _hub_tools(project=None) -> dict[str, list[str]]:
+    """Each tool's can_drive; with a project, a recipe its type doesn't list
+    gets none, so plans can't run it there."""
+    return {name: can_drive(name, CAPABILITIES_FILE) if project is None or _tool_allowed(project, name) else []
+            for name in tools}
+
+
+def _tool_allowed(project, name: str) -> bool:
+    """A recipe may run the project's own scripts, so it is offered only in
+    projects whose type lists it in `tools:`. Python tools: always."""
+    if not getattr(tools.get(name), "is_recipe", False):
+        return True
+    return name in (load_types(TYPES_DIR).get(project["type"], {}).get("tools") or [])
 
 
 def _plan_workers(project_type: dict) -> dict[str, str]:
     """The tools a plan may use, with what each does (its module docstring):
     the hub-run tools the project type lists (all of them when it lists none)."""
-    listed = set(project_type.get("tools") or tools)
+    listed = set(project_type.get("tools") or [n for n in tools if not getattr(tools[n], "is_recipe", False)])
     drivers = _hub_tools()
     return {name: help_text(tool)
             for name, tool in tools.items() if name in listed and "hub" in drivers[name]}
@@ -1634,7 +1652,7 @@ def _plan_checker(project):
     """check_plan with this hub's tools, health and the type's rules."""
     config = planner.load_config()
     rules = config.rules_for(project["type"])
-    drivers = _hub_tools()
+    drivers = _hub_tools(project)
 
     def check(raw: list[dict]) -> list:
         return planner.check_plan(raw, tool_health, drivers, health.get("ollama", False),
@@ -1887,7 +1905,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "waiting": {s["number"]: plans.waiting_on(plan, s) for s in plan["steps"]
                     if s["status"] == plans.PENDING},
         "run_alone": {s["number"]: plans.can_run_alone(plan, s) for s in plan["steps"]},
-        "workers": ["agent", "ollama", *(name for name, d in _hub_tools().items() if "hub" in d)],
+        "workers": ["agent", "ollama", *(name for name, d in _hub_tools(project).items() if "hub" in d)],
         "task_types": TASK_TYPES,
         "quality_positions": quality.POSITIONS,
         "quality_position": position,
