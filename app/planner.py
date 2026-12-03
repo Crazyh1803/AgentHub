@@ -392,6 +392,15 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
                   "3. mesh_finish: file=assets/models/raw/<model>.glb (after step 2).",
                   "Then sprites: file=assets/models/<model>.glb for a 2D game. For quick filler",
                   "(crate, rock, tree, terrain) use blender_make instead."]
+    if "dan_voice" in workers and "dan_video" in workers:
+        lines += ["", "## Recipe: a Digital Dan video (only the script and captions cost tokens)",
+                  "1. agent (task_type docs): write posts/<date>-<slug>/script.yaml in the format of",
+                  "   tools/local_avatar/dan_script.py: name, then lines with id, text and pause",
+                  "   (optional label, deadpan, brow, image for a cut-away, music). Short lines.",
+                  "2. dan_voice: script=posts/<date>-<slug>/script.yaml (after step 1).",
+                  "3. dan_video: script=posts/<date>-<slug>/script.yaml (after step 2).",
+                  "4. ollama: one caption per platform, file=posts/<date>-<slug>/<platform>-caption.txt.",
+                  "Nothing is scheduled or posted in the plan: the owner approves the files first."]
     if rules:
         lines += ["", "## Usual choices"]
         for rule in rules:

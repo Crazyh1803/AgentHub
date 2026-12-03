@@ -658,6 +658,11 @@ Dan scripts and, later, tools the hub installs itself
   before any run is recorded, so a Recheck that drops a recipe meanwhile
   refuses them instead of leaving a run unfinished. A plan step whose tool
   is gone fails (`StepError`); it never falls through to an agent.
+- **Shipped recipes** *(added, 2026-12-03)*: `dan_voice` and `dan_video` run
+  the Social Media Manager's `tools/local_avatar/` scripts (Digital Dan voice
+  takes, then the video). The `social` type lists them, `planner.yaml` has
+  `social` rules for them, and `planner_brief()` adds a Digital Dan recipe
+  when both are workers: only the script and the captions use a model.
 - **Help:** `help_text()` in `app/tools/__init__.py` is a recipe's `about`
   plus its parameter list, else the tool module's docstring. The planner,
   Qwen's rewrites and the MCP tool list use it.

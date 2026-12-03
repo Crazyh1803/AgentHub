@@ -9,7 +9,7 @@ default_agents:
   review: claude_code
   images: comfyui
   cheap: ollama
-tools: [git, comfyui]
+tools: [git, comfyui, dan_voice, dan_video]   # dan_*: recipes (config/recipes.yaml)
 # Copied into project.yaml, so every brief carries it (Dan, 2026-12-01).
 conventions: >-
   Each post lives in posts/<date>-<slug>/ with its media, one caption file

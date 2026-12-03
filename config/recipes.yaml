@@ -19,3 +19,38 @@
 #
 # Placeholders: {project} (the project folder), {<param>}, and {<param>_dir}
 # for a file or folder parameter.
+
+# Digital Dan (step D2, 2026-12-03). The scripts live in the Social Media
+# Manager project (tools/local_avatar/, see its README); models, the private
+# reference and the takes stay in C:/AI/AppsByDanAvatar, outside git.
+dan_voice:
+  about: >-
+    Digital Dan's voice for a whole script.yaml (tools/local_avatar/dan_script.py has the format):
+    one take per line, made locally with Chatterbox and kept outside the repo, then checked with
+    local Whisper. Writes voice-check.md next to the script (LISTEN marks a take to hear).
+    Takes that exist are kept; lines= makes those again (try another seed).
+  executable: C:/AI/AppsByDanAvatar/venv-voice312/Scripts/python.exe
+  args: ["{project}/tools/local_avatar/dan_voice.py", --script, "{script}", --seed, "{seed}",
+         --device, "{device}", --no-lock, [--lines, "{lines}"]]
+  params:
+    script: {file: [.yaml], required: true, about: "posts/<post>/script.yaml"}
+    seed:   {int: [0, 2147483647], default: 7}
+    device: {choice: [cpu, cuda], default: cpu, about: "cuda is faster"}
+    lines:  {text: true, about: "line ids to make again, comma separated"}
+  heavy_job: voice              # the hub holds the GPU lock, so the script gets --no-lock
+  run_timeout_minutes: 30
+  can_drive: [hub, claude_code, codex, gemini]
+
+dan_video:
+  about: >-
+    Render a Digital Dan video from a script.yaml and its takes (run dan_voice first): puppet v5,
+    labels, captions, cut-away images, the music lower under speech. Writes <name>.mp4,
+    <name>.srt, <name>-cover.jpg and <name>-contact.jpg next to the script (out= elsewhere),
+    replacing an earlier render of the same script. CPU only, no tokens.
+  executable: C:/AI/AppsByDanAvatar/venv-voice312/Scripts/python.exe
+  args: ["{project}/tools/local_avatar/dan_video.py", --script, "{script}", --overwrite, [--out, "{out}"]]
+  params:
+    script: {file: [.yaml], required: true, about: "posts/<post>/script.yaml"}
+    out:    {folder: true, about: "default: the script's folder"}
+  run_timeout_minutes: 20
+  can_drive: [hub, claude_code, codex, gemini]

@@ -249,3 +249,41 @@ def test_the_shipped_rules_send_3d_models_and_directional_sprites_to_tools():
     assert suggest_worker("Barn 3D model", rules)[0] == "model3d"
     assert suggest_worker("Farmer directional sprites", rules)[0] == "sprites"
     assert suggest_worker("Crop sprite", rules)[0] == "comfyui"
+
+
+def test_the_brief_gives_the_digital_dan_recipe_only_with_both_recipes():
+    from app.planner import planner_brief
+    workers = {"dan_voice": "voice takes", "dan_video": "video", "ollama": "text"}
+    brief = planner_brief("A teaser", {"name": "Social"}, workers, [], 12)
+    assert "## Recipe: a Digital Dan video" in brief
+    assert "dan_video: script=posts/<date>-<slug>/script.yaml" in brief
+    assert "Digital Dan" not in planner_brief("A teaser", {"name": "Social"}, {"dan_voice": "voice"}, [], 12)
+
+
+@pytest.mark.parametrize("text, worker", [
+    ("Render the Digital Dan video", "dan_video"),
+    ("Make the Digital Dan teaser", "dan_video"),
+    ("Record the voice lines", "dan_voice"),
+    ("Render the video", None),              # too broad to mean Digital Dan
+])
+def test_the_social_rules_route_digital_dan_steps(text, worker):
+    found = suggest_worker(text, load_config(ROOT / "config" / "planner.yaml").rules_for("social"))
+    assert (found[0] if found else None) == worker
+
+
+def test_the_shipped_dan_recipes_load_with_their_args(tmp_path):
+    from app.tools.recipe import load_recipes
+    recipes = load_recipes(ROOT / "config" / "recipes.yaml")
+    assert {"dan_voice", "dan_video"} <= set(recipes)
+    (tmp_path / "s.yaml").write_text("name: x", encoding="utf-8")
+    voice, video = recipes["dan_voice"], recipes["dan_video"]
+
+    def args(recipe, **params):
+        return recipe.build_args(recipe.values(params, tmp_path), tmp_path)
+
+    plain = args(voice, script="s.yaml")
+    assert plain[-5:] == ["--seed", "7", "--device", "cpu", "--no-lock"]
+    assert "--lines" not in plain and plain[plain.index("--seed") + 1] == "7"
+    assert args(voice, script="s.yaml", lines="4")[-2:] == ["--lines", "4"]
+    rendered = args(video, script="s.yaml")
+    assert "--overwrite" in rendered and "--out" not in rendered

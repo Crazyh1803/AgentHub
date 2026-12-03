@@ -33,6 +33,11 @@ rules:
     - worker: agent
       words: [code, gameplay, game loop, build, script, refactor, test, tests, ui,
               save system, physics, network]
+  social:
+    - worker: dan_voice
+      words: [dan voice, digital dan voice, voice lines, voice takes]
+    - worker: dan_video
+      words: [digital dan video, dan video, digital dan teaser, talking head, avatar video]
   3d-print:
     - worker: openscad
       words: [scad, parametric model, render the model]

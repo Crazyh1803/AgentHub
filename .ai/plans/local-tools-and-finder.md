@@ -146,6 +146,15 @@ Changed from the draft, and what D2 must know:
 - Done when: a plan for "make a Digital Dan teaser saying X" has two
   zero-token tool steps, and only the script and captions use a model.
 
+Built 2026-12-03 (commit below). Changes from the draft: `render the video`
+and `record the lines` were left out of the rules (too broad: they'd catch
+non-Dan videos). The brief has no post.yaml step: nothing is scheduled in a
+plan, Dan approves the files first. `dan_voice` passes `--no-lock` (the hub
+holds the GPU lock as `heavy_job: voice`); `dan_video` passes `--overwrite`
+(its outputs are named after the script, so it never replaces a post's
+other files). Verified by a real hub-recipe run: voice 138 s on CPU, video
+18 s, 24.48 s teaser, 0 tokens.
+
 **D3. Zero-token nudge on single tasks.** On the task form, with the agent
 set to `auto`, run `suggest_worker()` (already pure) over the title and
 description. On a match, show "This looks like a `dan_video` job: run it as
