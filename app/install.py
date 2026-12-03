@@ -711,6 +711,7 @@ def journal(log: Path, action: str, option_id: str, files: list[dict]) -> None:
     """One line in the hub's install log, written as each file is done; the
     daily limit and uninstall read it. Raises InstallError when it can't."""
     entry = {"time": datetime.now(timezone.utc).isoformat(), "action": action, "id": option_id,
+             "project": str(Path.cwd()),       # the installer runs in the project's folder
              "new_gb": round(sum(item.get("bytes", 0) for item in files) / GB, 4), "files": files}
     try:
         log.parent.mkdir(parents=True, exist_ok=True)

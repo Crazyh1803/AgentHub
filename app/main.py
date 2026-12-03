@@ -1,6 +1,7 @@
 """FastAPI routes."""
 
 import copy
+import inspect
 from html import escape
 import dataclasses
 import json
@@ -28,6 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
+from app import install as installer_cli, inventory
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
@@ -150,6 +152,7 @@ async def lifespan(app: FastAPI):
     health.update(check_health(adapters))
     tool_health.update(check_tools(tools))
     threading.Thread(target=toolfinder.warm, daemon=True).start()   # nvidia-smi, off the request path
+    threading.Thread(target=_scan_if_stale, daemon=True).start()     # Tools & disk (G7)
     if settings.close_with_browser:
         autoclose.watch(presence, _run_in_progress)
     yield
@@ -1149,7 +1152,8 @@ def recheck_health(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(request, "_health.html", context)
 
 
-SETTINGS_TABS = {"general": "General", "agents": "Agents and tools", "project": "This project"}
+SETTINGS_TABS = {"general": "General", "agents": "Agents and tools", "tools": "Tools & disk",
+                 "project": "This project"}
 
 
 @app.get("/settings", response_class=HTMLResponse)
@@ -1170,6 +1174,8 @@ def settings_page(request: Request, tab: str = "general", project: int | None = 
     if tab == "agents":
         context |= {"gdrive_status": drive().status(), "gdrive_message": gdrive,
                     "gdrive_client_file": drive().client_file, "gdrive_folder": drive().folder}
+    if tab == "tools":
+        context |= _inventory_context()
     if tab == "project":
         context |= _agent_tools_context(row)
         context["standing"] = is_standing(load_types(TYPES_DIR).get(row["type"]))
@@ -1289,6 +1295,7 @@ def _busy(conn, project_id: int) -> bool:
 
 
 def _page(request: Request, template: str, context: dict) -> HTMLResponse:
+    context["disk_low"] = _disk_low()
     context["theme"] = settings.default_theme
     context["asset_version"] = ASSET_VERSION
     context["themes"] = _themes()
@@ -1756,6 +1763,11 @@ def _add_finder_notes(steps: list, folder: Path) -> None:
     for step in needing:
         found = toolfinder.resolve(step.needs, catalog, finder_settings, toolfinder.machine, workflow_found)
         step.note += f" Catalog: {found.note(step.needs)}."
+        if found.kind == toolfinder.NO_FIT and any("kept free" in why for why in found.why_not):
+            freeable = inventory.freeable_gb(inventory.load(_inventory_file())[1])
+            if freeable >= 0.1:
+                step.note += (f" Removing the unused, superseded and orphan items in Settings >"
+                              f" Tools & disk would free {freeable:.1f} GB.")
 
 
 def _route_agent_step(project, task_type: str, exclude: frozenset | set = frozenset(),
@@ -2018,3 +2030,156 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "quality_default": settings_quality.default,
         "plan_error": None,
     }
+
+
+# --- Tools & disk (G7, Dan 2026-12-03) -----------------------------------------
+
+_scan_lock = threading.Lock()
+
+
+def _inventory_file() -> Path:
+    return settings.db_path.parent / "inventory.json"
+
+
+def _project_folders() -> dict[str, dict]:
+    """Normalized folder -> project row, for every project."""
+    with closing(connect(settings.db_path)) as conn:
+        return {installer_cli._key(Path(row["path"])): row for row in list_projects(conn)}
+
+
+def _inventory_sources() -> inventory.Sources:
+    finder = toolfinder.load_settings()
+    comfyui = tools.get("comfyui")
+    projects = [Path(key) for key in _project_folders()]
+    recipes = {name: tool.executable for name, tool in tools.items() if getattr(tool, "is_recipe", False)}
+    types = {name: list(t.get("tools") or []) for name, t in load_types(TYPES_DIR).items()}
+    return inventory.Sources(
+        log=(finder.tools_root / "installs.jsonl") if finder.tools_root else None,
+        comfy_models=finder.comfyui_models, tools_root=finder.tools_root, recipes=recipes,
+        catalog=toolfinder.load_catalog(), ollama_list=inventory.ollama_list,
+        workflow_dirs=[*getattr(comfyui, "workflow_dirs", []), *(p / "workflows" for p in projects)],
+        type_tools=types, ollama_default=run_model("ollama", CAPABILITIES_FILE) or "",
+        tool_sources=_tool_sources())
+
+
+def _tool_sources() -> dict[str, str]:
+    """Each hub tool's Python source: some build their ComfyUI graph in code
+    and name the model files there (model3d)."""
+    sources = {}
+    for name, tool in tools.items():
+        if getattr(tool, "is_recipe", False):
+            continue
+        try:
+            sources[name] = Path(inspect.getsourcefile(type(tool)) or "").read_text(encoding="utf-8")
+        except (OSError, TypeError, UnicodeDecodeError):
+            continue
+    return sources
+
+
+def refresh_inventory() -> bool:
+    """Scan, judge and cache (read-only, no tokens). False if a scan is
+    already running."""
+    if not _scan_lock.acquire(blocking=False):
+        return False
+    try:
+        src = _inventory_sources()
+        now = datetime.now(timezone.utc)
+        items = inventory.scan(src)
+        uses = inventory.usage(settings.db_path, [Path(k) for k in _project_folders()], src.ollama_default)
+        installed = {item.catalog_id for item in items if item.hub}
+        inventory.judge(items, uses, installed, src.catalog, now, inventory.load_settings(SETTINGS_FILE).keep_days)
+        inventory.save(_inventory_file(), items, now)
+        return True
+    finally:
+        _scan_lock.release()
+
+
+def _scan_if_stale() -> None:
+    scanned_at, _ = inventory.load(_inventory_file())
+    hours = inventory.load_settings(SETTINGS_FILE).scan_hours
+    if inventory.stale(scanned_at, datetime.now(timezone.utc), hours):
+        try:
+            refresh_inventory()
+        except Exception as exc:     # a scan must never stop the hub
+            print(f"Agent Hub: the Tools & disk scan failed: {exc}", file=sys.stderr)
+
+
+def _disk_folders() -> list[tuple[str, Path]]:
+    finder = toolfinder.load_settings()
+    return [(label, folder) for label, folder in (("ComfyUI models", finder.comfyui_models),
+                                                  ("Hub tools", finder.tools_root)) if folder]
+
+
+def _disk_low() -> str:
+    """A header line when free disk where tools go is under min_free_gb."""
+    keep = toolfinder.load_settings().min_free_gb
+    for label, folder in _disk_folders():
+        free = installer_cli._free_gb(folder)
+        if free is not None and free < keep:
+            return f"Disk low: {free:.0f} GB free at {label}, under the {keep:g} GB kept free."
+    return ""
+
+
+def _removal_blocked() -> str:
+    """Why nothing may be removed now ("" when it may)."""
+    if plans.any_active():
+        return "a plan is running"
+    with closing(connect(settings.db_path)) as conn:
+        row = conn.execute("SELECT agent FROM runs WHERE finished_at IS NULL "
+                           "AND agent IN ('comfyui', 'installer') LIMIT 1").fetchone()
+    return f"a {row['agent']} run is in progress" if row else ""
+
+
+def _inventory_context() -> dict:
+    scanned_at, items = inventory.load(_inventory_file())
+    folders = _project_folders()
+    blocked = _removal_blocked()
+    rows = []
+    catalog = {o.id: o for options in toolfinder.load_catalog().values() for o in options}
+    for item in sorted(items, key=lambda i: -i.size_bytes):
+        project = folders.get(installer_cli._key(Path(item.project))) if item.project else None
+        option = catalog.get(item.catalog_id)
+        rows.append({"item": item, "project": project, "blocked": blocked,
+                     "reinstall": (f"free to reinstall: {option.size_gb:g} GB, from the catalog"
+                                   if option is not None and option.free else "")})
+    keep = toolfinder.load_settings().min_free_gb
+    disks = [(label, folder, installer_cli._free_gb(folder)) for label, folder in _disk_folders()]
+    return {"inventory_rows": rows, "scanned_at": scanned_at[:16].replace("T", " "),
+            "freeable_gb": inventory.freeable_gb(items), "disks": disks, "min_free_gb": keep,
+            "scanning": _scan_lock.locked()}
+
+
+@app.post("/settings/tools/scan", response_class=HTMLResponse)
+def scan_tools(request: Request) -> HTMLResponse:
+    """Scan now (htmx), then show the table again."""
+    if request.headers.get("HX-Request") != "true":
+        raise HTTPException(status_code=403, detail="Scan from the Settings page")
+    note = "" if refresh_inventory() else "A scan is already running; this shows the last one."
+    return templates.TemplateResponse(request, "_inventory.html", _inventory_context() | {"inventory_note": note})
+
+
+@app.post("/settings/tools/remove/{option_id}")
+def remove_tool(request: Request, background: BackgroundTasks, option_id: str) -> Response:
+    """Remove a hub-installed catalog option: an installer run (action
+    uninstall) in the project that installed it. It deletes only the files
+    its install logged, and only while they are unchanged."""
+    if request.headers.get("HX-Request") != "true":    # only the panel's button, not a cross-site form
+        raise HTTPException(status_code=403, detail="Remove from the Settings page")
+    context = _inventory_context()
+    row = next((r for r in context["inventory_rows"] if r["item"].hub and r["item"].catalog_id == option_id), None)
+    error = ""
+    if row is None:
+        error = f"{option_id} isn't a tool the hub installed. Scan again."
+    elif row["blocked"]:
+        error = f"Not now: {row['blocked']}. Try again when it has finished."
+    elif row["project"] is None:
+        error = (f"The project that installed {option_id} isn't known; run "
+                 f"python app/install.py --id {option_id} --uninstall from that project's folder.")
+    else:
+        form = {"title": f"Remove {option_id}", "description": f"id={option_id}\naction=uninstall",
+                "type": "other", "agent": "installer", "model": "", "follows": "", "quality": ""}
+        run_id, started = _start_task(background, row["project"], form)
+        if run_id is not None:
+            return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+        error = started["error"]
+    return templates.TemplateResponse(request, "_inventory.html", context | {"inventory_note": error})

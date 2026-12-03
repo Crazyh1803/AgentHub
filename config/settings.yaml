@@ -21,6 +21,12 @@ tool_install:
   tools_root: C:/AI/hub-tools       # where other installed tools go
   min_free_gb: 30                   # disk always left free after an install
 
+# The Tools & disk panel (G7, Settings): what is installed and whether it
+# is worth its space. Scanned on demand and when older than scan_hours.
+inventory:
+  keep_days: 30                     # used within this many days: keep
+  scan_hours: 24
+
 # Automatic installs (G3, Dan 2026-12-03). A free catalog option is installed
 # without a click only when every rule holds; otherwise the plan page shows
 # an Install button and why it wasn't automatic. Off until the Tools & disk

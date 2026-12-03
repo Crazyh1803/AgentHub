@@ -1011,3 +1011,9 @@ nav.tabs button[aria-selected="true"] {
 .post-media { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .post-media img, .post-media video { max-height: 240px; max-width: 100%; border-radius: var(--radius); }
 .post-caption { white-space: pre-wrap; margin: 0.25rem 0 0.5rem; font-family: inherit; }
+
+/* Tools & disk (G7) */
+.disk-low, .disk-low-banner { color: var(--dot-failed); }
+.disk-low-banner { margin: 0 1rem; }
+table.inventory td { vertical-align: top; }
+table.inventory tr.verdict-keep td:nth-child(4) { color: var(--muted); }

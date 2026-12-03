@@ -352,6 +352,28 @@ drops under `min_free_gb`.
 - Tests: verdicts from fake inventories and usage records; Remove only
   touches the recorded files; a running tool can't be removed.
 
+Build split (2026-12-03, Claude leads; Codex reviews, so no delegation:
+Codex's quota is for review and Gemini routine is off):
+1. `app/inventory.py`: `scan()` (hub installs from `installs.jsonl`,
+   ComfyUI model files, `ollama list`, `tools_root` folders, recipe
+   folders), `usage()` (runs table, ComfyUI sidecars, `runs/tool-calls.md`),
+   `depends()` (workflows naming a file, recipes, types' `tools:`, the
+   catalog's `becomes`), and pure `judge()`. Cache `data/inventory.json`.
+   Catalog gets an optional `replaces: [ids]` for `superseded`.
+2. Install journal records the project folder, so Remove can run as an
+   installer run of the project that installed it (older entries: the row
+   gives the command line instead).
+3. Settings tab **Tools & disk**: free disk, last scan, Scan now, the
+   table, Remove (htmx only, confirm names files and size, refused while a
+   ComfyUI or installer run is active or a plan is running).
+4. Header line when free disk is under `min_free_gb`; a plan step's "doesn't
+   fit" note adds what removing unused items would free.
+
+Built 2026-12-03: all four. Differences from the plan above: hub tools whose
+Python builds a ComfyUI graph (model3d) count as dependents of the model
+files they name; Ollama models aren't removable (the hub never installs
+them); auto-install stays `enabled: false` until Dan turns it on.
+
 ## Order and lanes
 
 | Step | Who | Size |

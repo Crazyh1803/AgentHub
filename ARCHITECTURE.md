@@ -59,6 +59,7 @@ agent-hub/
     planner.py       # (added, v0.4 steps 1-3) reads and checks a plan, keyword rules, the planner's brief; runs nothing
     toolfinder.py    # (added, 2026-12-03, G2) the tool catalog: installed, free to install, doesn't fit, paid
     install.py       # (added, 2026-12-03, G3) installs or uninstalls one catalog option, as its own process
+    inventory.py     # (added, 2026-12-03, G7) what is installed, its size, last use and verdict; read-only
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
     quality.py       # (added, v0.4 step 6b) the speed/quality setting
     play.py          # (added, v0.4 W3) which project files the Play button may serve
@@ -1069,6 +1070,33 @@ automatic: `toolfinder.auto_reasons()` checks `auto_install:` in
 licences), the entry's `checked` and sha256s, and `not_ready`. Automatic
 installs are off (`enabled: false`) until the Tools & disk panel (G7) exists;
 starting them by themselves before a step runs comes then too.
+
+**Tools & disk** *(added, 2026-12-03, G7)*: a Settings tab (`tools`,
+`_inventory.html`) listing what is installed for the hub's tools, with its
+size, last use, what depends on it and a verdict. `app/inventory.py`:
+`scan()` finds hub installs (`installs.jsonl`, files still there), other
+ComfyUI model files, `ollama list`, the folder each recipe's program lives
+in (a venv's root) and anything else in `tools_root`; dependencies are
+workflows naming a file (ComfyUI's workflow folders and projects'
+`workflows/`), hub tools whose source names it (model3d builds its graph in
+code), recipes and the project types listing them, and the hub's Ollama
+model. `usage()` reads last use from the runs table, agents' tool calls
+(`runs/tool-calls.md`) and ComfyUI sidecars (`model`). `judge()` (pure):
+keep (something depends on it, or used within `inventory.keep_days`, or a
+hub install newer than that), superseded (an installed catalog entry
+`replaces` it), orphan (in `tools_root`, or a ComfyUI file nothing explains;
+ComfyUI's own window may still use it), unused (not used for `keep_days`),
+unknown use (installed outside the hub, never seen used: never called
+unused). Cached in `data/inventory.json`; scanned at startup when older than
+`inventory.scan_hours` and on **Scan now** (htmx only). **Remove** is offered
+only for hub installs: an `installer` run with `action=uninstall` in the
+project that installed it (the journal records the project folder), after a
+confirm naming the files; refused while a plan, a ComfyUI run or an
+installer run is active. Everything else says it wasn't installed by the
+hub. The header shows a line when free disk at ComfyUI's models or
+`tools_root` is under `min_free_gb`, and a plan step whose free option
+doesn't fit for disk says what removing the unused, superseded and orphan
+items would free.
 
 **Making a plan** (step 3): the Plans panel on the project page
 (`_plans.html`, `POST /projects/<id>/plans`) asks a cheap agent, not Qwen

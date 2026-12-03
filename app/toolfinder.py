@@ -49,6 +49,7 @@ class Option:
     not_ready: str = ""         # why the hub can't run it yet, even once installed
     cost: str = ""
     integration: str = ""
+    replaces: list[str] = field(default_factory=list)   # older catalog ids this one supersedes (G7)
 
     @property
     def size_gb(self) -> float:
@@ -149,6 +150,7 @@ def _option(entry, free: bool) -> Option | None:
         licence=str(entry.get("licence") or ""), becomes=str(entry.get("becomes") or ""),
         checked=entry.get("checked") is True, not_ready=str(entry.get("not_ready") or ""),
         cost=str(entry.get("cost") or ""), integration=str(entry.get("integration") or ""),
+        replaces=[str(r) for r in entry.get("replaces")] if isinstance(entry.get("replaces"), list) else [],
     )
 
 

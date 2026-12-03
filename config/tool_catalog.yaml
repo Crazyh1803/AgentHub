@@ -22,6 +22,8 @@
 #   not_ready: why the hub can't run it yet even once installed (removed
 #             when that is fixed)
 #   source:   where the facts came from
+#   replaces: [ids] of older entries this one supersedes; once it is
+#             installed, the Tools & disk panel marks those superseded (G7)
 #
 # Entries below were added 2026-12-03 from the model pages and ComfyUI's docs.
 # Sizes marked "about" and every sha256 still need checking (checked: false).

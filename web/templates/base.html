@@ -22,6 +22,7 @@
     <a class="button quiet settings-link" href="/settings{% if current_project_id %}?project={{ current_project_id }}{% endif %}"
        title="Theme, quality, agents and tools{% if current_project_id %}, this project{% endif %}">&#9881; Settings{% if agents_down %} <span class="badge">{{ agents_down }} agent{{ "s" if agents_down > 1 }} down</span>{% endif %}</a>
   </header>
+  {% if disk_low %}<p class="disk-low-banner" role="status">{{ disk_low }} <a href="/settings?tab=tools">Tools &amp; disk</a></p>{% endif %}
   <div class="layout">
     {% include "_sidebar.html" %}
     <div class="content">

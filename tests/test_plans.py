@@ -682,3 +682,74 @@ def test_the_installer_cant_be_started_by_a_plain_form_post(installer_hub):
     data = {"title": "Install", "description": "id=wan21-t2v-1.3b", "type": "other", "agent": "installer"}
     assert installer_hub.post("/projects/1/tasks", data=data).status_code == 403
     assert installer_hub.post("/projects/1/tasks", data=data, headers={"HX-Request": "true"}).headers["HX-Redirect"]
+
+
+
+# ---------- Tools & disk (G7) ----------
+
+@pytest.fixture
+def tools_hub(installer_hub, monkeypatch, tmp_path, settings):
+    """The installer hub with one hub-installed model logged by this project
+    and one model put in ComfyUI's folder by hand."""
+    folder = next(settings.projects_root.glob("*"))
+    models = tmp_path / "models" / "diffusion_models"
+    models.mkdir(parents=True)
+    (models / "wan.safetensors").write_bytes(b"w" * 100)
+    (models / "byhand.safetensors").write_bytes(b"b" * 50)
+    (tmp_path / "t").mkdir()
+    entry = {"time": "2026-10-01T00:00:00+00:00", "action": "install", "id": "wan21-t2v-1.3b",
+             "project": str(folder), "files": [{"file": str(models / "wan.safetensors")}]}
+    (tmp_path / "t" / "installs.jsonl").write_text(json.dumps(entry) + chr(10), encoding="utf-8")
+    monkeypatch.setattr(main.inventory, "ollama_list", lambda: [])
+    monkeypatch.setattr(main, "_tool_sources", lambda: {})       # the fakes live in this file
+    return installer_hub
+
+
+def test_the_tools_tab_scans_and_lists_what_is_installed(tools_hub):
+    assert tools_hub.post("/settings/tools/scan").status_code == 403
+    page = tools_hub.post("/settings/tools/scan", headers={"HX-Request": "true"}).text
+    assert "wan21-t2v-1.3b" in page and "installed by the hub" in page
+    assert 'hx-post="/settings/tools/remove/wan21-t2v-1.3b"' in page
+    assert "diffusion_models/byhand.safetensors" in page and "orphan" in page
+    assert "free to reinstall: 10 GB" in page
+    full = tools_hub.get("/settings?tab=tools").text
+    assert "Tools &amp; disk" in full and "Last scan:" in full
+
+
+def test_remove_starts_an_uninstall_run_in_the_installing_project(tools_hub, settings):
+    tools_hub.post("/settings/tools/scan", headers={"HX-Request": "true"})
+    assert tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b").status_code == 403
+    response = tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b", headers={"HX-Request": "true"})
+    run_id = int(response.headers["HX-Redirect"].rsplit("/", 1)[1])
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    assert (run["agent"], run["title"]) == ("installer", "Remove wan21-t2v-1.3b")
+    folder = next(settings.projects_root.glob("*"))
+    assert (folder / "out" / "params.txt").read_text() == "action=uninstall id=wan21-t2v-1.3b"
+
+
+def test_nothing_is_removed_while_comfyui_runs_or_for_a_hand_installed_file(tools_hub, settings):
+    tools_hub.post("/settings/tools/scan", headers={"HX-Request": "true"})
+    page = tools_hub.post("/settings/tools/remove/byhand", headers={"HX-Request": "true"}).text
+    assert "isn&#39;t a tool the hub installed" in page
+    with closing(connect(settings.db_path)) as conn:
+        conn.execute("INSERT INTO tasks (project_id, title, type, created_at) VALUES (1, 't', 'other', 'x')")
+        conn.execute("INSERT INTO runs (task_id, agent, started_at) VALUES (last_insert_rowid(), 'comfyui', 'x')")
+        conn.commit()
+    page = tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b", headers={"HX-Request": "true"}).text
+    assert "Not now: a comfyui run is in progress" in page
+    assert "Remove: not while a comfyui run is in progress" in tools_hub.get("/settings?tab=tools").text
+
+
+def test_low_disk_shows_in_the_header(tools_hub, monkeypatch):
+    monkeypatch.setattr(main.installer_cli, "_free_gb", lambda folder: 12.0)
+    page = tools_hub.get("/").text
+    assert "Disk low: 12 GB free at ComfyUI models, under the 30 GB kept free." in page
+
+
+def test_a_step_that_doesnt_fit_for_disk_says_what_cleanup_would_free(tools_hub, monkeypatch):
+    tools_hub.post("/settings/tools/scan", headers={"HX-Request": "true"})    # byhand: an orphan
+    monkeypatch.setattr(main.toolfinder, "machine", lambda folder: main.toolfinder.Machine(8, 16, 35))
+    monkeypatch.setattr(main.inventory, "freeable_gb", lambda items: 14.2)
+    _, page = _needs_plan(tools_hub)
+    assert "would free 14.2 GB" in page and "Tools &amp; disk" in page
