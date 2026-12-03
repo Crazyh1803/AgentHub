@@ -1090,9 +1090,11 @@ is found (`main._auto_reasons()`); the installer runs with `action=auto`
 (`install.py --auto`), which checks the `auto_install` rules again under
 its lock, against the journal `toolfinder.install_log()` names; a routed
 step keeps `uses` and `given_input`, so `plans.raw_steps()` gives the
-checker what was asked and a removed model is offered again; such a plan
-starts only from the plan page (htmx), not a cross-site form; Stop during
-the install cancels the step.
+checker what was asked and a removed model is offered again (the draft
+form posts what was asked too, `plans._same()` matches a step that ran by
+it, and picking a worker such as an agent drops the routing,
+`plans.unroute()`); such a plan starts only from the plan page (htmx), not
+a cross-site form; Stop during the install cancels the step.
 
 **Tools & disk** *(added, 2026-12-03, G7)*: a Settings tab (`tools`,
 `_inventory.html`) listing what is installed for the hub's tools, with its

@@ -43,7 +43,7 @@ from pathlib import Path
 from app import limits
 from app.adapters.base import RunResult
 from app.db import connect
-from app.planner import DROPPED, PlanError, Step, check_plan, parse_plan
+from app.planner import DROPPED, NO_WORKER, PlanError, Step, check_plan, parse_plan
 from app.runs import create_task, execute_run, get_run, start_run
 
 DRAFT, RUNNING, DONE, ATTENTION, STOPPED = "draft", "running", "done", "attention", "stopped"
@@ -120,6 +120,14 @@ def step_dict(step: Step, status: str | None = None, run_id: int | None = None) 
     return data
 
 
+def unroute(step: dict) -> None:
+    """Forget that a step was given to an installed tool (G3b): its own input
+    comes back, for a worker the person picks instead."""
+    if step.pop("uses", None):
+        step["input"] = step.pop("given_input", None) or ""
+    step.pop("given_input", None)
+
+
 def raw_steps(plan: dict) -> list[dict]:
     """The plan's kept steps as the checker reads them, for a recheck. A step
     given to an installed tool (G3b, `uses`) goes back to what was asked, so
@@ -162,7 +170,11 @@ RAN = ("done", "failed")       # statuses a draft's step keeps through a recheck
 
 
 def _same(step: dict) -> tuple:
-    """What makes an edited step the same step that ran."""
+    """What makes an edited step the same step that ran. A step given to an
+    installed tool (G3b) is matched by what was asked, so it stays done if
+    the tool is removed or its parameters change."""
+    if step.get("uses"):
+        return step["title"], NO_WORKER, step.get("given_input") or ""
     return step["title"], step["worker"], step["input"]
 
 
@@ -354,7 +366,7 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                         saved["status"] = PENDING if ok else FAILED
                         saved["note"] = (f"installed {saved['install_tried']} (run #{run_id})" if ok else
                                          f"installing {saved['install_tried']} failed: see run #{run_id}")
-                        if ok and plan["status"] == STOPPED:      # Stop: the step itself never starts
+                        if plan["status"] == STOPPED:      # Stop: the step itself never starts
                             saved["status"] = CANCELLED
                             saved["note"] += "; the plan was stopped before the step ran"
                     elif limited:

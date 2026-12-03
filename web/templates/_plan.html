@@ -112,14 +112,17 @@
         <td colspan="6">
           {% if step.reason %}<p class="muted">Why this worker: {{ step.reason }}</p>{% endif %}
           {% if step.hint %}<p class="muted">Hint: {{ step.hint }}.</p>{% endif %}
+          {# a step given to an installed tool (G3b) posts what was asked, so a save finds the tool again #}
+          {% set asked_worker = "none" if step.uses else step.worker %}
+          {% set asked_input = step.given_input if step.uses else step.input %}
           {% if draft and step.status != "done" %}
           <div class="plan-fields">
             <label>Title <input type="text" name="title_{{ n }}" value="{{ step.title }}"></label>
             <input type="hidden" name="needs_{{ n }}" value="{{ step.needs or '' }}">
             <label>Worker
               <select name="worker_{{ n }}">
-                {% for name in workers %}<option value="{{ name }}" {% if step.worker == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
-                {% if step.worker not in workers %}<option value="{{ step.worker }}" selected>{{ step.worker }}</option>{% endif %}
+                {% for name in workers %}<option value="{{ name }}" {% if asked_worker == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+                {% if asked_worker not in workers %}<option value="{{ asked_worker }}" selected>{{ asked_worker }}</option>{% endif %}
               </select>
             </label>
             <label>Waits for steps <input type="text" name="after_{{ n }}" value="{{ step.after|join(', ') }}" placeholder="e.g. 1, 2"></label>
@@ -131,7 +134,7 @@
             {{ agent_picker(step, false) }}
             <label>File <span class="muted">(Qwen steps: where the answer is written)</span> <input type="text" name="file_{{ n }}" value="{{ step.file or '' }}"></label>
             <label class="wide">Input <span class="muted">(a tool: one name=value per line; Qwen or an agent: the instructions)</span>
-              <textarea name="input_{{ n }}" rows="4">{{ step.input }}</textarea>
+              <textarea name="input_{{ n }}" rows="4">{{ asked_input }}</textarea>
             </label>
           </div>
           <div class="actions">
@@ -143,12 +146,12 @@
           {% else %}
           {% if draft %}{# done: kept as it is, so the save matches it to its run #}
           <input type="hidden" name="title_{{ n }}" value="{{ step.title }}">
-          <input type="hidden" name="worker_{{ n }}" value="{{ step.worker }}">
+          <input type="hidden" name="worker_{{ n }}" value="{{ asked_worker }}">
           <input type="hidden" name="needs_{{ n }}" value="{{ step.needs or '' }}">
           <input type="hidden" name="after_{{ n }}" value="{{ step.after|join(', ') }}">
           <input type="hidden" name="task_type_{{ n }}" value="{{ step.task_type }}">
           <input type="hidden" name="file_{{ n }}" value="{{ step.file or '' }}">
-          <input type="hidden" name="input_{{ n }}" value="{{ step.input }}">
+          <input type="hidden" name="input_{{ n }}" value="{{ asked_input }}">
           <input type="hidden" name="agent_{{ n }}" value="{{ step.agent or '' }}">
           <p class="muted">Done, so it can't be edited. Its run has what it changed.</p>
           {% endif %}

@@ -910,6 +910,7 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
             step["note"] = f"{form['agent']} picked on the plan page, though it worked on this plan"
             error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request))
     elif plan["status"] == plans.DRAFT and action == "agent":
+        plans.unroute(step)
         step["worker"] = "agent"
         try:
             plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
@@ -921,6 +922,7 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
             error = str(exc)
     elif plan["status"] == plans.ATTENTION and step["status"] == plans.FAILED:
         if action == "agent":
+            plans.unroute(step)
             step["worker"], step["verdict"] = "agent", planner.OK
             step["note"] = "given to an agent after it failed (uses tokens)"
         if action == "retry" and picked:

@@ -791,8 +791,10 @@ HX = {"HX-Request": "true"}
 class AutoInstaller(FakeInstaller):
     """Stands in for app/install.py: puts the model file in place (or not)."""
     target = None
+    seen: list = []
 
     def command_args(self, params, workdir):
+        AutoInstaller.seen.append(dict(params))
         script = (f"import pathlib; p = pathlib.Path(r'{self.target}'); "
                   "p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(b'model')") if self.target else "pass"
         return ["-c", script]
@@ -820,6 +822,7 @@ def auto_hub(installer_hub, monkeypatch, tmp_path):
     monkeypatch.setattr(main.toolfinder, "load_auto_rules",
                         lambda path=None: main.toolfinder.AutoRules(enabled=True))
     AutoInstaller.target = tmp_path / "models" / "diffusion_models" / "v.safetensors"
+    AutoInstaller.seen = []
     monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": AutoInstaller()})
     return installer_hub
 
@@ -846,14 +849,17 @@ def test_an_allowed_install_is_promised_then_runs_before_its_step(auto_hub, sett
     assert [t for t in titles if t.startswith(f"Plan {plan_id}, step")] == [
         f"Plan {plan_id}, step 1: install vid", f"Plan {plan_id}, step 1: Trailer"]
     assert (folder / "out" / "params.txt").read_text() == "clip=5 mode=video"
+    assert AutoInstaller.seen == [{"id": "vid", "action": "auto"}]     # the installer checks the rules again
 
 
-def test_an_installed_option_makes_the_step_its_tools_step(auto_hub):
+def test_an_installed_option_makes_the_step_its_tools_step(auto_hub, settings):
     AutoInstaller.target.parent.mkdir(parents=True)
     AutoInstaller.target.write_bytes(b"model")
-    _, page = _video_plan(auto_hub)
+    plan_id, page = _video_plan(auto_hub)
     assert "will install" not in page and "no worker yet" not in page
-    assert "mode=video" in page
+    step = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]
+    assert (step["worker"], step["verdict"], step["uses"]) == ("faketool", "ok", "vid")
+    assert step["input"] == "mode=video" + chr(10) + "clip=5" and step["given_input"] == "clip=5"
 
 
 def test_an_install_that_leaves_no_worker_fails_the_step(auto_hub, settings):
@@ -951,3 +957,52 @@ def test_a_removed_model_is_offered_again_not_kept_as_the_steps_worker(auto_hub,
     step = plans.read_plan(folder, plan_id, 1)["steps"][0]
     assert step["status"] == "done" and AutoInstaller.target.exists()
     assert step["input"] == "mode=video" + chr(10) + "clip=5"
+
+
+def _installed_video_plan(client):
+    AutoInstaller.target.parent.mkdir(parents=True)
+    AutoInstaller.target.write_bytes(b"model")
+    return _video_plan(client)
+
+
+def test_a_done_routed_step_stays_done_when_its_model_is_removed(auto_hub, settings):
+    plan_id, _ = _installed_video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX)
+    folder = next(settings.projects_root.glob("*"))
+    run_id = plans.read_plan(folder, plan_id, 1)["steps"][0]["run_id"]
+    AutoInstaller.target.unlink()
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "clip=5", "after_1": ""}
+    auto_hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert (step["status"], step["run_id"]) == ("done", run_id)
+
+
+def test_the_draft_form_posts_what_was_asked_for_a_routed_step(auto_hub, settings):
+    plan_id, page = _installed_video_plan(auto_hub)
+    assert 'name="input_1" rows="4">clip=5</textarea>' in page
+    assert '<option value="none" selected>none</option>' in page
+
+
+def test_giving_a_routed_step_to_an_agent_drops_the_routing(auto_hub, settings):
+    plan_id, _ = _installed_video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/agent", headers=HX)
+    step = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]
+    assert (step["worker"], step["input"], step.get("uses", "")) == ("agent", "clip=5", "")
+
+
+def test_stopping_during_an_install_that_fails_still_cancels_the_step(auto_hub, monkeypatch, settings):
+    class Broken(AutoInstaller):
+        def command_args(self, params, workdir):
+            return ["-c", "import sys; sys.exit(1)"]
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": Broken()})
+    plan_id, _ = _video_plan(auto_hub)
+    folder = next(settings.projects_root.glob("*"))
+    real = plans.execute_run
+
+    def stop_then_run(*args, **kwargs):
+        plans.stop(folder, plan_id)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(plans, "execute_run", stop_then_run)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert step["status"] == "cancelled" and "installing vid failed" in step["note"]

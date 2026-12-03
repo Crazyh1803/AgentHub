@@ -194,6 +194,7 @@ def test_the_installer_tool_builds_its_command(tmp_path):
     args = tool.command_args({"id": "wan21-t2v-1.3b"}, tmp_path)
     assert args[0].endswith("install.py") and args[1:] == ["--id", "wan21-t2v-1.3b"]
     assert tool.command_args({"id": "x", "action": "uninstall"}, tmp_path)[-1] == "--uninstall"
+    assert tool.command_args({"id": "x", "action": "auto"}, tmp_path)[-1] == "--auto"
     assert tool.command_args({"id": "x", "action": "uninstall-legacy"}, tmp_path)[-2:] == [
         "--uninstall", "--legacy"]
     assert tool.command_args({"id": "x", "action": "uninstall", "expect": "a" * 64}, tmp_path)[-2:] == [
