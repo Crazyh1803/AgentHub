@@ -1755,6 +1755,7 @@ def _rows_from_form(form: dict) -> list[dict]:
             "final": form.get(f"final_{key}") == "1",
             "agent": form.get(f"agent_{key}", ""),
             "needs": form.get(f"needs_{key}", ""),
+            "auto": form.get(f"auto_{key}", ""),
             "delete": bool(form.get(f"delete_{key}")),
         })
     return rows

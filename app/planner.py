@@ -135,6 +135,7 @@ class Step:
     final: bool = False         # the hub's independent review of the whole plan (W2)
     agent: str = ""             # an agent step's agent picked on the plan page; "" = the router picks
     needs: str = ""             # G1: what the step needs a tool for, e.g. video_generation
+    auto: str = ""              # the tool the hub picked for `needs` (a different worker = picked by hand)
 
 
 FINAL_TITLE = "Independent review"
@@ -241,8 +242,10 @@ def _step(number: int, data: dict, tool_health, drivers, ollama_available, rules
     suggested = suggest_worker(title, rules)
     needs = capability_name(_text(data, "needs"))
     worker = _text(data, "worker").lower()
-    if needs and worker in ("", NO_WORKER):     # a worker picked by hand wins
+    auto = ""
+    if needs and worker in ("", NO_WORKER, _text(data, "auto").lower()):    # a worker picked by hand wins
         worker = _tool_for(needs, capabilities, tool_health, drivers)
+        auto = "" if worker == NO_WORKER else worker
     worker = worker or (suggested[0] if suggested else AGENT)
     step = Step(
         number=number,
@@ -257,6 +260,7 @@ def _step(number: int, data: dict, tool_health, drivers, ollama_available, rules
         final=bool(data.get("final")),
         agent=_text(data, "agent") if worker == AGENT else "",
         needs=needs,
+        auto=auto,
     )
     if not step.title:
         step.verdict, step.note = DROPPED, "no title"
@@ -305,7 +309,10 @@ def _check_tool(step: Step, tool_health, drivers) -> None:
     try:
         parse_params(step.input)
     except ParamError as exc:
-        _move(step, f"bad input for {step.worker}: {exc}")
+        if step.needs:      # only a tool can do it: never handed to an agent by itself
+            step.verdict, step.note = BLOCKED, f"bad input for {step.worker}: {exc}; fix the input"
+        else:
+            _move(step, f"bad input for {step.worker}: {exc}")
         return
     route = pick_tool(step.worker, tool_health, drivers.get(step.worker, []))
     if route.agent is None:
@@ -331,7 +338,7 @@ def _drop_duplicates(steps: list[Step]) -> None:
     for step in steps:
         if step.verdict == DROPPED:
             continue
-        key = (step.worker, step.title.lower(), step.input)
+        key = (step.worker, step.title.lower(), step.input, step.needs)
         if key in seen:
             step.verdict, step.note = DROPPED, f"same as step {seen[key]}"
             for other in steps:

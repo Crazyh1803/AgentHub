@@ -564,3 +564,17 @@ def test_a_needs_step_stops_approval_and_finds_a_tool_once_there_is_one(hub, mon
     hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
     plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
     assert (plan["steps"][0]["worker"], plan["steps"][0]["verdict"]) == ("faketool", "ok")
+
+
+def test_a_needs_step_with_prose_for_its_tool_blocks_both_run_paths(hub, monkeypatch):
+    config = main.planner.load_config()
+    config.capabilities["video_generation"] = ("faketool",)
+    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    plan_id = make_plan(hub)
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation",
+            "input_1": "a short trailer", "after_1": ""}
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    assert (plan["steps"][0]["worker"], plan["steps"][0]["verdict"]) == ("faketool", "blocked")
+    assert "Step 1 can&#39;t run now: bad input" in hub.post(f"/projects/1/plans/{plan_id}/steps/1/run").text
+    assert "Some steps can&#39;t run now: step 1: bad input" in hub.post(f"/projects/1/plans/{plan_id}/run").text

@@ -981,7 +981,10 @@ may run in this project (`_tool_for()`), else the first the hub may run (then
 Like `blocked`, that step stops Approve and Run, and it is never given to an
 agent by itself: only a worker picked on the plan page, or "Give to an
 agent", replaces it. `needs` is kept on the step (and in the page's hidden
-`needs_<n>` field), so a Recheck after a tool is added finds it.
+`needs_<n>` field), so a Recheck after a tool is added finds it. `auto` (and
+`auto_<n>`) records the tool the hub picked, so a Recheck may pick again;
+a different worker is a hand pick and stays. A `needs` step whose tool input
+is bad is `blocked`, not moved to an agent.
 
 **Making a plan** (step 3): the Plans panel on the project page
 (`_plans.html`, `POST /projects/<id>/plans`) asks a cheap agent, not Qwen

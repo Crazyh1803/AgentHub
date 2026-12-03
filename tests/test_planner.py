@@ -358,3 +358,26 @@ def test_the_shipped_config_has_capabilities():
     config = load_config(ROOT / "config" / "planner.yaml")
     assert config.capabilities["image_generation"] == ("comfyui",)
     assert config.capabilities["video_generation"] == ()
+
+
+def test_a_needs_step_with_bad_tool_input_is_blocked_not_moved():
+    step = check([{"title": "Concept", "needs": "image_generation", "input": "a barn at dusk"}],
+                 capabilities=CAPS)[0]
+    assert (step.worker, step.verdict) == ("blender", BLOCKED)
+    assert "fix the input" in step.note
+
+
+def test_a_tool_the_hub_picked_is_picked_again_on_recheck_but_a_hand_pick_stays():
+    health = HEALTH | {"blender": False}
+    saved = {"title": "Concept", "needs": "image_generation", "worker": "blender", "auto": "blender"}
+    step = check_plan([saved], health, DRIVERS, True, capabilities=CAPS)[0]
+    assert (step.worker, step.auto, step.verdict) == ("comfyui", "comfyui", OK)
+    step = check_plan([saved | {"auto": ""}], health, DRIVERS, True, capabilities=CAPS)[0]
+    assert (step.worker, step.auto, step.verdict) == ("blender", "", BLOCKED)
+
+
+def test_unresolved_steps_that_need_different_things_are_not_duplicates():
+    from app.planner import NEEDS
+    steps = check([{"title": "Clip", "needs": "video_generation"}, {"title": "Clip", "needs": "music"}],
+                  capabilities=CAPS)
+    assert [s.verdict for s in steps] == [NEEDS, NEEDS]
