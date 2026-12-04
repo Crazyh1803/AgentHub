@@ -16,7 +16,7 @@
         <td>
           {% if pr.can_delete %}
           <button type="button" class="quiet" {% if busy %}disabled{% endif %}
-                  hx-post="/projects/{{ project.id }}/git/prs/delete-branch" hx-vals='{"name": {{ pr.headRefName|tojson }}}'
+                  hx-post="/projects/{{ project.id }}/git/prs/delete-branch" hx-vals='{"name": {{ pr.headRefName|tojson }}, "number": {{ pr.number|tojson }}, "oid": {{ pr.headRefOid|tojson }}}'
                   hx-target="#pulls" hx-swap="outerHTML"
                   hx-confirm="Delete the branch {{ pr.headRefName }} on GitHub? It was merged; your local branch stays.">Delete branch on GitHub</button>
           {% endif %}

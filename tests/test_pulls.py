@@ -48,9 +48,12 @@ class FakeGh:
     def __init__(self):
         self.calls = []
         self.prs = []
+        self.default = "main"
 
     def __call__(self, args, cwd, check=True):
         self.calls.append(args)
+        if args[:2] == ["repo", "view"]:
+            return SimpleNamespace(returncode=0, stdout=self.default + chr(10), stderr="")
         if args[:2] == ["pr", "create"]:
             return SimpleNamespace(returncode=0, stdout="https://github.com/me/game/pull/3\n", stderr="")
         if args[:2] == ["pr", "list"]:
@@ -91,13 +94,13 @@ def test_open_pr_needs_the_branch_pushed_as_it_is(repo, gh):
     commit(repo, "e.txt", "five\n")
     with pytest.raises(GitHubError, match="isn't the same as yours"):
         pulls.open_pr(repo, "feature/main-menu")
-    assert gh.calls == []
+    assert [call for call in gh.calls if call[0] == "pr"] == []
 
 
 def test_open_pr(repo, gh):
     git(repo, "push", "-q", "origin", "feature/main-menu")
     assert pulls.open_pr(repo, "feature/main-menu") == "https://github.com/me/game/pull/3"
-    args = gh.calls[0]
+    args = gh.calls[-1]
     assert args[:4] == ["pr", "create", "--repo", "me/game"]
     assert args[args.index("--base") + 1] == "main"
     assert args[args.index("--head") + 1] == "feature/main-menu"
@@ -117,7 +120,7 @@ def test_list_marks_what_can_be_deleted(repo, gh, hub):
     tip = git(repo, "rev-parse", "HEAD")
     gh.prs = [merged_pr("feature/main-menu", tip),
               dict(merged_pr("gone", "0" * 40), number=2),
-              dict(merged_pr("feature/main-menu", tip), number=1, state="OPEN")]
+              dict(merged_pr("feature/other", tip), number=1, state="OPEN")]
     listed = {pr["number"]: pr for pr in pulls.list_prs(repo)}
     assert listed[3]["can_delete"] is True
     assert listed[2]["can_delete"] is False          # branch no longer on GitHub
@@ -135,7 +138,7 @@ def test_list_does_not_offer_a_branch_that_moved_after_the_merge(repo, gh):
 def test_delete_remote_branch_after_merge(repo, gh, hub):
     git(repo, "push", "-q", "origin", "feature/main-menu")
     gh.prs = [merged_pr("feature/main-menu", git(repo, "rev-parse", "HEAD"))]
-    pulls.delete_remote_branch(repo, "feature/main-menu")
+    pulls.delete_remote_branch(repo, "feature/main-menu", 3, git(repo, "rev-parse", "HEAD"))
     assert "feature/main-menu" not in git(hub, "branch")
     assert "feature/main-menu" in git(repo, "branch")                     # local stays
     assert git(repo, "for-each-ref", "refs/remotes/origin/feature/main-menu") == ""
@@ -144,18 +147,19 @@ def test_delete_remote_branch_after_merge(repo, gh, hub):
 def test_delete_refused_without_a_merged_pr_at_that_commit(repo, gh, hub):
     git(repo, "push", "-q", "origin", "feature/main-menu")
     old = git(repo, "rev-parse", "HEAD~1")
+    tip = git(repo, "rev-parse", "HEAD")
     gh.prs = [merged_pr("feature/main-menu", old)]
-    with pytest.raises(GitHubError, match="no merged pull request"):
-        pulls.delete_remote_branch(repo, "feature/main-menu")
-    gh.prs = [merged_pr("feature/main-menu", git(repo, "rev-parse", "HEAD"), cross=True)]
-    with pytest.raises(GitHubError, match="no merged pull request"):
-        pulls.delete_remote_branch(repo, "feature/main-menu")
+    with pytest.raises(GitHubError, match="isn't a merged one"):
+        pulls.delete_remote_branch(repo, "feature/main-menu", 3, tip)
+    gh.prs = [merged_pr("feature/main-menu", tip, cross=True)]
+    with pytest.raises(GitHubError, match="isn't a merged one"):
+        pulls.delete_remote_branch(repo, "feature/main-menu", 3, tip)
     assert "feature/main-menu" in git(hub, "branch")
 
 
 def test_delete_refuses_the_default_branch(repo, gh):
     with pytest.raises(GitHubError, match="never deleted"):
-        pulls.delete_remote_branch(repo, "main")
+        pulls.delete_remote_branch(repo, "main", 1, "0" * 40)
 
 
 def test_delete_is_leased_on_the_commit_checked(repo, gh, hub, tmp_path, monkeypatch):
@@ -173,7 +177,7 @@ def test_delete_is_leased_on_the_commit_checked(repo, gh, hub, tmp_path, monkeyp
         return out
     monkeypatch.setattr(github, "_gh", gh_then_push)
     with pytest.raises(GitHubError, match="was not deleted"):
-        pulls.delete_remote_branch(repo, "feature/main-menu")
+        pulls.delete_remote_branch(repo, "feature/main-menu", 3, tip)
     assert "feature/main-menu" in git(hub, "branch")
 
 
@@ -228,3 +232,34 @@ def test_pull_request_actions_are_htmx_only(client, settings):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     for path in ("prs/open", "prs/delete-branch"):
         assert client.post(f"/projects/1/git/{path}", data={"name": "x"}).status_code == 403
+
+
+def test_delete_refuses_a_branch_that_moved_since_the_list(repo, gh, hub):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    shown = git(repo, "rev-parse", "HEAD")
+    commit(repo, "e.txt", "five\n")
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    gh.prs = [merged_pr("feature/main-menu", git(repo, "rev-parse", "HEAD"))]   # merged again
+    with pytest.raises(GitHubError, match="changed since the list"):
+        pulls.delete_remote_branch(repo, "feature/main-menu", 3, shown)
+    assert "feature/main-menu" in git(hub, "branch")
+
+
+def test_delete_refuses_while_an_open_pr_uses_the_branch(repo, gh, hub):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    tip = git(repo, "rev-parse", "HEAD")
+    gh.prs = [merged_pr("feature/main-menu", tip),
+              dict(merged_pr("feature/main-menu", tip), number=4, state="OPEN", baseRefName="release")]
+    assert all(not pr["can_delete"] for pr in pulls.list_prs(repo))
+    with pytest.raises(GitHubError, match="open pull request still uses"):
+        pulls.delete_remote_branch(repo, "feature/main-menu", 3, tip)
+    assert "feature/main-menu" in git(hub, "branch")
+
+
+def test_open_pr_uses_githubs_default_branch(repo, gh, hub):
+    git(repo, "push", "-q", "origin", "main:trunk")
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    gh.default = "trunk"
+    pulls.open_pr(repo, "feature/main-menu")
+    args = gh.calls[-1]
+    assert args[args.index("--base") + 1] == "trunk"

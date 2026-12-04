@@ -1359,9 +1359,12 @@ def git_open_pull(request: Request, project_id: int, name: str = Form("")) -> HT
 
 
 @app.post("/projects/{project_id}/git/prs/delete-branch", response_class=HTMLResponse)
-def git_delete_remote_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
-    """GH5: delete a branch on GitHub whose pull request was merged."""
-    return _git_action(request, project_id, lambda folder: pulls.delete_remote_branch(folder, name),
+def git_delete_remote_branch(request: Request, project_id: int, name: str = Form(""),
+                             number: int = Form(0), oid: str = Form("")) -> HTMLResponse:
+    """GH5: delete a branch on GitHub whose pull request was merged, as the
+    list showed it (pull request number and commit)."""
+    return _git_action(request, project_id,
+                       lambda folder: pulls.delete_remote_branch(folder, name, number, oid),
                        f"Deleted {name} on GitHub. Your local branch is untouched.", view="pulls")
 
 

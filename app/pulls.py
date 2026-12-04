@@ -35,13 +35,27 @@ def list_prs(folder: Path) -> list[dict]:
                          "isCrossRepository"], cwd=folder)
     prs = _parse(result.stdout)
     heads = _remote_heads(folder)
-    default = gitops.default_branch(folder)
+    default = github_default(folder, slug)
+    still_open = {pr.get("headRefName") for pr in prs if pr.get("state") == "OPEN"}
     for pr in prs:
         branch = pr.get("headRefName", "")
         pr["on_github"] = branch in heads and not pr.get("isCrossRepository")
+        # The delete itself checks again: this list holds only the latest ones.
         pr["can_delete"] = (pr.get("state") == "MERGED" and pr["on_github"] and branch != default
+                            and branch not in still_open
                             and heads.get(branch) == pr.get("headRefOid"))
     return prs
+
+
+def github_default(folder: Path, slug: str) -> str:
+    """GitHub's default branch for the repo (not the local guess, which can
+    be out of date)."""
+    result = github._gh(["repo", "view", slug, "--json", "defaultBranchRef",
+                         "--jq", ".defaultBranchRef.name"], cwd=folder)
+    name = result.stdout.strip()
+    if not name:
+        raise GitHubError("GitHub didn't say which branch is the repo's default.")
+    return name
 
 
 def open_pr(folder: Path, branch: str) -> str:
@@ -49,9 +63,7 @@ def open_pr(folder: Path, branch: str) -> str:
     must be on GitHub exactly as it is here. Returns the pull request's URL."""
     gitops.check_root(folder)
     slug = repo_slug(folder)
-    default = gitops.default_branch(folder)
-    if default is None:
-        raise GitHubError("This project has no main or master branch to open a pull request into.")
+    default = github_default(folder, slug)
     if branch == default:
         raise GitHubError(f"'{branch}' is the default branch; pick a branch to merge into it.")
     ref = f"refs/heads/{branch}"
@@ -71,25 +83,35 @@ def open_pr(folder: Path, branch: str) -> str:
     return url or result.stdout.strip()
 
 
-def delete_remote_branch(folder: Path, branch: str) -> None:
-    """Delete `branch` on GitHub, only if a pull request from it was merged
-    and GitHub's branch is still at that commit. Never the default branch."""
+def delete_remote_branch(folder: Path, branch: str, number: int, oid: str) -> None:
+    """Delete `branch` on GitHub, as the list showed it: pull request
+    `number`, from this repo, merged at commit `oid`, and GitHub's branch
+    still at `oid`. Not while an open pull request uses the branch (deleting
+    it would close that one), and never the default branch."""
     gitops.check_root(folder)
     slug = repo_slug(folder)
-    if branch == gitops.default_branch(folder):
+    if branch == github_default(folder, slug):
         raise GitHubError("The default branch is never deleted.")
     ref = f"refs/heads/{branch}"
     url = github._single_destination(folder)
     tip = github._remote_tip(folder, url, ref)
     if tip is None:
         raise GitHubError(f"GitHub has no branch {branch}; nothing to delete.")
-    merged = _parse(github._gh(["pr", "list", "--repo", slug, "--head", branch, "--state", "merged",
-                                "--json", "headRefOid,isCrossRepository"], cwd=folder).stdout)
-    if not any(pr.get("headRefOid") == tip and not pr.get("isCrossRepository") for pr in merged):
-        raise GitHubError(f"{branch} on GitHub has no merged pull request at its current commit, "
-                          "so it was not deleted.")
+    if tip != oid:
+        raise GitHubError(f"{branch} on GitHub has changed since the list was shown, so it was "
+                          "not deleted. Refresh and look again.")
+    prs = _parse(github._gh(["pr", "list", "--repo", slug, "--head", branch, "--state", "all",
+                             "--json", "number,state,headRefOid,isCrossRepository"],
+                            cwd=folder).stdout)
+    if any(pr.get("state") == "OPEN" for pr in prs):
+        raise GitHubError(f"An open pull request still uses {branch}; deleting it would close "
+                          "that one, so it was not deleted.")
+    if not any(pr.get("number") == number and pr.get("state") == "MERGED"
+               and pr.get("headRefOid") == oid and not pr.get("isCrossRepository") for pr in prs):
+        raise GitHubError(f"Pull request #{number} isn't a merged one from {branch} at its "
+                          "current commit, so the branch was not deleted.")
     try:
-        # The lease: deleted only if GitHub's branch is still the commit checked.
+        # The lease: deleted only if GitHub's branch is still the commit shown.
         gitops.run(folder, "push", f"--force-with-lease={ref}:{tip}", url, f":{ref}",
                    timeout=github.NETWORK_TIMEOUT_S)
     except GitError as exc:
@@ -106,9 +128,13 @@ def title_for(branch: str) -> str:
 
 
 def body_for(folder: Path, branch: str, default: str) -> str:
-    """The pull request's text: the hub runs whose commits are on the branch."""
-    subjects = gitops.run(folder, "log", "--reverse", "--format=%s",
-                          f"refs/heads/{default}..refs/heads/{branch}").split(chr(10))
+    """The pull request's text: the hub runs whose commits are on the branch
+    and not on the default one (GitHub's copy if this folder has it)."""
+    base = next((ref for ref in (f"refs/remotes/{github.REMOTE}/{default}", f"refs/heads/{default}")
+                 if github._try(folder, "rev-parse", "--verify", "-q", ref) is not None), None)
+    exclude = [base] if base else [f"--remotes={github.REMOTE}"]
+    subjects = gitops.run(folder, "log", "--reverse", "--format=%s", f"refs/heads/{branch}",
+                          "--not", *exclude).split(chr(10))
     runs = [match for match in map(RUN_COMMIT.fullmatch, subjects) if match]
     lines = ["Opened from Agent Hub.", ""]
     if runs:

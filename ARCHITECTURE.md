@@ -1703,11 +1703,16 @@ answering with the redrawn panel.
   exactly as it is here (else "Push first"). The title comes from the
   branch (`feature/main-menu` -> "Main menu"), the body lists the hub runs
   on it, read from the run commits' subjects (`hub: run <id> - <title>`)
-  between the default branch and it. **Delete branch on GitHub** is
+  between the default branch and it. The default branch is GitHub's own
+  (`gh repo view`), not the local guess. **Delete branch on GitHub** is
   offered, and allowed, only for a merged pull request from this repo whose
-  branch is still at the merged commit, never the default branch; it is a
-  push of the deletion with `--force-with-lease` on that commit, to the
-  same single destination as Push, and the local branch stays. Open and
+  branch is still at the merged commit, with no open pull request using
+  the branch (deleting it would close that one), never the default branch.
+  The button sends the pull request's number and the commit it showed; the
+  server checks both again and the deletion is a push with
+  `--force-with-lease` on that commit, to the same single destination as
+  Push, so a branch that moved or was reused since is left alone. The
+  local branch stays. Open and
   Delete claim the project like the panel's other actions.
 - **At creation** *(GH4)*: New project and Add an existing folder have
   "Also create a GitHub repo" (unticked) and Public (ticked only if
