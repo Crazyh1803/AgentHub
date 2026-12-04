@@ -155,7 +155,8 @@ def merge_into_default(folder: Path, name: str) -> str:
         except GitError as exc:
             if not _go_back(folder, original, original_commit):
                 raise GitError(f"{exc} The hub could not go back to "
-                               f"{original or 'the commit you were on'}; you are on {default}.")
+                               f"{original or 'the commit you were on'}; you are on "
+                               f"{_where(folder)}.")
             raise
     try:
         _run(folder, "merge", "--no-ff", "--no-edit", "--no-overwrite-ignore",
@@ -195,10 +196,24 @@ def _ignored_in_the_way(folder: Path, tip: str, source_commit: str) -> list[str]
     return sorted(path for path in ignored if overlaps(path))
 
 
+def _where(folder: Path) -> str:
+    """The checkout as words: a branch name, or the detached commit."""
+    branch = _try(folder, "branch", "--show-current")
+    if branch:
+        return branch
+    return f"commit {(_try(folder, 'rev-parse', '--short', 'HEAD') or '?')} (no branch)"
+
+
 def _go_back(folder: Path, original: str | None, original_commit: str) -> bool:
-    """Check out the branch (or detached commit) the user was on. False if git refused."""
-    args = ["switch", "--no-overwrite-ignore", original] if original else            ["switch", "--no-overwrite-ignore", "--detach", original_commit]
-    return _try(folder, *args) is not None
+    """Check out the branch (or detached commit) the user was on. True if
+    that is where the checkout is afterwards, judged by HEAD itself: a
+    post-checkout hook can fail after a switch that worked."""
+    if original:
+        _try(folder, "switch", "--no-overwrite-ignore", original)
+        return _try(folder, "branch", "--show-current") == original
+    _try(folder, "switch", "--no-overwrite-ignore", "--detach", original_commit)
+    return (_try(folder, "branch", "--show-current") == ""
+            and _try(folder, "rev-parse", "--verify", "HEAD") == original_commit)
 
 
 def _merge_failed(folder: Path, exc: GitError, name: str, default: str, target: str,
@@ -230,7 +245,8 @@ def _merge_failed(folder: Path, exc: GitError, name: str, default: str, target: 
     back = ""
     if original != default:
         if not _go_back(folder, original, original_commit):
-            back = f" The hub could not go back to {original or 'the commit you were on'}; you are on {default}."
+            back = (f" The hub could not go back to {original or 'the commit you were on'}; "
+                    f"you are on {_where(folder)}.")
     if files:
         raise MergeConflict(f"Merging '{name}' into {default} hit conflicts in "
                             f"{len(files)} file(s), so the hub undid the merge.{back}", files)

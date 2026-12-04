@@ -770,13 +770,16 @@ def test_files_a_checkout_hook_changes_are_never_merged_or_reset(repo):
     _branch_with_commit(repo, "feature")
     git(repo, "switch", "-qc", "work")
     hook = repo / ".git" / "hooks" / "post-checkout"
-    hook.write_text("#!/bin/sh" + chr(10) + "echo hook-edit > a.txt; git add a.txt" + chr(10),
-                    encoding="utf-8")
+    hook.write_text("#!/bin/sh" + chr(10)
+                    + '[ "$(git branch --show-current)" = main ] && { echo hook-edit > a.txt; git add a.txt; }'
+                    + chr(10) + "exit 0" + chr(10), encoding="utf-8")
     hook.chmod(0o755)
     with pytest.raises(GitError, match="changed files"):
         gitops.merge_into_default(repo, "feature")
     hook.unlink()
+    assert git(repo, "branch", "--show-current") == "work"
     assert (repo / "a.txt").read_text(encoding="utf-8").strip() == "hook-edit"
+    assert git(repo, "diff", "--cached", "--name-only") == "a.txt"
     assert git(repo, "log", "-1", "--format=%s", "main") == "first"
 
 
@@ -796,3 +799,13 @@ def test_a_failed_switch_back_is_reported(repo, monkeypatch):
     monkeypatch.setattr(gitops, "_go_back", lambda *args: False)
     with pytest.raises(GitError, match="could not go back to work; you are on main"):
         gitops.merge_into_default(repo, "adds-env")
+
+
+def test_a_switch_back_that_worked_despite_a_failing_hook_counts(repo):
+    git(repo, "switch", "-qc", "work")
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text("#!/bin/sh" + chr(10) + "exit 1" + chr(10), encoding="utf-8")
+    hook.chmod(0o755)
+    subprocess.run(["git", "switch", "-q", "main"], cwd=repo, capture_output=True)
+    assert gitops._go_back(repo, "work", git(repo, "rev-parse", "work"))
+    assert git(repo, "branch", "--show-current") == "work"
