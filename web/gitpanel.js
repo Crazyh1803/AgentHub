@@ -1,24 +1,30 @@
-// The Git panel's slow actions (GH6 finding). One at a time: while a
-// [data-working] button or form in #git waits on git or GitHub, another one
-// doesn't start, so no answer is lost. A user's action does go before the
-// panel's own 5-second redraw: a redraw on its way is cancelled, or it would
-// replace the panel and the action's answer would land nowhere.
+// The Git panel's actions (GH6 finding). While a [data-working] action in
+// #git waits on git or GitHub, nothing else that would redraw the panel
+// starts: not another action, not a branch button, not the Git tab, not the
+// 5-second redraw. Otherwise the panel would be replaced and the action's
+// answer would land nowhere. Any action does go before a 5-second redraw
+// already on its way: that redraw is cancelled.
 (function () {
-  function pending(git, except) {
-    return Array.prototype.some.call(git.querySelectorAll("[data-working].htmx-request"),
+  function waiting(except) {
+    return Array.prototype.some.call(document.querySelectorAll("#git [data-working].htmx-request"),
       function (el) { return el !== except; });
+  }
+
+  function touchesPanel(elt, target) {
+    return Boolean((elt.closest && elt.closest("#git"))
+                   || (target && target.closest && target.closest("#git")));
   }
 
   document.addEventListener("htmx:beforeRequest", function (event) {
     const elt = event.detail.elt;
-    const git = elt.closest && elt.closest("#git");
-    // (The redraw itself doesn't start while a request in #git waits: the
-    // filter on its hx-trigger, in _git.html.)
-    if (!git || elt === git || !elt.hasAttribute("data-working")) return;
-    if (pending(git, elt)) {                 // another action is still waiting
+    if (!touchesPanel(elt, event.detail.target)) return;
+    if (waiting(elt)) {
       event.preventDefault();
       return;
     }
-    if (git.classList.contains("htmx-request")) htmx.trigger(git, "htmx:abort");
+    const git = document.getElementById("git");
+    if (git && elt !== git && git.classList.contains("htmx-request")) {
+      htmx.trigger(git, "htmx:abort");
+    }
   });
 })();
