@@ -144,21 +144,6 @@ def test_remote_only_default_falls_back_to_a_local_branch(repo, tmp_path):
     assert state["default"] == "main"
 
 
-def test_a_refused_save_leaves_the_index_as_it_was(repo):
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    hook.chmod(0o755)
-    git(repo, "branch", "other")
-    (repo / "staged.txt").write_text("s\n", encoding="utf-8")
-    git(repo, "add", "staged.txt")
-    (repo / "a.txt").write_text("unstaged\n", encoding="utf-8")
-    with pytest.raises(GitError):
-        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
-    assert git(repo, "diff", "--cached", "--name-only") == "staged.txt"
-    assert git(repo, "diff", "--name-only") == "a.txt"
-    assert git(repo, "branch", "--show-current") == "main"
-
-
 def test_merged_into_the_checked_out_branch_counts(repo):
     git(repo, "switch", "-c", "work")
     (repo / "a.txt").write_text("work\n", encoding="utf-8")
@@ -207,18 +192,6 @@ def test_a_branch_moved_after_the_check_is_kept(repo, monkeypatch):
     with pytest.raises(GitError, match="changed while"):
         gitops.delete_branch(repo, "work")
     assert git(repo, "log", "-1", "--format=%s", "work") == "late"
-
-
-def test_a_refused_save_keeps_intent_to_add(repo):
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh" + chr(10) + "exit 1" + chr(10), encoding="utf-8")
-    git(repo, "branch", "other")
-    (repo / "new.txt").write_text("n", encoding="utf-8")
-    git(repo, "add", "-N", "new.txt")
-    before = (repo / ".git" / "index").read_bytes()
-    with pytest.raises(GitError):
-        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
-    assert (repo / ".git" / "index").read_bytes() == before
 
 
 def test_no_save_during_an_unfinished_merge(repo):
@@ -272,24 +245,6 @@ def test_a_stale_confirm_saves_nothing(repo):
     with pytest.raises(GitError, match="changed to 'moved'"):
         gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
     assert git(repo, "log", "-1", "--format=%s") == "first"
-
-
-def test_nothing_else_can_stage_while_the_hub_saves(repo):
-    """The save holds git's index.lock through the commit: a program that
-    tries to stage meanwhile (here a hook, outside the private index) is
-    refused instead of having its staging dropped afterwards."""
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh" + chr(10)
-                    + "env -u GIT_INDEX_FILE git add other.txt 2> err.txt; echo $? > rc.txt" + chr(10)
-                    + "exit 0" + chr(10), encoding="utf-8")
-    git(repo, "branch", "elsewhere")
-    (repo / "a.txt").write_text("changed", encoding="utf-8")
-    gitops.switch_branch(repo, "elsewhere", save_first=True, expected_from="main")
-    assert (repo / "rc.txt").read_text(encoding="utf-8").strip() != "0"
-    assert "index.lock" in (repo / "err.txt").read_text(encoding="utf-8")
-    assert not (repo / ".git" / "index.lock").exists()
-    assert git(repo, "show", "main:a.txt") == "changed"
-    assert git(repo, "diff", "--cached", "--name-only") == ""
 
 
 def test_a_save_waits_for_no_one_holding_the_lock(repo):
@@ -433,42 +388,6 @@ def test_deleting_a_branch_drops_its_settings(repo):
                           capture_output=True).returncode != 0
 
 
-def test_a_commit_whose_post_commit_hook_runs_long_still_updates_the_index(repo, monkeypatch):
-    monkeypatch.setattr(gitops, "TIMEOUT_S", 3)
-    hook = repo / ".git" / "hooks" / "post-commit"
-    hook.write_text("#!/bin/sh" + chr(10) + "sleep 6" + chr(10), encoding="utf-8")
-    hook.chmod(0o755)
-    git(repo, "branch", "other")
-    (repo / "a.txt").write_text("saved", encoding="utf-8")
-    with pytest.raises(GitError, match="committed, but git then reported"):
-        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
-    hook.unlink()
-    assert git(repo, "log", "-1", "--format=%s", "main") == "hub: save before switching to other"
-    assert git(repo, "status", "--porcelain") == ""          # the index follows the commit
-    assert not (repo / ".git" / "index.lock").exists()
-
-
-def test_a_failed_commit_never_publishes_the_private_index_when_head_moved(repo):
-    """A pre-commit hook (standing in for another program) moves HEAD and
-    then refuses: the save must not take that as its own commit."""
-    git(repo, "commit", "-q", "--allow-empty", "-m", "elsewhere")
-    other_commit = git(repo, "rev-parse", "HEAD")
-    git(repo, "update-ref", "refs/heads/main", "HEAD~1")
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh" + chr(10) + f"git update-ref refs/heads/main {other_commit}" + chr(10)
-                    + "exit 1" + chr(10), encoding="utf-8")
-    hook.chmod(0o755)
-    git(repo, "branch", "other")
-    (repo / "staged.txt").write_text("s", encoding="utf-8")
-    git(repo, "add", "staged.txt")
-    (repo / "a.txt").write_text("unstaged", encoding="utf-8")
-    before = (repo / ".git" / "index").read_bytes()
-    with pytest.raises(GitError) as refused:
-        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
-    assert "committed" not in str(refused.value)
-    assert (repo / ".git" / "index").read_bytes() == before
-
-
 def test_a_branch_whose_settings_cannot_be_removed_says_so(repo):
     git(repo, "branch", "done")
     git(repo, "config", "branch.done.remote", "origin")
@@ -481,64 +400,11 @@ def test_a_branch_whose_settings_cannot_be_removed_says_so(repo):
     assert "done" not in gitops._branches(repo)
 
 
-def test_a_look_alike_commit_from_a_hook_is_not_taken_as_the_save(repo):
-    """Same parent, same subject, different content: still not this save."""
-    message = "hub: save before switching to other"
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh" + chr(10)
-                    + "tree=$(GIT_INDEX_FILE= git write-tree)" + chr(10)
-                    + f"c=$(git commit-tree $tree -p HEAD -m '{message}')" + chr(10)
-                    + "git update-ref refs/heads/main $c" + chr(10)
-                    + "exit 1" + chr(10), encoding="utf-8")
-    hook.chmod(0o755)
-    git(repo, "branch", "other")
-    (repo / "a.txt").write_text("mine", encoding="utf-8")
-    before = (repo / ".git" / "index").read_bytes()
-    with pytest.raises(GitError) as refused:
-        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
-    assert "committed" not in str(refused.value)
-    assert (repo / ".git" / "index").read_bytes() == before
-    assert git(repo, "log", "-1", "--format=%s", "main") == message     # the look-alike landed
-
-
-def test_a_rewritten_message_and_a_slow_post_commit_hook_still_count(repo, monkeypatch):
-    monkeypatch.setattr(gitops, "TIMEOUT_S", 3)
-    hooks = repo / ".git" / "hooks"
-    (hooks / "commit-msg").write_text("#!/bin/sh" + chr(10) + 'echo "reworded" > "$1"' + chr(10),
-                                      encoding="utf-8")
-    (hooks / "post-commit").write_text("#!/bin/sh" + chr(10) + "sleep 6" + chr(10), encoding="utf-8")
-    for hook in ("commit-msg", "post-commit"):
-        (hooks / hook).chmod(0o755)
-    git(repo, "branch", "other")
-    (repo / "a.txt").write_text("saved", encoding="utf-8")
-    with pytest.raises(GitError, match="committed, but git then reported"):
-        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
-    (hooks / "post-commit").unlink()
-    assert git(repo, "log", "-1", "--format=%s", "main") == "reworded"
-    assert git(repo, "status", "--porcelain") == ""
-
-
 def test_a_branch_without_settings_deletes_cleanly_in_any_language(repo, monkeypatch):
     monkeypatch.setenv("LANGUAGE", "de")
     git(repo, "branch", "done")
     gitops.delete_branch(repo, "done")
     assert "done" not in gitops._branches(repo)
-
-
-def test_a_post_commit_hook_that_stages_then_times_out_still_counts(repo, monkeypatch):
-    monkeypatch.setattr(gitops, "TIMEOUT_S", 3)
-    hook = repo / ".git" / "hooks" / "post-commit"
-    hook.write_text("#!/bin/sh" + chr(10) + "echo extra > extra.txt; git add extra.txt" + chr(10)
-                    + "sleep 6" + chr(10), encoding="utf-8")
-    hook.chmod(0o755)
-    git(repo, "branch", "other")
-    (repo / "a.txt").write_text("saved", encoding="utf-8")
-    with pytest.raises(GitError, match="committed, but git then reported"):
-        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
-    hook.unlink()
-    assert git(repo, "log", "-1", "--format=%s", "main") == "hub: save before switching to other"
-    # the index follows the commit: nothing staged reverts the save
-    assert "a.txt" not in git(repo, "diff", "--cached", "--name-only").split()
 
 
 def test_settings_of_a_longer_branch_name_are_not_mistaken(repo):
@@ -560,3 +426,64 @@ def test_a_settings_lookup_failure_says_the_branch_was_deleted(repo, monkeypatch
     monkeypatch.setattr(gitops, "_run", config_fails)
     with pytest.raises(GitError, match="was deleted, but its settings"):
         gitops.delete_branch(repo, "done")
+
+
+def _during_commit_tree(monkeypatch, action):
+    """Run `action()` just before the save's commit-tree: another program
+    acting while the hub holds the index lock."""
+    real = gitops._run
+
+    def run(folder, *args, **kwargs):
+        if args and args[0] == "commit-tree":
+            action()
+        return real(folder, *args, **kwargs)
+    monkeypatch.setattr(gitops, "_run", run)
+
+
+def test_a_branch_moved_during_the_save_saves_nothing_and_keeps_the_index(repo, monkeypatch):
+    git(repo, "commit", "-q", "--allow-empty", "-m", "elsewhere")
+    elsewhere = git(repo, "rev-parse", "HEAD")
+    git(repo, "update-ref", "refs/heads/main", "HEAD~1")
+    git(repo, "branch", "other")
+    (repo / "staged.txt").write_text("s", encoding="utf-8")
+    git(repo, "add", "staged.txt")
+    (repo / "new.txt").write_text("n", encoding="utf-8")
+    git(repo, "add", "-N", "new.txt")                       # intent-to-add kept too
+    (repo / "a.txt").write_text("unstaged", encoding="utf-8")
+    before = (repo / ".git" / "index").read_bytes()
+    _during_commit_tree(monkeypatch, lambda: git(repo, "update-ref", "refs/heads/main", elsewhere))
+    with pytest.raises(GitError, match="moved while the hub was saving"):
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    assert (repo / ".git" / "index").read_bytes() == before
+    assert git(repo, "rev-parse", "main") == elsewhere      # the other program's move stands
+    assert not (repo / ".git" / "index.lock").exists()
+
+
+def test_nothing_else_can_stage_while_the_hub_saves(repo, monkeypatch):
+    git(repo, "branch", "elsewhere")
+    (repo / "a.txt").write_text("changed", encoding="utf-8")
+    (repo / "other.txt").write_text("o", encoding="utf-8")
+    attempts = []
+    _during_commit_tree(monkeypatch, lambda: attempts.append(subprocess.run(
+        ["git", "add", "other.txt"], cwd=repo, capture_output=True, text=True)))
+    gitops.switch_branch(repo, "elsewhere", save_first=True, expected_from="main")
+    assert attempts[0].returncode != 0 and "index.lock" in attempts[0].stderr
+    assert git(repo, "show", "main:a.txt") == "changed"
+    assert git(repo, "diff", "--cached", "--name-only") == ""
+    assert not (repo / ".git" / "index.lock").exists()
+
+
+def test_the_save_runs_no_commit_hooks(repo):
+    hooks = repo / ".git" / "hooks"
+    (hooks / "pre-commit").write_text("#!/bin/sh" + chr(10) + "exit 1" + chr(10), encoding="utf-8")
+    (hooks / "post-commit").write_text("#!/bin/sh" + chr(10) + "touch ran.txt" + chr(10),
+                                       encoding="utf-8")
+    for hook in ("pre-commit", "post-commit"):
+        (hooks / hook).chmod(0o755)
+    git(repo, "branch", "other")
+    (repo / "a.txt").write_text("saved", encoding="utf-8")
+    gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    assert git(repo, "log", "-1", "--format=%s", "main") == "hub: save before switching to other"
+    assert git(repo, "show", "main:a.txt") == "saved"
+    assert not (repo / "ran.txt").exists()
+    assert git(repo, "status", "--porcelain") == ""

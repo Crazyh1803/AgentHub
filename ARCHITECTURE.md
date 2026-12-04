@@ -1587,19 +1587,16 @@ answering with the redrawn panel.
   a detached HEAD, where that commit would be left behind, nor during an
   unfinished merge, cherry-pick, revert, rebase or bisect (a multi-commit
   cherry-pick or revert counts until its `sequencer/todo` is gone), or with
-  unmerged files. The save works like `git commit -a`: it takes git's own
-  `index.lock` (refusing if another program holds it), checks the checkout
-  is still the branch the confirm named (a checkout needs that lock too),
-  stages and commits in
-  a private copy of the index (`GIT_INDEX_FILE`; hooks still run), then
-  writes the result into the lock file and renames it over the index. No
-  other program can stage meanwhile, and a refused commit (a hook) drops the
-  lock with the index untouched. If the commit lands and a post-commit hook
-  then fails or runs past the time limit, the index is still published and
-  the panel says the changes were committed, but only if HEAD is this
-  save's own commit: the branch's latest reflog entry carries a one-off
-  tag the hub set (`GIT_REFLOG_ACTION`) and points at HEAD, on the old
-  HEAD (not judged by message or content, which hooks may change).
+  unmerged files. The save uses git's plumbing, as `git stash` does, so the
+  hub knows exactly which commit it made and **no commit hook runs**: it
+  takes git's own `index.lock` (refusing if another program holds it),
+  checks the checkout is still the branch the confirm named (a checkout
+  needs that lock too), stages everything in a private copy of the index
+  (`GIT_INDEX_FILE`), runs `write-tree` and `commit-tree` on the branch tip,
+  moves the branch with `update-ref <new> <old tip>` (refused if it moved
+  meanwhile), then writes the private index into the lock file and renames
+  it over the index. No other program can stage meanwhile, and any failure
+  before the branch moves drops the lock with the index untouched.
   Uncommitted changes are counted with `status -z --untracked-files=all`,
   whatever the repo's `status.showUntrackedFiles`.
 - Switching never replaces an ignored file (a local `.env`) that the other

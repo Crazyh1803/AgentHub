@@ -6,7 +6,6 @@ actions while the project is busy. Nothing here forces: no `branch -D`, no
 Git panel.
 """
 import os
-import secrets
 import shutil
 import subprocess
 import time
@@ -234,14 +233,21 @@ def _container(folder: Path, commit: str, name: str, default: str | None,
 
 
 def _save(folder: Path, message: str, branch: str) -> None:
-    """Commit everything on `branch`, the way `git commit -a` does it: take
-    git's own lock on the index (`index.lock`), check the checkout is still
-    `branch` (a checkout needs that lock too, so it can't change after),
-    stage and commit in a private copy (GIT_INDEX_FILE, hooks still run),
-    then write the result into the lock file and rename it over the index.
-    While the lock is held no other program can stage, so nothing it staged
-    is lost; a failed stage or commit (a hook refused it...) drops the lock
-    and the index is untouched."""
+    """Commit everything on `branch` with git's plumbing, as `git stash`
+    does, so the hub knows exactly which commit it made and no commit hook
+    runs in between:
+
+    1. take git's own lock on the index (`index.lock`); no other program
+       can stage meanwhile, and a checkout needs that lock too;
+    2. check the checkout is still `branch`;
+    3. stage everything in a private copy of the index (GIT_INDEX_FILE),
+       `write-tree`, `commit-tree` on the current tip;
+    4. move the branch with `update-ref <new> <old tip>`, which refuses if
+       the branch moved meanwhile;
+    5. write the private index into the lock file and rename it over the
+       index.
+
+    Any failure before step 4 drops the lock with the index untouched."""
     index = folder / _run(folder, "rev-parse", "--git-path", "index").rstrip(NEWLINE)
     lock = index.with_name(index.name + ".lock")
     private = index.with_name("hub-save-index")
@@ -262,27 +268,22 @@ def _save(folder: Path, message: str, branch: str) -> None:
         if index.exists():
             shutil.copyfile(index, private)
         env = {"GIT_INDEX_FILE": str(private)}
-        before = _try(folder, "rev-parse", "HEAD")
+        ref = f"refs/heads/{branch}"
+        before = _try(folder, "rev-parse", "--verify", f"{ref}^{{commit}}")
         _run(folder, "add", "-A", env=env)
-        late_failure = None
-        # A one-off tag for this commit's reflog entry ("<tag>: <subject>").
-        tag = f"hub-save-{secrets.token_hex(8)}"
+        tree = _run(folder, "write-tree", env=env).rstrip(NEWLINE)
+        parents = ["-p", before] if before else []
+        commit = _run(folder, "commit-tree", tree, *parents, "-m", message).rstrip(NEWLINE)
         try:
-            _run(folder, "commit", "-m", message, env={**env, "GIT_REFLOG_ACTION": tag})
-        except GitError as exc:
-            # A post-commit hook can fail or run past the time limit after
-            # the commit landed: then the index must still follow it. Only
-            # if this save's own commit is there, on top of `before`, on the
-            # branch; anything else keeps the user's index as it was.
-            if not _saved_here(folder, before, branch, tag):
-                raise
-            late_failure = exc
+            # "" as the old value: the branch must not exist yet (no commits).
+            _run(folder, "update-ref", "-m", f"hub: {message}", ref, commit, before or "")
+        except GitError:
+            raise GitError(f"'{branch}' moved while the hub was saving, so nothing was saved. "
+                           "Look again, then retry.")
         committed = True
         shutil.copyfile(private, lock)
         _publish(lock, index)
         published = True
-        if late_failure is not None:
-            raise GitError(f"The changes were committed, but git then reported: {late_failure}")
     except OSError as exc:
         if committed:
             raise GitError(f"The changes were committed, but git's index could not be updated "
@@ -297,23 +298,6 @@ def _save(folder: Path, message: str, branch: str) -> None:
         finally:
             if not published:
                 lock.unlink(missing_ok=True)
-
-
-def _saved_here(folder: Path, before: str | None, branch: str, tag: str) -> bool:
-    """True if HEAD is the commit this save made: the branch's latest reflog
-    entry carries the save's one-off `tag` (from GIT_REFLOG_ACTION, which no
-    hook can guess) and points at HEAD, on top of `before` (None: the first
-    commit). Not judged by message or content, which hooks may change.
-    Without a reflog (core.logAllRefUpdates off) it can't be told: False."""
-    head = _try(folder, "rev-parse", "--verify", "HEAD")
-    if not head or head == before or _current(folder) != branch:
-        return False
-    entry = _try(folder, "reflog", "show", "-1", "--format=%H%x09%gs", f"refs/heads/{branch}")
-    if not entry or chr(9) not in entry:
-        return False
-    logged, subject = entry.split(chr(9), 1)
-    parent = _try(folder, "rev-parse", "--verify", "HEAD^")
-    return logged == head and subject.startswith(f"{tag}: ") and parent == before
 
 
 def _publish(lock: Path, index: Path) -> None:
