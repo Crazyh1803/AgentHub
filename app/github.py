@@ -172,8 +172,9 @@ def create_repo(folder: Path, name: str, public: bool = False) -> str:
                     raise RepoMade(f"gh made and linked the repo {page}, then failed: {error} "
                                    "Push from the Git panel.")
                 # (origin's own URL isn't shown: it may hold a credential)
-                raise RepoMade(f"gh made the repo {page}, then failed: {error} origin doesn't "
-                               "push to it only; fix origin in a terminal.")
+                raise RepoMade(f"gh made the repo {page}, then failed: {error} the panel "
+                               "can't confirm pushes go only to it (origin, its push URLs or a "
+                               "pushInsteadOf rule); check them in a terminal.")
             raise RepoMade(f"gh made the repo {page}, then failed: {error} Use Link existing "
                            "repo with its URL.")
         raise GitHubError(error)
