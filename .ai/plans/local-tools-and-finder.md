@@ -351,6 +351,32 @@ and recommends one, using the order in the catalog. The rest of the plan
 carries on; steps waiting on it hold. Nothing is signed up for or keyed in
 automatically; adding a paid service is its own build step later.
 
+**G5 build split (Dan said "start G5", 2026-12-04).** Claude (lead) builds
+it all: the pure part is one short function (`toolfinder.paid_advice()`),
+too small to brief separately; the rest ties the checker, the approval
+gate, the plan runner and the page together.
+- `toolfinder.paid_advice(capability, found)`: "needs paid service: <why no
+  free way>. Paid options: <id> (<what>; <cost>; takes <integration>), ...
+  Recommended: <first paid> (first in the catalog). Nothing was signed up
+  for or keyed in." With no paid options it says so and points to the
+  catalog or an agent.
+- The checker marks a `needs tool` step `no_free` when `resolve()` gives
+  `none` or `free, doesn't fit`. Approval no longer blocks on it (nor on a
+  step whose capability Dan declined): it blocks only on a free option that
+  fits and isn't installed by itself, or an installed one that isn't ready.
+- Decline: a free fit's **Go on without it** (draft, htmx only) adds the
+  capability to the plan's `declined` list (kept through rechecks);
+  **Undo** removes it. A declined capability is never installed by itself.
+- Running: the step is checked again (an installed tool still wins; a free
+  fit may install itself unless declined). With no free way, or declined,
+  the step fails with the advice as its note (no run, no tokens); steps
+  not waiting on it carry on, those waiting hold, the plan ends in
+  "needs attention" as with any failed step.
+- The cost column says "no free tool: fails with paid-service advice (no
+  tokens)".
+- Difference from the draft: the advice is the step's note, not a run
+  note, since no run starts.
+
 **G6. First real entry: local video.** One free video model that fits an
 8 GB laptop GPU through ComfyUI, picked by testing two candidates on this
 machine (clip length, time per clip, quality vs Digital Dan's use). Plus the
