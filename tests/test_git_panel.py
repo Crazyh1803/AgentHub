@@ -151,3 +151,27 @@ def test_a_project_removed_before_admission_is_a_404_not_a_broken_run(client, se
     monkeypatch.setattr(main, "_plan_task", plan_then_removed)
     response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
     assert response.status_code == 404
+
+
+def test_a_new_project_reusing_the_id_does_not_get_the_run(client, settings, monkeypatch, fake_agent):
+    """GH1 review: SQLite can give a removed project's id to a new one; the
+    run start checks it is still the same project, not just the same id."""
+    from contextlib import closing
+    from app.db import connect
+    make_project(client, settings)
+    planned = main._plan_task
+
+    def plan_then_replaced(conn, project, form):
+        result = planned(conn, project, form)
+        with closing(connect(settings.db_path)) as other:
+            other.execute("DELETE FROM projects WHERE id = 1")
+            other.execute("INSERT INTO projects (id, name, type, path, created_at) "
+                          "VALUES (1, 'Other', 'game', ?, '2026-12-04T00:00:00+00:00')",
+                          (str(settings.projects_root / "Other"),))
+            other.commit()
+        return result
+    monkeypatch.setattr(main, "_plan_task", plan_then_replaced)
+    response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
+    assert response.status_code == 404
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0

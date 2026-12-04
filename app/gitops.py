@@ -71,8 +71,9 @@ def switch_branch(folder: Path, name: str, save_first: bool = False,
     """Check out another branch. With uncommitted changes this refuses,
     unless `save_first`: then they are committed on the current branch
     (never on a detached HEAD, where the commit would be left behind).
-    `expected_from`: the branch the user confirmed saving on; a save on any
-    other is refused."""
+    A save needs `expected_from`, the branch the user confirmed saving on;
+    it is checked again under git's index lock, so a checkout made from a
+    terminal meanwhile can't put the commit on another branch."""
     _check_root(folder)
     if name not in _branches(folder):
         raise GitError(f"There is no branch named '{name}'.")
@@ -83,14 +84,9 @@ def switch_branch(folder: Path, name: str, save_first: bool = False,
     if _changes(folder):
         if not save_first:
             raise GitError("There are uncommitted changes. Save them first, then switch.")
-        current = _current(folder)
-        if current is None:
-            raise GitError("Not on a branch, so there is nowhere to save the changes. "
-                           "Create a new branch first; the changes come along.")
-        if expected_from is not None and current != expected_from:
-            raise GitError(f"The branch changed to '{current}' since the panel was drawn; "
-                           "nothing was saved. Look again, then retry.")
-        _save(folder, f"hub: save before switching to {name}")
+        if expected_from is None:
+            raise GitError("Say which branch the changes are saved on.")
+        _save(folder, f"hub: save before switching to {name}", expected_from)
     # Never replace an ignored file (a local .env...) that the other branch tracks.
     _run(folder, "switch", "--no-overwrite-ignore", name)
 
@@ -124,20 +120,29 @@ def _unfinished(folder: Path) -> str | None:
 
 def delete_branch(folder: Path, name: str) -> None:
     """Delete a local branch whose every commit is already in the default
-    branch or the checked-out one. Never the current or default branch.
-    (`-D` only after that check: plain `-d` compares with the checked-out
-    branch alone, so it refuses a branch merged into main while on another.)"""
+    branch or the checked-out one. Never the current or default branch, an
+    alias (symbolic ref), or one another worktree has checked out, is
+    rebasing or is bisecting.
+
+    The deletion is one ref transaction: the branch is deleted only if it
+    still points at the commit that was checked AND the branch that contains
+    it still points where it did, so neither moving meanwhile loses work."""
     _check_root(folder)
     current = _current(folder)
     default = default_branch(folder)
+    ref = f"refs/heads/{name}"
     if name == current:
         raise GitError(f"'{name}' is checked out. Switch to another branch first.")
     if name == default:
         raise GitError(f"'{name}' is the default branch; the hub does not delete it.")
     if name not in _branches(folder):
         raise GitError(f"There is no branch named '{name}'.")
-    commit = _run(folder, "rev-parse", "--verify", f"refs/heads/{name}").strip()
-    if not _merged(folder, commit, name, default, current):
+    target = _try(folder, "symbolic-ref", "-q", ref)
+    if target is not None:
+        raise GitError(f"'{name}' is another name for {target}; the hub leaves aliases alone.")
+    commit = _run(folder, "rev-parse", "--verify", f"{ref}^{{commit}}").rstrip(NEWLINE)
+    container = _container(folder, commit, name, default, current)
+    if container is None:
         raise GitError(f"'{name}' is not fully merged into {default or 'another branch'}; "
                        "the hub only deletes merged branches.")
     # Checked last, just before deleting, so the window for a change is as
@@ -145,26 +150,33 @@ def delete_branch(folder: Path, name: str) -> None:
     use = _in_use(folder, name)
     if use:
         raise GitError(f"'{name}' is {use} in another worktree; the hub leaves it.")
-    # Only if the branch still points at the commit that was checked: a
-    # commit made meanwhile (a terminal, another program) keeps it.
+    container_ref, container_commit = container
+    # NUL-separated (-z): Windows text mode would turn newlines into CRLF.
+    # All lines are applied as one transaction; no-deref: never the target.
+    nul = chr(0)
+    transaction = (f"verify {container_ref}{nul}{container_commit}{nul}"
+                   f"option no-deref{nul}"
+                   f"delete {ref}{nul}{commit}{nul}")
     try:
-        _run(folder, "update-ref", "-d", f"refs/heads/{name}", commit)
+        _run(folder, "update-ref", "-z", "--stdin", stdin=transaction)
     except GitError:
-        raise GitError(f"'{name}' changed while it was being deleted, so the hub kept it.")
+        raise GitError(f"'{name}' or the branch holding its work changed while it was being "
+                       "deleted, so the hub kept it.")
 
 
 def _in_use(folder: Path, name: str) -> str | None:
     """How a worktree of this repository uses branch `name` ("checked out",
-    "being rebased", "being bisected"), or None. Read from each worktree's
-    own git folder, which `git branch -D` checks too: a rebase or bisect
-    shows as a detached HEAD in `git worktree list`, so that isn't enough."""
+    "being rebased", "being bisected"), or None. Checkouts come from
+    `git worktree list`, which reads HEAD through git's ref store (files or
+    reftable). A rebase or bisect shows there as a detached HEAD, so those
+    come from each worktree's own git folder, plain files in both stores."""
+    ref = f"refs/heads/{name}"
+    if f"branch {ref}" in _run(folder, "worktree", "list", "--porcelain").split(NEWLINE):
+        return "checked out"
     common = folder / _run(folder, "rev-parse", "--git-common-dir").rstrip(NEWLINE)
     linked = common / "worktrees"
     git_dirs = [common, *(sorted(p for p in linked.iterdir() if p.is_dir()) if linked.is_dir() else [])]
-    ref = f"refs/heads/{name}"
     for git_dir in git_dirs:
-        if _read(git_dir / "HEAD") == f"ref: {ref}":
-            return "checked out"
         if ref in (_read(git_dir / "rebase-merge" / "head-name"),
                    _read(git_dir / "rebase-apply" / "head-name")):
             return "being rebased"
@@ -182,20 +194,34 @@ def _read(path: Path) -> str | None:
 
 
 def _merged(folder: Path, commit: str, name: str, default: str | None, current: str | None) -> bool:
-    """Every commit up to `commit` (branch `name`) is in the default or the
-    checked-out branch. Full refs, so a tag with the same name can't stand in."""
-    targets = {f"refs/heads/{b}" for b in (default, current) if b and b != name}
-    return any(_try(folder, "merge-base", "--is-ancestor", commit, target) is not None
-               for target in targets)
+    return _container(folder, commit, name, default, current) is not None
 
 
-def _save(folder: Path, message: str) -> None:
-    """Commit everything, the way `git commit -a` does it: take git's own
-    lock on the index (`index.lock`), stage and commit in a private copy
-    (GIT_INDEX_FILE, hooks still run), then write the result into the lock
-    file and rename it over the index. While the lock is held no other
-    program can stage, so nothing it staged is lost; a failed stage or
-    commit (a hook refused it...) drops the lock and the index is untouched."""
+def _container(folder: Path, commit: str, name: str, default: str | None,
+               current: str | None) -> tuple[str, str] | None:
+    """(ref, its commit) of the default or checked-out branch that contains
+    every commit up to `commit` (branch `name`), or None. Full refs and the
+    container's exact commit, so a tag can't stand in and a later move of
+    that branch is caught by the delete transaction."""
+    for branch in (default, current):
+        if not branch or branch == name:
+            continue
+        ref = f"refs/heads/{branch}"
+        tip = _try(folder, "rev-parse", "--verify", f"{ref}^{{commit}}")
+        if tip and _try(folder, "merge-base", "--is-ancestor", commit, tip) is not None:
+            return ref, tip
+    return None
+
+
+def _save(folder: Path, message: str, branch: str) -> None:
+    """Commit everything on `branch`, the way `git commit -a` does it: take
+    git's own lock on the index (`index.lock`), check the checkout is still
+    `branch` (a checkout needs that lock too, so it can't change after),
+    stage and commit in a private copy (GIT_INDEX_FILE, hooks still run),
+    then write the result into the lock file and rename it over the index.
+    While the lock is held no other program can stage, so nothing it staged
+    is lost; a failed stage or commit (a hook refused it...) drops the lock
+    and the index is untouched."""
     index = folder / _run(folder, "rev-parse", "--git-path", "index").rstrip(NEWLINE)
     lock = index.with_name(index.name + ".lock")
     private = index.with_name("hub-save-index")
@@ -209,6 +235,10 @@ def _save(folder: Path, message: str) -> None:
     committed = published = False
     try:
         os.close(descriptor)
+        current = _current(folder)
+        if current != branch:
+            raise GitError(f"The branch changed to '{current or 'no branch'}' since the panel "
+                           "was drawn; nothing was saved. Look again, then retry.")
         if index.exists():
             shutil.copyfile(index, private)
         env = {"GIT_INDEX_FILE": str(private)}
@@ -225,9 +255,13 @@ def _save(folder: Path, message: str) -> None:
                            "terminal to bring it in line; no files change.")
         raise GitError(f"Could not stage the save: {exc}")
     finally:
-        private.unlink(missing_ok=True)
-        if not published:
-            lock.unlink(missing_ok=True)
+        try:
+            private.unlink(missing_ok=True)
+        except OSError:
+            pass                # a stray temp file is harmless; a stuck lock is not
+        finally:
+            if not published:
+                lock.unlink(missing_ok=True)
 
 
 def _publish(lock: Path, index: Path) -> None:
@@ -284,13 +318,13 @@ def _try(folder: Path, *args: str) -> str | None:
         return None
 
 
-def _run(folder: Path, *args: str, env: dict | None = None) -> str:
+def _run(folder: Path, *args: str, env: dict | None = None, stdin: str | None = None) -> str:
     git = shutil.which("git")
     if git is None:
         raise GitError("git was not found on PATH.")
     try:
         result = subprocess.run(
-            [git, *args], cwd=folder, capture_output=True, text=True, encoding="utf-8",
+            [git, *args], cwd=folder, capture_output=True, text=True, encoding="utf-8", input=stdin,
             errors="replace", shell=False, env={**os.environ, **_ENV, **(env or {})}, timeout=60,
         )
     except subprocess.TimeoutExpired:

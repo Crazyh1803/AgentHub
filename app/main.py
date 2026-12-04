@@ -512,7 +512,7 @@ def schedule_post(request: Request, background: BackgroundTasks, project_id: int
     posts = social_schedule.pending(
         social_post.metricool_posts(package, {f: f for f in social_post.files(package)}), row["scheduled"])
     with _admission, closing(connect(settings.db_path)) as conn:
-        _project_or_404(conn, project_id)  # removed meanwhile: 404, not a broken run
+        _still_there(conn, project)
         if _busy(conn, project_id):
             context = {"project": project, "post": row, "post_error": BUSY_ERROR}
             return templates.TemplateResponse(request, "_publish_row.html", context)
@@ -749,7 +749,7 @@ def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int |
         text = plan["brief"].text if plan["brief"] is not None else plan["params"]
         follows = plan["followed"]["id"] if plan["followed"] is not None else None
         with _admission:
-            _project_or_404(conn, project_id)  # removed meanwhile: 404, not a broken run
+            _still_there(conn, project)
             if _busy(conn, project_id):
                 return None, plan | {"error": BUSY_ERROR}
             task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
@@ -791,7 +791,7 @@ async def run_pipeline(request: Request, background: BackgroundTasks, project_id
         # Every step's tool, resolved now: a Recheck may reload recipes meanwhile.
         runners = {tool: _tool_for_run(tool) for tool, _ in steps}
         with _admission:
-            _project_or_404(conn, project_id)  # removed meanwhile: 404, not a broken run
+            _still_there(conn, project)
             if _busy(conn, project_id):
                 context = {"project": project, **context, "pipeline_error": BUSY_ERROR}
                 return templates.TemplateResponse(request, "_pipeline.html", context)
@@ -838,7 +838,7 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
             [asset["path"] for asset in list_assets(conn, project_id)][:60], list(config.capabilities))
         first_line = description.strip().splitlines()[0][:60]
         with _admission:
-            _project_or_404(conn, project_id)  # removed meanwhile: 404, not a broken run
+            _still_there(conn, project)
             if _busy(conn, project_id):
                 context = {"project": project, **_plans_context(project), "plan_error": BUSY_ERROR,
                            "plan_description": description}
@@ -1508,6 +1508,15 @@ def _projects_fragment(request: Request, context: dict) -> HTMLResponse:
     return response
 
 
+def _still_there(conn, project) -> None:
+    """At run admission: the project read earlier still exists and is the
+    same one (same folder and creation time; SQLite may give a removed
+    project's id to a new one). Otherwise 404, never a run in the wrong place."""
+    now = get_project(conn, project["id"])
+    if now is None or (now["path"], now["created_at"]) != (project["path"], project["created_at"]):
+        raise HTTPException(status_code=404, detail="Project not found")
+
+
 def _project_or_404(conn, project_id: int):
     project = get_project(conn, project_id)
     if project is None:
@@ -2097,7 +2106,7 @@ def _start_research(background: BackgroundTasks, project, capability: str) -> tu
     text = research.brief(capability, toolfinder.machine(finder.comfyui_models), finder.min_free_gb,
                           rules.licences, catalog)
     with _admission, closing(connect(settings.db_path)) as conn:
-        _project_or_404(conn, project["id"])  # removed meanwhile: 404, not a broken run
+        _still_there(conn, project)
         if _busy(conn, project["id"]):
             return None, BUSY_ERROR
         task_id = create_task(conn, project["id"], f"Look for a free tool: {capability}",
@@ -2275,7 +2284,7 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
         return "A step here installs a tool by itself: start it from the plan page."
     with _admission:
         with closing(connect(settings.db_path)) as conn:
-            _project_or_404(conn, project["id"])  # removed meanwhile: 404, not a broken run
+            _still_there(conn, project)
             if (project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"])
                     or project["id"] in _claimed):
                 return BUSY_ERROR

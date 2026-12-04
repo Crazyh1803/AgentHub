@@ -60,7 +60,7 @@ def test_switch_refuses_uncommitted_changes(repo):
 def test_switch_can_save_changes_first(repo):
     git(repo, "branch", "other")
     (repo / "a.txt").write_text("saved\n", encoding="utf-8")
-    gitops.switch_branch(repo, "other", save_first=True)
+    gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
     assert git(repo, "branch", "--show-current") == "other"
     assert git(repo, "log", "-1", "--format=%s", "main") == "hub: save before switching to other"
     assert git(repo, "show", "main:a.txt") == "saved"
@@ -128,8 +128,8 @@ def test_detached_head_cannot_save_and_does_not_count_as_merged(repo):
     with pytest.raises(GitError, match="not fully merged"):
         gitops.delete_branch(repo, "work")
     (repo / "a.txt").write_text("dirty\n", encoding="utf-8")
-    with pytest.raises(GitError, match="Not on a branch"):
-        gitops.switch_branch(repo, "main", save_first=True)
+    with pytest.raises(GitError, match="nothing was saved"):
+        gitops.switch_branch(repo, "main", save_first=True, expected_from="work")
     assert (repo / "a.txt").read_text(encoding="utf-8") == "dirty\n"
 
 
@@ -153,7 +153,7 @@ def test_a_refused_save_leaves_the_index_as_it_was(repo):
     git(repo, "add", "staged.txt")
     (repo / "a.txt").write_text("unstaged\n", encoding="utf-8")
     with pytest.raises(GitError):
-        gitops.switch_branch(repo, "other", save_first=True)
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
     assert git(repo, "diff", "--cached", "--name-only") == "staged.txt"
     assert git(repo, "diff", "--name-only") == "a.txt"
     assert git(repo, "branch", "--show-current") == "main"
@@ -193,7 +193,7 @@ def test_a_branch_name_with_a_non_breaking_space(repo):
 
 def test_a_branch_moved_after_the_check_is_kept(repo, monkeypatch):
     git(repo, "branch", "work")
-    checked = gitops._merged
+    checked = gitops._container
 
     def merged_then_moved(*args):
         result = checked(*args)
@@ -203,7 +203,7 @@ def test_a_branch_moved_after_the_check_is_kept(repo, monkeypatch):
         git(repo, "commit", "-qm", "late")
         git(repo, "switch", "-q", "main")
         return result
-    monkeypatch.setattr(gitops, "_merged", merged_then_moved)
+    monkeypatch.setattr(gitops, "_container", merged_then_moved)
     with pytest.raises(GitError, match="changed while"):
         gitops.delete_branch(repo, "work")
     assert git(repo, "log", "-1", "--format=%s", "work") == "late"
@@ -217,7 +217,7 @@ def test_a_refused_save_keeps_intent_to_add(repo):
     git(repo, "add", "-N", "new.txt")
     before = (repo / ".git" / "index").read_bytes()
     with pytest.raises(GitError):
-        gitops.switch_branch(repo, "other", save_first=True)
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
     assert (repo / ".git" / "index").read_bytes() == before
 
 
@@ -230,7 +230,7 @@ def test_no_save_during_an_unfinished_merge(repo):
     git(repo, "commit", "-qam", "main")
     subprocess.run(["git", "merge", "a"], cwd=repo, capture_output=True)   # conflicts
     with pytest.raises(GitError, match="merge is not finished"):
-        gitops.switch_branch(repo, "a", save_first=True)
+        gitops.switch_branch(repo, "a", save_first=True, expected_from="main")
     assert git(repo, "ls-files", "--unmerged")     # still unresolved, nothing committed
 
 
@@ -284,7 +284,7 @@ def test_nothing_else_can_stage_while_the_hub_saves(repo):
                     + "exit 0" + chr(10), encoding="utf-8")
     git(repo, "branch", "elsewhere")
     (repo / "a.txt").write_text("changed", encoding="utf-8")
-    gitops.switch_branch(repo, "elsewhere", save_first=True)
+    gitops.switch_branch(repo, "elsewhere", save_first=True, expected_from="main")
     assert (repo / "rc.txt").read_text(encoding="utf-8").strip() != "0"
     assert "index.lock" in (repo / "err.txt").read_text(encoding="utf-8")
     assert not (repo / ".git" / "index.lock").exists()
@@ -297,7 +297,7 @@ def test_a_save_waits_for_no_one_holding_the_lock(repo):
     (repo / ".git" / "index.lock").write_text("", encoding="utf-8")
     (repo / "a.txt").write_text("changed", encoding="utf-8")
     with pytest.raises(GitError, match="index.lock exists"):
-        gitops.switch_branch(repo, "other", save_first=True)
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
     assert (repo / ".git" / "index.lock").exists()     # someone else's: left alone
 
 
@@ -334,3 +334,69 @@ def test_a_branch_being_bisected_in_another_worktree_is_kept(repo, tmp_path):
     git(other, "switch", "-q", "--detach", "HEAD")
     with pytest.raises(GitError, match="being bisected"):
         gitops.delete_branch(repo, "side")
+
+
+def test_an_alias_branch_is_not_deleted_and_its_target_stays(repo):
+    git(repo, "branch", "other")
+    git(repo, "symbolic-ref", "refs/heads/alias", "refs/heads/other")
+    with pytest.raises(GitError, match="another name for refs/heads/other"):
+        gitops.delete_branch(repo, "alias")
+    assert {"main", "other", "alias"} <= set(gitops._branches(repo))
+
+
+def test_the_delete_is_kept_if_the_containing_branch_moves(repo, monkeypatch):
+    """`work` is merged into main; main is reset back before the delete
+    runs, so main no longer holds work's commit: the transaction refuses."""
+    git(repo, "switch", "-qc", "work")
+    (repo / "a.txt").write_text("work", encoding="utf-8")
+    git(repo, "commit", "-qam", "work")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "-q", "--ff-only", "work")
+    git(repo, "switch", "-qc", "parked", "HEAD~1")
+    checked = gitops._in_use
+
+    def checked_then_main_moved(*args):
+        result = checked(*args)
+        git(repo, "update-ref", "refs/heads/main", "refs/heads/main~1")
+        return result
+    monkeypatch.setattr(gitops, "_in_use", checked_then_main_moved)
+    with pytest.raises(GitError, match="changed while it was being deleted"):
+        gitops.delete_branch(repo, "work")
+    assert "work" in gitops._branches(repo)
+
+
+def test_a_checkout_before_the_lock_saves_nothing(repo, monkeypatch):
+    git(repo, "branch", "other")
+    git(repo, "branch", "third")
+    (repo / "a.txt").write_text("dirty", encoding="utf-8")
+    counted = gitops._changes
+
+    def counted_then_checkout(folder):
+        result = counted(folder)
+        git(repo, "switch", "-q", "third")      # a terminal, just before the lock
+        return result
+    monkeypatch.setattr(gitops, "_changes", counted_then_checkout)
+    with pytest.raises(GitError, match="changed to 'third'"):
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    assert git(repo, "log", "-1", "--format=%s", "third") == "first"
+    assert not (repo / ".git" / "index.lock").exists()
+
+
+def test_a_save_needs_the_confirmed_branch(repo):
+    git(repo, "branch", "other")
+    (repo / "a.txt").write_text("dirty", encoding="utf-8")
+    with pytest.raises(GitError, match="which branch"):
+        gitops.switch_branch(repo, "other", save_first=True)
+
+
+def test_checked_out_in_a_reftable_worktree_is_kept(tmp_path, git_identity):
+    folder = tmp_path / "rt"
+    folder.mkdir()
+    git(folder, "init", "-q", "-b", "main", "--ref-format=reftable")
+    (folder / "a.txt").write_text("a", encoding="utf-8")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-qm", "first")
+    git(folder, "branch", "side")
+    git(folder, "worktree", "add", "-q", str(tmp_path / "rt-side"), "side")
+    with pytest.raises(GitError, match="checked out in another worktree"):
+        gitops.delete_branch(folder, "side")

@@ -1587,7 +1587,9 @@ answering with the redrawn panel.
   a detached HEAD, where that commit would be left behind, nor during an
   unfinished merge, cherry-pick, revert, rebase or bisect, or with unmerged
   files. The save works like `git commit -a`: it takes git's own
-  `index.lock` (refusing if another program holds it), stages and commits in
+  `index.lock` (refusing if another program holds it), checks the checkout
+  is still the branch the confirm named (a checkout needs that lock too),
+  stages and commits in
   a private copy of the index (`GIT_INDEX_FILE`; hooks still run), then
   writes the result into the lock file and renames it over the index. No
   other program can stage meanwhile, and a refused commit (a hook) drops the
@@ -1603,10 +1605,13 @@ answering with the redrawn panel.
   the checked-out one (`merge-base --is-ancestor` on full `refs/heads/`
   refs, so a same-named tag can't stand in); never the checked-out or
   default branch, nor one another worktree has checked out, is rebasing or
-  is bisecting (read from each worktree's git folder, last thing before
-  deleting: a rebase shows as detached in `git worktree list`). The panel
-  enables Delete by the merged rule. The deletion is `update-ref -d` with
-  the commit that was checked, so a branch that moved meanwhile is kept.
+  is bisecting (checkouts from `git worktree list`, which works with the
+  reftable ref store too; rebases and bisects from each worktree's git
+  folder, since they show as detached there), nor an alias (symbolic ref).
+  The panel enables Delete by the merged rule. The deletion is one
+  `update-ref -z --stdin` transaction with `no-deref`: it verifies the
+  containing branch still points where it did and deletes the branch only at
+  the commit that was checked, so a move of either keeps it.
 - **Default branch**: the remote's `origin/HEAD` if that branch exists
   locally, else `main`, else `master`.
 - **Own repository only**: every action first checks that git's top level
@@ -1619,8 +1624,10 @@ answering with the redrawn panel.
   project claims the same way, so a removal and a git action never overlap);
   every place
   that starts a run, plan or pipeline re-checks `_busy()` under the same
-  lock just before starting, after re-reading the project (one removed
-  meanwhile is a 404, not a broken run). The lock is held only for that check, never
+  lock just before starting, after checking the project is still there and
+  the same one (`_still_there`: same folder and creation time, since SQLite
+  can reuse a removed project's id); otherwise a 404, not a run in the
+  wrong place. The lock is held only for that check, never
   through a git command, so async routes don't wait on it. While busy the
   buttons show disabled and the panel redraws every 5 s; opening the Git
   tab redraws it too.
