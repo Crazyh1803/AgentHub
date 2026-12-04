@@ -540,3 +540,29 @@ def test_changes_only_inside_a_submodule_are_not_an_empty_save(repo, tmp_path):
         gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
     assert git(repo, "branch", "--show-current") == "main"
     assert git(repo, "log", "-1", "--format=%s") == "add sub"
+
+
+def test_a_malformed_signing_setting_is_an_error_not_an_unsigned_save(repo):
+    git(repo, "config", "commit.gpgSign", "maybe")
+    git(repo, "branch", "other")
+    (repo / "a.txt").write_text("saved", encoding="utf-8")
+    with pytest.raises(GitError):
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    assert git(repo, "log", "-1", "--format=%s") == "first"
+    assert not (repo / ".git" / "index.lock").exists()
+
+
+def test_an_unverifiable_ref_move_says_so(repo, monkeypatch):
+    real = gitops._run
+
+    def run(folder, *args, **kwargs):
+        if args and args[0] == "update-ref" and "-m" in args:
+            raise GitError("update-ref stopped")
+        if args[:2] == ("rev-parse", "--verify") and args[2] == "refs/heads/main":
+            raise GitError("can't read refs")
+        return real(folder, *args, **kwargs)
+    monkeypatch.setattr(gitops, "_run", run)
+    git(repo, "branch", "other")
+    (repo / "a.txt").write_text("saved", encoding="utf-8")
+    with pytest.raises(GitError, match="could not check whether it moved"):
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")

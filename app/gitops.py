@@ -277,7 +277,7 @@ def _save(folder: Path, message: str, branch: str) -> None:
                            "(or only in files git can't stage). Commit them there first.")
         parents = ["-p", before] if before else []
         # Signed like `git commit` would sign it; commit-tree doesn't read the setting.
-        sign = ["-S"] if _try(folder, "config", "--type=bool", "commit.gpgSign") == "true" else []
+        sign = ["-S"] if _signs_commits(folder) else []
         commit = _run(folder, "commit-tree", *sign, tree, *parents, "-m", message).rstrip(NEWLINE)
         try:
             # "" as the old value: the branch must not exist yet (no commits).
@@ -285,7 +285,12 @@ def _save(folder: Path, message: str, branch: str) -> None:
         except GitError as exc:
             # A reference-transaction hook can fail after the ref moved: the
             # exact commit id tells whether it did.
-            if _try(folder, "rev-parse", "--verify", ref) != commit:
+            now = _try(folder, "rev-parse", "--verify", ref)
+            if now is None:
+                raise GitError(f"git reported an error moving '{branch}' ({exc}) and the hub "
+                               "could not check whether it moved. If `git log` shows the save, "
+                               "run `git reset` in a terminal to bring the index in line.")
+            if now != commit:
                 raise GitError(f"'{branch}' moved while the hub was saving, or git refused to "
                                f"move it ({exc}), so nothing was saved. Look again, then retry.")
         committed = True
@@ -306,6 +311,15 @@ def _save(folder: Path, message: str, branch: str) -> None:
         finally:
             if not published:
                 lock.unlink(missing_ok=True)
+
+
+def _signs_commits(folder: Path) -> bool:
+    """commit.gpgSign as `git commit` reads it: unset is False; a value git
+    can't read as true/false is an error, never a silent unsigned commit."""
+    names = _run(folder, "config", "--list", "--name-only").lower().split(NEWLINE)
+    if "commit.gpgsign" not in names:
+        return False
+    return _run(folder, "config", "--type=bool", "--get", "commit.gpgSign").rstrip(NEWLINE) == "true"
 
 
 def _publish(lock: Path, index: Path) -> None:
