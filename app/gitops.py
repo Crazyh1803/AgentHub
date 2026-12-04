@@ -167,14 +167,18 @@ def delete_branch(folder: Path, name: str) -> None:
         raise GitError(f"'{name}' or the branch holding its work changed while it was being "
                        "deleted, so the hub kept it.")
     # Its settings (upstream...) go too, as `git branch -D` does, so a new
-    # branch with the same name doesn't inherit them. None is fine.
+    # branch with the same name doesn't inherit them. Whether it has any is
+    # read from the key list, not from git's (translated) error text.
+    prefix = f"branch.{name}."
+    keys = _run(folder, "config", "--local", "--list", "--name-only").split(NEWLINE)
+    if not any(key.startswith(prefix) for key in keys):
+        return
     try:
-        _run(folder, "config", "--remove-section", f"branch.{name}")
+        _run(folder, "config", "--local", "--remove-section", f"branch.{name}")
     except GitError as exc:
-        if "no such section" not in str(exc):
-            raise GitError(f"'{name}' was deleted, but its settings (upstream...) could not be "
-                           f"removed: {exc}. Run `git config --remove-section branch.{name}` "
-                           "before making a branch with that name again.")
+        raise GitError(f"'{name}' was deleted, but its settings (upstream...) could not be "
+                       f"removed ({exc}). Remove them from the project's .git/config before "
+                       "making a branch with that name again.")
 
 
 def _in_use(folder: Path, name: str) -> str | None:
@@ -265,7 +269,7 @@ def _save(folder: Path, message: str, branch: str) -> None:
             # the commit landed: then the index must still follow it. Only
             # if this save's own commit is there, on top of `before`, on the
             # branch; anything else keeps the user's index as it was.
-            if not _saved_here(folder, before, branch, message):
+            if not _saved_here(folder, before, branch, env):
                 raise
             late_failure = exc
         committed = True
@@ -290,15 +294,20 @@ def _save(folder: Path, message: str, branch: str) -> None:
                 lock.unlink(missing_ok=True)
 
 
-def _saved_here(folder: Path, before: str | None, branch: str, message: str) -> bool:
-    """True if HEAD is a new commit with this save's message, whose parent
-    is `before` (None: the first commit), on `branch`."""
+def _saved_here(folder: Path, before: str | None, branch: str, env: dict) -> bool:
+    """True if HEAD is a new commit on `branch`, on top of `before` (None:
+    the first commit), holding exactly what the private index holds now
+    (`env` points at it; a commit leaves it matching what was committed,
+    hook changes included). The content is the evidence, not the message,
+    which a commit-msg hook may rewrite. A commit with that same parent and
+    content would make the published index match HEAD anyway."""
     head = _try(folder, "rev-parse", "--verify", "HEAD")
     if not head or head == before or _current(folder) != branch:
         return False
     parent = _try(folder, "rev-parse", "--verify", "HEAD^")
-    subject = _try(folder, "log", "-1", "--format=%s", "HEAD")
-    return parent == before and subject == message
+    staged = _try(folder, "write-tree", env=env)
+    committed = _try(folder, "rev-parse", "--verify", "HEAD^{tree}")
+    return parent == before and staged is not None and staged == committed
 
 
 def _publish(lock: Path, index: Path) -> None:
@@ -347,10 +356,10 @@ def _branches(folder: Path) -> list[str]:
     return [ref.removeprefix("refs/heads/") for ref in refs if ref]
 
 
-def _try(folder: Path, *args: str) -> str | None:
+def _try(folder: Path, *args: str, env: dict | None = None) -> str | None:
     """git's output, or None if it failed."""
     try:
-        return _run(folder, *args).rstrip(NEWLINE)
+        return _run(folder, *args, env=env).rstrip(NEWLINE)
     except GitError:
         return None
 

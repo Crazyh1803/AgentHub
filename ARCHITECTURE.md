@@ -1597,7 +1597,9 @@ answering with the redrawn panel.
   lock with the index untouched. If the commit lands and a post-commit hook
   then fails or runs past the time limit, the index is still published and
   the panel says the changes were committed, but only if HEAD is this
-  save's own commit (its message, on the old HEAD, on the branch).
+  save's own commit: on the branch, on the old HEAD, with exactly the
+  content of the hub's private index (not judged by its message, which a
+  hook may rewrite).
   Uncommitted changes are counted with `status -z --untracked-files=all`,
   whatever the repo's `status.showUntrackedFiles`.
 - Switching never replaces an ignored file (a local `.env`) that the other
@@ -1616,8 +1618,9 @@ answering with the redrawn panel.
   `update-ref -z --stdin` transaction with `no-deref`: it verifies the
   containing branch still points where it did and deletes the branch only at
   the commit that was checked, so a move of either keeps it. Its
-  `branch.<name>` settings go too, as with `git branch -D`; if they can't
-  (`config.lock` held), the panel says so and how to remove them.
+  `branch.<name>` settings go too, as with `git branch -D` (whether there
+  are any is read from the key list, not git's translated messages); if
+  they can't go (`config.lock` held), the panel says so.
 - **Default branch**: the remote's `origin/HEAD` if that branch exists
   locally, else `main`, else `master`.
 - **Own repository only**: every action first checks that git's top level

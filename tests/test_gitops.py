@@ -395,7 +395,7 @@ def test_checked_out_in_a_reftable_worktree_is_kept(tmp_path, git_identity):
     made = subprocess.run(["git", "init", "-q", "-b", "main", "--ref-format=reftable"],
                           cwd=folder, capture_output=True, text=True)
     if made.returncode != 0:
-        if "ref-format" in made.stderr or "reftable" in made.stderr:
+        if "unknown option" in made.stderr and "ref-format" in made.stderr:
             pytest.skip("this git has no reftable support (git 2.45+)")
         pytest.fail(made.stderr)
     (folder / "a.txt").write_text("a", encoding="utf-8")
@@ -478,4 +478,48 @@ def test_a_branch_whose_settings_cannot_be_removed_says_so(repo):
             gitops.delete_branch(repo, "done")
     finally:
         (repo / ".git" / "config.lock").unlink()
+    assert "done" not in gitops._branches(repo)
+
+
+def test_a_look_alike_commit_from_a_hook_is_not_taken_as_the_save(repo):
+    """Same parent, same subject, different content: still not this save."""
+    message = "hub: save before switching to other"
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh" + chr(10)
+                    + "tree=$(GIT_INDEX_FILE= git write-tree)" + chr(10)
+                    + f"c=$(git commit-tree $tree -p HEAD -m '{message}')" + chr(10)
+                    + "git update-ref refs/heads/main $c" + chr(10)
+                    + "exit 1" + chr(10), encoding="utf-8")
+    hook.chmod(0o755)
+    git(repo, "branch", "other")
+    (repo / "a.txt").write_text("mine", encoding="utf-8")
+    before = (repo / ".git" / "index").read_bytes()
+    with pytest.raises(GitError) as refused:
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    assert "committed" not in str(refused.value)
+    assert (repo / ".git" / "index").read_bytes() == before
+    assert git(repo, "log", "-1", "--format=%s", "main") == message     # the look-alike landed
+
+
+def test_a_rewritten_message_and_a_slow_post_commit_hook_still_count(repo, monkeypatch):
+    monkeypatch.setattr(gitops, "TIMEOUT_S", 3)
+    hooks = repo / ".git" / "hooks"
+    (hooks / "commit-msg").write_text("#!/bin/sh" + chr(10) + 'echo "reworded" > "$1"' + chr(10),
+                                      encoding="utf-8")
+    (hooks / "post-commit").write_text("#!/bin/sh" + chr(10) + "sleep 6" + chr(10), encoding="utf-8")
+    for hook in ("commit-msg", "post-commit"):
+        (hooks / hook).chmod(0o755)
+    git(repo, "branch", "other")
+    (repo / "a.txt").write_text("saved", encoding="utf-8")
+    with pytest.raises(GitError, match="committed, but git then reported"):
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    (hooks / "post-commit").unlink()
+    assert git(repo, "log", "-1", "--format=%s", "main") == "reworded"
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def test_a_branch_without_settings_deletes_cleanly_in_any_language(repo, monkeypatch):
+    monkeypatch.setenv("LANGUAGE", "de")
+    git(repo, "branch", "done")
+    gitops.delete_branch(repo, "done")
     assert "done" not in gitops._branches(repo)
