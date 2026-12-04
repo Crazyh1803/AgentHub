@@ -764,3 +764,35 @@ def test_a_path_deleted_on_both_sides_and_recreated_ignored_does_not_block(repo)
     (repo / "old.txt").write_text("local", encoding="utf-8")
     gitops.merge_into_default(repo, "feature")
     assert (repo / "old.txt").read_text(encoding="utf-8") == "local"
+
+
+def test_files_a_checkout_hook_changes_are_never_merged_or_reset(repo):
+    _branch_with_commit(repo, "feature")
+    git(repo, "switch", "-qc", "work")
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text("#!/bin/sh" + chr(10) + "echo hook-edit > a.txt; git add a.txt" + chr(10),
+                    encoding="utf-8")
+    hook.chmod(0o755)
+    with pytest.raises(GitError, match="changed files"):
+        gitops.merge_into_default(repo, "feature")
+    hook.unlink()
+    assert (repo / "a.txt").read_text(encoding="utf-8").strip() == "hook-edit"
+    assert git(repo, "log", "-1", "--format=%s", "main") == "first"
+
+
+def test_a_failed_switch_back_is_reported(repo, monkeypatch):
+    (repo / ".gitignore").write_text(".env" + chr(10), encoding="utf-8")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "ignore .env")
+    git(repo, "switch", "-qc", "adds-env")
+    (repo / ".env").write_text("tracked", encoding="utf-8")
+    git(repo, "add", "-f", ".env")
+    git(repo, "commit", "-qm", "track env")
+    git(repo, "switch", "-qc", "work", "main")
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text("#!/bin/sh" + chr(10) + "[ -f .env ] || echo made-by-hook > .env" + chr(10),
+                    encoding="utf-8")
+    hook.chmod(0o755)
+    monkeypatch.setattr(gitops, "_go_back", lambda *args: False)
+    with pytest.raises(GitError, match="could not go back to work; you are on main"):
+        gitops.merge_into_default(repo, "adds-env")

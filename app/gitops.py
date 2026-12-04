@@ -144,11 +144,18 @@ def merge_into_default(folder: Path, name: str) -> str:
     _refuse_ignored_in_the_way(folder, name, tip_before, source_commit)
     if original != default:
         _run(folder, "switch", "--no-overwrite-ignore", default)
-        # Again after the checkout: a post-checkout hook may have made one.
+        # Again after the checkout: a post-checkout hook may have made an
+        # ignored file, or changed tracked ones. The tree must be clean right
+        # before the merge, so undoing a stopped merge only undoes its own work.
         try:
+            if _changes(folder):
+                raise GitError(f"Checking out {default} changed files (a post-checkout hook?), "
+                               "so the hub did not merge.")
             _refuse_ignored_in_the_way(folder, name, tip_before, source_commit)
-        except GitError:
-            _go_back(folder, original, original_commit)
+        except GitError as exc:
+            if not _go_back(folder, original, original_commit):
+                raise GitError(f"{exc} The hub could not go back to "
+                               f"{original or 'the commit you were on'}; you are on {default}.")
             raise
     try:
         _run(folder, "merge", "--no-ff", "--no-edit", "--no-overwrite-ignore",
