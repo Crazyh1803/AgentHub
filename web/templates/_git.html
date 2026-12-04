@@ -1,6 +1,6 @@
 {# The project's Git panel (GH1): branches; GH2: merge into main; GH3: GitHub. Every action swaps this section;
    while the project is busy it redraws itself every 5 s until the work ends. #}
-<section id="git" class="panel"{% if busy %} hx-get="/projects/{{ project.id }}/git" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
+<section id="git" class="panel"{% if busy %} hx-get="/projects/{{ project.id }}/git" hx-trigger="every 5s [!document.querySelector('#git .htmx-request')]" hx-swap="outerHTML"{% endif %}>
   <h2>Git</h2>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {% if notice %}<p aria-live="polite">{{ notice }}</p>{% endif %}

@@ -323,3 +323,20 @@ def test_slow_github_buttons_say_they_are_working(client, settings):
         tag = panel.split(f'hx-post="/projects/1/{action}"')[1].split(">")[0]
         assert "data-working" in tag and 'hx-disabled-elt="this"' in tag
     assert "data-working" in client.get("/").text.split('hx-post="/projects"')[1].split(">")[0]
+
+
+def test_open_pull_request_says_it_is_working(client, settings, monkeypatch):
+    from app import pulls
+    make_project(client, settings)
+    git(settings.projects_root / "MyGame", "branch", "feature/x")
+    monkeypatch.setattr(pulls, "list_prs", lambda folder: [])
+    page = client.get("/projects/1/git/prs").text
+    tag = page.split('hx-post="/projects/1/git/prs/open"')[1].split(">")[0]
+    assert "data-working" in tag and 'hx-disabled-elt="find button[type=submit]"' in tag
+
+
+def test_busy_redraw_waits_while_a_panel_request_is_pending(client, settings, monkeypatch):
+    make_project(client, settings)
+    monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
+    panel = client.get("/projects/1/git").text
+    assert "every 5s [!document.querySelector('#git .htmx-request')]" in panel
