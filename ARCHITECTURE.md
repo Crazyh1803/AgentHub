@@ -162,6 +162,7 @@ agent-hub/
     dialogs.js       # (added) opens the pop-up forms (<dialog>)
     tabs.js          # (added, v0.4 L4) [data-tabs] groups; data-remember keeps the last tab
     nudge.js         # (added, 2026-12-03) the task form's tool hint buttons
+    gitpanel.js      # (added, GH6 finding) the Git panel's slow actions: one at a time, before the redraw
     plan.js          # (added, v0.4 W4) the plan table's rows that open in place
   tests/             # (added) pytest tests, one file per core module
 ```
@@ -1721,6 +1722,15 @@ answering with the redrawn panel.
   Push, so a branch that moved or was reused since is left alone. The
   local branch stays. Open and
   Delete claim the project like the panel's other actions.
+- **Slow actions** *(GH6 finding)*: every button or form in the panel that
+  waits on git or GitHub (Push, Pull, Merge GitHub changes, Create,
+  Link, Open pull request, Delete branch on GitHub, Refresh, Show) and the
+  two add-project forms carry `data-working`: while htmx waits the button
+  is disabled (`hx-disabled-elt`) and a `base.css` rule adds "Working…".
+  `web/gitpanel.js` keeps them one at a time (a second doesn't start while
+  one waits, so no answer is lost) and cancels a 5-second redraw already on
+  its way when one starts; the redraw's own `hx-trigger` filter doesn't
+  start one while any request in the panel waits.
 - **At creation** *(GH4)*: New project and Add an existing folder have
   "Also create a GitHub repo" (unticked) and Public (ticked only if
   `config/github.yaml` says public). Once the project is added,
