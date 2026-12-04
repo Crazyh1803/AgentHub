@@ -1099,6 +1099,21 @@ it, and picking a worker such as an agent drops the routing,
 `plans.unroute()`); such a plan starts only from the plan page (htmx), not
 a cross-site form; Stop during the install cancels the step.
 
+**No free way: paid-service advice** *(added, 2026-12-04, G5)*: the
+checker marks a `needs tool` step `no_free` (`Step.no_free`) when
+`resolve()` gives `none` or `free, doesn't fit`. Such a step doesn't block
+approval (`main._fails_with_advice()`), nor does one whose capability is in
+the plan's `declined` list: a free option that fits can be declined with
+**Go on without it** (`POST .../plans/<plan>/decline/<capability>`, Undo is
+`.../undecline/<capability>`, draft and htmx only); a declined capability
+is never installed by itself. When the step runs, `_prepare_needs_step()`
+checks again (an installed tool still wins) and, with no free way or
+declined, fails it with `toolfinder.paid_advice()` as its note: why, the
+catalog's paid options (what, cost, what the integration takes) and the
+first one recommended. No run starts and no tokens are spent; steps not
+waiting on it run, the plan ends in "needs attention". Nothing is signed
+up for; adding a paid service is its own build step.
+
 **Tool research** *(added, 2026-12-04, G4)*: a pending `needs tool` step
 whose catalog has no free option that fits (`resolve()` gives `none` or
 `free, doesn't fit`) shows **Look for a free tool (uses tokens)** while

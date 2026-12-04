@@ -304,6 +304,26 @@ def becomes_of(option: Option) -> tuple[str, str]:
     return words[0], "\n".join(word for word in words[1:] if "=" in word)
 
 
+def paid_advice(capability: str, found: Resolution, declined: bool = False) -> str:
+    """Why a step fails with `needs paid service` (G5), the catalog's paid
+    options with what each costs and takes, and the one to pick (the first
+    listed). Advice only: nothing is signed up for."""
+    if declined:
+        why = f"you chose to go on without the free option for {capability}"
+    elif found.kind == NO_FIT:
+        why = "the free options don't fit this machine: " + "; ".join(found.why_not)
+    else:
+        why = f"there is no free option for {capability} in the tool catalog"
+    if not found.paid:
+        return (f"needs paid service: {why}. The catalog lists no paid service for {capability} either: "
+                "add one to config/tool_catalog.yaml, or give this step to an agent")
+    options = "; ".join(f"{p.id} ({p.what}; {p.cost or 'cost not listed'}; "
+                        f"takes {p.integration or 'an integration not described yet'})" for p in found.paid)
+    return (f"needs paid service: {why}. Paid options: {options}. Recommended: {found.paid[0].id} "
+            "(first in the catalog). Nothing was signed up for or keyed in; adding a paid service "
+            "is its own build step")
+
+
 def workflow_of(option: Option) -> str:
     """The ComfyUI workflow an option `becomes`, or ""."""
     found = re.search(r"\bworkflow=(\S+)", option.becomes)

@@ -1188,3 +1188,70 @@ def test_research_is_only_for_a_draft(research_hub, settings):
     plans.write_plan(folder, plan_id, plan)
     page = research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX).text
     assert "has nothing to look for now" in page
+
+
+# ---------- no free way: paid-service advice (G5) ----------
+
+def test_paid_advice_names_the_options_and_recommends_the_first():
+    tf = main.toolfinder
+    a = tf.Option(id="a-api", what="A's model", free=False, cost="per second", integration="an API key")
+    b = tf.Option(id="b-api", what="B's model", free=False)
+    text = tf.paid_advice("video_generation", tf.Resolution(tf.NONE, paid=[a, b]))
+    assert text.startswith("needs paid service: there is no free option for video_generation")
+    assert "a-api (A's model; per second; takes an API key); b-api (B's model; cost not listed" in text
+    assert "Recommended: a-api (first in the catalog)" in text and "Nothing was signed up for" in text
+    no_fit = tf.Resolution(tf.NO_FIT, why_not=["big: needs 24 GB GPU memory"], paid=[a])
+    assert "the free options don't fit this machine: big: needs 24 GB GPU memory" in tf.paid_advice("v", no_fit)
+    assert "you chose to go on without" in tf.paid_advice("v", tf.Resolution(tf.FREE_FIT, paid=[a]), True)
+    assert "lists no paid service for v either" in tf.paid_advice("v", tf.Resolution(tf.NONE))
+
+
+def _mixed_plan(client):
+    plan_id = make_plan(client)
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "", "after_1": "",
+            "title_2": "Sprites", "worker_2": "faketool", "input_2": "mode=x", "after_2": "",
+            "title_3": "Cut", "worker_3": "faketool", "input_3": "mode=y", "after_3": "1"}
+    return plan_id, client.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+
+
+def test_a_step_with_no_free_way_fails_with_advice_and_the_rest_runs(research_hub, settings):
+    plan_id, page = _mixed_plan(research_hub)
+    assert "no free tool: fails with paid-service advice (no tokens)" in page
+    assert "you can approve the plan anyway" in page
+    page = research_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+    assert "Some steps can&#39;t run now" not in page
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert [s["status"] for s in plan["steps"]] == ["failed", "done", "pending"]
+    assert plan["steps"][0]["note"].startswith("needs paid service: there is no free option for video_generation")
+    assert "Recommended: cloudvid" in plan["steps"][0]["note"]
+    assert plan["status"] == plans.ATTENTION
+
+
+def test_declining_a_free_tool_lets_the_plan_go_on_without_it(auto_hub, settings):
+    plan_id, page = _video_plan(auto_hub)
+    assert "Go on without it" in page
+    assert auto_hub.post(f"/projects/1/plans/{plan_id}/decline/video_generation").status_code == 403
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/decline/video_generation", headers=HX).text
+    assert "You chose to go on without a free tool" in page and "Go on without it" not in page
+    assert "no free tool: fails with paid-service advice" in page
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/undecline/video_generation", headers=HX).text
+    assert "Go on without it" in page and "You chose to go on" not in page
+    auto_hub.post(f"/projects/1/plans/{plan_id}/decline/video_generation", headers=HX)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
+    step = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]
+    assert step["status"] == "failed" and "you chose to go on without the free option" in step["note"]
+    assert not AutoInstaller.target.exists()                   # declined: never installed by itself
+
+
+def test_a_free_tool_not_installed_by_itself_still_blocks_until_declined(auto_hub, monkeypatch):
+    monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
+    plan_id, _ = _video_plan(auto_hub)
+    assert "Some steps can&#39;t run now" in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+    auto_hub.post(f"/projects/1/plans/{plan_id}/decline/video_generation", headers=HX)
+    assert "Some steps can&#39;t run now" not in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+
+
+def test_only_a_capability_the_plan_needs_can_be_declined(auto_hub):
+    plan_id, _ = _video_plan(auto_hub)
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/decline/music", headers=HX).text
+    assert "No step of this plan needs music now" in page

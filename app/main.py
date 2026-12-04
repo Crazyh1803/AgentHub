@@ -1012,6 +1012,40 @@ def accept_proposal(request: Request, project_id: int, plan_id: int, key: str) -
     return templates.TemplateResponse(request, "_plan.html", context)
 
 
+@app.post("/projects/{project_id}/plans/{plan_id}/decline/{capability}", response_class=HTMLResponse)
+def decline_free_tool(request: Request, project_id: int, plan_id: int, capability: str) -> HTMLResponse:
+    return _set_declined(request, project_id, plan_id, "decline", capability)
+
+
+@app.post("/projects/{project_id}/plans/{plan_id}/undecline/{capability}", response_class=HTMLResponse)
+def undecline_free_tool(request: Request, project_id: int, plan_id: int, capability: str) -> HTMLResponse:
+    return _set_declined(request, project_id, plan_id, "undecline", capability)
+
+
+def _set_declined(request: Request, project_id: int, plan_id: int, choice: str, capability: str) -> HTMLResponse:
+    """Go on without the free option for a capability (G5, `decline`): its
+    steps fail with paid-service advice instead of blocking the plan; `undecline`
+    takes that back. Draft plans only, from the plan page."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if not _htmx(request):
+        raise HTTPException(status_code=403, detail="Choose it on the plan page")
+    plan = _plan_or_404(project, plan_id)
+    needed = {s["needs"] for s in plan["steps"] if s["verdict"] == planner.NEEDS and s.get("needs")
+              and s["status"] == plans.PENDING}
+    declined = [c for c in plan.get("declined", []) if c != capability]
+    error = None
+    if plan["status"] != plans.DRAFT:
+        error = "Only a draft plan can change that."
+    elif choice == "decline" and capability not in needed:
+        error = f"No step of this plan needs {capability} now. Press Recheck."
+    else:
+        plan["declined"] = declined + ([capability] if choice == "decline" else [])
+        plans.write_plan(Path(project["path"]), plan_id, plan)
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
 @app.post("/projects/{project_id}/plans/{plan_id}/run", response_class=HTMLResponse)
 def run_plan(request: Request, background: BackgroundTasks, project_id: int, plan_id: int) -> HTMLResponse:
     """Approve a draft plan and run it (v0.4 step 5)."""
@@ -1028,7 +1062,8 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
         except planner.PlanError as exc:
             error = str(exc)
         blocked = [s for s in plan["steps"] if s["status"] not in plans.FINISHED_OK and (
-                   s["verdict"] == planner.BLOCKED or (s["verdict"] == planner.NEEDS and not s.get("install")))]
+                   s["verdict"] == planner.BLOCKED or (s["verdict"] == planner.NEEDS and not s.get("install")
+                                                      and not _fails_with_advice(plan, s)))]
         if not error and blocked:
             error = ("Some steps can't run now: "
                      + "; ".join(f"step {s['number']}: {s['note']}" for s in blocked)
@@ -1975,6 +2010,7 @@ def _add_finder_notes(steps: list, folder: Path, drivers: dict) -> None:
     for step in needing:
         found = toolfinder.resolve(step.needs, catalog, finder_settings, toolfinder.machine, workflow_found)
         step.note += f" Catalog: {found.note(step.needs)}."
+        step.no_free = found.kind in (toolfinder.NONE, toolfinder.NO_FIT)
         auto = _auto_option(found, drivers, workflow_found)
         if auto is not None:
             step.install = auto.id
@@ -2204,6 +2240,16 @@ def _prepare_step(project, step: dict, plan: dict):
     return adapter, brief.text, AUTO, route.agent, model, "; ".join(notes)
 
 
+def _declined(plan: dict, step: dict) -> bool:
+    """Dan chose to go on without the free option for what this step needs (G5)."""
+    return bool(step.get("needs")) and step["needs"] in plan.get("declined", [])
+
+
+def _fails_with_advice(plan: dict, step: dict) -> bool:
+    """A `needs tool` step that will fail with paid-service advice (G5), not block."""
+    return bool(step.get("no_free")) or _declined(plan, step)
+
+
 def _prepare_needs_step(project, step: dict, plan: dict):
     """A step that needs a tool (G3b): if its catalog option is installed and
     ready, it becomes that tool's step; else, once per run of the plan, the
@@ -2221,6 +2267,9 @@ def _prepare_needs_step(project, step: dict, plan: dict):
     if step.get("install_tried"):
         raise plans.StepError(f"{step['install_tried']} was installed, but this step still has no worker: "
                               f"{found.note(step['needs'])}")
+    declined = _declined(plan, step)
+    if declined or found.kind in (toolfinder.NONE, toolfinder.NO_FIT):     # G5: no free way
+        raise plans.StepError(toolfinder.paid_advice(step["needs"], found, declined))
     reasons = _auto_reasons(found, drivers, workflow_found)
     if not reasons and found.option.id != step.get("install"):
         reasons = [f"the catalog now offers {found.option.id}, not {step.get('install') or 'an install'}"]
@@ -2261,8 +2310,12 @@ def _plan_page_context(project, plan_id: int) -> dict:
         given = _plan_agents(conn, plan)
     for step in plan["steps"]:
         if step["worker"] == planner.NO_WORKER:
-            costs[step["number"]] = (f"will install {step['install']} first (free), then no tokens"
-                                     if step.get("install") else "no worker yet")
+            if step.get("needs") and _fails_with_advice(plan, step):
+                costs[step["number"]] = "no free tool: fails with paid-service advice (no tokens)"
+            elif step.get("install"):
+                costs[step["number"]] = f"will install {step['install']} first (free), then no tokens"
+            else:
+                costs[step["number"]] = "no worker yet"
             continue
         if step["worker"] != "agent":
             costs[step["number"]] = "no tokens"
@@ -2295,6 +2348,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "plan": plan,
         "costs": costs,
         "installs": _install_offers(plan),
+        "declined": plan.get("declined", []),
         "research": _research_offers(plan) if plan["status"] == plans.DRAFT else {},
         "proposals": _proposal_offers(project, plan) if plan["status"] == plans.DRAFT else {},
         "agents_up": _agents_up(),

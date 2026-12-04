@@ -66,12 +66,22 @@
           {% if step.status == "dropped" %}<span class="muted">dropped: {{ step.note }}</span>
           {% elif step.verdict == "blocked" and not ran %}<span class="failed">can't run now: {{ step.note }}</span>
           {% elif step.verdict == "needs tool" and not ran %}<span class="failed">{{ step.note }}</span>
-            {% if installs.get(n) %}{% set offer = installs[n] %}
+            {% if step.needs in declined %}
+            <br><span class="muted">You chose to go on without a free tool: this step fails with paid-service advice; the rest runs.</span>
+            {% if draft %}<button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/undecline/{{ step.needs }}"
+                    hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Undo</button>{% endif %}
+            {% elif step.no_free %}
+            <br><span class="muted">No free way: you can approve the plan anyway; this step then fails with paid-service advice (no tokens), and steps not waiting on it run.</span>
+            {% endif %}
+            {% if installs.get(n) and step.needs not in declined %}{% set offer = installs[n] %}
             <br><button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/install/{{ offer.id }}"
                     hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
                     hx-confirm="{{ offer.label }}? It downloads into ComfyUI's models folder.">{{ offer.label }}</button>
             {% if offer.why %}<span class="muted">Not automatic: {{ offer.why|join("; ") }}.</span>
             {% else %}<span class="muted">Or leave it: the hub installs it by itself when the step runs.</span>{% endif %}
+            {% if draft %}<button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/decline/{{ step.needs }}"
+                    hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
+                    hx-confirm="Go on without {{ offer.id }}? Step {{ n }} will fail with paid-service advice; the rest of the plan runs.">Go on without it</button>{% endif %}
             {% endif %}
             {% for p in proposals.get(n, []) %}
             <br><span class="muted">Proposed (run #{{ p.run_id }}): <strong>{{ p.id }}</strong>, {{ p.what }};

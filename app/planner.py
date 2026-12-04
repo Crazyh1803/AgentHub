@@ -136,6 +136,7 @@ class Step:
     agent: str = ""             # an agent step's agent picked on the plan page; "" = the router picks
     needs: str = ""             # G1: what the step needs a tool for, e.g. video_generation
     install: str = ""           # G3b: the catalog option installed by itself before it runs
+    no_free: bool = False       # G5: no free option fits (or none exists): it fails with paid advice
     uses: str = ""              # G3b: the installed catalog option this `needs` step runs as
     given_input: str = ""       # G3b: with uses, the step's own input (before the option's parameters)
 

@@ -377,6 +377,8 @@ gate, the plan runner and the page together.
 - Difference from the draft: the advice is the step's note, not a run
   note, since no run starts.
 
+Built 2026-12-04 as split.
+
 **G6. First real entry: local video.** One free video model that fits an
 8 GB laptop GPU through ComfyUI, picked by testing two candidates on this
 machine (clip length, time per clip, quality vs Digital Dan's use). Plus the
