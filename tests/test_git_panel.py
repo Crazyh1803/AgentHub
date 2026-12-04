@@ -132,3 +132,22 @@ def test_save_and_switch_sends_the_confirmed_branch(client, settings):
     response = client.post(headers=HTMX, url="/projects/1/git/switch",
                            data={"name": "other", "save": "1", "from": first})
     assert "Switched to other" in response.text
+
+
+def test_a_project_removed_before_admission_is_a_404_not_a_broken_run(client, settings, monkeypatch, fake_agent):
+    """GH1 review: removal can finish between a request reading the project
+    and its admission; the run start re-reads it under the lock."""
+    from contextlib import closing
+    from app.db import connect
+    make_project(client, settings)
+    planned = main._plan_task
+
+    def plan_then_removed(conn, project, form):
+        result = planned(conn, project, form)
+        with closing(connect(settings.db_path)) as other:
+            other.execute("DELETE FROM projects WHERE id = 1")
+            other.commit()
+        return result
+    monkeypatch.setattr(main, "_plan_task", plan_then_removed)
+    response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
+    assert response.status_code == 404

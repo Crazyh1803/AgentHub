@@ -272,3 +272,65 @@ def test_a_stale_confirm_saves_nothing(repo):
     with pytest.raises(GitError, match="changed to 'moved'"):
         gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
     assert git(repo, "log", "-1", "--format=%s") == "first"
+
+
+def test_nothing_else_can_stage_while_the_hub_saves(repo):
+    """The save holds git's index.lock through the commit: a program that
+    tries to stage meanwhile (here a hook, outside the private index) is
+    refused instead of having its staging dropped afterwards."""
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh" + chr(10)
+                    + "env -u GIT_INDEX_FILE git add other.txt 2> err.txt; echo $? > rc.txt" + chr(10)
+                    + "exit 0" + chr(10), encoding="utf-8")
+    git(repo, "branch", "elsewhere")
+    (repo / "a.txt").write_text("changed", encoding="utf-8")
+    gitops.switch_branch(repo, "elsewhere", save_first=True)
+    assert (repo / "rc.txt").read_text(encoding="utf-8").strip() != "0"
+    assert "index.lock" in (repo / "err.txt").read_text(encoding="utf-8")
+    assert not (repo / ".git" / "index.lock").exists()
+    assert git(repo, "show", "main:a.txt") == "changed"
+    assert git(repo, "diff", "--cached", "--name-only") == ""
+
+
+def test_a_save_waits_for_no_one_holding_the_lock(repo):
+    git(repo, "branch", "other")
+    (repo / ".git" / "index.lock").write_text("", encoding="utf-8")
+    (repo / "a.txt").write_text("changed", encoding="utf-8")
+    with pytest.raises(GitError, match="index.lock exists"):
+        gitops.switch_branch(repo, "other", save_first=True)
+    assert (repo / ".git" / "index.lock").exists()     # someone else's: left alone
+
+
+def _merged_branch_with_a_worktree(repo, tmp_path):
+    """Branch `side` is merged into main and checked out in a linked worktree."""
+    git(repo, "branch", "side")
+    other = tmp_path / "other-tree"
+    git(repo, "worktree", "add", "-q", str(other), "side")
+    return other
+
+
+def test_a_branch_checked_out_in_another_worktree_is_kept(repo, tmp_path):
+    _merged_branch_with_a_worktree(repo, tmp_path)
+    with pytest.raises(GitError, match="checked out in another worktree"):
+        gitops.delete_branch(repo, "side")
+    assert "side" in gitops._branches(repo)
+
+
+def test_a_branch_being_rebased_in_another_worktree_is_kept(repo, tmp_path):
+    other = _merged_branch_with_a_worktree(repo, tmp_path)
+    # A rebase that stops part way (its --exec step fails): the worktree is
+    # then on a detached HEAD, but the rebase still needs the branch.
+    subprocess.run(["git", "rebase", "--exec", "false", "--root"], cwd=other, capture_output=True)
+    assert "detached" in git(repo, "worktree", "list")
+    with pytest.raises(GitError, match="being rebased"):
+        gitops.delete_branch(repo, "side")
+    assert "side" in gitops._branches(repo)
+
+
+def test_a_branch_being_bisected_in_another_worktree_is_kept(repo, tmp_path):
+    other = _merged_branch_with_a_worktree(repo, tmp_path)
+    git(other, "bisect", "start")
+    git(other, "bisect", "bad", "HEAD")
+    git(other, "switch", "-q", "--detach", "HEAD")
+    with pytest.raises(GitError, match="being bisected"):
+        gitops.delete_branch(repo, "side")

@@ -8,6 +8,7 @@ Git panel.
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 # A missing login must fail with a message, never wait for a password.
@@ -135,19 +136,49 @@ def delete_branch(folder: Path, name: str) -> None:
         raise GitError(f"'{name}' is the default branch; the hub does not delete it.")
     if name not in _branches(folder):
         raise GitError(f"There is no branch named '{name}'.")
-    worktrees = _run(folder, "worktree", "list", "--porcelain").split(NEWLINE)
-    if f"branch refs/heads/{name}" in worktrees:
-        raise GitError(f"'{name}' is checked out in another worktree; the hub leaves it.")
     commit = _run(folder, "rev-parse", "--verify", f"refs/heads/{name}").strip()
     if not _merged(folder, commit, name, default, current):
         raise GitError(f"'{name}' is not fully merged into {default or 'another branch'}; "
                        "the hub only deletes merged branches.")
+    # Checked last, just before deleting, so the window for a change is as
+    # small as git allows (no lock covers "in use by a worktree").
+    use = _in_use(folder, name)
+    if use:
+        raise GitError(f"'{name}' is {use} in another worktree; the hub leaves it.")
     # Only if the branch still points at the commit that was checked: a
     # commit made meanwhile (a terminal, another program) keeps it.
     try:
         _run(folder, "update-ref", "-d", f"refs/heads/{name}", commit)
     except GitError:
         raise GitError(f"'{name}' changed while it was being deleted, so the hub kept it.")
+
+
+def _in_use(folder: Path, name: str) -> str | None:
+    """How a worktree of this repository uses branch `name` ("checked out",
+    "being rebased", "being bisected"), or None. Read from each worktree's
+    own git folder, which `git branch -D` checks too: a rebase or bisect
+    shows as a detached HEAD in `git worktree list`, so that isn't enough."""
+    common = folder / _run(folder, "rev-parse", "--git-common-dir").rstrip(NEWLINE)
+    linked = common / "worktrees"
+    git_dirs = [common, *(sorted(p for p in linked.iterdir() if p.is_dir()) if linked.is_dir() else [])]
+    ref = f"refs/heads/{name}"
+    for git_dir in git_dirs:
+        if _read(git_dir / "HEAD") == f"ref: {ref}":
+            return "checked out"
+        if ref in (_read(git_dir / "rebase-merge" / "head-name"),
+                   _read(git_dir / "rebase-apply" / "head-name")):
+            return "being rebased"
+        if _read(git_dir / "BISECT_START") in (name, ref):
+            return "being bisected"
+    return None
+
+
+def _read(path: Path) -> str | None:
+    """A small git state file's text without its line end, or None."""
+    try:
+        return path.read_text(encoding="utf-8").rstrip(NEWLINE)
+    except OSError:
+        return None
 
 
 def _merged(folder: Path, commit: str, name: str, default: str | None, current: str | None) -> bool:
@@ -159,24 +190,57 @@ def _merged(folder: Path, commit: str, name: str, default: str | None, current: 
 
 
 def _save(folder: Path, message: str) -> None:
-    """Commit everything, staged in a private copy of the index
-    (GIT_INDEX_FILE, as `git commit -a` does), so a failed stage or commit
-    (a hook refused it...) leaves git's own index exactly as it was. After
-    the commit, `read-tree HEAD` sets the real index to it, under git's lock."""
+    """Commit everything, the way `git commit -a` does it: take git's own
+    lock on the index (`index.lock`), stage and commit in a private copy
+    (GIT_INDEX_FILE, hooks still run), then write the result into the lock
+    file and rename it over the index. While the lock is held no other
+    program can stage, so nothing it staged is lost; a failed stage or
+    commit (a hook refused it...) drops the lock and the index is untouched."""
     index = folder / _run(folder, "rev-parse", "--git-path", "index").rstrip(NEWLINE)
+    lock = index.with_name(index.name + ".lock")
     private = index.with_name("hub-save-index")
     try:
+        descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        raise GitError("Another git program is using this repository (index.lock exists). "
+                       "Try again when it has finished.")
+    except OSError as exc:
+        raise GitError(f"Could not lock git's index: {exc}")
+    committed = published = False
+    try:
+        os.close(descriptor)
         if index.exists():
             shutil.copyfile(index, private)
-    except OSError as exc:
-        raise GitError(f"Could not copy git's index to stage the save: {exc}")
-    env = {"GIT_INDEX_FILE": str(private)}
-    try:
+        env = {"GIT_INDEX_FILE": str(private)}
         _run(folder, "add", "-A", env=env)
         _run(folder, "commit", "-m", message, env=env)
+        committed = True
+        shutil.copyfile(private, lock)
+        _publish(lock, index)
+        published = True
+    except OSError as exc:
+        if committed:
+            raise GitError(f"The changes were committed, but git's index could not be updated "
+                           f"({exc}), so git status will look wrong. Run `git reset` in a "
+                           "terminal to bring it in line; no files change.")
+        raise GitError(f"Could not stage the save: {exc}")
     finally:
         private.unlink(missing_ok=True)
-    _run(folder, "read-tree", "HEAD")
+        if not published:
+            lock.unlink(missing_ok=True)
+
+
+def _publish(lock: Path, index: Path) -> None:
+    """Rename the lock over the index. Windows refuses while another program
+    has the index open for a moment, so try a few times."""
+    for attempt in range(10):
+        try:
+            os.replace(lock, index)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.1)
 
 
 def _current(folder: Path) -> str | None:

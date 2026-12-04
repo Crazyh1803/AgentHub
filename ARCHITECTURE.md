@@ -1586,9 +1586,12 @@ answering with the redrawn panel.
   (`hub: save before switching to <branch>`) after a confirm. Not offered on
   a detached HEAD, where that commit would be left behind, nor during an
   unfinished merge, cherry-pick, revert, rebase or bisect, or with unmerged
-  files. The save stages in a private copy of the index (`GIT_INDEX_FILE`,
-  like `git commit -a`), so a refused commit (a hook) leaves git's own index
-  untouched; after the commit `read-tree HEAD` updates it under git's lock.
+  files. The save works like `git commit -a`: it takes git's own
+  `index.lock` (refusing if another program holds it), stages and commits in
+  a private copy of the index (`GIT_INDEX_FILE`; hooks still run), then
+  writes the result into the lock file and renames it over the index. No
+  other program can stage meanwhile, and a refused commit (a hook) drops the
+  lock with the index untouched.
   Uncommitted changes are counted with `status -z --untracked-files=all`,
   whatever the repo's `status.showUntrackedFiles`.
 - Switching never replaces an ignored file (a local `.env`) that the other
@@ -1599,9 +1602,11 @@ answering with the redrawn panel.
 - **Delete**: only a branch whose commits are all in the default branch or
   the checked-out one (`merge-base --is-ancestor` on full `refs/heads/`
   refs, so a same-named tag can't stand in); never the checked-out or
-  default branch, nor one checked out in another worktree. The panel
-  enables Delete by the same rule. The deletion is `update-ref -d` with the
-  commit that was checked, so a branch that moved meanwhile is kept.
+  default branch, nor one another worktree has checked out, is rebasing or
+  is bisecting (read from each worktree's git folder, last thing before
+  deleting: a rebase shows as detached in `git worktree list`). The panel
+  enables Delete by the merged rule. The deletion is `update-ref -d` with
+  the commit that was checked, so a branch that moved meanwhile is kept.
 - **Default branch**: the remote's `origin/HEAD` if that branch exists
   locally, else `main`, else `master`.
 - **Own repository only**: every action first checks that git's top level
@@ -1614,7 +1619,8 @@ answering with the redrawn panel.
   project claims the same way, so a removal and a git action never overlap);
   every place
   that starts a run, plan or pipeline re-checks `_busy()` under the same
-  lock just before starting. The lock is held only for that check, never
+  lock just before starting, after re-reading the project (one removed
+  meanwhile is a 404, not a broken run). The lock is held only for that check, never
   through a git command, so async routes don't wait on it. While busy the
   buttons show disabled and the panel redraws every 5 s; opening the Git
   tab redraws it too.
