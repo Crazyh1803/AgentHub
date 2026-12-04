@@ -134,23 +134,70 @@ def merge_into_default(folder: Path, name: str) -> str:
     if _try(folder, "merge-base", "--is-ancestor", source, target) is not None:
         raise GitError(f"'{name}' is already merged into {default}; nothing to merge.")
     original = _current(folder)
+    original_commit = _run(folder, "rev-parse", "--verify", "HEAD").rstrip(NEWLINE)
+    tip_before = _run(folder, "rev-parse", "--verify", target).rstrip(NEWLINE)
+    source_commit = _run(folder, "rev-parse", "--verify", source).rstrip(NEWLINE)
+    # Ignored files (a local .env) are never overwritten, here or below. The
+    # merge's own --no-overwrite-ignore isn't enough: the ort strategy still
+    # replaces them (git 2.55), so the hub checks first.
+    in_the_way = _ignored_in_the_way(folder, tip_before, source_commit)
+    if in_the_way:
+        raise GitError(f"Merging '{name}' would replace ignored local file(s) "
+                       f"{', '.join(in_the_way[:5])}. Move them aside first.")
     if original != default:
         _run(folder, "switch", "--no-overwrite-ignore", default)
     try:
-        _run(folder, "merge", "--no-ff", "--no-edit", "-m", f"hub: merge {name} into {default}",
-             source, env={"GIT_MERGE_AUTOEDIT": "no"})
+        _run(folder, "merge", "--no-ff", "--no-edit", "--no-overwrite-ignore",
+             "-m", f"hub: merge {name} into {default}", source_commit,
+             env={"GIT_MERGE_AUTOEDIT": "no"})
     except GitError as exc:
-        files = _conflicted(folder)
-        if _merging(folder):
-            _try(folder, "merge", "--abort")
-        back = ""
-        if original and original != default and _try(folder, "switch", original) is None:
-            back = f" The hub could not switch back to '{original}'; you are on {default}."
-        if files:
-            raise MergeConflict(f"Merging '{name}' into {default} hit conflicts in "
-                                f"{len(files)} file(s), so the hub undid the merge.{back}", files)
-        raise GitError(f"The merge of '{name}' into {default} stopped and was undone: {exc}{back}")
+        _merge_failed(folder, exc, name, default, target, tip_before, source_commit,
+                      original, original_commit)
     return default
+
+
+def _ignored_in_the_way(folder: Path, tip: str, source_commit: str) -> list[str]:
+    """Ignored files on disk at paths the branch changed since it left `tip`'s
+    line: a merge would write over them."""
+    base = _run(folder, "merge-base", tip, source_commit).rstrip(NEWLINE)
+    nul = chr(0)
+    changed = set(_run(folder, "-c", "core.quotepath=false", "diff", "--name-only", "--no-renames",
+                       "-z", base, source_commit).split(nul))
+    ignored = _run(folder, "-c", "core.quotepath=false", "ls-files", "-z", "--others", "--ignored",
+                   "--exclude-standard").split(nul)
+    return sorted(path for path in ignored if path and path in changed)
+
+
+def _merge_failed(folder: Path, exc: GitError, name: str, default: str, target: str,
+                  tip_before: str, source_commit: str, original: str | None,
+                  original_commit: str) -> None:
+    """After `git merge` reported an error: undo it, check it really is
+    undone, go back to where the user was, and raise what actually happened."""
+    tip = _try(folder, "rev-parse", "--verify", target)
+    if tip != tip_before:
+        parents = (_try(folder, "rev-list", "--parents", "-n", "1", target) or "").split(" ")[1:]
+        if parents == [tip_before, source_commit]:
+            # The merge commit landed and something after it failed (a hook).
+            raise GitError(f"'{name}' was merged into {default}, but git then reported: {exc}")
+        raise GitError(f"The merge of '{name}' stopped ({exc}) and {default} is not where it "
+                       f"was ({tip_before[:12]}); check `git log` in a terminal.")
+    files = _conflicted(folder)
+    if _merging(folder):
+        aborted = _try(folder, "merge", "--abort")
+        if aborted is None or _merging(folder) or _conflicted(folder):
+            raise GitError(f"The merge of '{name}' stopped ({exc}) and the hub could not undo it; "
+                           f"{default} has the half-done merge. Run `git merge --abort` in a "
+                           "terminal.")
+    back = ""
+    if original != default:
+        restore = ["switch", "--no-overwrite-ignore", original] if original else \
+                  ["switch", "--no-overwrite-ignore", "--detach", original_commit]
+        if _try(folder, *restore) is None:
+            back = f" The hub could not go back to {original or 'the commit you were on'}; you are on {default}."
+    if files:
+        raise MergeConflict(f"Merging '{name}' into {default} hit conflicts in "
+                            f"{len(files)} file(s), so the hub undid the merge.{back}", files)
+    raise GitError(f"The merge of '{name}' into {default} stopped and was undone: {exc}{back}")
 
 
 def _conflicted(folder: Path) -> list[str]:

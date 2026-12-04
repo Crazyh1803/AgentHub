@@ -1629,8 +1629,13 @@ answering with the redrawn panel.
   `hub: merge <branch> into <default>`), so the merge is one revertible
   commit; it stays on the default branch afterwards. If the merge stops (a
   conflict, a hook), the hub runs `git merge --abort`, checks out the
-  branch it was on, and the panel lists the conflicting files. The hub never
-  resolves conflicts.
+  branch it was on (or the detached commit), checks the abort worked and
+  the default branch is back where it was, and the panel lists the
+  conflicting files; if the merge commit landed before the error (a hook),
+  it says so instead. The hub never resolves conflicts. It refuses a merge
+  that would write over an ignored local file (`.env`): git's own
+  `--no-overwrite-ignore` doesn't stop the ort strategy, so the hub compares
+  the branch's changed paths with `ls-files --others --ignored` first.
 - **Default branch**: the remote's `origin/HEAD` if that branch exists
   locally, else `main`, else `master`.
 - **Own repository only**: every action first checks that git's top level

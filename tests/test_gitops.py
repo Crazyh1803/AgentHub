@@ -635,3 +635,57 @@ def test_a_refused_merge_is_undone(repo):
     assert git(repo, "branch", "--show-current") == "feature"
     assert git(repo, "log", "-1", "--format=%s", "main") == "first"
     assert git(repo, "status", "--porcelain") == ""
+
+
+def test_merge_never_overwrites_an_ignored_file(repo):
+    (repo / ".gitignore").write_text(".env" + chr(10), encoding="utf-8")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "ignore .env")
+    git(repo, "switch", "-qc", "adds-env")
+    (repo / ".env").write_text("tracked", encoding="utf-8")
+    git(repo, "add", "-f", ".env")
+    git(repo, "commit", "-qm", "track env")
+    git(repo, "switch", "-q", "main")
+    (repo / ".env").write_text("my secret", encoding="utf-8")
+    with pytest.raises(GitError, match="would replace ignored local file"):
+        gitops.merge_into_default(repo, "adds-env")
+    assert (repo / ".env").read_text(encoding="utf-8") == "my secret"
+    assert git(repo, "log", "-1", "--format=%s") == "ignore .env"
+
+
+def test_a_merge_that_cannot_be_undone_says_so(repo, monkeypatch):
+    _branch_with_commit(repo, "feature", "a.txt", "feature side")
+    (repo / "a.txt").write_text("main side", encoding="utf-8")
+    git(repo, "commit", "-qam", "main side")
+    real = gitops._try
+    monkeypatch.setattr(gitops, "_try", lambda folder, *args, **kw:
+                        None if args[:2] == ("merge", "--abort") else real(folder, *args, **kw))
+    with pytest.raises(GitError, match="could not undo it"):
+        gitops.merge_into_default(repo, "feature")
+
+
+def test_a_merge_that_landed_before_an_error_is_reported_as_merged(repo, monkeypatch):
+    _branch_with_commit(repo, "feature")
+    real = gitops._run
+
+    def run(folder, *args, **kwargs):
+        result = real(folder, *args, **kwargs)
+        if args and args[0] == "merge" and "--no-ff" in args:
+            raise GitError("git merge took over 60 seconds and was stopped.")
+        return result
+    monkeypatch.setattr(gitops, "_run", run)
+    with pytest.raises(GitError, match="was merged into main, but"):
+        gitops.merge_into_default(repo, "feature")
+    assert git(repo, "log", "-1", "--format=%s") == "hub: merge feature into main"
+
+
+def test_a_failed_merge_from_a_detached_head_goes_back_there(repo):
+    _branch_with_commit(repo, "feature", "a.txt", "feature side")
+    (repo / "a.txt").write_text("main side", encoding="utf-8")
+    git(repo, "commit", "-qam", "main side")
+    git(repo, "switch", "-q", "--detach", "HEAD~1")
+    where = git(repo, "rev-parse", "HEAD")
+    with pytest.raises(gitops.MergeConflict):
+        gitops.merge_into_default(repo, "feature")
+    assert git(repo, "branch", "--show-current") == ""
+    assert git(repo, "rev-parse", "HEAD") == where
