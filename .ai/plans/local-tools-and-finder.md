@@ -316,6 +316,31 @@ URL, licence, size and hash. They go to `notes/tool-proposals.md`, not into
 the catalog. Dan adds one by hand (or with an Accept button that writes the
 entry and shows it in the diff). Nothing found and installed in one go.
 
+**G4 build split (Dan said "start G4", 2026-12-04).**
+- A. Codex (`ak-delegate codex`): `app/proposals.py` (pure) and
+  `tests/test_proposals.py`: `extract()` takes candidate entries from
+  fenced yaml blocks in an agent's reply (at most 3); `check()` lists what's
+  wrong with one (id format, id already in the catalog, https source and
+  urls, relative `to`, size, 64-hex sha256, licence, known method);
+  `clean()` keeps known keys only and sets `checked: false`;
+  `append_notes()`/`read_notes()` for `notes/tool-proposals.md` (markdown
+  for people, a marker comment and a yaml block per candidate);
+  `accept()` adds an entry to `config/tool_catalog_accepted.yaml`.
+  `toolfinder.load_catalog()` merges that file after the reviewed catalog
+  (reviewed ids win).
+- B. Claude (lead): the research run and the plan page. Settings
+  `tool_research: {agent: claude_code, model: sonnet}`. The run is Claude
+  Code with `--permission-mode default --allowedTools WebSearch WebFetch`
+  (no file edits, no shell), a brief with the capability, the machine's
+  limits, the allowed licences, the catalog format and the ids to avoid.
+  Route `POST .../plans/<plan>/research/<step>` (htmx only) on a pending
+  `needs tool` step with no free option that fits; after the run the hub
+  parses the reply and writes the notes. The plan page lists that
+  capability's proposals with their problems, or **Accept** (htmx only,
+  checked again), which writes the entry and rechecks the plan, so the G3
+  Install button appears. Accepted entries are `checked: false`: never
+  installed by themselves until a person checks them.
+
 **G5. No free way: fail with advice.** When `resolve()` says none, nothing
 fits, or Dan declines, the step fails with `needs paid service`. The run note
 lists the catalog's paid options (what it costs, what the integration takes)
