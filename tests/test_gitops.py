@@ -889,3 +889,16 @@ def test_merged_state_uses_the_commit_found_even_if_the_branch_is_renamed(repo, 
         return out
     monkeypatch.setattr(gitops, "_run", run)
     assert "feature/x" in gitops._contained_in(repo, "main")
+    assert git(repo, "branch", "--list", "main").strip() == ""
+
+
+def test_a_git_failure_reading_merged_state_is_not_hidden(repo, monkeypatch):
+    real = gitops._run
+
+    def run(folder, *args, **kwargs):
+        if args[:1] == ("for-each-ref",) and any(a.startswith("--merged=") for a in args):
+            raise GitError("git for-each-ref took over 60 seconds and was stopped.")
+        return real(folder, *args, **kwargs)
+    monkeypatch.setattr(gitops, "_run", run)
+    with pytest.raises(GitError, match="took over"):
+        gitops.status(repo)
