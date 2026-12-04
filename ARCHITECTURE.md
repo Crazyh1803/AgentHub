@@ -1615,7 +1615,9 @@ answering with the redrawn panel.
   is bisecting (checkouts from `git worktree list`, which works with the
   reftable ref store too; rebases and bisects from each worktree's git
   folder, since they show as detached there), nor an alias (symbolic ref).
-  The panel enables Delete by the merged rule. The deletion is one
+  The panel enables Delete by the merged rule, read for every branch at once
+  with one `for-each-ref --merged` per target branch (a project may have a
+  hundred branches). The deletion is one
   `update-ref -z --stdin` transaction with `no-deref`: it verifies the
   containing branch still points where it did and deletes the branch only at
   the commit that was checked, so a move of either keeps it. Its

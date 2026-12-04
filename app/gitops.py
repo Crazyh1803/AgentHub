@@ -32,6 +32,10 @@ def status(folder: Path) -> dict:
     current = _current(folder)
     names = _branches(folder)
     default = default_branch(folder, names)
+    # Two queries for every branch at once, not one per branch: a project
+    # can have a hundred branches.
+    in_default = _contained_in(folder, default)
+    in_current = _contained_in(folder, current) if current != default else set()
     return {
         "branch": current,
         "detached_at": None if current else _run(folder, "rev-parse", "--short", "HEAD").strip(),
@@ -39,13 +43,23 @@ def status(folder: Path) -> dict:
         "changes": _changes(folder),
         "branches": [
             {"name": name, "current": name == current, "default": name == default,
-             "merged": _merged(folder, f"refs/heads/{name}", name, default, current),
+             "merged": (name in in_default and name != default)
+                       or (name in in_current and name != current),
              # GH2: Merge into main is offered only for work main doesn't have yet.
-             "in_default": bool(default) and _try(
-                 folder, "merge-base", "--is-ancestor", f"refs/heads/{name}", f"refs/heads/{default}") is not None}
+             "in_default": name in in_default}
             for name in sorted(names, key=lambda n: (n != default, n.lower()))
         ],
     }
+
+
+def _contained_in(folder: Path, branch: str | None) -> set[str]:
+    """Local branches whose every commit is in `branch` (full refs, so a tag
+    with the same name can't stand in). Empty for None."""
+    if not branch:
+        return set()
+    refs = _run(folder, "for-each-ref", f"--merged=refs/heads/{branch}", "--format=%(refname)",
+                "refs/heads").split(NEWLINE)
+    return {ref.removeprefix("refs/heads/") for ref in refs if ref}
 
 
 def default_branch(folder: Path, names: list[str] | None = None) -> str | None:
@@ -401,10 +415,6 @@ def _read(path: Path) -> str | None:
         return path.read_text(encoding="utf-8").rstrip(NEWLINE)
     except OSError:
         return None
-
-
-def _merged(folder: Path, commit: str, name: str, default: str | None, current: str | None) -> bool:
-    return _container(folder, commit, name, default, current) is not None
 
 
 def _container(folder: Path, commit: str, name: str, default: str | None,
