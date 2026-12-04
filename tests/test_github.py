@@ -462,5 +462,6 @@ def test_gh_is_always_pointed_at_github_com(monkeypatch):
     monkeypatch.setattr(github.shutil, "which",
                         lambda name, real=shutil.which: "/bin/gh" if name == "gh" else real(name))
     monkeypatch.setattr(github.subprocess, "run", run)
+    monkeypatch.setenv("GH_HOST", "github.example.com")     # gh's own setting is overridden
     github._gh(["repo", "view"], cwd=None)
     assert seen["GH_HOST"] == "github.com"
