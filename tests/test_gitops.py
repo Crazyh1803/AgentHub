@@ -864,3 +864,15 @@ def test_in_default_marks_only_work_main_has(repo):
     assert by_name["main"]["in_default"]
     assert not by_name["work"]["in_default"] and not by_name["small"]["in_default"]
     assert by_name["small"]["merged"]            # in the checked-out branch, so deletable
+
+
+def test_a_git_failure_reading_merged_state_is_not_hidden(repo, monkeypatch):
+    real = gitops._run
+
+    def run(folder, *args, **kwargs):
+        if args and args[0] == "for-each-ref" and any(a.startswith("--merged=") for a in args):
+            raise GitError("git for-each-ref took over 60 seconds and was stopped.")
+        return real(folder, *args, **kwargs)
+    monkeypatch.setattr(gitops, "_run", run)
+    with pytest.raises(GitError, match="took over"):
+        gitops.status(repo)

@@ -58,10 +58,15 @@ def _contained_in(folder: Path, branch: str | None) -> set[str]:
     if not branch:
         return set()
     # An unborn branch (no commit yet, after `switch --orphan`) or one gone
-    # meanwhile contains nothing; other git errors still show.
-    if _try(folder, "rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}") is None:
+    # meanwhile contains nothing: for-each-ref lists no such ref, while a real
+    # git failure still raises. The commit found is what --merged gets, so a
+    # rename meanwhile can't fail the query.
+    ref = f"refs/heads/{branch}"
+    rows = _run(folder, "for-each-ref", "--format=%(refname)%00%(objectname)", ref).split(NEWLINE)
+    commit = next((row.split(chr(0))[1] for row in rows if row.split(chr(0))[0] == ref), None)
+    if commit is None:
         return set()
-    refs = _run(folder, "for-each-ref", f"--merged=refs/heads/{branch}", "--format=%(refname)",
+    refs = _run(folder, "for-each-ref", f"--merged={commit}", "--format=%(refname)",
                 "refs/heads").split(NEWLINE)
     return {ref.removeprefix("refs/heads/") for ref in refs if ref}
 
