@@ -511,8 +511,11 @@ def schedule_post(request: Request, background: BackgroundTasks, project_id: int
         return templates.TemplateResponse(request, "_publish_row.html", context)
     posts = social_schedule.pending(
         social_post.metricool_posts(package, {f: f for f in social_post.files(package)}), row["scheduled"])
-    publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
-    with closing(connect(settings.db_path)) as conn:
+    with _admission, closing(connect(settings.db_path)) as conn:
+        if _busy(conn, project_id):
+            context = {"project": project, "post": row, "post_error": BUSY_ERROR}
+            return templates.TemplateResponse(request, "_publish_row.html", context)
+        publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
         task_id = create_task(conn, project_id, f"Schedule {name} in Metricool",
                               f"Schedule post {name}: {', '.join(row['to_send'])}.", "other", config.agent)
         run_id = start_run(conn, task_id, config.agent, config.model)
@@ -733,7 +736,7 @@ def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int |
     with closing(connect(settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
         if not plan["error"] and _busy(conn, project_id):
-            plan["error"] = "This project already has a run in progress. Wait for it to finish."
+            plan["error"] = BUSY_ERROR
         if plan["error"]:
             return None, plan
         route = plan["route"]
@@ -744,8 +747,11 @@ def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int |
         # A tool gets the task's parameters (with the quality setting's), not a packed brief.
         text = plan["brief"].text if plan["brief"] is not None else plan["params"]
         follows = plan["followed"]["id"] if plan["followed"] is not None else None
-        task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
-        run_id = start_run(conn, task_id, route.agent, plan["model"])
+        with _admission:
+            if _busy(conn, project_id):
+                return None, plan | {"error": BUSY_ERROR}
+            task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
+            run_id = start_run(conn, task_id, route.agent, plan["model"])
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     # A copy, so the settings for this run never leak into another.
     adapter = copy.copy(runner)
@@ -782,7 +788,11 @@ async def run_pipeline(request: Request, background: BackgroundTasks, project_id
             return templates.TemplateResponse(request, "_pipeline.html", context)
         # Every step's tool, resolved now: a Recheck may reload recipes meanwhile.
         runners = {tool: _tool_for_run(tool) for tool, _ in steps}
-        first_run_id = pipeline.start(conn, project_id, title, steps)
+        with _admission:
+            if _busy(conn, project_id):
+                context = {"project": project, **context, "pipeline_error": BUSY_ERROR}
+                return templates.TemplateResponse(request, "_pipeline.html", context)
+            first_run_id = pipeline.start(conn, project_id, title, steps)
     folder = Path(project["path"])
     background.add_task(
         pipeline.finish, settings.db_path, project_id, folder, title, steps, first_run_id,
@@ -824,9 +834,14 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
             config.rules_for(project["type"]), config.max_steps,
             [asset["path"] for asset in list_assets(conn, project_id)][:60], list(config.capabilities))
         first_line = description.strip().splitlines()[0][:60]
-        task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
-                              config.task_type, AUTO)
-        run_id = start_run(conn, task_id, route.agent, model)
+        with _admission:
+            if _busy(conn, project_id):
+                context = {"project": project, **_plans_context(project), "plan_error": BUSY_ERROR,
+                           "plan_description": description}
+                return templates.TemplateResponse(request, "_plan_form.html", context)
+            task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
+                                  config.task_type, AUTO)
+            run_id = start_run(conn, task_id, route.agent, model)
     adapter = copy.copy(adapters[route.agent])
     adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
     adapter.model = model
@@ -1225,13 +1240,15 @@ def _git_action(request: Request, project_id: int, action, notice: str | None) -
     branch never moves while one is in progress."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
-        busy = _busy(conn, project_id)
     folder = Path(project["path"])
-    context = {"project": project, "busy": busy, "error": None, "notice": None, "git": None}
-    if action is not None:
-        if busy:
+    context = {"project": project, "error": None, "notice": None, "git": None}
+    # Held through the action, so no run can start on this branch meanwhile.
+    with _admission:
+        with closing(connect(settings.db_path)) as conn:
+            context["busy"] = _busy(conn, project_id)
+        if action is not None and context["busy"]:
             context["error"] = "A run, plan or pipeline is in progress. Wait for it to finish."
-        else:
+        elif action is not None:
             try:
                 action(folder)
                 context["notice"] = notice
@@ -1422,6 +1439,12 @@ def _run_in_progress() -> bool:
         return True
     with closing(connect(settings.db_path)) as conn:
         return any_run_in_progress(conn)
+
+
+# Starting a run, plan or pipeline, and every Git panel action, happen under
+# this lock: each checks _busy() and acts before the next may check (GH1).
+_admission = threading.Lock()
+BUSY_ERROR = "This project already has a run in progress. Wait for it to finish."
 
 
 def _busy(conn, project_id: int) -> bool:
@@ -2046,9 +2069,9 @@ def _start_research(background: BackgroundTasks, project, capability: str) -> tu
     catalog = toolfinder.load_catalog()
     text = research.brief(capability, toolfinder.machine(finder.comfyui_models), finder.min_free_gb,
                           rules.licences, catalog)
-    with closing(connect(settings.db_path)) as conn:
+    with _admission, closing(connect(settings.db_path)) as conn:
         if _busy(conn, project["id"]):
-            return None, "This project already has a run in progress. Wait for it to finish."
+            return None, BUSY_ERROR
         task_id = create_task(conn, project["id"], f"Look for a free tool: {capability}",
                               f"G4 research for {capability}", "other", research.AGENT, None)
         run_id = start_run(conn, task_id, research.AGENT, model)
@@ -2222,11 +2245,12 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
                 and (single is None or s["number"] == single)]
     if installs and not htmx:
         return "A step here installs a tool by itself: start it from the plan page."
-    with closing(connect(settings.db_path)) as conn:
-        if project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"]):
-            return "This project already has a run in progress. Wait for it to finish."
-    if not plans.claim(project["id"]):
-        return "This project is already running a plan."
+    with _admission:
+        with closing(connect(settings.db_path)) as conn:
+            if project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"]):
+                return BUSY_ERROR
+        if not plans.claim(project["id"]):
+            return "This project is already running a plan."
     plan["status"] = plans.RUNNING
     if single is not None:
         plan["single"] = single

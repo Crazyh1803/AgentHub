@@ -1583,14 +1583,21 @@ answering with the redrawn panel.
   `git check-ref-format --branch`.
 - **Switch**: refused with uncommitted changes. The button then reads
   **Save changes and switch**, which commits them on the current branch
-  (`hub: save before switching to <branch>`) after a confirm.
+  (`hub: save before switching to <branch>`) after a confirm. Not offered on
+  a detached HEAD, where that commit would be left behind. If the commit
+  fails (a hook), the index is put back as it was (`write-tree`/`read-tree`).
 - **Delete**: only a branch whose commits are all in the default branch or
-  the checked-out one; never the checked-out or default branch.
-- **Default branch**: the remote's `origin/HEAD` if git knows it, else
-  `main`, else `master`.
+  the checked-out one (`merge-base --is-ancestor` on full `refs/heads/`
+  refs, so a same-named tag can't stand in); never the checked-out or
+  default branch. The panel enables Delete by the same rule.
+- **Default branch**: the remote's `origin/HEAD` if that branch exists
+  locally, else `main`, else `master`.
 - **Lock**: every action is refused while the project is busy (a run, plan
   or pipeline; the same check as Delete project), because runs commit to the
-  checked-out branch. The buttons show disabled.
+  checked-out branch. `main._admission` makes check and action one step:
+  every place that starts a run, plan or pipeline re-checks `_busy()` under
+  the same lock just before starting. While busy the buttons show disabled
+  and the panel redraws every 5 s; opening the Git tab redraws it too.
 - Never forced: no `reset`, no `checkout --` of files, `branch -D` only
   after the merged check. Every call sets `GIT_TERMINAL_PROMPT=0` and a
   60-second limit, so git never waits for a password.

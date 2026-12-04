@@ -106,3 +106,65 @@ def test_delete_branch_merged_into_default_while_on_another(repo):
     git(repo, "switch", "-c", "b", "HEAD~1")
     gitops.delete_branch(repo, "a")
     assert "a" not in git(repo, "branch", "--format=%(refname:short)").split()
+
+
+def test_a_tag_named_like_the_default_branch_does_not_count(repo):
+    git(repo, "switch", "-c", "work")
+    (repo / "a.txt").write_text("work\n", encoding="utf-8")
+    git(repo, "commit", "-am", "work")
+    git(repo, "tag", "main", "work")          # tag "main" contains work; branch main does not
+    git(repo, "switch", "-c", "other", "refs/heads/main")
+    with pytest.raises(GitError, match="not fully merged"):
+        gitops.delete_branch(repo, "work")
+    assert "work" in git(repo, "for-each-ref", "--format=%(refname)", "refs/heads")
+    assert {b["name"] for b in gitops.status(repo)["branches"]} == {"main", "work", "other"}
+
+
+def test_detached_head_cannot_save_and_does_not_count_as_merged(repo):
+    git(repo, "switch", "-c", "work")
+    (repo / "a.txt").write_text("work\n", encoding="utf-8")
+    git(repo, "commit", "-am", "work")
+    git(repo, "switch", "--detach", "work")
+    with pytest.raises(GitError, match="not fully merged"):
+        gitops.delete_branch(repo, "work")
+    (repo / "a.txt").write_text("dirty\n", encoding="utf-8")
+    with pytest.raises(GitError, match="Not on a branch"):
+        gitops.switch_branch(repo, "main", save_first=True)
+    assert (repo / "a.txt").read_text(encoding="utf-8") == "dirty\n"
+
+
+def test_remote_only_default_falls_back_to_a_local_branch(repo, tmp_path):
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "--bare", "-b", "trunk", str(remote))
+    git(repo, "push", str(remote), "main:trunk")
+    git(repo, "remote", "add", "origin", str(remote))
+    git(repo, "fetch", "origin")
+    git(repo, "remote", "set-head", "origin", "trunk")
+    state = gitops.status(repo)
+    assert state["default"] == "main"
+
+
+def test_a_refused_save_leaves_the_index_as_it_was(repo):
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    git(repo, "branch", "other")
+    (repo / "staged.txt").write_text("s\n", encoding="utf-8")
+    git(repo, "add", "staged.txt")
+    (repo / "a.txt").write_text("unstaged\n", encoding="utf-8")
+    with pytest.raises(GitError):
+        gitops.switch_branch(repo, "other", save_first=True)
+    assert git(repo, "diff", "--cached", "--name-only") == "staged.txt"
+    assert git(repo, "diff", "--name-only") == "a.txt"
+    assert git(repo, "branch", "--show-current") == "main"
+
+
+def test_merged_into_the_checked_out_branch_counts(repo):
+    git(repo, "switch", "-c", "work")
+    (repo / "a.txt").write_text("work\n", encoding="utf-8")
+    git(repo, "commit", "-am", "work")
+    git(repo, "switch", "-c", "big")          # contains work; main does not
+    git(repo, "branch", "-f", "small", "work")
+    by_name = {b["name"]: b for b in gitops.status(repo)["branches"]}
+    assert by_name["small"]["merged"] and by_name["work"]["merged"]
+    gitops.delete_branch(repo, "small")

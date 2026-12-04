@@ -1,10 +1,19 @@
 import subprocess
+import threading
+
+import pytest
+from conftest import FakeAgent
 
 from app import main
 
 
 def git(folder, *args):
     return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def fake_agent(monkeypatch):
+    monkeypatch.setattr(main, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
 
 
 def make_project(client, settings):
@@ -56,3 +65,43 @@ def test_busy_project_keeps_its_branch(client, settings, monkeypatch):
     assert "in progress" in response.text
     assert "feature/x" not in git(folder, "branch")
     assert "disabled" in client.get("/projects/1/git").text
+
+
+def test_a_branch_merged_into_the_checked_out_one_can_be_deleted(client, settings):
+    folder = make_project(client, settings)
+    client.post("/projects/1/git/branch", data={"name": "small"})
+    client.post("/projects/1/git/branch", data={"name": "big"})
+    (folder / "x.txt").write_text("x\n", encoding="utf-8")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-m", "x")
+    panel = client.get("/projects/1/git").text
+    row = panel.split("<code>small</code>")[1].split("</tr>")[0]
+    delete_button = row.split("git/delete")[0].rsplit("<button", 1)[1]
+    assert "disabled" not in delete_button
+
+
+def test_a_task_waits_while_a_git_action_holds_the_branch(client, settings, monkeypatch, fake_agent):
+    """GH1 review: the busy check and the git action are one step, so a run
+    can't start between them and commit to the wrong branch."""
+    make_project(client, settings)
+    inside, release = threading.Event(), threading.Event()
+
+    def slow_create(folder, name):
+        inside.set()
+        release.wait(5)
+    monkeypatch.setattr(main.gitops, "create_branch", slow_create)
+
+    git_thread = threading.Thread(
+        target=lambda: client.post("/projects/1/git/branch", data={"name": "x"}))
+    git_thread.start()
+    assert inside.wait(5)
+    task = {}
+    task_thread = threading.Thread(target=lambda: task.setdefault(
+        "response", client.post("/projects/1/tasks", data={"title": "T", "type": "code"})))
+    task_thread.start()
+    task_thread.join(0.5)
+    assert task_thread.is_alive()             # waiting for the git action
+    release.set()
+    git_thread.join(5)
+    task_thread.join(10)
+    assert "HX-Redirect" in task["response"].headers

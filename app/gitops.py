@@ -19,12 +19,12 @@ class GitError(Exception):
 
 
 def status(folder: Path) -> dict:
-    """What the panel shows: the branch, uncommitted changes, every branch."""
-    current = _run(folder, "branch", "--show-current").strip() or None
-    names = _run(folder, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
+    """What the panel shows: the branch, uncommitted changes, every branch.
+    `merged`: every commit of the branch is in the default branch or the
+    checked-out one, the same rule delete_branch() uses."""
+    current = _current(folder)
+    names = _branches(folder)
     default = default_branch(folder, names)
-    merged = set(_run(folder, "branch", "--format=%(refname:short)", "--merged", default).split()) \
-        if default else set()
     changes = _run(folder, "-c", "core.quotepath=false", "status", "--porcelain").splitlines()
     return {
         "branch": current,
@@ -33,20 +33,23 @@ def status(folder: Path) -> dict:
         "changes": len(changes),
         "branches": [
             {"name": name, "current": name == current, "default": name == default,
-             "merged": name in merged}
+             "merged": _merged(folder, name, default, current)}
             for name in sorted(names, key=lambda n: (n != default, n.lower()))
         ],
     }
 
 
 def default_branch(folder: Path, names: list[str] | None = None) -> str | None:
-    """The remote's default branch if git knows it, else main, else master."""
-    head = _try(folder, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    if head and head.startswith("origin/"):
-        return head.removeprefix("origin/")
+    """The remote's default branch if git knows it and it exists here too,
+    else main, else master. Always a local branch, or None."""
     if names is None:
-        names = _run(folder, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
-    return next((name for name in ("main", "master") if name in names), None)
+        names = _branches(folder)
+    head = _try(folder, "symbolic-ref", "refs/remotes/origin/HEAD")
+    remote_default = head.removeprefix("refs/remotes/origin/") if head else None
+    for name in (remote_default, "main", "master"):
+        if name and name in names:
+            return name
+    return None
 
 
 def create_branch(folder: Path, name: str) -> None:
@@ -60,14 +63,17 @@ def create_branch(folder: Path, name: str) -> None:
 
 def switch_branch(folder: Path, name: str, save_first: bool = False) -> None:
     """Check out another branch. With uncommitted changes this refuses,
-    unless `save_first`: then they are committed on the current branch."""
+    unless `save_first`: then they are committed on the current branch
+    (never on a detached HEAD, where the commit would be left behind)."""
     if name not in _branches(folder):
         raise GitError(f"There is no branch named '{name}'.")
     if _run(folder, "status", "--porcelain").strip():
         if not save_first:
             raise GitError("There are uncommitted changes. Save them first, then switch.")
-        _run(folder, "add", "-A")
-        _run(folder, "commit", "-m", f"hub: save before switching to {name}")
+        if _current(folder) is None:
+            raise GitError("Not on a branch, so there is nowhere to save the changes. "
+                           "Create a new branch first; the changes come along.")
+        _save(folder, f"hub: save before switching to {name}")
     _run(folder, "switch", name)
 
 
@@ -76,7 +82,7 @@ def delete_branch(folder: Path, name: str) -> None:
     branch or the checked-out one. Never the current or default branch.
     (`-D` only after that check: plain `-d` compares with the checked-out
     branch alone, so it refuses a branch merged into main while on another.)"""
-    current = _run(folder, "branch", "--show-current").strip()
+    current = _current(folder)
     default = default_branch(folder)
     if name == current:
         raise GitError(f"'{name}' is checked out. Switch to another branch first.")
@@ -84,12 +90,36 @@ def delete_branch(folder: Path, name: str) -> None:
         raise GitError(f"'{name}' is the default branch; the hub does not delete it.")
     if name not in _branches(folder):
         raise GitError(f"There is no branch named '{name}'.")
-    targets = [ref for ref in (default, "HEAD") if ref]
-    if not any(_try(folder, "merge-base", "--is-ancestor", f"refs/heads/{name}", ref) is not None
-               for ref in targets):
-        raise GitError(f"'{name}' is not fully merged into {default or 'this branch'}; "
+    if not _merged(folder, name, default, current):
+        raise GitError(f"'{name}' is not fully merged into {default or 'another branch'}; "
                        "the hub only deletes merged branches.")
     _run(folder, "branch", "-D", name)
+
+
+def _merged(folder: Path, name: str, default: str | None, current: str | None) -> bool:
+    """Every commit of `name` is in the default or the checked-out branch.
+    Full refs throughout, so a tag with the same name can't stand in."""
+    targets = {f"refs/heads/{b}" for b in (default, current) if b and b != name}
+    return any(_try(folder, "merge-base", "--is-ancestor", f"refs/heads/{name}", target) is not None
+               for target in targets)
+
+
+def _save(folder: Path, message: str) -> None:
+    """Commit everything. If the commit fails (a hook refused it...), the
+    index is put back as it was, so nothing ends up staged by the hub."""
+    index = _try(folder, "write-tree")
+    if index is None:
+        raise GitError("The index has unresolved conflicts; resolve them before saving.")
+    _run(folder, "add", "-A")
+    try:
+        _run(folder, "commit", "-m", message)
+    except GitError:
+        _try(folder, "read-tree", index)
+        raise
+
+
+def _current(folder: Path) -> str | None:
+    return _run(folder, "branch", "--show-current").strip() or None
 
 
 def check_name(folder: Path, name: str) -> str:
@@ -103,7 +133,10 @@ def check_name(folder: Path, name: str) -> str:
 
 
 def _branches(folder: Path) -> list[str]:
-    return _run(folder, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
+    """Local branch names. Full refnames, since the short form of a branch
+    that shares its name with a tag is "heads/<name>"."""
+    refs = _run(folder, "for-each-ref", "--format=%(refname)", "refs/heads").split()
+    return [ref.removeprefix("refs/heads/") for ref in refs]
 
 
 def _try(folder: Path, *args: str) -> str | None:
