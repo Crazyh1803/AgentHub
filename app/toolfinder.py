@@ -27,6 +27,7 @@ import yaml
 from app.settings import ROOT
 
 CATALOG_FILE = ROOT / "config" / "tool_catalog.yaml"
+ACCEPTED_FILE = ROOT / "config" / "tool_catalog_accepted.yaml"
 SETTINGS_FILE = ROOT / "config" / "settings.yaml"
 
 INSTALLED = "installed"
@@ -113,27 +114,34 @@ class Resolution:
         return text
 
 
-def load_catalog(path: Path = CATALOG_FILE) -> dict[str, list[Option]]:
-    """capability -> its options, free ones first. A bad file or entry is
-    skipped, so a typo never breaks the plan page."""
-    try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
+def load_catalog(path: Path = CATALOG_FILE, accepted: Path = ACCEPTED_FILE) -> dict[str, list[Option]]:
+    """Load reviewed options first, then append accepted free options by capability."""
     catalog = {}
-    for capability, lists in raw.items():
-        if not isinstance(lists, dict):
+    seen = set()
+    for file, reviewed in ((path, True), (accepted, False)):
+        try:
+            raw = yaml.safe_load(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError, yaml.YAMLError, OverflowError, RecursionError):
             continue
-        options = []
-        for free, key in ((True, "free"), (False, "paid")):
-            entries = lists.get(key)
-            for entry in entries if isinstance(entries, list) else []:
-                option = _option(entry, free)
-                if option:
-                    options.append(option)
-        catalog["_".join(str(capability).lower().split())] = options
+        if not isinstance(raw, dict):
+            continue
+        for capability, lists in raw.items():
+            if not isinstance(lists, dict):
+                continue
+            name = "_".join(str(capability).lower().split())
+            options = []
+            kinds = ("free", "paid") if reviewed else ("free",)
+            for kind in kinds:
+                entries = lists.get(kind)
+                for entry in entries if isinstance(entries, list) else []:
+                    option = _option(entry, kind == "free")
+                    if option and (reviewed or option.id not in seen):
+                        options.append(option)
+                        seen.add(option.id)
+            if reviewed:
+                catalog[name] = options
+            elif options:
+                catalog.setdefault(name, []).extend(options)
     return catalog
 
 
