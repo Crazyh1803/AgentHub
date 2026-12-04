@@ -168,7 +168,13 @@ def delete_branch(folder: Path, name: str) -> None:
                        "deleted, so the hub kept it.")
     # Its settings (upstream...) go too, as `git branch -D` does, so a new
     # branch with the same name doesn't inherit them. None is fine.
-    _try(folder, "config", "--remove-section", f"branch.{name}")
+    try:
+        _run(folder, "config", "--remove-section", f"branch.{name}")
+    except GitError as exc:
+        if "no such section" not in str(exc):
+            raise GitError(f"'{name}' was deleted, but its settings (upstream...) could not be "
+                           f"removed: {exc}. Run `git config --remove-section branch.{name}` "
+                           "before making a branch with that name again.")
 
 
 def _in_use(folder: Path, name: str) -> str | None:
@@ -256,8 +262,10 @@ def _save(folder: Path, message: str, branch: str) -> None:
             _run(folder, "commit", "-m", message, env=env)
         except GitError as exc:
             # A post-commit hook can fail or run past the time limit after
-            # the commit landed: then the index must still follow it.
-            if _try(folder, "rev-parse", "HEAD") == before:
+            # the commit landed: then the index must still follow it. Only
+            # if this save's own commit is there, on top of `before`, on the
+            # branch; anything else keeps the user's index as it was.
+            if not _saved_here(folder, before, branch, message):
                 raise
             late_failure = exc
         committed = True
@@ -280,6 +288,17 @@ def _save(folder: Path, message: str, branch: str) -> None:
         finally:
             if not published:
                 lock.unlink(missing_ok=True)
+
+
+def _saved_here(folder: Path, before: str | None, branch: str, message: str) -> bool:
+    """True if HEAD is a new commit with this save's message, whose parent
+    is `before` (None: the first commit), on `branch`."""
+    head = _try(folder, "rev-parse", "--verify", "HEAD")
+    if not head or head == before or _current(folder) != branch:
+        return False
+    parent = _try(folder, "rev-parse", "--verify", "HEAD^")
+    subject = _try(folder, "log", "-1", "--format=%s", "HEAD")
+    return parent == before and subject == message
 
 
 def _publish(lock: Path, index: Path) -> None:

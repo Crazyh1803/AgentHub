@@ -395,7 +395,9 @@ def test_checked_out_in_a_reftable_worktree_is_kept(tmp_path, git_identity):
     made = subprocess.run(["git", "init", "-q", "-b", "main", "--ref-format=reftable"],
                           cwd=folder, capture_output=True, text=True)
     if made.returncode != 0:
-        pytest.skip("this git has no reftable support (git 2.45+)")
+        if "ref-format" in made.stderr or "reftable" in made.stderr:
+            pytest.skip("this git has no reftable support (git 2.45+)")
+        pytest.fail(made.stderr)
     (folder / "a.txt").write_text("a", encoding="utf-8")
     git(folder, "add", "-A")
     git(folder, "commit", "-qm", "first")
@@ -435,6 +437,7 @@ def test_a_commit_whose_post_commit_hook_runs_long_still_updates_the_index(repo,
     monkeypatch.setattr(gitops, "TIMEOUT_S", 3)
     hook = repo / ".git" / "hooks" / "post-commit"
     hook.write_text("#!/bin/sh" + chr(10) + "sleep 6" + chr(10), encoding="utf-8")
+    hook.chmod(0o755)
     git(repo, "branch", "other")
     (repo / "a.txt").write_text("saved", encoding="utf-8")
     with pytest.raises(GitError, match="committed, but git then reported"):
@@ -443,3 +446,36 @@ def test_a_commit_whose_post_commit_hook_runs_long_still_updates_the_index(repo,
     assert git(repo, "log", "-1", "--format=%s", "main") == "hub: save before switching to other"
     assert git(repo, "status", "--porcelain") == ""          # the index follows the commit
     assert not (repo / ".git" / "index.lock").exists()
+
+
+def test_a_failed_commit_never_publishes_the_private_index_when_head_moved(repo):
+    """A pre-commit hook (standing in for another program) moves HEAD and
+    then refuses: the save must not take that as its own commit."""
+    git(repo, "commit", "-q", "--allow-empty", "-m", "elsewhere")
+    other_commit = git(repo, "rev-parse", "HEAD")
+    git(repo, "update-ref", "refs/heads/main", "HEAD~1")
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh" + chr(10) + f"git update-ref refs/heads/main {other_commit}" + chr(10)
+                    + "exit 1" + chr(10), encoding="utf-8")
+    hook.chmod(0o755)
+    git(repo, "branch", "other")
+    (repo / "staged.txt").write_text("s", encoding="utf-8")
+    git(repo, "add", "staged.txt")
+    (repo / "a.txt").write_text("unstaged", encoding="utf-8")
+    before = (repo / ".git" / "index").read_bytes()
+    with pytest.raises(GitError) as refused:
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    assert "committed" not in str(refused.value)
+    assert (repo / ".git" / "index").read_bytes() == before
+
+
+def test_a_branch_whose_settings_cannot_be_removed_says_so(repo):
+    git(repo, "branch", "done")
+    git(repo, "config", "branch.done.remote", "origin")
+    (repo / ".git" / "config.lock").write_text("", encoding="utf-8")
+    try:
+        with pytest.raises(GitError, match="could not be"):
+            gitops.delete_branch(repo, "done")
+    finally:
+        (repo / ".git" / "config.lock").unlink()
+    assert "done" not in gitops._branches(repo)
