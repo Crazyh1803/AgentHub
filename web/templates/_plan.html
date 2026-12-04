@@ -79,9 +79,11 @@
                     hx-confirm="{{ offer.label }}? It downloads into ComfyUI's models folder.">{{ offer.label }}</button>
             {% if offer.why %}<span class="muted">Not automatic: {{ offer.why|join("; ") }}.</span>
             {% else %}<span class="muted">Or leave it: the hub installs it by itself when the step runs.</span>{% endif %}
-            {% if draft %}<button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/decline/{{ step.needs }}"
+            {% endif %}
+            {% if declinable.get(n) %}
+            <button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/decline/{{ step.needs }}"
                     hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
-                    hx-confirm="Go on without {{ offer.id }}? Step {{ n }} will fail with paid-service advice; the rest of the plan runs.">Go on without it</button>{% endif %}
+                    hx-confirm="Go on without {{ declinable[n] }}? Step {{ n }} will fail with paid-service advice; the rest of the plan runs.">Go on without it</button>
             {% endif %}
             {% for p in proposals.get(n, []) %}
             <br><span class="muted">Proposed (run #{{ p.run_id }}): <strong>{{ p.id }}</strong>, {{ p.what }};

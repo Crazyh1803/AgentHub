@@ -1255,3 +1255,34 @@ def test_only_a_capability_the_plan_needs_can_be_declined(auto_hub):
     plan_id, _ = _video_plan(auto_hub)
     page = auto_hub.post(f"/projects/1/plans/{plan_id}/decline/music", headers=HX).text
     assert "No step of this plan needs music now" in page
+
+
+def test_go_on_without_it_shows_with_the_installer_down(auto_hub, monkeypatch, settings):
+    monkeypatch.setattr(main, "tool_health", {"faketool": True, "installer": False})
+    plan_id, page = _video_plan(auto_hub)
+    assert "Go on without it" in page and "Install vid" not in page
+    auto_hub.post(f"/projects/1/plans/{plan_id}/decline/video_generation", headers=HX)
+    assert "Some steps can&#39;t run now" not in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+
+
+def test_a_decline_never_writes_over_an_approved_plan(auto_hub, settings):
+    plan_id, _ = _video_plan(auto_hub)
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    plan["status"] = plans.RUNNING
+    plans.write_plan(folder, plan_id, plan)
+    assert plans.set_declined(folder, plan_id, "video_generation", True) == "Only a draft plan can change that."
+    after = plans.read_plan(folder, plan_id, 1)        # (read_plan settles a plan no runner holds)
+    assert after["status"] != plans.DRAFT and "declined" not in after
+
+
+def test_an_installed_but_unusable_tool_keeps_the_paid_advice(tmp_path):
+    tf = main.toolfinder
+    free = tf.Option(id="vid", what="", free=True, method="comfy_models",
+                     files=[{"url": "https://x", "to": "m.bin", "size_gb": 1}], becomes="comfyui workflow=w")
+    paid = tf.Option(id="cloud", what="a cloud", free=False)
+    (tmp_path / "m.bin").write_bytes(b"x")
+    found = tf.resolve("video", {"video": [free, paid]}, tf.Settings(comfyui_models=tmp_path),
+                       lambda folder: tf.Machine(8, 16, 500), lambda name: False)
+    assert found.kind == tf.INSTALLED and found.missing_workflow == "w"
+    assert "Recommended: cloud" in tf.paid_advice("video", found, declined=True)

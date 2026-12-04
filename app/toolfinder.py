@@ -343,7 +343,7 @@ def resolve(capability: str, catalog: dict[str, list[Option]], settings: Setting
     ready = [o for o in present if o.id not in missing and not o.not_ready]
     if present:     # one the hub can run beats one that still lacks something
         option = (ready or present)[0]
-        return Resolution(INSTALLED, option, missing_workflow=missing.get(option.id, ""))
+        return Resolution(INSTALLED, option, missing_workflow=missing.get(option.id, ""), paid=paid)
     why_not = []
     for option in free:
         reasons = fits(option, machine_for(target(option, settings)), settings.min_free_gb)

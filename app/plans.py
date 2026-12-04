@@ -386,6 +386,24 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
             _active.discard(project_id)
 
 
+def set_declined(folder: Path, plan_id: int, capability: str, declined: bool) -> str | None:
+    """Go on without the free option for a capability (G5), or take that
+    back, on a draft read again under the lock, so a plan approved meanwhile
+    is never written over. Why not, or None."""
+    with _lock:
+        plan = read_plan(folder, plan_id)
+        if plan is None or plan["status"] != DRAFT:
+            return "Only a draft plan can change that."
+        needed = {s["needs"] for s in plan["steps"] if s["verdict"] == "needs tool" and s.get("needs")
+                  and s["status"] == PENDING}
+        if declined and capability not in needed:
+            return f"No step of this plan needs {capability} now. Press Recheck."
+        plan["declined"] = [c for c in plan.get("declined", []) if c != capability] + (
+            [capability] if declined else [])
+        write_plan(folder, plan_id, plan)
+        return None
+
+
 def set_agent(folder: Path, plan_id: int, number: int, agent: str) -> bool:
     """Pick the agent for a pending or failed agent step ("" lets the router
     pick), even while the plan runs. False if the step can't change now."""

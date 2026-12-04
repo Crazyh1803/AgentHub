@@ -1030,18 +1030,8 @@ def _set_declined(request: Request, project_id: int, plan_id: int, choice: str, 
         project = _project_or_404(conn, project_id)
     if not _htmx(request):
         raise HTTPException(status_code=403, detail="Choose it on the plan page")
-    plan = _plan_or_404(project, plan_id)
-    needed = {s["needs"] for s in plan["steps"] if s["verdict"] == planner.NEEDS and s.get("needs")
-              and s["status"] == plans.PENDING}
-    declined = [c for c in plan.get("declined", []) if c != capability]
-    error = None
-    if plan["status"] != plans.DRAFT:
-        error = "Only a draft plan can change that."
-    elif choice == "decline" and capability not in needed:
-        error = f"No step of this plan needs {capability} now. Press Recheck."
-    else:
-        plan["declined"] = declined + ([capability] if choice == "decline" else [])
-        plans.write_plan(Path(project["path"]), plan_id, plan)
+    _plan_or_404(project, plan_id)
+    error = plans.set_declined(Path(project["path"]), plan_id, capability, choice == "decline")
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
     return templates.TemplateResponse(request, "_plan.html", context)
 
@@ -1918,6 +1908,22 @@ def _install_offers(plan: dict) -> dict[int, dict]:
     return offers
 
 
+def _declinable(plan: dict) -> dict[int, str]:
+    """For each pending `needs tool` step that blocks the plan because a free
+    option fits (or is installed but can't run yet), and not declined: that
+    option's id, for Go on without it (G5). The installer's health doesn't
+    matter: declining needs no install."""
+    catalog, finder = toolfinder.load_catalog(), toolfinder.load_settings()
+    offers = {}
+    for step in plan["steps"]:
+        if (step["verdict"] == planner.NEEDS and step.get("needs") and step["status"] == plans.PENDING
+                and not _fails_with_advice(plan, step)):
+            found = toolfinder.resolve(step["needs"], catalog, finder, toolfinder.machine)
+            if found.kind in (toolfinder.FREE_FIT, toolfinder.INSTALLED):
+                offers[step["number"]] = found.option.id
+    return offers
+
+
 def _research_offers(plan: dict) -> dict[int, str]:
     """For each pending `needs tool` step whose catalog has no free option
     that fits or is installed: what an agent could look for (G4). Only
@@ -2349,6 +2355,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "costs": costs,
         "installs": _install_offers(plan),
         "declined": plan.get("declined", []),
+        "declinable": _declinable(plan) if plan["status"] == plans.DRAFT else {},
         "research": _research_offers(plan) if plan["status"] == plans.DRAFT else {},
         "proposals": _proposal_offers(project, plan) if plan["status"] == plans.DRAFT else {},
         "agents_up": _agents_up(),
