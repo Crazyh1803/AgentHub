@@ -83,6 +83,17 @@ def test_options_that_dont_fit_say_why_and_paid_ones_are_listed(tmp_path):
     assert note.endswith("Paid: cloud (a cloud model, per second)")
 
 
+def test_the_disk_check_counts_only_files_still_missing(tmp_path):
+    catalog, settings = setup(tmp_path)
+    (settings.comfyui_models / "diffusion_models").mkdir(parents=True)
+    (settings.comfyui_models / "diffusion_models" / "a.safetensors").write_bytes(b"x")    # shared, there already
+    found = tf.resolve("video_generation", catalog, settings, lambda folder: tf.Machine(8.0, 16, 31.5))
+    assert (found.kind, found.option.id) == (tf.FREE_FIT, "small")       # 1 GB to fetch leaves 30.5 GB
+    full = tf.resolve("video_generation", catalog, tf.Settings(comfyui_models=tmp_path / "empty"),
+                      lambda folder: tf.Machine(8.0, 16, 31.5))
+    assert full.kind == tf.NO_FIT                                           # all 4 GB would leave 27.5 GB
+
+
 def test_no_free_option_lists_the_paid_ones(tmp_path):
     catalog, settings = setup(tmp_path)
     found = tf.resolve("music", catalog, settings, lambda folder: LAPTOP)

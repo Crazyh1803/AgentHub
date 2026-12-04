@@ -142,7 +142,7 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
                             raise InstallError(f"{option.id}'s files changed since you confirmed; "
                                                "scan again and confirm what is there now", 4)
                         uninstall(option, pairs, log, done, legacy=args.legacy,
-                                  shared=shared_files(option, catalog, settings))
+                                  shared=shared_files(option, catalog, settings, log))
                 else:
                     if args.auto:
                         reasons = toolfinder.auto_reasons(
@@ -673,7 +673,15 @@ def written_by_installer(log: Path, option_id: str) -> dict[str, dict]:
     return files
 
 
-def shared_files(option, catalog: dict, settings) -> dict[str, str]:
+def uninstalled(log: Path, option_id: str) -> bool:
+    """The option's last line in the journal is its uninstall: its files may
+    still be there (shared ones), but it isn't installed any more."""
+    last = [e.get("action") for e in read_journal(log) if e.get("id") == option_id
+            and e.get("action") in ("install", "uninstall")]
+    return bool(last) and last[-1] == "uninstall"
+
+
+def shared_files(option, catalog: dict, settings, log: Path) -> dict[str, str]:
     """Files of this option that another installed comfy_models option lists
     too (G6: the Wan models share their text encoder): path key -> that
     option's id. Removing this one keeps them."""
@@ -683,7 +691,7 @@ def shared_files(option, catalog: dict, settings) -> dict[str, str]:
             if other.id == option.id or not other.free or other.method != "comfy_models":
                 continue
             folder = toolfinder.target(other, settings)
-            if folder is None or not toolfinder.installed(other, settings):
+            if folder is None or not toolfinder.installed(other, settings) or uninstalled(log, other.id):
                 continue
             try:
                 pairs = destinations(other, folder)
@@ -708,7 +716,14 @@ def uninstall(option, pairs: list[tuple[dict, Path]], log: Path, done: list[dict
         if not dest.is_file():
             continue
         if _key(dest) in shared:
-            print(f"KEPT {dest}: {shared[_key(dest)]} is installed and uses it too")
+            other = shared[_key(dest)]
+            item = ours.get(str(dest))
+            if item and not _legacy(item) and _same_file(dest, item):     # the other one owns it now
+                journal(log, "install", other, [item], handed_from=option.id)
+                journal(log, "uninstall", option.id, [{"file": str(dest)}])
+                print(f"KEPT {dest}: {other} is installed and uses it too, so it is {other}'s now")
+            else:
+                print(f"KEPT {dest}: {other} is installed and uses it too")
             waiting.append(dest)
             continue
         item = ours.get(str(dest))
@@ -732,6 +747,7 @@ def uninstall(option, pairs: list[tuple[dict, Path]], log: Path, done: list[dict
             print(f"KEPT {dest}: it changed since the hub installed it")
     if not done and not waiting:
         print(f"Nothing of {option.id} that the hub installed is there.")
+    journal(log, "uninstall", option.id, [])       # it's gone, even where shared files stay
 
 
 def _remove_if_ours(dest: Path, check, log: Path, option_id: str) -> bool:
@@ -791,12 +807,17 @@ def _unlock(lock) -> None:
         fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
-def journal(log: Path, action: str, option_id: str, files: list[dict]) -> None:
+def journal(log: Path, action: str, option_id: str, files: list[dict], handed_from: str = "") -> None:
     """One line in the hub's install log, written as each file is done; the
-    daily limit and uninstall read it. Raises InstallError when it can't."""
+    daily limit and uninstall read it. `handed_from`: a file another option
+    downloaded becomes this one's (G6, shared files), downloading nothing,
+    so it counts 0 GB. Raises InstallError when it can't."""
     entry = {"time": datetime.now(timezone.utc).isoformat(), "action": action, "id": option_id,
              "project": str(Path.cwd()),       # the installer runs in the project's folder
-             "new_gb": round(sum(item.get("bytes", 0) for item in files) / GB, 4), "files": files}
+             "new_gb": 0 if handed_from else round(sum(item.get("bytes", 0) for item in files) / GB, 4),
+             "files": files}
+    if handed_from:
+        entry["handed_from"] = handed_from
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
         with open(log, "a+b") as out:

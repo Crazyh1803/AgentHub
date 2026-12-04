@@ -1102,7 +1102,10 @@ a cross-site form; Stop during the install cancels the step.
 **Local video** *(added, 2026-12-04, G6)*: the ComfyUI tool saves every
 output a save node lists (`images`, `gifs`, `videos` in /history) with the
 extension ComfyUI gave it (`EXTENSIONS`; anything else is saved as .png),
-so SaveVideo's .mp4 comes through. The hub ships its own API-format
+so SaveVideo's .mp4 comes through. A .png's sidecar is `<stem>.json` (what
+the sketchbook reads); any other output's is `<stem><ext>.json`
+(`comfyui.sidecar_name()`), so an image and a video with one name keep
+their own. The hub ships its own API-format
 workflows in `config/workflows/` (`wan21-t2v`, `wan22-ti2v`); a relative
 folder in `capabilities.yaml` `workflows:` is read from the hub's folder.
 When an installed catalog option takes a `needs` step whose input has no
@@ -1111,9 +1114,14 @@ ComfyUI's `run_timeout_minutes` is 30, per image or clip.
 Catalog options may share a file (both Wan models use one text encoder):
 the installer keeps it ("HAVE") when another option already put it there,
 and an uninstall keeps any file another installed option lists
-(`install.shared_files()`). The option that downloaded it still owns it in
-the journal, so after that owner is removed the shared file stays until the
-last option using it is removed by hand.
+(`install.shared_files()`; an option whose last journal line is its
+uninstall doesn't count, `install.uninstalled()`). When the owner is
+removed first, the file is handed over: the journal gets an `install` line
+for the other option (`handed_from`, 0 GB, so the daily limit ignores it)
+and an `uninstall` line for the owner, so the last option's uninstall
+deletes it. Every uninstall ends with an empty `uninstall` line. The
+Finder's disk check counts only an option's files that aren't there yet
+(`toolfinder._still_to_download()`).
 
 **No free way: paid-service advice** *(added, 2026-12-04, G5)*: the
 checker marks a `needs tool` step `no_free` (`Step.no_free`) when

@@ -219,8 +219,17 @@ def test_a_video_is_saved_with_its_own_extension(tool, comfy, project):
     assert result.exit_code == 0, result.stderr
     video = project / "assets" / "generated" / "fox.mp4"
     assert video.read_bytes() == PNG and not (project / "assets" / "generated" / "fox.png").exists()
-    assert json.loads((project / "assets" / "generated" / "fox.json").read_text())["images"] == [
+    assert json.loads((project / "assets" / "generated" / "fox.mp4.json").read_text())["images"] == [
         "assets/generated/fox.mp4"]
+
+
+def test_an_image_and_a_video_with_one_name_keep_their_own_sidecars(tool, comfy, project):
+    out = project / "assets" / "generated"
+    assert tool.run("prompt=A fox\nseed=1\nname=fox", project).exit_code == 0
+    comfy.ext = ".mp4"
+    assert tool.run("prompt=A fox running\nseed=2\nname=fox", project).exit_code == 0
+    assert json.loads((out / "fox.json").read_text())["images"] == ["assets/generated/fox.png"]
+    assert json.loads((out / "fox.mp4.json").read_text())["images"] == ["assets/generated/fox.mp4"]
 
 
 def test_an_odd_extension_is_saved_as_png(tool, comfy, project):

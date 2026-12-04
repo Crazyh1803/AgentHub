@@ -22,7 +22,9 @@ Everything else in the workflow runs as saved. Each output is written as
 <out>/<prompt words>_<seed>.<ext> (or <name>.<ext>) with a sidecar .json:
 workflow, prompt, seed, model and the full graph that was queued. <ext> is
 the one ComfyUI gave the file: .png for SaveImage, .mp4 or .webm for
-SaveVideo/SaveWEBM, .webp for SaveAnimatedWEBP.
+SaveVideo/SaveWEBM, .webp for SaveAnimatedWEBP. The sidecar of a .png is
+<stem>.json; any other is <stem><ext>.json, so an image and a video with
+one name keep their own.
 """
 
 import copy
@@ -173,7 +175,7 @@ class ComfyUI(Tool):
             "model": _models(graph), "comfyui": self.url, "prompt_id": prompt_id,
             "images": saved, "graph": graph,
         }
-        (out / f"{stem}.json").write_text(json.dumps(sidecar, indent=2), encoding="utf-8")
+        (out / sidecar_name(stem, saved)).write_text(json.dumps(sidecar, indent=2), encoding="utf-8")
         return saved
 
     def _wait(self, prompt_id: str) -> dict:
@@ -263,6 +265,12 @@ def _int(value: str, name: str) -> int:
         return int(value)
     except ValueError:
         raise ParamError(f"{name}={value} is not a whole number") from None
+
+
+def sidecar_name(stem: str, saved: list[str]) -> str:
+    """<stem>.json beside a .png (what the sketchbook reads), <stem><ext>.json otherwise."""
+    ext = Path(saved[0]).suffix if saved else ".png"
+    return f"{stem}.json" if ext == ".png" else f"{stem}{ext}.json"
 
 
 def _slug(text: str, limit: int = 40) -> str:

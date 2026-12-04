@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import threading
+import dataclasses
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -324,6 +325,22 @@ def paid_advice(capability: str, found: Resolution, declined: bool = False) -> s
             "is its own build step")
 
 
+def _still_to_download(option: Option, settings: Settings) -> Option:
+    """The option as far as disk goes: when some of its files are already in
+    place (shared with another option, G6), it needs room only for the rest."""
+    folder = target(option, settings)
+    if folder is None or not option.files:
+        return option
+    have = [f for f in option.files if f.get("to") and is_file(folder / str(f["to"]))]
+    if not have:
+        return option
+    rest = [f for f in option.files if f not in have]
+    missing = sum(_number(f.get("size_gb")) or 0 for f in rest)
+    disk = _number(option.needs.get("disk_gb"))
+    needs = dict(option.needs) | {"disk_gb": min(disk, missing) if disk is not None else missing}
+    return dataclasses.replace(option, files=rest, needs=needs)
+
+
 def workflow_of(option: Option) -> str:
     """The ComfyUI workflow an option `becomes`, or ""."""
     found = re.search(r"\bworkflow=(\S+)", option.becomes)
@@ -346,7 +363,8 @@ def resolve(capability: str, catalog: dict[str, list[Option]], settings: Setting
         return Resolution(INSTALLED, option, missing_workflow=missing.get(option.id, ""), paid=paid)
     why_not = []
     for option in free:
-        reasons = fits(option, machine_for(target(option, settings)), settings.min_free_gb)
+        reasons = fits(_still_to_download(option, settings), machine_for(target(option, settings)),
+                       settings.min_free_gb)
         if not reasons:
             return Resolution(FREE_FIT, option, paid=paid)
         why_not.append(f"{option.id}: " + ", ".join(reasons))

@@ -740,8 +740,7 @@ def test_the_daily_limit_reads_the_journal_in_comfyui_models_without_tools_root(
     assert reasons == ["24 GB installed in the last 24 hours; this would pass the 25 GB a day"]
 
 
-def test_a_file_another_installed_option_uses_is_kept_on_uninstall(setup, capsys):
-    text = catalog_text() + """
+SHARED_TEXT = """
 image_to_video:
   free:
     - id: vid2
@@ -752,10 +751,28 @@ image_to_video:
         - {url: "https://x/other.bin", to: "vae/o.safetensors", size_gb: 0.00001, sha256: "%s"}
       licence: MIT
 """ % (SHA, SHA)
+
+
+def test_a_shared_file_is_handed_over_and_goes_with_the_last_option(setup, capsys):
+    text = catalog_text() + SHARED_TEXT
     shared = setup.models / "diffusion_models" / "m.safetensors"
     assert setup(text, "--id", "vid") == 0                       # vid downloads the shared file
     assert setup(text, "--id", "vid2") == 0                      # vid2 keeps it ("HAVE") and adds its own
+    log = setup.models.parent / "tools" / "installs.jsonl"
+    before = tf.installed_gb_since(log, datetime.now(timezone.utc) - timedelta(days=1))
     assert setup(text, "--id", "vid", "--uninstall") == 0
-    assert shared.exists() and "vid2 is installed and uses it too" in capsys.readouterr().out
-    assert setup(text, "--id", "vid2", "--uninstall") == 0       # vid2's own file goes; the shared one isn't vid2's
-    assert not (setup.models / "vae" / "o.safetensors").exists() and shared.exists()
+    assert shared.exists() and "so it is vid2's now" in capsys.readouterr().out
+    assert tf.installed_gb_since(log, datetime.now(timezone.utc) - timedelta(days=1)) == before
+    assert setup(text, "--id", "vid2", "--uninstall") == 0       # the last one using it takes it along
+    assert not (setup.models / "vae" / "o.safetensors").exists() and not shared.exists()
+
+
+def test_a_shared_file_stays_with_its_owner_when_the_other_goes_first(setup, capsys):
+    text = catalog_text() + SHARED_TEXT
+    shared = setup.models / "diffusion_models" / "m.safetensors"
+    assert setup(text, "--id", "vid") == 0
+    assert setup(text, "--id", "vid2") == 0
+    assert setup(text, "--id", "vid2", "--uninstall") == 0
+    assert shared.exists() and not (setup.models / "vae" / "o.safetensors").exists()
+    assert setup(text, "--id", "vid", "--uninstall") == 0
+    assert not shared.exists()
