@@ -71,6 +71,7 @@ agent-hub/
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project
     gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
     gitops.py        # (added, GH1) local git for the Git panel: branches, merge into main (GH2)
+    github.py        # (added, GH3) GitHub through gh: link or create the repo, push, pull, secret guard
     social_post.py   # (added, S3 M2) post packages: post.yaml, checks, hashes, Metricool post data
     publish_record.py # (added, S3 M3) a post's approvals and Metricool ids: metricool.json, publish-record.md
     social_schedule.py # (added, S3 M4) the schedule run: Drive links, brief, Metricool result lines
@@ -122,6 +123,7 @@ agent-hub/
     access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
     recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
     tool_catalog.yaml  # (added, 2026-12-03, G2) per capability: free tools to install, paid ones as advice
+    github.yaml      # (added, GH3) new GitHub repos: private or public by default, optional owner (org)
     tool_catalog_accepted.yaml  # (added, 2026-12-04, G4) proposals a person accepted; written by the hub, checked: false
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
@@ -131,7 +133,8 @@ agent-hub/
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
       _assets.html   # asset table + Rescan button; htmx swaps it
-      _git.html      # (added, GH1) the Git tab: branch, uncommitted changes, branch actions
+      _git.html      # (added, GH1) the Git tab: branch, uncommitted changes, branch actions, GitHub (GH3)
+      _github_settings.html # (added, GH3) Settings > Agents and tools: gh found, signed in, account
       _health.html   # adapter and tool availability + Recheck button (Settings > Agents and tools since L3)
       settings.html  # (added, v0.4 L3) Settings: General, Agents and tools, This project
       _play_menu.html # (added, v0.4 L2) the project's Play menu
@@ -1668,6 +1671,33 @@ answering with the redrawn panel.
   `GIT_TERMINAL_PROMPT=0` and a 60-second limit, so git never waits for a
   password. Branch names are read one per line (a name may hold a
   non-breaking space).
+- **GitHub** *(GH3)*: `app/github.py`, under the branch table. GitHub is the
+  remote `origin`; the hub uses the `gh` CLI, which Dan signs in to in a
+  terminal (`gh auth login`, `gh auth setup-git`), and never sees a token.
+  Settings > Agents and tools loads `/settings/github` after the page (gh
+  asks GitHub): found, signed in, account. Not linked: **Create GitHub
+  repo** (`gh repo create <owner/>name --private|--public --source .
+  --remote origin`, then a push; private unless Public is ticked, default
+  and owner from `config/github.yaml`) or **Link** an https/ssh URL (no
+  local paths, other transports or `user:token@`; checked with
+  `ls-remote`, the remote removed again if it can't be reached). Linked:
+  **Push** the checked-out branch to the same name, `-u` the first time,
+  never forced (a rejection says "Pull first"); **Pull** fetches that one
+  branch into `refs/remotes/origin/<b>` and only fast-forwards
+  (`gitops.fast_forward`: git refuses to overwrite local changes, the hub
+  refuses to overwrite ignored files); if both sides moved it says so and
+  the panel shows **Merge GitHub changes** (`gitops.merge_commit`, the same
+  undo-on-conflict as GH2, on a clean tree). The ahead/behind line comes
+  from local refs only, as of the last push or pull; the panel makes no
+  network call when it draws. Network calls get 120 s; `GCM_INTERACTIVE`
+  is `never`, so no credential window opens.
+- **Secret guard** *(GH3)*: before Create and every Push, refuse if a file
+  named `.env`, `.env.*` (not `.example`/`.sample`/`.template`),
+  `client_secret*.json`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*` or
+  `id_ecdsa*` (not `*.pub`) is in the branch, or was added or changed in a
+  commit `origin` doesn't have yet. The message names the file and how to
+  untrack it; a secret in an earlier commit needs that commit rewritten,
+  which the hub never does.
 
 ## Themes
 

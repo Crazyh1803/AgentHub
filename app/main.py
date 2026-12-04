@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, gitops, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
+from app import access, autoclose, gdrive, github, gitops, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, inventory, proposals, research
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
@@ -1259,10 +1259,51 @@ def git_merge(request: Request, project_id: int, name: str = Form("")) -> HTMLRe
                        f"Merged {name} into the default branch, which is checked out now.")
 
 
+@app.post("/projects/{project_id}/git/push", response_class=HTMLResponse)
+def git_push(request: Request, project_id: int) -> HTMLResponse:
+    """GH3: push the checked-out branch to GitHub (never forced)."""
+    return _git_action(request, project_id,
+                       lambda folder: f"Pushed {github.push(folder)} to GitHub.", None)
+
+
+@app.post("/projects/{project_id}/git/pull", response_class=HTMLResponse)
+def git_pull(request: Request, project_id: int) -> HTMLResponse:
+    """GH3: a fast-forward pull; if both sides moved, the panel offers a merge."""
+    return _git_action(request, project_id, github.pull, None)
+
+
+@app.post("/projects/{project_id}/git/merge-remote", response_class=HTMLResponse)
+def git_merge_remote(request: Request, project_id: int) -> HTMLResponse:
+    return _git_action(request, project_id, github.merge_remote, None)
+
+
+@app.post("/projects/{project_id}/git/github/create", response_class=HTMLResponse)
+def github_create(request: Request, project_id: int, name: str = Form(""),
+                  public: str = Form("")) -> HTMLResponse:
+    """GH3: make a GitHub repo (private unless Public is ticked), link it, push."""
+    return _git_action(request, project_id,
+                       lambda folder: "Made the GitHub repo " + github.create_repo(
+                           folder, name, public=bool(public)) + " and pushed this branch.", None)
+
+
+@app.post("/projects/{project_id}/git/github/link", response_class=HTMLResponse)
+def github_link(request: Request, project_id: int, url: str = Form("")) -> HTMLResponse:
+    return _git_action(request, project_id, lambda folder: github.link(folder, url),
+                       "Linked. Push to send this branch to it.")
+
+
+@app.get("/settings/github", response_class=HTMLResponse)
+def github_settings(request: Request) -> HTMLResponse:
+    """The GitHub line of Settings; loaded after the page, since gh asks GitHub."""
+    return templates.TemplateResponse(request, "_github_settings.html",
+                                      {"gh": github.cli_status(), "github_config": github.config()})
+
+
 def _git_action(request: Request, project_id: int, action, notice: str | None) -> HTMLResponse:
-    """Do `action(folder)`, then show `notice`, unless the project is busy,
-    then draw the panel. Runs commit to the checked-out branch, so the
-    branch never moves while one is in progress. Actions come only from the
+    """Do `action(folder)` unless the project is busy, show `notice` (or,
+    with no `notice`, the message `action` returns), then draw the panel.
+    Runs commit to the checked-out branch, so the branch never moves while
+    one is in progress. Actions come only from the
     panel's own htmx buttons, never a cross-site form."""
     if action is not None and not _htmx(request):
         raise HTTPException(status_code=403, detail="Use the Git panel's buttons.")
@@ -1271,6 +1312,7 @@ def _git_action(request: Request, project_id: int, action, notice: str | None) -
     with _admission, closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         context = {"project": project, "error": None, "notice": None, "git": None, "conflicts": [],
+                   "remote": None,
                    "busy": _busy(conn, project_id)}
         claimed = action is not None and not context["busy"]
         if claimed:
@@ -1280,8 +1322,8 @@ def _git_action(request: Request, project_id: int, action, notice: str | None) -
         context["error"] = "A run, plan, pipeline or git action is in progress. Wait for it to finish."
     elif claimed:
         try:
-            action(folder)
-            context["notice"] = notice
+            result = action(folder)
+            context["notice"] = notice if notice is not None else result
         except gitops.GitError as exc:
             context["error"] = str(exc)
             context["conflicts"] = getattr(exc, "files", [])     # a merge conflict (GH2)
@@ -1290,6 +1332,9 @@ def _git_action(request: Request, project_id: int, action, notice: str | None) -
                 _claimed.discard(project_id)
     try:
         context["git"] = gitops.status(folder)
+        context["remote"] = github.remote_state(folder)
+        context["repo_name"] = github.suggested_name(folder)
+        context["github_public"] = github.config()["public"]
     except gitops.GitError as exc:
         context["error"] = context["error"] or f"Could not read git for this folder: {exc}"
     return templates.TemplateResponse(request, "_git.html", context)

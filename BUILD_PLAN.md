@@ -844,7 +844,7 @@ hub never forces and never auto-resolves.
       `_git.html`. Before it (Dan, 2026-12-04): a permanent `uid` per
       project. Tests: `tests/test_gitops.py`, `tests/test_git_panel.py`,
       `tests/test_db.py`
-- [ ] GH3. GitHub link: Settings shows gh found / signed in; Create GitHub
+- [x] GH3. GitHub link: Settings shows gh found / signed in; Create GitHub
       repo (private default) or Link existing URL; Push (`-u` the first
       time), Pull (`--ff-only`, then a separate Merge remote changes).
       Secret guard: refuse while `.env`, `client_secret*.json`, `*.pem`,

@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 # A missing login must fail with a message, never wait for a password.
-_ENV = {"GIT_TERMINAL_PROMPT": "0"}
+_ENV = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
 # git ends records with this. Split and strip on it alone: str.split() and
 # strip() also cut at a non-breaking space, which a branch name may hold.
 NEWLINE = chr(10)
@@ -197,6 +197,68 @@ def merge_into_default(folder: Path, name: str) -> str:
         _merge_failed(folder, exc, name, default, target, tip_before, source_commit,
                       original, original_commit)
     return default
+
+
+def fast_forward(folder: Path, commit: str, label: str) -> None:
+    """Move the checked-out branch forward to `commit` (GH3 pull). Only a
+    fast-forward: git itself refuses if a local change would be overwritten,
+    and the hub refuses if an ignored local file would be."""
+    _check_root(folder)
+    branch = _current(folder)
+    if branch is None:
+        raise GitError("Not on a branch; switch to one first.")
+    unfinished = _unfinished(folder)
+    if unfinished:
+        raise GitError(f"A {unfinished} is not finished in this folder. Finish or abort it "
+                       "in a terminal first.")
+    head = _run(folder, "rev-parse", "--verify", "HEAD").rstrip(NEWLINE)
+    if _try(folder, "merge-base", "--is-ancestor", head, commit) is None:
+        raise GitError(f"{label} is not ahead of {branch}, so it can't be a fast-forward.")
+    _refuse_ignored_in_the_way(folder, label, head, commit)
+    _run(folder, "merge", "--ff-only", "--no-overwrite-ignore", commit)
+
+
+def merge_commit(folder: Path, commit: str, label: str) -> str:
+    """Merge `commit` (called `label` in messages) into the checked-out
+    branch, for GitHub changes this branch doesn't have (GH3). The same
+    care as merge_into_default(): a clean tree, ignored files left alone,
+    a stopped merge undone with its conflicting files listed. Returns the branch."""
+    _check_root(folder)
+    branch = _current(folder)
+    if branch is None:
+        raise GitError("Not on a branch; switch to one first.")
+    unfinished = _unfinished(folder)
+    if unfinished:
+        raise GitError(f"A {unfinished} is not finished in this folder. Finish or abort it "
+                       "in a terminal first.")
+    if _changes(folder):
+        raise GitError("There are uncommitted changes. Commit them, or save them with a "
+                       "branch switch, before merging.")
+    target = f"refs/heads/{branch}"
+    tip_before = _run(folder, "rev-parse", "--verify", target).rstrip(NEWLINE)
+    if _try(folder, "merge-base", "--is-ancestor", commit, tip_before) is not None:
+        raise GitError(f"{branch} already has everything in {label}; nothing to merge.")
+    _refuse_ignored_in_the_way(folder, label, tip_before, commit)
+    try:
+        _run(folder, "merge", "--no-edit", "--no-overwrite-ignore",
+             "-m", f"hub: merge {label} into {branch}", commit,
+             env={"GIT_MERGE_AUTOEDIT": "no"})
+    except GitError as exc:
+        _merge_failed(folder, exc, label, branch, target, tip_before, commit, branch, tip_before)
+    return branch
+
+
+def run(folder: Path, *args: str, timeout: int = TIMEOUT_S) -> str:
+    """git's output (for app/github.py); GitError if it failed."""
+    return _run(folder, *args, timeout=timeout)
+
+
+def current_branch(folder: Path) -> str | None:
+    return _current(folder)
+
+
+def check_root(folder: Path) -> None:
+    _check_root(folder)
 
 
 def _refuse_ignored_in_the_way(folder: Path, name: str, tip: str, source_commit: str) -> None:
@@ -588,17 +650,18 @@ def _try(folder: Path, *args: str, env: dict | None = None) -> str | None:
         return None
 
 
-def _run(folder: Path, *args: str, env: dict | None = None, stdin: str | None = None) -> str:
+def _run(folder: Path, *args: str, env: dict | None = None, stdin: str | None = None,
+         timeout: int = TIMEOUT_S) -> str:
     git = shutil.which("git")
     if git is None:
         raise GitError("git was not found on PATH.")
     try:
         result = subprocess.run(
             [git, *args], cwd=folder, capture_output=True, text=True, encoding="utf-8", input=stdin,
-            errors="replace", shell=False, env={**os.environ, **_ENV, **(env or {})}, timeout=TIMEOUT_S,
+            errors="replace", shell=False, env={**os.environ, **_ENV, **(env or {})}, timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        raise GitError(f"git {args[0]} took over {TIMEOUT_S} seconds and was stopped.")
+        raise GitError(f"git {args[0]} took over {timeout} seconds and was stopped.")
     except OSError as exc:      # the folder is gone, or git can't start
         raise GitError(f"git {args[0]} could not run in {folder}: {exc}")
     if result.returncode != 0:

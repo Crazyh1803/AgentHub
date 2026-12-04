@@ -253,3 +253,49 @@ def test_merge_button_merges_and_a_conflict_lists_its_files(client, settings):
 def test_merge_is_htmx_only(client, settings):
     make_project(client, settings)
     assert client.post("/projects/1/git/merge", data={"name": "x"}).status_code == 403
+
+
+# --- GH3: GitHub ----------------------------------------------------------------
+
+def test_panel_offers_create_and_link_when_not_linked(client, settings):
+    make_project(client, settings)
+    panel = client.get("/projects/1/git")
+    assert "Not linked to GitHub" in panel.text
+    assert 'hx-post="/projects/1/git/github/create"' in panel.text
+    assert 'value="MyGame"' in panel.text
+    assert 'name="public"' in panel.text and "checked" not in panel.text.split('name="public"')[1][:40]
+
+
+def test_push_and_pull_through_the_panel(client, settings, tmp_path):
+    folder = make_project(client, settings)
+    bare = tmp_path / "hub.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    git(folder, "remote", "add", "origin", str(bare))
+    branch = git(folder, "branch", "--show-current")
+    response = client.post("/projects/1/git/push", headers=HTMX)
+    assert f"Pushed {branch} to GitHub." in response.text
+    assert git(bare, "rev-parse", branch) == git(folder, "rev-parse", "HEAD")
+    assert "in step with GitHub" in response.text
+    response = client.post("/projects/1/git/pull", headers=HTMX)
+    assert "up to date with GitHub" in response.text
+
+
+def test_github_actions_are_htmx_only(client, settings):
+    make_project(client, settings)
+    for path in ("push", "pull", "merge-remote", "github/create", "github/link"):
+        assert client.post(f"/projects/1/git/{path}").status_code == 403
+
+
+def test_a_bad_link_url_is_shown(client, settings):
+    make_project(client, settings)
+    response = client.post("/projects/1/git/github/link", headers=HTMX, data={"url": "C:/repos/x"})
+    assert 'class="error"' in response.text and "https or ssh URL" in response.text
+
+
+def test_settings_shows_the_github_cli(client, monkeypatch):
+    from app import github
+    monkeypatch.setattr(github, "cli_status",
+                        lambda: {"found": True, "signed_in": False, "account": None, "detail": ""})
+    page = client.get("/settings/github")
+    assert "gh auth login" in page.text
+    assert 'hx-get="/settings/github"' in client.get("/settings?tab=agents").text

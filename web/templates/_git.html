@@ -1,4 +1,4 @@
-{# The project's Git panel (GH1): branches; GH2: merge into main. Every action swaps this section;
+{# The project's Git panel (GH1): branches; GH2: merge into main; GH3: GitHub. Every action swaps this section;
    while the project is busy it redraws itself every 5 s until the work ends. #}
 <section id="git" class="panel"{% if busy %} hx-get="/projects/{{ project.id }}/git" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
   <h2>Git</h2>
@@ -62,5 +62,41 @@
     <button type="submit" {% if busy %}disabled{% endif %}>Create and switch</button>
   </form>
   <p class="muted">Uncommitted changes come along to the new branch.</p>
+  {% if remote is not none %}
+  <h3>GitHub</h3>
+  {% if remote.url %}
+  <p>Linked to {% if remote.web_url %}<a href="{{ remote.web_url }}" target="_blank" rel="noopener">{{ remote.web_url }}</a>{% else %}<code>{{ remote.url }}</code>{% endif %}.
+    {% if git.branch %}<span class="muted">
+      {% if not remote.on_remote %}· {{ git.branch }} is not on GitHub yet
+      {% elif remote.ahead or remote.behind %}· {{ remote.ahead }} commit{{ "" if remote.ahead == 1 else "s" }} to push, {{ remote.behind }} to pull (as of the last push or pull)
+      {% else %}· in step with GitHub as of the last push or pull{% endif %}
+    </span>{% endif %}
+  </p>
+  <p class="git-remote">
+    <button type="button" {% if busy or not git.branch %}disabled{% endif %}
+            hx-post="/projects/{{ project.id }}/git/push" hx-target="#git" hx-swap="outerHTML">Push {{ git.branch or "" }}</button>
+    <button type="button" class="quiet" {% if busy or not git.branch or not remote.on_remote %}disabled{% endif %}
+            hx-post="/projects/{{ project.id }}/git/pull" hx-target="#git" hx-swap="outerHTML">Pull</button>
+    {% if remote.ahead and remote.behind %}
+    <button type="button" class="quiet" {% if busy or git.changes %}disabled{% endif %}
+            {% if git.changes %}title="Commit or save the uncommitted changes first"{% endif %}
+            hx-post="/projects/{{ project.id }}/git/merge-remote" hx-target="#git" hx-swap="outerHTML"
+            hx-confirm="Merge GitHub's {{ git.branch }} into yours? On a conflict the hub undoes the merge and lists the files.">Merge GitHub changes</button>
+    {% endif %}
+  </p>
+  {% else %}
+  <p class="muted">Not linked to GitHub. Making a repo needs the GitHub CLI signed in (Settings, Agents and tools).</p>
+  <form class="git-new" hx-post="/projects/{{ project.id }}/git/github/create" hx-target="#git" hx-swap="outerHTML"
+        hx-confirm="Make a GitHub repo for this project and push {{ git.branch or 'this branch' }} to it?">
+    <label class="inline">Repo name <input name="name" value="{{ repo_name }}" required {% if busy %}disabled{% endif %}></label>
+    <label class="inline"><input type="checkbox" name="public" value="1" {% if github_public %}checked{% endif %} {% if busy %}disabled{% endif %}> Public</label>
+    <button type="submit" {% if busy or not git.branch %}disabled{% endif %}>Create GitHub repo</button>
+  </form>
+  <form class="git-new" hx-post="/projects/{{ project.id }}/git/github/link" hx-target="#git" hx-swap="outerHTML">
+    <label class="inline">Or link an existing repo <input name="url" placeholder="https://github.com/you/my-game.git" required {% if busy %}disabled{% endif %}></label>
+    <button type="submit" class="quiet" {% if busy %}disabled{% endif %}>Link</button>
+  </form>
+  {% endif %}
+  {% endif %}
   {% endif %}
 </section>
