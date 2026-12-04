@@ -116,3 +116,19 @@ def test_a_task_is_refused_while_a_git_action_holds_the_branch(client, settings,
         git_thread.join(5)
     response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
     assert "HX-Redirect" in response.headers
+
+
+def test_save_and_switch_sends_the_confirmed_branch(client, settings):
+    folder = make_project(client, settings)
+    first = git(folder, "branch", "--show-current")
+    client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "other"})
+    client.post(headers=HTMX, url="/projects/1/git/switch", data={"name": first})
+    (folder / "notes" / "n.md").write_text("n", encoding="utf-8")
+    panel = client.get("/projects/1/git").text
+    assert f'"from": "{first}"' in panel
+    response = client.post(headers=HTMX, url="/projects/1/git/switch",
+                           data={"name": "other", "save": "1", "from": "someone-else"})
+    assert "nothing was saved" in response.text
+    response = client.post(headers=HTMX, url="/projects/1/git/switch",
+                           data={"name": "other", "save": "1", "from": first})
+    assert "Switched to other" in response.text

@@ -1591,6 +1591,9 @@ answering with the redrawn panel.
   untouched; after the commit `read-tree HEAD` updates it under git's lock.
   Uncommitted changes are counted with `status -z --untracked-files=all`,
   whatever the repo's `status.showUntrackedFiles`.
+- Switching never replaces an ignored file (a local `.env`) that the other
+  branch tracks (`--no-overwrite-ignore`). Save and switch sends the branch
+  its confirm named; if the checkout changed since, nothing is saved.
 - **Requests**: actions are htmx-only (`HX-Request`), like the plan buttons,
   so a cross-site form can't skip the panel's confirms.
 - **Delete**: only a branch whose commits are all in the default branch or

@@ -248,3 +248,27 @@ def test_untracked_files_count_even_when_the_repo_hides_them(repo):
 def test_a_rename_counts_once(repo):
     git(repo, "mv", "a.txt", "b.txt")
     assert gitops.status(repo)["changes"] == 1
+
+
+def test_switch_never_replaces_an_ignored_file(repo):
+    git(repo, "switch", "-qc", "tracks-env")
+    (repo / ".env").write_text("from branch", encoding="utf-8")
+    git(repo, "add", ".env")
+    git(repo, "commit", "-qm", "env")
+    git(repo, "switch", "-q", "main")
+    (repo / ".gitignore").write_text(".env" + chr(10), encoding="utf-8")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "ignore")
+    (repo / ".env").write_text("my secret", encoding="utf-8")
+    with pytest.raises(GitError):
+        gitops.switch_branch(repo, "tracks-env")
+    assert (repo / ".env").read_text(encoding="utf-8") == "my secret"
+
+
+def test_a_stale_confirm_saves_nothing(repo):
+    git(repo, "branch", "other")
+    git(repo, "switch", "-qc", "moved")
+    (repo / "a.txt").write_text("dirty", encoding="utf-8")
+    with pytest.raises(GitError, match="changed to 'moved'"):
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    assert git(repo, "log", "-1", "--format=%s") == "first"

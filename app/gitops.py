@@ -65,10 +65,13 @@ def create_branch(folder: Path, name: str) -> None:
     _run(folder, "switch", "-c", name)
 
 
-def switch_branch(folder: Path, name: str, save_first: bool = False) -> None:
+def switch_branch(folder: Path, name: str, save_first: bool = False,
+                  expected_from: str | None = None) -> None:
     """Check out another branch. With uncommitted changes this refuses,
     unless `save_first`: then they are committed on the current branch
-    (never on a detached HEAD, where the commit would be left behind)."""
+    (never on a detached HEAD, where the commit would be left behind).
+    `expected_from`: the branch the user confirmed saving on; a save on any
+    other is refused."""
     _check_root(folder)
     if name not in _branches(folder):
         raise GitError(f"There is no branch named '{name}'.")
@@ -79,11 +82,16 @@ def switch_branch(folder: Path, name: str, save_first: bool = False) -> None:
     if _changes(folder):
         if not save_first:
             raise GitError("There are uncommitted changes. Save them first, then switch.")
-        if _current(folder) is None:
+        current = _current(folder)
+        if current is None:
             raise GitError("Not on a branch, so there is nowhere to save the changes. "
                            "Create a new branch first; the changes come along.")
+        if expected_from is not None and current != expected_from:
+            raise GitError(f"The branch changed to '{current}' since the panel was drawn; "
+                           "nothing was saved. Look again, then retry.")
         _save(folder, f"hub: save before switching to {name}")
-    _run(folder, "switch", name)
+    # Never replace an ignored file (a local .env...) that the other branch tracks.
+    _run(folder, "switch", "--no-overwrite-ignore", name)
 
 
 def _changes(folder: Path) -> int:

@@ -1230,9 +1230,12 @@ def git_new_branch(request: Request, project_id: int, name: str = Form("")) -> H
 
 @app.post("/projects/{project_id}/git/switch", response_class=HTMLResponse)
 def git_switch(request: Request, project_id: int, name: str = Form(""),
-               save: str = Form("")) -> HTMLResponse:
+               save: str = Form(""), from_branch: str = Form("", alias="from")) -> HTMLResponse:
+    """With `save`, `from` is the branch the confirm named: the save only
+    happens on that one."""
     return _git_action(request, project_id,
-                       lambda folder: gitops.switch_branch(folder, name, save_first=bool(save)),
+                       lambda folder: gitops.switch_branch(folder, name, save_first=bool(save),
+                                                           expected_from=from_branch or None),
                        f"Switched to {name}.")
 
 
