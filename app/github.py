@@ -71,6 +71,8 @@ def cli_status() -> dict:
         result = _gh(["auth", "status", "--hostname", "github.com"], cwd=None, check=False)
     except GitHubError as exc:
         return {"found": True, "signed_in": False, "account": None, "detail": str(exc)}
+    if result.returncode == 124:     # stopped: say so, not a line it printed first
+        return {"found": True, "signed_in": False, "account": None, "detail": result.stderr}
     text = (result.stdout + result.stderr).strip()
     account = re.search(r"account (\S+)", text)
     return {"found": True, "signed_in": result.returncode == 0,
@@ -160,6 +162,9 @@ def create_repo(folder: Path, name: str, public: bool = False) -> str:
     if result.returncode != 0:
         error = (result.stderr or result.stdout).strip() or "gh repo create failed."
         if page:    # gh prints the new repo's address once it exists, before linking it
+            if _try(folder, "remote", "get-url", REMOTE) is not None:
+                raise RepoMade(f"gh made and linked the repo {page}, then failed: {error} "
+                               "Push from the Git panel.")
             raise RepoMade(f"gh made the repo {page}, then failed: {error} Use Link existing "
                            "repo with its URL.")
         raise GitHubError(error)
