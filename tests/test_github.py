@@ -451,3 +451,16 @@ def test_a_fetch_during_the_push_keeps_its_tracking_value(linked, hub, monkeypat
     assert "could not be set" in message
     assert git(linked, "for-each-ref", "refs/remotes/origin/main") == ""
     assert first
+
+
+def test_gh_is_always_pointed_at_github_com(monkeypatch):
+    seen = {}
+
+    def run(cmd, **kwargs):
+        seen.update(kwargs["env"])
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(github.shutil, "which",
+                        lambda name, real=shutil.which: "/bin/gh" if name == "gh" else real(name))
+    monkeypatch.setattr(github.subprocess, "run", run)
+    github._gh(["repo", "view"], cwd=None)
+    assert seen["GH_HOST"] == "github.com"

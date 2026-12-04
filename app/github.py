@@ -373,7 +373,8 @@ def _gh(args: list[str], cwd: Path | None, check: bool = True) -> subprocess.Com
     if gh is None:
         raise GitHubError("The GitHub CLI (gh) was not found. Install it, then run "
                           "`gh auth login` in a terminal.")
-    env = {**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1",
+    # GH_HOST: every gh call is about github.com, whatever gh's own default host.
+    env = {**os.environ, "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1",
            "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
     try:
         result = subprocess.run([gh, *args], cwd=cwd, capture_output=True, text=True,

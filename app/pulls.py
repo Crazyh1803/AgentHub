@@ -145,7 +145,7 @@ def _refuse_if_open(folder: Path, repo: dict, branch: str) -> None:
     # which a rename doesn't change.
     owner = repo["slug"].split("/", 1)[0]
     head = urllib.parse.quote(f"{owner}:{branch}", safe="")
-    result = github._gh(["api", "--paginate",
+    result = github._gh(["api", "--hostname", "github.com", "--paginate",
                          f"repos/{repo['slug']}/pulls?state=open&head={head}&per_page=100",
                          "--jq", ".[].head.repo.node_id"], cwd=folder)
     ids = [line.strip() for line in result.stdout.split(chr(10)) if line.strip()]

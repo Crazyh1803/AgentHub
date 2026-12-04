@@ -57,7 +57,9 @@ class FakeGh:
     def __call__(self, args, cwd, check=True):
         self.calls.append(args)
         if args[0] == "api":                     # open pull requests by owner:branch
-            assert "--paginate" in args
+            assert args[:4] == ["api", "--hostname", "github.com", "--paginate"]
+            assert args[-2:] == ["--jq", ".[].head.repo.node_id"]
+            args = ["api", "--paginate", *args[4:]]
             query = urllib.parse.parse_qs(args[2].split("?", 1)[1])
             owner, branch = query["head"][0].split(":", 1)
             assert owner == self.slug.split("/")[0] and query["state"] == ["open"]
