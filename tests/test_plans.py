@@ -1,10 +1,12 @@
 """Plans (v0.4 steps 3-5): the plan file, running it, and the plan pages."""
 
 import json
+import re
 from contextlib import closing
 from datetime import datetime, timezone
 
 import pytest
+import yaml
 from conftest import FakeAgent, FakeTool
 
 from app import limits, main, planner, plans
@@ -1025,3 +1027,129 @@ def test_a_step_that_ran_is_matched_with_what_it_needs(auto_hub, settings):
     auto_hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
     steps = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"]
     assert [s["status"] for s in steps] == ["done", "pending"]
+
+
+# ---------- tool research (G4) ----------
+
+SHA = "b" * 64
+REPLY = f"""Here is what I found.
+
+```yaml
+id: vidgen-2
+what: a small video model
+source: https://huggingface.co/org/vidgen-2
+licence: Apache-2.0
+method: comfy_models
+files:
+  - url: https://huggingface.co/org/vidgen-2/resolve/main/v.safetensors
+    to: diffusion_models/vidgen-2.safetensors
+    size_gb: 2
+    sha256: {SHA}
+becomes: faketool mode=video
+```
+
+```yaml
+id: nohash
+what: missing its hash
+source: https://example.org/nohash
+licence: MIT
+method: comfy_models
+files:
+  - url: https://example.org/n.bin
+    to: diffusion_models/n.bin
+    size_gb: 1
+```
+"""
+
+PAID_ONLY = """
+video_generation:
+  paid:
+    - {id: cloudvid, what: a cloud video service, cost: per second}
+"""
+
+
+class Researcher(FakeAgent):
+    """Claude Code answering a G4 research brief."""
+
+    def run(self, brief, workdir):
+        type(self).last_brief, type(self).last_args = brief, list(self.run_args)
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1,
+                         exit_code=0, stdout=REPLY, stderr="")
+
+
+@pytest.fixture
+def research_hub(installer_hub, monkeypatch, tmp_path):
+    catalog, accepted = tmp_path / "paid-catalog.yaml", tmp_path / "accepted.yaml"
+    catalog.write_text(PAID_ONLY, encoding="utf-8")
+    real_load = main.toolfinder.load_catalog
+    monkeypatch.setattr(main.toolfinder, "load_catalog", lambda path=None, accepted=accepted: real_load(catalog, accepted))
+    monkeypatch.setattr(main.toolfinder, "ACCEPTED_FILE", accepted)
+
+    def researcher(adapter, model, timeout_s):
+        agent = Researcher()
+        agent.model, agent.run_args = model, list(main.research.RUN_ARGS)
+        Researcher.model = model
+        return agent
+    monkeypatch.setattr(main.research, "adapter_for", researcher)
+    return installer_hub
+
+
+def test_a_needs_step_with_no_free_tool_offers_research_and_lists_proposals(research_hub, settings, tmp_path):
+    plan_id, page = _needs_plan(research_hub)
+    assert "Look for a free tool (uses tokens)" in page
+    response = research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX)
+    assert response.headers["HX-Redirect"].startswith("/runs/")
+    assert "Find at most 3 free, locally run tools for this capability: video_generation" in Researcher.last_brief
+    assert "cloudvid" in Researcher.last_brief and "MIT, Apache-2.0" in Researcher.last_brief
+    assert Researcher.model == "sonnet"
+    notes = (next(settings.projects_root.glob("*")) / "notes" / "tool-proposals.md").read_text(encoding="utf-8")
+    assert "vidgen-2" in notes and "nohash" in notes
+    page = research_hub.get(f"/projects/1/plans/{plan_id}").text
+    assert "Accept vidgen-2" in page and "Accept nohash<" not in page
+    assert "Can't accept: File 1 sha256 must have 64 hexadecimal characters.<" in page
+
+
+def test_accepting_a_proposal_adds_it_unchecked_and_offers_its_install(research_hub, settings, tmp_path):
+    plan_id, _ = _needs_plan(research_hub)
+    research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX)
+    page = research_hub.get(f"/projects/1/plans/{plan_id}").text
+    key = re.search(r'/proposals/([^"]+)"', page).group(1)
+    page = research_hub.post(f"/projects/1/plans/{plan_id}/proposals/{key}", headers=HX).text
+    accepted = yaml.safe_load((tmp_path / "accepted.yaml").read_text(encoding="utf-8"))
+    entry = accepted["video_generation"]["free"][0]
+    assert entry["id"] == "vidgen-2" and entry["checked"] is False
+    assert "Install vidgen-2 (free, 2 GB, Apache-2.0)" in page
+    assert "Not automatic:" in page and "Accept vidgen-2" not in page
+
+
+def test_research_and_accept_only_from_the_plan_page(research_hub):
+    plan_id, _ = _needs_plan(research_hub)
+    assert research_hub.post(f"/projects/1/plans/{plan_id}/research/1").status_code == 403
+    assert research_hub.post(f"/projects/1/plans/{plan_id}/proposals/1-vidgen-2").status_code == 403
+
+
+def test_a_proposal_with_problems_is_refused(research_hub):
+    plan_id, _ = _needs_plan(research_hub)
+    research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX)
+    page = research_hub.get(f"/projects/1/plans/{plan_id}").text
+    run_id = re.search(r'/proposals/(\d+)-', page).group(1)
+    page = research_hub.post(f"/projects/1/plans/{plan_id}/proposals/{run_id}-nohash", headers=HX).text
+    assert "nohash can&#39;t be accepted" in page
+
+
+def test_no_research_offer_without_claude_code(research_hub, monkeypatch):
+    monkeypatch.setattr(main, "health", {"claude_code": False, "codex": True, "ollama": True})
+    _, page = _needs_plan(research_hub)
+    assert "Look for a free tool" not in page
+
+
+def test_the_research_run_can_only_search_and_fetch():
+    from app import research
+    args = research.RUN_ARGS
+    assert args[args.index("--permission-mode") + 1] == "default"
+    assert args[args.index("--allowedTools") + 1] == "WebSearch,WebFetch"
+    original = FakeAgent()
+    original.run_args = ["-p", "--permission-mode", "acceptEdits"]
+    copy_ = research.adapter_for(original, "sonnet", 60)
+    assert copy_.run_args == args and copy_.model == "sonnet" and original.run_args[-1] == "acceptEdits"

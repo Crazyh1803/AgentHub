@@ -30,7 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
-from app import install as installer_cli, inventory
+from app import install as installer_cli, inventory, proposals, research
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
@@ -961,6 +961,57 @@ def install_for_plan(request: Request, background: BackgroundTasks, project_id: 
     return templates.TemplateResponse(request, "_plan.html", context)
 
 
+@app.post("/projects/{project_id}/plans/{plan_id}/research/{number}")
+def research_for_plan(request: Request, background: BackgroundTasks, project_id: int, plan_id: int,
+                      number: int) -> Response:
+    """Look for a free tool (G4, uses tokens): an agent searches the web for
+    what a `needs tool` step needs, and its proposals go to the notes."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if not _htmx(request):      # only the plan page's button, not a cross-site form
+        raise HTTPException(status_code=403, detail="Start it from the plan page")
+    plan = _plan_or_404(project, plan_id)
+    capability = _research_offers(plan).get(number)
+    if capability is None:
+        error = f"Step {number} has nothing to look for now. Press Recheck."
+    else:
+        run_id, error = _start_research(background, project, capability)
+        if run_id is not None:
+            return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
+@app.post("/projects/{project_id}/plans/{plan_id}/proposals/{key}", response_class=HTMLResponse)
+def accept_proposal(request: Request, project_id: int, plan_id: int, key: str) -> HTMLResponse:
+    """Accept a G4 proposal: it goes into config/tool_catalog_accepted.yaml
+    (checked: false, so never installed by itself) and the plan is checked
+    again, so its Install button can show."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if not _htmx(request):
+        raise HTTPException(status_code=403, detail="Accept it from the plan page")
+    plan = _plan_or_404(project, plan_id)
+    found = next((p for offers in _proposal_offers(project, plan).values() for p in offers
+                  if p["key"] == key), None)
+    error = None
+    if found is None:
+        error = "That proposal isn't on this plan now."
+    elif found["problems"]:
+        error = f"{found['id']} can't be accepted: {' '.join(found['problems'])}"
+    elif plan["status"] != plans.DRAFT:
+        error = "Accept it while the plan is a draft."
+    else:
+        try:
+            proposals.accept(found["entry"], found["capability"], toolfinder.ACCEPTED_FILE, plans.now())
+            plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
+            plans.write_plan(Path(project["path"]), plan_id, plan)
+        except (ValueError, OSError, planner.PlanError) as exc:
+            error = str(exc)
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
 @app.post("/projects/{project_id}/plans/{plan_id}/run", response_class=HTMLResponse)
 def run_plan(request: Request, background: BackgroundTasks, project_id: int, plan_id: int) -> HTMLResponse:
     """Approve a draft plan and run it (v0.4 step 5)."""
@@ -1832,6 +1883,87 @@ def _install_offers(plan: dict) -> dict[int, dict]:
     return offers
 
 
+def _research_offers(plan: dict) -> dict[int, str]:
+    """For each pending `needs tool` step whose catalog has no free option
+    that fits or is installed: what an agent could look for (G4). Only
+    while Claude Code, the agent that can search the web, is up."""
+    if research.AGENT not in _agents_up():
+        return {}
+    catalog, finder = toolfinder.load_catalog(), toolfinder.load_settings()
+    offers = {}
+    for step in plan["steps"]:
+        if step["verdict"] == planner.NEEDS and step.get("needs") and step["status"] == plans.PENDING:
+            found = toolfinder.resolve(step["needs"], catalog, finder, toolfinder.machine)
+            if found.kind in (toolfinder.NONE, toolfinder.NO_FIT):
+                offers[step["number"]] = step["needs"]
+    return offers
+
+
+def _proposal_offers(project, plan: dict) -> dict[int, list[dict]]:
+    """For each pending `needs tool` step: the proposals in the project's
+    notes for what it needs, not in the catalog yet, each with its problems."""
+    needing = {s["number"]: s["needs"] for s in plan["steps"]
+               if s["verdict"] == planner.NEEDS and s.get("needs") and s["status"] == plans.PENDING}
+    if not needing:
+        return {}
+    found = proposals.read_notes(Path(project["path"]) / research.NOTES)
+    if not found:
+        return {}
+    catalog = toolfinder.load_catalog()
+    known = {option.id for options in catalog.values() for option in options}
+    offers = {}
+    for number, capability in needing.items():
+        for proposal in found:
+            entry = proposal.entry
+            if proposal.capability != capability or entry.get("id") in known:
+                continue
+            files = entry.get("files") if isinstance(entry.get("files"), list) else []
+            size = sum(f.get("size_gb") or 0 for f in files if isinstance(f, dict)
+                       and isinstance(f.get("size_gb"), (int, float)))
+            offers.setdefault(number, []).append({
+                "key": proposal.key, "id": str(entry.get("id")), "capability": capability, "entry": entry,
+                "what": str(entry.get("what") or ""), "licence": str(entry.get("licence") or "unknown"),
+                "source": str(entry.get("source") or ""), "size_gb": size, "run_id": proposal.run_id,
+                "problems": proposals.check(entry, catalog),
+            })
+    return offers
+
+
+def _start_research(background: BackgroundTasks, project, capability: str) -> tuple[int | None, str | None]:
+    """Start a G4 research run in the project: (run id, None) or (None, why not)."""
+    adapter = adapters.get(research.AGENT)
+    if adapter is None or research.AGENT not in _agents_up():
+        return None, "Claude Code isn't available now, and it is the agent that can search the web."
+    finder, rules = toolfinder.load_settings(), toolfinder.load_auto_rules()
+    model = research.load_settings().model
+    folder = Path(project["path"])
+    catalog = toolfinder.load_catalog()
+    text = research.brief(capability, toolfinder.machine(finder.comfyui_models), finder.min_free_gb,
+                          rules.licences, catalog)
+    with closing(connect(settings.db_path)) as conn:
+        if _busy(conn, project["id"]):
+            return None, "This project already has a run in progress. Wait for it to finish."
+        task_id = create_task(conn, project["id"], f"Look for a free tool: {capability}",
+                              f"G4 research for {capability}", "other", research.AGENT, None)
+        run_id = start_run(conn, task_id, research.AGENT, model)
+    runner = research.adapter_for(adapter, model, run_timeout_s(research.AGENT, CAPABILITIES_FILE))
+    background.add_task(_research_and_record, run_id, project["id"], runner, text, folder, capability)
+    return run_id, None
+
+
+def _research_and_record(run_id: int, project_id: int, runner, text: str, folder: Path,
+                         capability: str) -> None:
+    """The background job: the research run, then its proposals in the notes."""
+    execute_run(settings.db_path, run_id, runner, text, folder,
+                f"G4 research for {capability}: web search and fetch only, no file edits")
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+        plans.rest_if_limited(run, load_routing(ROUTING_FILE)["rest_minutes"])
+    if run is not None and run["exit_code"] == 0 and folder.is_dir():
+        research.record(run["stdout"] or "", capability, run_id, toolfinder.load_catalog(),
+                        folder / research.NOTES, plans.now())
+
+
 def _add_finder_notes(steps: list, folder: Path, drivers: dict) -> None:
     """A step that needs a tool nobody here has gets what the catalog says
     (G2): installed already, a free option to install, why the free ones
@@ -2163,6 +2295,8 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "plan": plan,
         "costs": costs,
         "installs": _install_offers(plan),
+        "research": _research_offers(plan) if plan["status"] == plans.DRAFT else {},
+        "proposals": _proposal_offers(project, plan) if plan["status"] == plans.DRAFT else {},
         "agents_up": _agents_up(),
         "no_reviewer": NO_REVIEWER,
         "review_warning": (finals and plan["status"] == plans.DRAFT and len(_agents_up()) < 2),

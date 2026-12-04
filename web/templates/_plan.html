@@ -73,6 +73,19 @@
             {% if offer.why %}<span class="muted">Not automatic: {{ offer.why|join("; ") }}.</span>
             {% else %}<span class="muted">Or leave it: the hub installs it by itself when the step runs.</span>{% endif %}
             {% endif %}
+            {% for p in proposals.get(n, []) %}
+            <br><span class="muted">Proposed (run #{{ p.run_id }}): <strong>{{ p.id }}</strong>, {{ p.what }};
+              {{ p.licence }}, {{ "%g"|format(p.size_gb) }} GB{% if p.source %}, source {{ p.source }}{% endif %}.</span>
+            {% if p.problems %}<span class="failed">Can't accept: {{ p.problems|join(" ") }}</span>
+            {% else %}<button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/proposals/{{ p.key }}"
+                    hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
+                    hx-confirm="Add {{ p.id }} to config/tool_catalog_accepted.yaml? Check its source and licence first. It stays unchecked, so it is never installed by itself.">Accept {{ p.id }}</button>{% endif %}
+            {% endfor %}
+            {% if research.get(n) %}
+            <br><button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/research/{{ n }}"
+                    hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
+                    hx-confirm="Claude Code searches the web for a free tool for {{ research[n] }} (uses tokens). Its proposals go to notes/tool-proposals.md; nothing is installed.">Look for a free tool (uses tokens)</button>
+            {% endif %}
           {% elif step.verdict == "moved to agent" and not ran %}<span class="failed">moved to an agent: {{ step.note }}</span>
           {% elif step.note %}<span class="muted">{{ step.note }}</span>
           {% else %}<span class="muted">ok</span>{% endif %}

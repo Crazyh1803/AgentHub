@@ -21,6 +21,13 @@ tool_install:
   tools_root: C:/AI/hub-tools       # where other installed tools go
   min_free_gb: 30                   # disk always left free after an install
 
+# Tool research (G4): "Look for a free tool" on a plan step asks Claude Code
+# (web search and fetch only) for catalog entries. Proposals go to the
+# project's notes/tool-proposals.md; Accept adds one, unchecked, to
+# config/tool_catalog_accepted.yaml.
+tool_research:
+  model: sonnet                     # a cheap model is enough to look things up
+
 # The Tools & disk panel (G7, Settings): what is installed and whether it
 # is worth its space. Scanned on demand and when older than scan_hours.
 inventory:

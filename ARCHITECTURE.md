@@ -60,6 +60,8 @@ agent-hub/
     toolfinder.py    # (added, 2026-12-03, G2) the tool catalog: installed, free to install, doesn't fit, paid
     install.py       # (added, 2026-12-03, G3) installs or uninstalls one catalog option, as its own process
     inventory.py     # (added, 2026-12-03, G7) what is installed, its size, last use and verdict; read-only
+    proposals.py     # (added, 2026-12-04, G4) reads, checks and records tool proposals from an agent's reply
+    research.py      # (added, 2026-12-04, G4) the web-research run's brief and its locked-down Claude Code
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
     quality.py       # (added, v0.4 step 6b) the speed/quality setting
     play.py          # (added, v0.4 W3) which project files the Play button may serve
@@ -119,6 +121,7 @@ agent-hub/
     access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
     recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
     tool_catalog.yaml  # (added, 2026-12-03, G2) per capability: free tools to install, paid ones as advice
+    tool_catalog_accepted.yaml  # (added, 2026-12-04, G4) proposals a person accepted; written by the hub, checked: false
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
@@ -1095,6 +1098,30 @@ form posts what was asked too, `plans._same()` matches a step that ran by
 it, and picking a worker such as an agent drops the routing,
 `plans.unroute()`); such a plan starts only from the plan page (htmx), not
 a cross-site form; Stop during the install cancels the step.
+
+**Tool research** *(added, 2026-12-04, G4)*: a pending `needs tool` step
+whose catalog has no free option that fits (`resolve()` gives `none` or
+`free, doesn't fit`) shows **Look for a free tool (uses tokens)** while
+Claude Code is up (`main._research_offers()`, route
+`POST /projects/<id>/plans/<plan>/research/<step>`, htmx only). It starts a
+run of the project with Claude Code (`research.AGENT`), model
+`tool_research.model` in settings.yaml, and `research.RUN_ARGS`:
+`--permission-mode default --allowedTools WebSearch,WebFetch`, so it can
+search and read the web but not edit files or run commands; no access
+grants or agent tools. `research.brief()` gives it the capability, the
+machine's limits, the allowed licences, the catalog format and the ids
+already known. After the run, `research.record()` takes up to 3 yaml
+blocks from its reply (`proposals.extract()`), checks each
+(`proposals.check()`) and appends them to the project's
+`notes/tool-proposals.md`. The plan page lists a draft's proposals for that
+capability not yet in the catalog (`main._proposal_offers()`), each with
+what is wrong with it or **Accept** (route
+`POST .../proposals/<run>-<id>`, htmx only, checked again), which writes
+it to `config/tool_catalog_accepted.yaml` (`proposals.accept()`, always
+`checked: false`) and rechecks the plan, so the G3 Install button shows.
+`toolfinder.load_catalog()` merges that file after the reviewed catalog
+(reviewed ids win). An accepted entry is never installed by itself until a
+person checks it.
 
 **Tools & disk** *(added, 2026-12-03, G7)*: a Settings tab (`tools`,
 `_inventory.html`) listing what is installed for the hub's tools, with its

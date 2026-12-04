@@ -341,6 +341,9 @@ entry and shows it in the diff). Nothing found and installed in one go.
   Install button appears. Accepted entries are `checked: false`: never
   installed by themselves until a person checks them.
 
+Built 2026-12-04 as split: A by Codex (merged without its `.agent.env`),
+B by Claude. The research run's model is `tool_research.model` (sonnet).
+
 **G5. No free way: fail with advice.** When `resolve()` says none, nothing
 fits, or Dan declines, the step fails with `needs paid service`. The run note
 lists the catalog's paid options (what it costs, what the integration takes)
