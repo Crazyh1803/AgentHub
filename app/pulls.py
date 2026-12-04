@@ -36,7 +36,8 @@ def list_prs(folder: Path) -> list[dict]:
     prs = _parse(result.stdout)
     heads = _remote_heads(folder)
     default = github_default(folder, slug)
-    still_open = {pr.get("headRefName") for pr in prs if pr.get("state") == "OPEN"}
+    still_open = {pr.get("headRefName") for pr in prs
+                  if pr.get("state") == "OPEN" and not pr.get("isCrossRepository")}
     for pr in prs:
         branch = pr.get("headRefName", "")
         pr["on_github"] = branch in heads and not pr.get("isCrossRepository")
@@ -76,6 +77,9 @@ def open_pr(folder: Path, branch: str) -> str:
     if remote != local:
         raise GitHubError(f"GitHub's {branch} isn't the same as yours. Switch to it and Push "
                           "(or Pull) first.")
+    # GitHub's default branch, fetched, so the body compares against it.
+    github._try(folder, "fetch", "--no-tags", github.REMOTE,
+                f"+refs/heads/{default}:refs/remotes/{github.REMOTE}/{default}")
     result = github._gh(["pr", "create", "--repo", slug, "--base", default, "--head", branch,
                          "--title", title_for(branch), "--body", body_for(folder, branch, default)],
                         cwd=folder)
@@ -100,16 +104,16 @@ def delete_remote_branch(folder: Path, branch: str, number: int, oid: str) -> No
     if tip != oid:
         raise GitHubError(f"{branch} on GitHub has changed since the list was shown, so it was "
                           "not deleted. Refresh and look again.")
-    prs = _parse(github._gh(["pr", "list", "--repo", slug, "--head", branch, "--state", "all",
-                             "--json", "number,state,headRefOid,isCrossRepository"],
-                            cwd=folder).stdout)
-    if any(pr.get("state") == "OPEN" for pr in prs):
-        raise GitHubError(f"An open pull request still uses {branch}; deleting it would close "
-                          "that one, so it was not deleted.")
-    if not any(pr.get("number") == number and pr.get("state") == "MERGED"
-               and pr.get("headRefOid") == oid and not pr.get("isCrossRepository") for pr in prs):
+    shown = _parse("[" + github._gh(
+        ["pr", "view", str(number), "--repo", slug, "--json",
+         "number,state,headRefName,headRefOid,isCrossRepository"], cwd=folder).stdout + "]")
+    if not any(pr.get("state") == "MERGED" and pr.get("headRefName") == branch
+               and pr.get("headRefOid") == oid and not pr.get("isCrossRepository") for pr in shown):
         raise GitHubError(f"Pull request #{number} isn't a merged one from {branch} at its "
                           "current commit, so the branch was not deleted.")
+    # Asked last, right before the push. GitHub has no guard a push can
+    # carry, so a pull request opened in the second between is not seen.
+    _refuse_if_open(folder, slug, branch)
     try:
         # The lease: deleted only if GitHub's branch is still the commit shown.
         gitops.run(folder, "push", f"--force-with-lease={ref}:{tip}", url, f":{ref}",
@@ -119,6 +123,17 @@ def delete_remote_branch(folder: Path, branch: str, number: int, oid: str) -> No
     tracking = f"refs/remotes/{github.REMOTE}/{branch}"
     if github._try(folder, "rev-parse", "--verify", "-q", tracking) == tip:
         github._try(folder, "update-ref", "-d", tracking, tip)
+
+
+def _refuse_if_open(folder: Path, slug: str, branch: str) -> None:
+    """An open pull request from this repo's `branch` (any base, however old)
+    would be closed by deleting the branch."""
+    open_prs = _parse(github._gh(["pr", "list", "--repo", slug, "--head", branch, "--state", "open",
+                                 "--limit", "1000", "--json", "number,isCrossRepository"],
+                                cwd=folder).stdout)
+    if any(not pr.get("isCrossRepository") for pr in open_prs):
+        raise GitHubError(f"An open pull request still uses {branch}; deleting it would close "
+                          "that one, so it was not deleted.")
 
 
 def title_for(branch: str) -> str:

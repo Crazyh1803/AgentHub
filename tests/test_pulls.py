@@ -54,6 +54,10 @@ class FakeGh:
         self.calls.append(args)
         if args[:2] == ["repo", "view"]:
             return SimpleNamespace(returncode=0, stdout=self.default + chr(10), stderr="")
+        if args[:2] == ["pr", "view"]:
+            found = [pr for pr in self.prs if pr["number"] == int(args[2])]
+            assert found, args
+            return SimpleNamespace(returncode=0, stdout=json.dumps(found[0]), stderr="")
         if args[:2] == ["pr", "create"]:
             return SimpleNamespace(returncode=0, stdout="https://github.com/me/game/pull/3\n", stderr="")
         if args[:2] == ["pr", "list"]:
@@ -263,3 +267,23 @@ def test_open_pr_uses_githubs_default_branch(repo, gh, hub):
     pulls.open_pr(repo, "feature/main-menu")
     args = gh.calls[-1]
     assert args[args.index("--base") + 1] == "trunk"
+
+
+def test_an_open_pr_from_a_fork_does_not_block_deleting(repo, gh, hub):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    tip = git(repo, "rev-parse", "HEAD")
+    gh.prs = [merged_pr("feature/main-menu", tip),
+              dict(merged_pr("feature/main-menu", "2" * 40, cross=True), number=5, state="OPEN")]
+    assert pulls.list_prs(repo)[0]["can_delete"] is True
+    pulls.delete_remote_branch(repo, "feature/main-menu", 3, tip)
+    assert "feature/main-menu" not in git(hub, "branch")
+
+
+def test_open_pr_body_without_a_local_default_ref(repo, gh, hub, tmp_path):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    other = tmp_path / "only-feature"
+    git(tmp_path, "clone", "-q", "--single-branch", "-b", "feature/main-menu", str(hub), str(other))
+    assert git(other, "for-each-ref", "refs/remotes/origin/main", "refs/heads/main") == ""
+    pulls.open_pr(other, "feature/main-menu")
+    body = gh.calls[-1][gh.calls[-1].index("--body") + 1]
+    assert "Run 7" in body and "Run 9" in body
