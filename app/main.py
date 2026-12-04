@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
+from app import access, autoclose, gdrive, gitops, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, inventory, proposals, research
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
@@ -1190,6 +1190,58 @@ def remove_project(request: Request, project_id: int, delete_folder: str = Form(
             request, "_delete.html", {"project": project, "error": error}
         )
     return Response(headers={"HX-Redirect": "/"})
+
+
+# --- Git panel (GH1, Dan 2026-12-04) --------------------------------------------
+
+@app.get("/projects/{project_id}/git", response_class=HTMLResponse)
+def git_panel(request: Request, project_id: int) -> HTMLResponse:
+    return _git_action(request, project_id, None, None)
+
+
+@app.post("/projects/{project_id}/git/branch", response_class=HTMLResponse)
+def git_new_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
+    return _git_action(request, project_id, lambda folder: gitops.create_branch(folder, name),
+                       f"Created and switched to {name.strip()}.")
+
+
+@app.post("/projects/{project_id}/git/switch", response_class=HTMLResponse)
+def git_switch(request: Request, project_id: int, name: str = Form(""),
+               save: str = Form("")) -> HTMLResponse:
+    return _git_action(request, project_id,
+                       lambda folder: gitops.switch_branch(folder, name, save_first=bool(save)),
+                       f"Switched to {name}.")
+
+
+@app.post("/projects/{project_id}/git/delete", response_class=HTMLResponse)
+def git_delete_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
+    return _git_action(request, project_id, lambda folder: gitops.delete_branch(folder, name),
+                       f"Deleted {name}.")
+
+
+def _git_action(request: Request, project_id: int, action, notice: str | None) -> HTMLResponse:
+    """Do `action(folder)`, then show `notice`, unless the project is busy,
+    then draw the panel. Runs commit to the checked-out branch, so the
+    branch never moves while one is in progress."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        busy = _busy(conn, project_id)
+    folder = Path(project["path"])
+    context = {"project": project, "busy": busy, "error": None, "notice": None, "git": None}
+    if action is not None:
+        if busy:
+            context["error"] = "A run, plan or pipeline is in progress. Wait for it to finish."
+        else:
+            try:
+                action(folder)
+                context["notice"] = notice
+            except gitops.GitError as exc:
+                context["error"] = str(exc)
+    try:
+        context["git"] = gitops.status(folder)
+    except gitops.GitError as exc:
+        context["error"] = context["error"] or f"Could not read git for this folder: {exc}"
+    return templates.TemplateResponse(request, "_git.html", context)
 
 
 @app.get("/sidebar", response_class=HTMLResponse)

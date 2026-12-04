@@ -70,6 +70,7 @@ agent-hub/
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project
     gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
+    gitops.py        # (added, GH1) local git for the Git panel: branches
     social_post.py   # (added, S3 M2) post packages: post.yaml, checks, hashes, Metricool post data
     publish_record.py # (added, S3 M3) a post's approvals and Metricool ids: metricool.json, publish-record.md
     social_schedule.py # (added, S3 M4) the schedule run: Drive links, brief, Metricool result lines
@@ -126,10 +127,11 @@ agent-hub/
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
       index.html     # home page: recent runs, then the add-project forms
-      project.html   # one project: title bar, What next? (plan or task), tabs Plans/Run log/Assets (L4)
+      project.html   # one project: title bar, What next? (plan or task), tabs Plans/Run log/Assets (L4)/Git (GH1)
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
       _assets.html   # asset table + Rescan button; htmx swaps it
+      _git.html      # (added, GH1) the Git tab: branch, uncommitted changes, branch actions
       _health.html   # adapter and tool availability + Recheck button (Settings > Agents and tools since L3)
       settings.html  # (added, v0.4 L3) Settings: General, Agents and tools, This project
       _play_menu.html # (added, v0.4 L2) the project's Play menu
@@ -1568,6 +1570,31 @@ commits, run page):
    object. The hub adds made and found posts to `metricool.json` and every
    line to `publish-record.md`. Nothing is retried.
 
+## Git panel *(added, GH1, Dan 2026-12-04)*
+
+The project page's **Git** tab (`_git.html`, loaded when the page opens)
+shows the checked-out branch, how many files have uncommitted changes, and
+every local branch. `app/gitops.py` does the git work; `main.py` has
+`GET /projects/<id>/git` and `POST .../git/branch|switch|delete`, each
+answering with the redrawn panel.
+
+- **New branch**: from the current commit, checked out at once
+  (`git switch -c`). Uncommitted changes come along. The name must pass
+  `git check-ref-format --branch`.
+- **Switch**: refused with uncommitted changes. The button then reads
+  **Save changes and switch**, which commits them on the current branch
+  (`hub: save before switching to <branch>`) after a confirm.
+- **Delete**: only a branch whose commits are all in the default branch or
+  the checked-out one; never the checked-out or default branch.
+- **Default branch**: the remote's `origin/HEAD` if git knows it, else
+  `main`, else `master`.
+- **Lock**: every action is refused while the project is busy (a run, plan
+  or pipeline; the same check as Delete project), because runs commit to the
+  checked-out branch. The buttons show disabled.
+- Never forced: no `reset`, no `checkout --` of files, `branch -D` only
+  after the merged check. Every call sets `GIT_TERMINAL_PROMPT=0` and a
+  60-second limit, so git never waits for a password.
+
 ## Themes
 
 A theme is one CSS file that sets variables only: `--bg`, `--panel`, `--text`, `--muted`, `--accent`, `--font-ui`, `--font-mono`, `--radius`. The UI uses those variables and nothing else for colour and type. Hackers = black background, neon green/cyan, monospace, scanline overlay; Comfy = warm neutrals, rounded corners, a sans-serif UI font.
@@ -1673,7 +1700,10 @@ review. Where a decision conflicts with the spec, the decision wins.
     `hub: snapshot before run <id>`. After the run, record the diff against
     that commit, then commit `hub: run <id> - <task title>`. Each run becomes
     one revertible commit.
-12. **Git scope.** Local `git` only in v0.1, no `gh`.
+12. **Git scope.** Local `git` only in v0.1, no `gh`. *(Changed by Dan,
+    2026-12-04: the Git panel adds branches (GH1-GH2), and GitHub through
+    the `gh` CLI (GH3-GH5): create repo, push, pull, pull requests. See
+    "Git panel".)*
 13. **Brief budget.** In characters (about 4 chars per token), set per agent
     as `brief_budget_chars` in `capabilities.yaml`, default 24000. Over
     budget, cut in this order: file contents (largest first, replaced by

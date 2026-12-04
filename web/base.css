@@ -1017,3 +1017,11 @@ nav.tabs button[aria-selected="true"] {
 .disk-low-banner { margin: 0 1rem; }
 table.inventory td { vertical-align: top; }
 table.inventory tr.verdict-keep td:nth-child(4) { color: var(--muted); }
+
+/* The project's Git panel (GH1): the new-branch form on one line. */
+form.git-new {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: none;
+}

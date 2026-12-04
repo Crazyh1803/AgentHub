@@ -1,0 +1,50 @@
+{# The project's Git panel (GH1): branches. Every action swaps this section. #}
+<section id="git" class="panel">
+  <h2>Git</h2>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if notice %}<p aria-live="polite">{{ notice }}</p>{% endif %}
+  {% if git %}
+  <p>
+    {% if git.branch %}On branch <strong><code>{{ git.branch }}</code></strong>{% else %}Not on a branch (at <code>{{ git.detached_at }}</code>){% endif %}
+    {% if git.changes %}<span class="muted"> · {{ git.changes }} uncommitted change{{ "" if git.changes == 1 else "s" }}</span>{% else %}<span class="muted"> · nothing uncommitted</span>{% endif %}
+  </p>
+  {% if busy %}<p class="muted">A run, plan or pipeline is in progress; branch actions wait until it finishes, because runs commit to the checked-out branch.</p>{% endif %}
+  <table>
+    <thead><tr><th>Branch</th><th></th><th></th></tr></thead>
+    <tbody>
+      {% for b in git.branches %}
+      <tr>
+        <td><code>{{ b.name }}</code>{% if b.current %} <span class="muted">· checked out</span>{% endif %}{% if b.default %} <span class="muted">· default</span>{% endif %}</td>
+        <td>
+          {% if not b.current %}
+          {% if git.changes %}
+          <button type="button" class="quiet" {% if busy %}disabled{% endif %}
+                  hx-post="/projects/{{ project.id }}/git/switch" hx-vals='{"name": {{ b.name|tojson }}, "save": "1"}'
+                  hx-target="#git" hx-swap="outerHTML"
+                  hx-confirm="Commit the {{ git.changes }} uncommitted change(s) on {{ git.branch or 'this commit' }}, then switch to {{ b.name }}?">Save changes and switch</button>
+          {% else %}
+          <button type="button" class="quiet" {% if busy %}disabled{% endif %}
+                  hx-post="/projects/{{ project.id }}/git/switch" hx-vals='{"name": {{ b.name|tojson }}}'
+                  hx-target="#git" hx-swap="outerHTML">Switch</button>
+          {% endif %}
+          {% endif %}
+        </td>
+        <td>
+          {% if not b.current and not b.default %}
+          <button type="button" class="quiet" {% if busy or not b.merged %}disabled{% endif %}
+                  {% if not b.merged %}title="Not merged into {{ git.default or 'the default branch' }} yet"{% endif %}
+                  hx-post="/projects/{{ project.id }}/git/delete" hx-vals='{"name": {{ b.name|tojson }}}'
+                  hx-target="#git" hx-swap="outerHTML" hx-confirm="Delete the branch {{ b.name }}? Its work is already merged.">Delete</button>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <form class="git-new" hx-post="/projects/{{ project.id }}/git/branch" hx-target="#git" hx-swap="outerHTML">
+    <label class="inline">New branch <input name="name" placeholder="feature/menu" required {% if busy %}disabled{% endif %}></label>
+    <button type="submit" {% if busy %}disabled{% endif %}>Create and switch</button>
+  </form>
+  <p class="muted">Uncommitted changes come along to the new branch.</p>
+  {% endif %}
+</section>
