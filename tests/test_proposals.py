@@ -57,8 +57,9 @@ id: unclosed
 
 
 def test_valid_entry_and_optional_fields(entry):
-    for method in ("comfy_models", "ollama_pull", "venv_pip", "winget"):
-        assert proposals.check(dict(entry, method=method), {}) == []
+    assert proposals.check(dict(entry, method="comfy_models"), {}) == []
+    for method in ("ollama_pull", "venv_pip", "winget"):        # the installer doesn't do these yet
+        assert proposals.check(dict(entry, method=method), {})
     del entry["needs"], entry["becomes"]
     assert proposals.check(entry, {}) == []
     assert proposals.check(dict(entry, id="a" * 80), {}) == []
@@ -145,8 +146,8 @@ def test_notes_round_trip_and_append(tmp_path, entry):
     assert "<!-- proposal capability=audio run=7 -->\n```yaml" in text
     assert "## video, run #8, tomorrow" in text and "nothing usable" in text
     assert proposals.read_notes(notes) == [
-        proposals.Proposal(f"7-{entry['id']}", "audio", 7, proposals.clean(entry)),
-        proposals.Proposal("7-other", "audio", 7, proposals.clean(other)),
+        proposals.Proposal(f"7-1-{entry['id']}", "audio", 7, proposals.known(entry)),
+        proposals.Proposal("7-2-other", "audio", 7, proposals.known(other)),
     ]
 
 
@@ -182,7 +183,7 @@ id: unpaired
 id: kept
 ```
 """, encoding="utf-8")
-    assert proposals.read_notes(notes) == [proposals.Proposal("5-kept", "audio", 5, {"id": "kept"})]
+    assert proposals.read_notes(notes) == [proposals.Proposal("5-1-kept", "audio", 5, {"id": "kept"})]
 
 
 def test_accept_preserves_entries_and_rejects_duplicate_ids(tmp_path, entry):
@@ -248,3 +249,31 @@ def test_load_catalog_ignores_missing_or_bad_accepted_file(tmp_path):
     for contents in (b"[]", b"audio: [", b"invalid: 2026-02-31", b"\xff"):
         accepted.write_bytes(contents)
         assert toolfinder.load_catalog(reviewed, accepted) == original
+
+
+def test_a_rejected_proposal_stays_rejected_after_the_notes(entry, tmp_path):
+    notes = tmp_path / "tool-proposals.md"
+    bad = [dict(entry, id="a", needs={"vram_gb": [16, 24]}),
+           dict(entry, id="b", files=[entry["files"][0], "junk"]),
+           dict(entry, id="c", becomes=["comfyui"])]
+    proposals.append_notes(notes, "audio", 3, "now", bad, [proposals.check(e, {}) for e in bad])
+    for found in proposals.read_notes(notes):
+        assert proposals.check(found.entry, {}), found.key
+
+
+def test_ids_start_with_a_letter_or_digit(entry):
+    for bad in (".", "..", "-rf", "_x"):
+        assert proposals.check(dict(entry, id=bad), {})
+
+
+def test_two_proposals_with_one_id_in_a_run_get_their_own_keys(entry, tmp_path):
+    notes = tmp_path / "tool-proposals.md"
+    proposals.append_notes(notes, "audio", 4, "now", [entry, dict(entry, what="another")], [[], []])
+    keys = [p.key for p in proposals.read_notes(notes)]
+    assert keys == [f"4-1-{entry['id']}", f"4-2-{entry['id']}"]
+
+
+def test_unreadable_notes_are_no_notes(tmp_path):
+    notes = tmp_path / "tool-proposals.md"
+    notes.write_bytes(b"\xff\xfe\x00bad")
+    assert proposals.read_notes(notes) == []

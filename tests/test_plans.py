@@ -1126,7 +1126,7 @@ def test_accepting_a_proposal_adds_it_unchecked_and_offers_its_install(research_
 def test_research_and_accept_only_from_the_plan_page(research_hub):
     plan_id, _ = _needs_plan(research_hub)
     assert research_hub.post(f"/projects/1/plans/{plan_id}/research/1").status_code == 403
-    assert research_hub.post(f"/projects/1/plans/{plan_id}/proposals/1-vidgen-2").status_code == 403
+    assert research_hub.post(f"/projects/1/plans/{plan_id}/proposals/1-1-vidgen-2").status_code == 403
 
 
 def test_a_proposal_with_problems_is_refused(research_hub):
@@ -1134,7 +1134,7 @@ def test_a_proposal_with_problems_is_refused(research_hub):
     research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX)
     page = research_hub.get(f"/projects/1/plans/{plan_id}").text
     run_id = re.search(r'/proposals/(\d+)-', page).group(1)
-    page = research_hub.post(f"/projects/1/plans/{plan_id}/proposals/{run_id}-nohash", headers=HX).text
+    page = research_hub.post(f"/projects/1/plans/{plan_id}/proposals/{run_id}-2-nohash", headers=HX).text
     assert "nohash can&#39;t be accepted" in page
 
 
@@ -1147,9 +1147,44 @@ def test_no_research_offer_without_claude_code(research_hub, monkeypatch):
 def test_the_research_run_can_only_search_and_fetch():
     from app import research
     args = research.RUN_ARGS
-    assert args[args.index("--permission-mode") + 1] == "default"
+    assert args[args.index("--permission-mode") + 1] == "default" and "--restricted" in args
+    assert args[args.index("--tools") + 1] == "WebSearch,WebFetch" and "--strict-mcp-config" in args
     assert args[args.index("--allowedTools") + 1] == "WebSearch,WebFetch"
     original = FakeAgent()
     original.run_args = ["-p", "--permission-mode", "acceptEdits"]
     copy_ = research.adapter_for(original, "sonnet", 60)
     assert copy_.run_args == args and copy_.model == "sonnet" and original.run_args[-1] == "acceptEdits"
+
+
+def test_research_settings_fall_back_to_sonnet(tmp_path):
+    from app import research
+    path = tmp_path / "settings.yaml"
+    assert research.load_settings(path).model == "sonnet"                  # missing file
+    path.write_text("tool_research: [oops", encoding="utf-8")
+    assert research.load_settings(path).model == "sonnet"                  # bad yaml
+    path.write_text("tool_research:\n  model: haiku\n", encoding="utf-8")
+    assert research.load_settings(path).model == "haiku"
+    path.write_text("tool_research:\n  model:\n", encoding="utf-8")
+    assert research.load_settings(path).model is None                      # the CLI's default
+
+
+def test_a_failed_research_run_writes_no_notes(research_hub, monkeypatch, settings):
+    class Failing(Researcher):
+        def run(self, brief, workdir):
+            result = super().run(brief, workdir)
+            result.exit_code = 1
+            return result
+    monkeypatch.setattr(main.research, "adapter_for", lambda adapter, model, timeout_s: Failing())
+    plan_id, _ = _needs_plan(research_hub)
+    research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX)
+    assert not (next(settings.projects_root.glob("*")) / "notes" / "tool-proposals.md").exists()
+
+
+def test_research_is_only_for_a_draft(research_hub, settings):
+    plan_id, _ = _needs_plan(research_hub)
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    plan["status"] = plans.STOPPED
+    plans.write_plan(folder, plan_id, plan)
+    page = research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX).text
+    assert "has nothing to look for now" in page

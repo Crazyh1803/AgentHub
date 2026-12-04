@@ -20,8 +20,13 @@ from app.settings import SETTINGS_FILE
 
 AGENT = "claude_code"           # the only CLI here whose headless runs can search the web
 NOTES = Path("notes") / "tool-proposals.md"
-# Only these tools; the default permission mode refuses edits and commands in a -p run.
-RUN_ARGS = ["-p", "--permission-mode", "default", "--allowedTools", "WebSearch,WebFetch"]
+# Only these tools exist in the run (--tools), approved without asking
+# (--allowedTools); --restricted ignores user, project and local settings
+# and --strict-mcp-config every MCP server, so a web page can't steer it to
+# read files, run commands or reach other tools.
+WEB_TOOLS = "WebSearch,WebFetch"
+RUN_ARGS = ["-p", "--restricted", "--strict-mcp-config", "--permission-mode", "default",
+            "--tools", WEB_TOOLS, "--allowedTools", WEB_TOOLS]
 
 
 @dataclass
@@ -72,8 +77,7 @@ Rules:
   models folder (`to`, e.g. diffusion_models/name.safetensors), its size in GB and its
   sha256 exactly as the source publishes it (Hugging Face shows it on the file's page).
   If you can't find a sha256, leave the tool out.
-- Prefer method comfy_models (files ComfyUI loads); the others are ollama_pull,
-  venv_pip and winget.
+- Only method comfy_models (files ComfyUI loads) can be installed here.
 - Don't propose these ids, they are known already: {", ".join(known) or "none"}.
 - Don't create or edit files and don't run commands: only reply.
 

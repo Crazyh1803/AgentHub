@@ -1106,9 +1106,13 @@ Claude Code is up (`main._research_offers()`, route
 `POST /projects/<id>/plans/<plan>/research/<step>`, htmx only). It starts a
 run of the project with Claude Code (`research.AGENT`), model
 `tool_research.model` in settings.yaml, and `research.RUN_ARGS`:
-`--permission-mode default --allowedTools WebSearch,WebFetch`, so it can
-search and read the web but not edit files or run commands; no access
-grants or agent tools. `research.brief()` gives it the capability, the
+`--restricted --strict-mcp-config --permission-mode default --tools
+WebSearch,WebFetch --allowedTools WebSearch,WebFetch`, so web search and
+fetch are its only tools (no file reading or edits, no commands, no MCP
+servers, no settings files); no access grants or agent tools. Only a draft
+plan offers it. Proposals use method `comfy_models` only (what the
+installer does); the notes keep each proposal's known fields as written, so
+a wrong one is still refused when read back; keys are `<run>-<n>-<id>`. `research.brief()` gives it the capability, the
 machine's limits, the allowed licences, the catalog format and the ids
 already known. After the run, `research.record()` takes up to 3 yaml
 blocks from its reply (`proposals.extract()`), checks each

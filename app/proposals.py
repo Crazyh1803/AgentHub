@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from app.toolfinder import Option
 
 KEYS = ("id", "what", "method", "files", "needs", "licence", "becomes", "source", "not_ready")
-METHODS = ("comfy_models", "ollama_pull", "venv_pip", "winget")
+METHODS = ("comfy_models",)      # what app/install.py does; add others with the installer
 FILE_KEYS = ("url", "to", "size_gb", "sha256")
 NEED_KEYS = ("vram_gb", "ram_gb", "disk_gb")
 _YAML_ERRORS = (yaml.YAMLError, ValueError, OverflowError, RecursionError)
@@ -87,8 +87,12 @@ def _relative(value) -> bool:
             and all(part.rstrip(" .") for part in path.parts))
 
 
-def _number(value) -> bool:
+def is_number(value) -> bool:
+    """An int or a finite float, never a bool."""
     return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+_number = is_number
 
 
 def check(entry: dict, catalog: dict[str, list[Option]]) -> list[str]:
@@ -97,8 +101,9 @@ def check(entry: dict, catalog: dict[str, list[Option]]) -> list[str]:
         return ["A proposal must be a mapping."]
     problems = []
     entry_id = entry.get("id")
-    if not isinstance(entry_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", entry_id):
-        problems.append("The id must have 1–80 letters, digits, dots, underscores or hyphens.")
+    if not isinstance(entry_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", entry_id):
+        problems.append("The id must have 1–80 letters, digits, dots, underscores or hyphens, "
+                        "starting with a letter or digit.")
     elif any(option.id == entry_id for options in catalog.values() for option in options):
         problems.append(f"The id {entry_id} is already in the catalog.")
     for key in ("what", "licence"):
@@ -158,6 +163,14 @@ def clean(entry) -> dict:
     return result
 
 
+def known(entry) -> dict:
+    """The known fields exactly as proposed (wrong ones too, so check()
+    still finds them when the notes are read again), marked unchecked."""
+    if not isinstance(entry, dict):
+        return {"checked": False}
+    return {key: entry[key] for key in KEYS if key in entry} | {"checked": False}
+
+
 def append_notes(path: Path, capability: str, run_id: int, when: str,
                  entries: list[dict], problems: list[list[str]]) -> None:
     """Append the run's proposals and validation results to the notes."""
@@ -165,7 +178,7 @@ def append_notes(path: Path, capability: str, run_id: int, when: str,
     if not entries:
         lines.append("The run found nothing usable.")
     for index, entry in enumerate(entries):
-        data = clean(entry)
+        data = known(entry)
         title = " ".join(str(data.get("id") or "").split()) or "(missing id)"
         lines.extend([f"### {title}", ""])
         issues = problems[index] if index < len(problems) else []
@@ -185,9 +198,10 @@ def read_notes(path: Path) -> list[Proposal]:
     """Read YAML proposal mappings paired with run markers in the notes."""
     try:
         text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
+    except (OSError, UnicodeDecodeError):
         return []
     proposals = []
+    counts: dict[int, int] = {}
     for block, entry in _yaml_blocks(text):
         capability = block["capability"]
         if not capability or not isinstance(entry, dict):
@@ -199,7 +213,8 @@ def read_notes(path: Path) -> list[Proposal]:
             run_id = int(block["run"])
         except ValueError:
             continue
-        proposals.append(Proposal(f"{run_id}-{entry_id}", capability, run_id, entry))
+        counts[run_id] = counts.get(run_id, 0) + 1
+        proposals.append(Proposal(f"{run_id}-{counts[run_id]}-{entry_id}", capability, run_id, entry))
     return proposals
 
 

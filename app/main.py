@@ -971,7 +971,7 @@ def research_for_plan(request: Request, background: BackgroundTasks, project_id:
     if not _htmx(request):      # only the plan page's button, not a cross-site form
         raise HTTPException(status_code=403, detail="Start it from the plan page")
     plan = _plan_or_404(project, plan_id)
-    capability = _research_offers(plan).get(number)
+    capability = _research_offers(plan).get(number) if plan["status"] == plans.DRAFT else None
     if capability is None:
         error = f"Step {number} has nothing to look for now. Press Recheck."
     else:
@@ -1918,8 +1918,8 @@ def _proposal_offers(project, plan: dict) -> dict[int, list[dict]]:
             if proposal.capability != capability or entry.get("id") in known:
                 continue
             files = entry.get("files") if isinstance(entry.get("files"), list) else []
-            size = sum(f.get("size_gb") or 0 for f in files if isinstance(f, dict)
-                       and isinstance(f.get("size_gb"), (int, float)))
+            size = sum(f["size_gb"] for f in files if isinstance(f, dict)
+                       and proposals.is_number(f.get("size_gb")) and f["size_gb"] > 0)
             offers.setdefault(number, []).append({
                 "key": proposal.key, "id": str(entry.get("id")), "capability": capability, "entry": entry,
                 "what": str(entry.get("what") or ""), "licence": str(entry.get("licence") or "unknown"),
@@ -1947,12 +1947,11 @@ def _start_research(background: BackgroundTasks, project, capability: str) -> tu
                               f"G4 research for {capability}", "other", research.AGENT, None)
         run_id = start_run(conn, task_id, research.AGENT, model)
     runner = research.adapter_for(adapter, model, run_timeout_s(research.AGENT, CAPABILITIES_FILE))
-    background.add_task(_research_and_record, run_id, project["id"], runner, text, folder, capability)
+    background.add_task(_research_and_record, run_id, runner, text, folder, capability)
     return run_id, None
 
 
-def _research_and_record(run_id: int, project_id: int, runner, text: str, folder: Path,
-                         capability: str) -> None:
+def _research_and_record(run_id: int, runner, text: str, folder: Path, capability: str) -> None:
     """The background job: the research run, then its proposals in the notes."""
     execute_run(settings.db_path, run_id, runner, text, folder,
                 f"G4 research for {capability}: web search and fetch only, no file edits")
