@@ -255,6 +255,18 @@ def any_active() -> bool:
         return bool(_active)
 
 
+def start_unchanged(folder: Path, plan_id: int, project_id: int, plan: dict) -> bool:
+    """Write the plan as started, under the lock, only if what was declined
+    (G5) is still what the person saw; else release the claim and False."""
+    with _lock:
+        current = read_plan(folder, plan_id, project_id)
+        if current is None or current.get("declined", []) != plan.get("declined", []):
+            _active.discard(project_id)
+            return False
+        write_plan(folder, plan_id, plan)
+        return True
+
+
 def claim(project_id: int) -> bool:
     """Mark the project as running a plan; False if it already is."""
     with _lock:
@@ -386,13 +398,13 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
             _active.discard(project_id)
 
 
-def set_declined(folder: Path, plan_id: int, capability: str, declined: bool) -> str | None:
+def set_declined(folder: Path, plan_id: int, project_id: int, capability: str, declined: bool) -> str | None:
     """Go on without the free option for a capability (G5), or take that
     back, on a draft read again under the lock, so a plan approved meanwhile
     is never written over. Why not, or None."""
     with _lock:
-        plan = read_plan(folder, plan_id)
-        if plan is None or plan["status"] != DRAFT:
+        plan = read_plan(folder, plan_id, project_id)     # the page's restart recovery too
+        if plan is None or plan["status"] != DRAFT or project_id in _active:
             return "Only a draft plan can change that."
         needed = {s["needs"] for s in plan["steps"] if s["verdict"] == "needs tool" and s.get("needs")
                   and s["status"] == PENDING}

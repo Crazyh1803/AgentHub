@@ -37,6 +37,8 @@
   {% endif %}
 </section>
 
+{% macro undo_decline(step) %}<button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/undecline"
+        hx-vals='{{ {"capability": step.needs}|tojson }}' hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Undo: use the free tool after all</button>{% endmacro %}
 {% macro row_toggle(key, label) %}<button type="button" class="quiet row-toggle" aria-expanded="false" aria-controls="plan-detail-{{ key }}" data-row="{{ key }}" title="Open {{ label }}">▸</button>{% endmacro %}
 
 {% if draft %}<form class="plan-form" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/save" hx-target="#plan" hx-swap="outerHTML">{% endif %}
@@ -68,8 +70,7 @@
           {% elif step.verdict == "needs tool" and not ran %}<span class="failed">{{ step.note }}</span>
             {% if step.needs in declined %}
             <br><span class="muted">You chose to go on without a free tool: this step fails with paid-service advice; the rest runs.</span>
-            {% if draft %}<button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/undecline/{{ step.needs }}"
-                    hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Undo</button>{% endif %}
+            {% if draft %}{{ undo_decline(step) }}{% endif %}
             {% elif step.no_free %}
             <br><span class="muted">No free way: you can approve the plan anyway; this step then fails with paid-service advice (no tokens), and steps not waiting on it run.</span>
             {% endif %}
@@ -81,8 +82,8 @@
             {% else %}<span class="muted">Or leave it: the hub installs it by itself when the step runs.</span>{% endif %}
             {% endif %}
             {% if declinable.get(n) %}
-            <button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/decline/{{ step.needs }}"
-                    hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
+            <button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/decline"
+                    hx-vals='{{ {"capability": step.needs}|tojson }}' hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
                     hx-confirm="Go on without {{ declinable[n] }}? Step {{ n }} will fail with paid-service advice; the rest of the plan runs.">Go on without it</button>
             {% endif %}
             {% for p in proposals.get(n, []) %}
@@ -98,6 +99,8 @@
                     hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
                     hx-confirm="Claude Code searches the web for a free tool for {{ research[n] }} (uses tokens). Its proposals go to notes/tool-proposals.md; nothing is installed.">Look for a free tool (uses tokens)</button>
             {% endif %}
+          {% elif draft and step.needs and step.needs in declined %}<span class="failed">{{ step.note }}</span>
+            <br>{{ undo_decline(step) }}
           {% elif step.verdict == "moved to agent" and not ran %}<span class="failed">moved to an agent: {{ step.note }}</span>
           {% elif step.note %}<span class="muted">{{ step.note }}</span>
           {% else %}<span class="muted">ok</span>{% endif %}

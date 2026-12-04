@@ -1230,13 +1230,13 @@ def test_a_step_with_no_free_way_fails_with_advice_and_the_rest_runs(research_hu
 def test_declining_a_free_tool_lets_the_plan_go_on_without_it(auto_hub, settings):
     plan_id, page = _video_plan(auto_hub)
     assert "Go on without it" in page
-    assert auto_hub.post(f"/projects/1/plans/{plan_id}/decline/video_generation").status_code == 403
-    page = auto_hub.post(f"/projects/1/plans/{plan_id}/decline/video_generation", headers=HX).text
+    assert auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}).status_code == 403
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}, headers=HX).text
     assert "You chose to go on without a free tool" in page and "Go on without it" not in page
     assert "no free tool: fails with paid-service advice" in page
-    page = auto_hub.post(f"/projects/1/plans/{plan_id}/undecline/video_generation", headers=HX).text
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/undecline", data={"capability": "video_generation"}, headers=HX).text
     assert "Go on without it" in page and "You chose to go on" not in page
-    auto_hub.post(f"/projects/1/plans/{plan_id}/decline/video_generation", headers=HX)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}, headers=HX)
     auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
     step = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]
     assert step["status"] == "failed" and "you chose to go on without the free option" in step["note"]
@@ -1247,13 +1247,13 @@ def test_a_free_tool_not_installed_by_itself_still_blocks_until_declined(auto_hu
     monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
     plan_id, _ = _video_plan(auto_hub)
     assert "Some steps can&#39;t run now" in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
-    auto_hub.post(f"/projects/1/plans/{plan_id}/decline/video_generation", headers=HX)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}, headers=HX)
     assert "Some steps can&#39;t run now" not in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
 
 
 def test_only_a_capability_the_plan_needs_can_be_declined(auto_hub):
     plan_id, _ = _video_plan(auto_hub)
-    page = auto_hub.post(f"/projects/1/plans/{plan_id}/decline/music", headers=HX).text
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "music"}, headers=HX).text
     assert "No step of this plan needs music now" in page
 
 
@@ -1261,7 +1261,7 @@ def test_go_on_without_it_shows_with_the_installer_down(auto_hub, monkeypatch, s
     monkeypatch.setattr(main, "tool_health", {"faketool": True, "installer": False})
     plan_id, page = _video_plan(auto_hub)
     assert "Go on without it" in page and "Install vid" not in page
-    auto_hub.post(f"/projects/1/plans/{plan_id}/decline/video_generation", headers=HX)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}, headers=HX)
     assert "Some steps can&#39;t run now" not in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
 
 
@@ -1271,7 +1271,7 @@ def test_a_decline_never_writes_over_an_approved_plan(auto_hub, settings):
     plan = plans.read_plan(folder, plan_id, 1)
     plan["status"] = plans.RUNNING
     plans.write_plan(folder, plan_id, plan)
-    assert plans.set_declined(folder, plan_id, "video_generation", True) == "Only a draft plan can change that."
+    assert plans.set_declined(folder, plan_id, 1, "video_generation", True) == "Only a draft plan can change that."
     after = plans.read_plan(folder, plan_id, 1)        # (read_plan settles a plan no runner holds)
     assert after["status"] != plans.DRAFT and "declined" not in after
 
@@ -1286,3 +1286,28 @@ def test_an_installed_but_unusable_tool_keeps_the_paid_advice(tmp_path):
                        lambda folder: tf.Machine(8, 16, 500), lambda name: False)
     assert found.kind == tf.INSTALLED and found.missing_workflow == "w"
     assert "Recommended: cloud" in tf.paid_advice("video", found, declined=True)
+
+
+def test_an_approval_never_writes_over_a_decline_made_meanwhile(auto_hub, monkeypatch, settings):
+    plan_id, _ = _video_plan(auto_hub)
+    folder = next(settings.projects_root.glob("*"))
+    real = main.plans.recheck
+
+    def decline_during_approval(plan, raw, check):
+        real(plan, raw, check)
+        assert plans.set_declined(folder, plan_id, 1, "video_generation", True) is None
+    monkeypatch.setattr(main.plans, "recheck", decline_during_approval)
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+    assert "The plan changed meanwhile" in page
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == plans.DRAFT and plan["declined"] == ["video_generation"]
+    assert not AutoInstaller.target.exists() and not plans.is_active(1)
+
+
+def test_undo_shows_on_a_declined_step_that_failed_alone(auto_hub, settings):
+    plan_id, _ = _video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}, headers=HX)
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX).text
+    page = auto_hub.get(f"/projects/1/plans/{plan_id}").text
+    assert plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]["status"] == "failed"
+    assert "Undo: use the free tool after all" in page

@@ -1104,8 +1104,8 @@ checker marks a `needs tool` step `no_free` (`Step.no_free`) when
 `resolve()` gives `none` or `free, doesn't fit`. Such a step doesn't block
 approval (`main._fails_with_advice()`), nor does one whose capability is in
 the plan's `declined` list: a free option that fits can be declined with
-**Go on without it** (shown whatever the installer's health, `main._declinable()`; written under the plan lock by `plans.set_declined()`; `POST .../plans/<plan>/decline/<capability>`, Undo is
-`.../undecline/<capability>`, draft and htmx only); a declined capability
+**Go on without it** (shown whatever the installer's health, `main._declinable()`; written under the plan lock by `plans.set_declined()`; `POST .../plans/<plan>/decline` with form `capability`, Undo is
+`.../undecline`, draft and htmx only; approval starts only if the declined list is unchanged, `plans.start_unchanged()`); a declined capability
 is never installed by itself. When the step runs, `_prepare_needs_step()`
 checks again (an installed tool still wins) and, with no free way or
 declined, fails it with `toolfinder.paid_advice()` as its note: why, the

@@ -1012,14 +1012,16 @@ def accept_proposal(request: Request, project_id: int, plan_id: int, key: str) -
     return templates.TemplateResponse(request, "_plan.html", context)
 
 
-@app.post("/projects/{project_id}/plans/{plan_id}/decline/{capability}", response_class=HTMLResponse)
-def decline_free_tool(request: Request, project_id: int, plan_id: int, capability: str) -> HTMLResponse:
-    return _set_declined(request, project_id, plan_id, "decline", capability)
+@app.post("/projects/{project_id}/plans/{plan_id}/decline", response_class=HTMLResponse)
+async def decline_free_tool(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
+    form = await request.form()
+    return _set_declined(request, project_id, plan_id, "decline", str(form.get("capability", "")))
 
 
-@app.post("/projects/{project_id}/plans/{plan_id}/undecline/{capability}", response_class=HTMLResponse)
-def undecline_free_tool(request: Request, project_id: int, plan_id: int, capability: str) -> HTMLResponse:
-    return _set_declined(request, project_id, plan_id, "undecline", capability)
+@app.post("/projects/{project_id}/plans/{plan_id}/undecline", response_class=HTMLResponse)
+async def undecline_free_tool(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
+    form = await request.form()
+    return _set_declined(request, project_id, plan_id, "undecline", str(form.get("capability", "")))
 
 
 def _set_declined(request: Request, project_id: int, plan_id: int, choice: str, capability: str) -> HTMLResponse:
@@ -1031,7 +1033,7 @@ def _set_declined(request: Request, project_id: int, plan_id: int, choice: str, 
     if not _htmx(request):
         raise HTTPException(status_code=403, detail="Choose it on the plan page")
     _plan_or_404(project, plan_id)
-    error = plans.set_declined(Path(project["path"]), plan_id, capability, choice == "decline")
+    error = plans.set_declined(Path(project["path"]), plan_id, project_id, capability, choice == "decline")
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
     return templates.TemplateResponse(request, "_plan.html", context)
 
@@ -2165,7 +2167,8 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
     plan["status"] = plans.RUNNING
     if single is not None:
         plan["single"] = single
-    plans.write_plan(folder, plan_id, plan)
+    if not plans.start_unchanged(folder, plan_id, project["id"], plan):
+        return "The plan changed meanwhile (a free tool was declined or taken back). Check it and start it again."
     background.add_task(plans.finish, settings.db_path, project["id"], folder, plan_id,
                         lambda step, plan: _prepare_step(project, step, plan),
                         lambda: _rescan(project["id"], folder),
