@@ -1193,13 +1193,21 @@ def remove_project(request: Request, project_id: int, delete_folder: str = Form(
         error = None
         if is_standing(load_types(TYPES_DIR).get(project["type"])):
             error = f"{project['name']} is a standing project; the hub keeps it."
-        elif _busy(conn, project_id):
-            error = "This project has a run in progress. Wait for it to finish."
         else:
-            try:
-                delete_project(conn, project_id, settings.projects_root, bool(delete_folder))
-            except ProjectError as exc:
-                error = str(exc)
+            with _admission:        # check and claim together, as for the Git panel
+                busy = _busy(conn, project_id)
+                if not busy:
+                    _claimed.add(project_id)
+            if busy:
+                error = "This project has a run in progress. Wait for it to finish."
+            else:
+                try:
+                    delete_project(conn, project_id, settings.projects_root, bool(delete_folder))
+                except ProjectError as exc:
+                    error = str(exc)
+                finally:
+                    with _admission:
+                        _claimed.discard(project_id)
     if error:
         return templates.TemplateResponse(
             request, "_delete.html", {"project": project, "error": error}
@@ -1237,18 +1245,20 @@ def git_delete_branch(request: Request, project_id: int, name: str = Form("")) -
 def _git_action(request: Request, project_id: int, action, notice: str | None) -> HTMLResponse:
     """Do `action(folder)`, then show `notice`, unless the project is busy,
     then draw the panel. Runs commit to the checked-out branch, so the
-    branch never moves while one is in progress."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
-    folder = Path(project["path"])
-    context = {"project": project, "error": None, "notice": None, "git": None}
-    # Check and claim in one step under the lock; while claimed, _busy() is
-    # true, so nothing can start a run on this branch until the action ends.
+    branch never moves while one is in progress. Actions come only from the
+    panel's own htmx buttons, never a cross-site form."""
+    if action is not None and not _htmx(request):
+        raise HTTPException(status_code=403, detail="Use the Git panel's buttons.")
+    # Read, check and claim in one step under the lock; while claimed,
+    # _busy() is true, so no run starts and the project isn't removed.
     with _admission, closing(connect(settings.db_path)) as conn:
-        context["busy"] = _busy(conn, project_id)
+        project = _project_or_404(conn, project_id)
+        context = {"project": project, "error": None, "notice": None, "git": None,
+                   "busy": _busy(conn, project_id)}
         claimed = action is not None and not context["busy"]
         if claimed:
-            _git_active.add(project_id)
+            _claimed.add(project_id)
+    folder = Path(project["path"])
     if action is not None and not claimed:
         context["error"] = "A run, plan, pipeline or git action is in progress. Wait for it to finish."
     elif claimed:
@@ -1259,7 +1269,7 @@ def _git_action(request: Request, project_id: int, action, notice: str | None) -
             context["error"] = str(exc)
         finally:
             with _admission:
-                _git_active.discard(project_id)
+                _claimed.discard(project_id)
     try:
         context["git"] = gitops.status(folder)
     except gitops.GitError as exc:
@@ -1452,15 +1462,15 @@ def _run_in_progress() -> bool:
 # before the next may check (GH1). Held only for that quick step, never
 # through a run or a git command, so async routes never wait long on it.
 _admission = threading.Lock()
-_git_active: set[int] = set()      # project ids with a Git panel action going
+_claimed: set[int] = set()         # project ids held by a Git panel action or a removal
 BUSY_ERROR = "This project already has a run in progress. Wait for it to finish."
 
 
 def _busy(conn, project_id: int) -> bool:
     """A run in progress, a pipeline or plan between two of its steps, or a
-    Git panel action (it may be moving the branch)."""
+    Git panel action (it may be moving the branch) or a removal."""
     return (project_is_busy(conn, project_id) or pipeline.is_active(project_id)
-            or plans.is_active(project_id) or project_id in _git_active)
+            or plans.is_active(project_id) or project_id in _claimed)
 
 
 def _page(request: Request, template: str, context: dict) -> HTMLResponse:
@@ -2258,7 +2268,7 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
     with _admission:
         with closing(connect(settings.db_path)) as conn:
             if (project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"])
-                    or project["id"] in _git_active):
+                    or project["id"] in _claimed):
                 return BUSY_ERROR
         if not plans.claim(project["id"]):
             return "This project is already running a plan."

@@ -6,6 +6,8 @@ from conftest import FakeAgent
 
 from app import main
 
+HTMX = {"HX-Request": "true"}
+
 
 def git(folder, *args):
     return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True).stdout.strip()
@@ -40,28 +42,28 @@ def test_panel_shows_the_branch(client, settings):
 def test_create_switch_and_delete_a_branch(client, settings):
     folder = make_project(client, settings)
     first = git(folder, "branch", "--show-current")
-    response = client.post("/projects/1/git/branch", data={"name": "feature/menu"})
+    response = client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "feature/menu"})
     assert "Created and switched to feature/menu" in response.text
     assert git(folder, "branch", "--show-current") == "feature/menu"
 
-    response = client.post("/projects/1/git/switch", data={"name": first})
+    response = client.post(headers=HTMX, url="/projects/1/git/switch", data={"name": first})
     assert git(folder, "branch", "--show-current") == first
 
-    response = client.post("/projects/1/git/delete", data={"name": "feature/menu"})
+    response = client.post(headers=HTMX, url="/projects/1/git/delete", data={"name": "feature/menu"})
     assert "Deleted feature/menu" in response.text
     assert "feature/menu" not in git(folder, "branch")
 
 
 def test_a_refusal_is_shown_in_the_panel(client, settings):
     make_project(client, settings)
-    response = client.post("/projects/1/git/branch", data={"name": "bad name"})
+    response = client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "bad name"})
     assert 'class="error"' in response.text and "not a valid branch name" in response.text
 
 
 def test_busy_project_keeps_its_branch(client, settings, monkeypatch):
     folder = make_project(client, settings)
     monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
-    response = client.post("/projects/1/git/branch", data={"name": "feature/x"})
+    response = client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "feature/x"})
     assert "in progress" in response.text
     assert "feature/x" not in git(folder, "branch")
     assert "disabled" in client.get("/projects/1/git").text
@@ -69,15 +71,24 @@ def test_busy_project_keeps_its_branch(client, settings, monkeypatch):
 
 def test_a_branch_merged_into_the_checked_out_one_can_be_deleted(client, settings):
     folder = make_project(client, settings)
-    client.post("/projects/1/git/branch", data={"name": "small"})
-    client.post("/projects/1/git/branch", data={"name": "big"})
-    (folder / "x.txt").write_text("x\n", encoding="utf-8")
+    client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "small"})
+    (folder / "x.txt").write_text("x", encoding="utf-8")
     git(folder, "add", "-A")
-    git(folder, "commit", "-m", "x")
+    git(folder, "commit", "-m", "x")          # on small only, not on the default branch
+    client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "big"})
     panel = client.get("/projects/1/git").text
     row = panel.split("<code>small</code>")[1].split("</tr>")[0]
     delete_button = row.split("git/delete")[0].rsplit("<button", 1)[1]
     assert "disabled" not in delete_button
+    response = client.post(headers=HTMX, url="/projects/1/git/delete", data={"name": "small"})
+    assert "Deleted small" in response.text
+
+
+def test_a_cross_site_form_cannot_act(client, settings):
+    folder = make_project(client, settings)
+    response = client.post("/projects/1/git/branch", data={"name": "evil"})
+    assert response.status_code == 403
+    assert "evil" not in git(folder, "branch")
 
 
 def test_a_task_is_refused_while_a_git_action_holds_the_branch(client, settings, monkeypatch, fake_agent):
@@ -92,7 +103,7 @@ def test_a_task_is_refused_while_a_git_action_holds_the_branch(client, settings,
     monkeypatch.setattr(main.gitops, "create_branch", slow_create)
 
     git_thread = threading.Thread(
-        target=lambda: client.post("/projects/1/git/branch", data={"name": "x"}))
+        target=lambda: client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "x"}))
     git_thread.start()
     try:
         assert inside.wait(5)

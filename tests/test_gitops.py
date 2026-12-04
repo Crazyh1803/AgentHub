@@ -219,3 +219,32 @@ def test_a_refused_save_keeps_intent_to_add(repo):
     with pytest.raises(GitError):
         gitops.switch_branch(repo, "other", save_first=True)
     assert (repo / ".git" / "index").read_bytes() == before
+
+
+def test_no_save_during_an_unfinished_merge(repo):
+    git(repo, "switch", "-c", "a")
+    (repo / "a.txt").write_text("from a" + chr(10), encoding="utf-8")
+    git(repo, "commit", "-qam", "a")
+    git(repo, "switch", "main")
+    (repo / "a.txt").write_text("from main" + chr(10), encoding="utf-8")
+    git(repo, "commit", "-qam", "main")
+    subprocess.run(["git", "merge", "a"], cwd=repo, capture_output=True)   # conflicts
+    with pytest.raises(GitError, match="merge is not finished"):
+        gitops.switch_branch(repo, "a", save_first=True)
+    assert git(repo, "ls-files", "--unmerged")     # still unresolved, nothing committed
+
+
+def test_untracked_files_count_even_when_the_repo_hides_them(repo):
+    git(repo, "config", "status.showUntrackedFiles", "no")
+    git(repo, "branch", "other")
+    (repo / "dir").mkdir()
+    (repo / "dir" / "one.txt").write_text("1", encoding="utf-8")
+    (repo / "dir" / "two.txt").write_text("2", encoding="utf-8")
+    assert gitops.status(repo)["changes"] == 2
+    with pytest.raises(GitError, match="uncommitted"):
+        gitops.switch_branch(repo, "other")
+
+
+def test_a_rename_counts_once(repo):
+    git(repo, "mv", "a.txt", "b.txt")
+    assert gitops.status(repo)["changes"] == 1

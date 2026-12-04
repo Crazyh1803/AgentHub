@@ -1584,8 +1584,15 @@ answering with the redrawn panel.
 - **Switch**: refused with uncommitted changes. The button then reads
   **Save changes and switch**, which commits them on the current branch
   (`hub: save before switching to <branch>`) after a confirm. Not offered on
-  a detached HEAD, where that commit would be left behind. If the commit
-  fails (a hook), the index is put back as it was (`write-tree`/`read-tree`).
+  a detached HEAD, where that commit would be left behind, nor during an
+  unfinished merge, cherry-pick, revert, rebase or bisect, or with unmerged
+  files. The save stages in a private copy of the index (`GIT_INDEX_FILE`,
+  like `git commit -a`), so a refused commit (a hook) leaves git's own index
+  untouched; after the commit `read-tree HEAD` updates it under git's lock.
+  Uncommitted changes are counted with `status -z --untracked-files=all`,
+  whatever the repo's `status.showUntrackedFiles`.
+- **Requests**: actions are htmx-only (`HX-Request`), like the plan buttons,
+  so a cross-site form can't skip the panel's confirms.
 - **Delete**: only a branch whose commits are all in the default branch or
   the checked-out one (`merge-base --is-ancestor` on full `refs/heads/`
   refs, so a same-named tag can't stand in); never the checked-out or
@@ -1599,8 +1606,10 @@ answering with the redrawn panel.
   another repository never touches that one.
 - **Lock**: every action is refused while the project is busy (a run, plan
   or pipeline; the same check as Delete project), because runs commit to the
-  checked-out branch. Under `main._admission` the panel checks `_busy()` and
-  claims the project (`_git_active`, which `_busy()` counts); every place
+  checked-out branch. Under `main._admission` the panel reads the project,
+  checks `_busy()` and claims it (`_claimed`, which `_busy()` counts; Delete
+  project claims the same way, so a removal and a git action never overlap);
+  every place
   that starts a run, plan or pipeline re-checks `_busy()` under the same
   lock just before starting. The lock is held only for that check, never
   through a git command, so async routes don't wait on it. While busy the

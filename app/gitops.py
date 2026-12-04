@@ -29,12 +29,11 @@ def status(folder: Path) -> dict:
     current = _current(folder)
     names = _branches(folder)
     default = default_branch(folder, names)
-    changes = _run(folder, "-c", "core.quotepath=false", "status", "--porcelain").splitlines()
     return {
         "branch": current,
         "detached_at": None if current else _run(folder, "rev-parse", "--short", "HEAD").strip(),
         "default": default,
-        "changes": len(changes),
+        "changes": _changes(folder),
         "branches": [
             {"name": name, "current": name == current, "default": name == default,
              "merged": _merged(folder, f"refs/heads/{name}", name, default, current)}
@@ -73,7 +72,11 @@ def switch_branch(folder: Path, name: str, save_first: bool = False) -> None:
     _check_root(folder)
     if name not in _branches(folder):
         raise GitError(f"There is no branch named '{name}'.")
-    if _run(folder, "status", "--porcelain").strip():
+    unfinished = _unfinished(folder)
+    if unfinished:
+        raise GitError(f"A {unfinished} is not finished in this folder. Finish or abort it "
+                       "in a terminal first; the hub won't commit half-resolved files.")
+    if _changes(folder):
         if not save_first:
             raise GitError("There are uncommitted changes. Save them first, then switch.")
         if _current(folder) is None:
@@ -81,6 +84,33 @@ def switch_branch(folder: Path, name: str, save_first: bool = False) -> None:
                            "Create a new branch first; the changes come along.")
         _save(folder, f"hub: save before switching to {name}")
     _run(folder, "switch", name)
+
+
+def _changes(folder: Path) -> int:
+    """Files with uncommitted changes, untracked ones included one by one
+    whatever the repo's status.showUntrackedFiles says. NUL-separated, so no
+    name is misread; a rename's record carries its old path as an extra one."""
+    records = _run(folder, "status", "--porcelain=v1", "-z", "--untracked-files=all").split(chr(0))
+    count, skip = 0, False
+    for record in records:
+        if skip or not record:
+            skip = False
+            continue
+        count += 1
+        skip = record[0] in "RC"
+    return count
+
+
+def _unfinished(folder: Path) -> str | None:
+    """The git operation left half done here (a merge with conflicts...), or None."""
+    markers = {"MERGE_HEAD": "merge", "CHERRY_PICK_HEAD": "cherry-pick", "REVERT_HEAD": "revert",
+               "rebase-merge": "rebase", "rebase-apply": "rebase or am", "BISECT_LOG": "bisect"}
+    for marker, label in markers.items():
+        if (folder / _run(folder, "rev-parse", "--git-path", marker).rstrip(NEWLINE)).exists():
+            return label
+    if _run(folder, "ls-files", "--unmerged").strip():
+        return "conflict resolution"
+    return None
 
 
 def delete_branch(folder: Path, name: str) -> None:
@@ -121,24 +151,24 @@ def _merged(folder: Path, commit: str, name: str, default: str | None, current: 
 
 
 def _save(folder: Path, message: str) -> None:
-    """Commit everything. If staging or the commit fails (a hook refused
-    it...), the index file is put back byte for byte, so the hub leaves no
-    staging behind; if even that fails, the error says so."""
-    index = folder / _run(folder, "rev-parse", "--git-path", "index").strip()
+    """Commit everything, staged in a private copy of the index
+    (GIT_INDEX_FILE, as `git commit -a` does), so a failed stage or commit
+    (a hook refused it...) leaves git's own index exactly as it was. After
+    the commit, `read-tree HEAD` sets the real index to it, under git's lock."""
+    index = folder / _run(folder, "rev-parse", "--git-path", "index").rstrip(NEWLINE)
+    private = index.with_name("hub-save-index")
     try:
-        saved = index.read_bytes()
+        if index.exists():
+            shutil.copyfile(index, private)
     except OSError as exc:
-        raise GitError(f"Could not read git's index to keep a copy: {exc}")
+        raise GitError(f"Could not copy git's index to stage the save: {exc}")
+    env = {"GIT_INDEX_FILE": str(private)}
     try:
-        _run(folder, "add", "-A")
-        _run(folder, "commit", "-m", message)
-    except GitError as exc:
-        try:
-            index.write_bytes(saved)
-        except OSError as restore:
-            raise GitError(f"{exc} The hub could not put the staging area back ({restore}); "
-                           "check `git status` before going on.")
-        raise
+        _run(folder, "add", "-A", env=env)
+        _run(folder, "commit", "-m", message, env=env)
+    finally:
+        private.unlink(missing_ok=True)
+    _run(folder, "read-tree", "HEAD")
 
 
 def _current(folder: Path) -> str | None:
@@ -182,14 +212,14 @@ def _try(folder: Path, *args: str) -> str | None:
         return None
 
 
-def _run(folder: Path, *args: str) -> str:
+def _run(folder: Path, *args: str, env: dict | None = None) -> str:
     git = shutil.which("git")
     if git is None:
         raise GitError("git was not found on PATH.")
     try:
         result = subprocess.run(
             [git, *args], cwd=folder, capture_output=True, text=True, encoding="utf-8",
-            errors="replace", shell=False, env={**os.environ, **_ENV}, timeout=60,
+            errors="replace", shell=False, env={**os.environ, **_ENV, **(env or {})}, timeout=60,
         )
     except subprocess.TimeoutExpired:
         raise GitError(f"git {args[0]} took over a minute and was stopped.")
