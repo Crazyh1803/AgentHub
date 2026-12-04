@@ -3,9 +3,10 @@
 // tracked until its answer arrives. While one that changes something (a POST:
 // push, pull, switch, merge...) waits, no other starts, so its answer is never
 // replaced unseen. A read (a GET: the Git tab, the 5-second redraw, the pull
-// request list) gives way instead: a new request cancels it.
+// request list) gives way instead: an action cancels it, and so does a read
+// that redraws the same part.
 (function () {
-  const pending = new Map();  // element -> {verb, xhr}, for requests still waiting
+  const pending = new Map();  // element -> {verb, xhr, target}, for requests still waiting
   let cancelling = false;
 
   function touchesPanel(elt, target) {
@@ -32,8 +33,15 @@
     // Registered before the reads are cancelled, which are forgotten here.
     const xhr = detail.xhr;
     const verb = (detail.requestConfig && detail.requestConfig.verb) || "get";
-    const reads = Array.from(pending.keys()).filter(function (other) { return other !== elt; });
-    pending.set(elt, {verb: verb, xhr: xhr});
+    const target = detail.target;
+    // A read is cancelled by any change, and by a read that redraws what it
+    // would (the pull request list doesn't cancel the Git tab's reload).
+    const reads = Array.from(pending.keys()).filter(function (other) {
+      if (other === elt) return false;
+      const theirs = pending.get(other).target;
+      return verb !== "get" || !theirs || (target && target.contains(theirs));
+    });
+    pending.set(elt, {verb: verb, xhr: xhr, target: target});
     xhr.addEventListener("loadend", function () {
       const entry = pending.get(elt);
       if (entry && entry.xhr === xhr) pending.delete(elt);
