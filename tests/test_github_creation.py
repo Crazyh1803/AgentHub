@@ -122,3 +122,32 @@ def test_a_config_that_is_not_a_mapping_falls_back_to_private(tmp_path):
     file = tmp_path / "github.yaml"
     file.write_text("- public\n", encoding="utf-8")
     assert github.config(file) == {"public": False, "owner": ""}
+
+
+def test_import_with_github_from_a_cross_site_form_is_refused(client, tmp_path, fake_gh):
+    folder = tmp_path / "Sneaky Import"
+    folder.mkdir()
+    response = client.post("/projects/import", data={"folder": str(folder), "type": "game",
+                                                       "github": "1"})
+    assert response.status_code == 403
+    assert not (folder / ".git").exists() and fake_gh == []
+    assert "Sneaky Import" not in client.get("/sidebar").text
+
+
+def test_made_on_github_but_not_linked_points_to_link(client, settings, monkeypatch):
+    def gh(args, cwd, check=True):
+        return SimpleNamespace(returncode=1, stdout="https://github.com/me/Half\n",
+                               stderr="could not add remote")
+    monkeypatch.setattr(github, "_gh", gh)
+    monkeypatch.setattr(github.shutil, "which",
+                        lambda name, real=shutil.which: "/bin/gh" if name == "gh" else real(name))
+    response = client.post("/projects", data={"name": "Half", "type": "game", "github": "1"},
+                           headers=HTMX)
+    assert "gh made the repo https://github.com/me/Half" in response.text
+    assert "Link existing repo" in response.text and "No GitHub repo was made" not in response.text
+
+
+def test_a_config_that_is_not_utf8_falls_back_to_private(tmp_path):
+    file = tmp_path / "github.yaml"
+    file.write_bytes(b"visibility: \xff\xfe public")
+    assert github.config(file) == {"public": False, "owner": ""}

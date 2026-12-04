@@ -54,7 +54,7 @@ class Diverged(GitHubError):
 def config(config_file: Path = CONFIG_FILE) -> dict:
     try:
         data = yaml.safe_load(config_file.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         data = {}
     if not isinstance(data, dict):      # a typo must not break the home page
         data = {}
@@ -155,8 +155,14 @@ def create_repo(folder: Path, name: str, public: bool = False) -> str:
     owner = config()["owner"]
     full = f"{owner}/{name}" if owner else name
     result = _gh(["repo", "create", full, "--public" if public else "--private",
-                  "--source", ".", "--remote", REMOTE], cwd=folder)
+                  "--source", ".", "--remote", REMOTE], cwd=folder, check=False)
     page = next((line for line in result.stdout.split() if line.startswith("https://")), None)
+    if result.returncode != 0:
+        error = (result.stderr or result.stdout).strip() or "gh repo create failed."
+        if page:    # gh prints the new repo's address once it exists, before linking it
+            raise RepoMade(f"gh made the repo {page}, then failed: {error} Use Link existing "
+                           "repo with its URL.")
+        raise GitHubError(error)
     url = _try(folder, "remote", "get-url", REMOTE)
     if url is None:
         raise RepoMade(f"gh made the repo {page or full} but did not link it; "
