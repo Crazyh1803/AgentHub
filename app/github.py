@@ -171,6 +171,9 @@ def push(folder: Path) -> str:
     branch = _branch_or_refuse(folder)
     _remote_or_refuse(folder)
     ref = f"refs/heads/{branch}"
+    if not _pushes_only_to_fetch_url(folder):
+        raise GitHubError("origin has other push URLs besides its own; the hub pushes to one "
+                          "place only. Push from a terminal, or remove the extra push URLs.")
     # One commit is checked and that same commit is pushed: a commit made
     # meanwhile (in a terminal) is not sent unchecked.
     commit = gitops.run(folder, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
@@ -180,9 +183,8 @@ def push(folder: Path) -> str:
     if remote_tip is not None and _try(folder, "merge-base", "--is-ancestor", remote_tip, commit) is None:
         raise pull_first       # not here, or not in this branch: never overwritten
     # What GitHub's branch already has needn't be checked again; nothing
-    # else is assumed to be there, and only if every push goes to GitHub.
-    known = [remote_tip] if remote_tip and _pushes_only_to_fetch_url(folder) else []
-    _refuse_secrets(folder, commit, known)
+    # else is assumed to be there.
+    _refuse_secrets(folder, commit, [remote_tip] if remote_tip else [])
     first = _try(folder, "rev-parse", "--verify", "-q", f"{ref}@{{upstream}}") is None
     try:
         # The lease is the tip checked above (or "no such branch"); with that

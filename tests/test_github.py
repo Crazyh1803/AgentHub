@@ -358,22 +358,29 @@ def test_push_sends_the_commit_it_checked(linked, hub, monkeypatch):
     assert git(linked, "rev-parse", "HEAD") != checked
 
 
-def test_a_second_push_url_gets_the_whole_history_checked(linked, hub, tmp_path):
+def test_a_second_push_url_is_refused_before_anything_is_sent(linked, hub, tmp_path):
+    github.push(linked)
+    before = git(hub, "rev-parse", "main")
+    second = tmp_path / "second.git"
+    git(tmp_path, "init", "-q", "--bare", str(second))
+    git(linked, "remote", "set-url", "--add", "--push", "origin", str(hub))
+    git(linked, "remote", "set-url", "--add", "--push", "origin", str(second))
+    commit(linked, "b.txt", "two\n")
+    with pytest.raises(GitHubError, match="other push URLs"):
+        github.push(linked)
+    assert git(second, "branch") == ""
+    assert git(hub, "rev-parse", "main") == before
+
+
+def test_a_secret_github_already_has_does_not_block_new_pushes(linked, hub):
     commit(linked, ".env", "TOKEN=x\n")
     git(linked, "push", "-q", "origin", "main")       # on 'GitHub' already, outside the hub
     git(linked, "rm", "-q", "--cached", ".env")
     (linked / ".gitignore").write_text(".env\n", encoding="utf-8")
     git(linked, "add", ".gitignore")
     git(linked, "commit", "-q", "-m", "untrack")
-    github.push(linked)                                # GitHub has it: nothing new is sent
-    second = tmp_path / "second.git"
-    git(tmp_path, "init", "-q", "--bare", str(second))
-    git(linked, "remote", "set-url", "--add", "--push", "origin", str(hub))
-    git(linked, "remote", "set-url", "--add", "--push", "origin", str(second))
-    commit(linked, "b.txt", "two\n")
-    with pytest.raises(GitHubError, match="earlier commit in this branch"):
-        github.push(linked)
-    assert git(second, "branch") == ""
+    github.push(linked)
+    assert git(hub, "rev-parse", "main") == git(linked, "rev-parse", "HEAD")
 
 
 def test_github_rewound_after_the_check_is_not_overwritten(linked, hub, tmp_path, monkeypatch):
