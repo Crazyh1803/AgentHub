@@ -162,7 +162,7 @@ agent-hub/
     dialogs.js       # (added) opens the pop-up forms (<dialog>)
     tabs.js          # (added, v0.4 L4) [data-tabs] groups; data-remember keeps the last tab
     nudge.js         # (added, 2026-12-03) the task form's tool hint buttons
-    gitpanel.js      # (added, GH6 finding) the Git panel: nothing redraws it while a slow action waits
+    gitpanel.js      # (added, GH6 finding) the Git panel: nothing redraws it while an action waits
     plan.js          # (added, v0.4 W4) the plan table's rows that open in place
   tests/             # (added) pytest tests, one file per core module
 ```
@@ -1727,10 +1727,11 @@ answering with the redrawn panel.
   Link, Open pull request, Delete branch on GitHub, Refresh, Show) and the
   two add-project forms carry `data-working`: while htmx waits the button
   is disabled (`hx-disabled-elt`) and a `base.css` rule adds "Working…".
-  `web/gitpanel.js`: while one waits, nothing else that would redraw the
-  panel starts (another action, a branch button, the Git tab, the
-  5-second redraw), so its answer is never replaced unseen; any action
-  cancels a 5-second redraw already on its way. The redraw's own
+  `web/gitpanel.js` tracks every request that would redraw the panel
+  (inside `#git` or aimed at it, the Git tab included): while one that
+  changes something (a POST) waits, no other starts, so its answer is
+  never replaced unseen; a read waiting (the Git tab, the 5-second
+  redraw, the pull request list) is cancelled by the next request. The redraw's own
   `hx-trigger` filter also doesn't start one while any request in the
   panel waits.
 - **At creation** *(GH4)*: New project and Add an existing folder have
