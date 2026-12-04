@@ -82,9 +82,9 @@ def _https(value) -> bool:
 def _relative(value) -> bool:
     if not isinstance(value, str) or re.search(r"[:\\\x00-\x1f\x7f]", value):
         return False
-    path = PurePosixPath(value)
-    return (not path.anchor and bool(path.parts)
-            and all(part.rstrip(" .") for part in path.parts))
+    parts = value.split("/")      # raw parts: "models/" or "models/." name a folder, not a file
+    return (not PurePosixPath(value).anchor
+            and all(part not in ("", ".", "..") and part.rstrip(" .") for part in parts))
 
 
 def is_number(value) -> bool:
@@ -142,6 +142,8 @@ def check(entry: dict, catalog: dict[str, list[Option]]) -> list[str]:
             problems.append("The needs may contain only vram_gb, ram_gb and disk_gb with non-negative numbers.")
     if "becomes" in entry and not isinstance(entry["becomes"], str):
         problems.append("The becomes field must be a string.")
+    if "not_ready" in entry and not isinstance(entry["not_ready"], str):
+        problems.append("The not_ready field must be a string.")
     return problems
 
 

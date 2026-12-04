@@ -277,3 +277,10 @@ def test_unreadable_notes_are_no_notes(tmp_path):
     notes = tmp_path / "tool-proposals.md"
     notes.write_bytes(b"\xff\xfe\x00bad")
     assert proposals.read_notes(notes) == []
+
+
+def test_folders_and_odd_not_ready_are_refused(entry):
+    for to in ("checkpoints/", "checkpoints/.", "a//b.bin"):
+        files = [dict(entry["files"][0], to=to)]
+        assert proposals.check(dict(entry, files=files), {}), to
+    assert proposals.check(dict(entry, not_ready=True), {})

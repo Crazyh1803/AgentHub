@@ -1957,7 +1957,8 @@ def _research_and_record(run_id: int, runner, text: str, folder: Path, capabilit
                 f"G4 research for {capability}: web search and fetch only, no file edits")
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
-        plans.rest_if_limited(run, load_routing(ROUTING_FILE)["rest_minutes"])
+        if run is not None:
+            plans.rest_if_limited(run, load_routing(ROUTING_FILE)["rest_minutes"])
     if run is not None and run["exit_code"] == 0 and folder.is_dir():
         research.record(run["stdout"] or "", capability, run_id, toolfinder.load_catalog(),
                         folder / research.NOTES, plans.now())
