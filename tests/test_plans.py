@@ -1338,3 +1338,7 @@ def test_a_needs_step_in_words_becomes_the_prompt_of_its_tool():
     assert main._with_params("workflow=w", "A fox runs.\nIn snow.") == "workflow=w\nprompt=A fox runs. In snow."
     assert main._with_params("workflow=w", "prompt=x\nseed=1") == "workflow=w\nprompt=x\nseed=1"
     assert main._with_params("workflow=w", "") == "workflow=w"
+
+
+def test_a_param_name_with_digits_is_not_taken_for_words():
+    assert main._with_params("workflow=w", "width2=832") == "workflow=w\nwidth2=832"

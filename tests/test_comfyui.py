@@ -30,6 +30,7 @@ class FakeComfy:
         self.polls = {}                 # prompt id -> history calls so far
         self.fail_with = None           # an HTTP status to refuse /prompt with
         self.ext = ".png"               # what the save node names its file (".mp4" for SaveVideo)
+        self.key = "images"             # where /history lists it (VideoHelperSuite uses "gifs")
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -54,7 +55,7 @@ class FakeComfy:
                         return self._send(200, {})
                     image = {"filename": f"{prompt_id}{fake.ext}", "subfolder": "", "type": "output"}
                     return self._send(200, {prompt_id: {
-                        "outputs": {"10": {"images": [image], "animated": [fake.ext != ".png"]}},
+                        "outputs": {"10": {fake.key: [image], "animated": [fake.ext != ".png"]}},
                         "status": {"status_str": "success", "completed": True}}})
                 if self.path.startswith("/view?"):
                     return self._send(200, PNG, "image/png")
@@ -217,7 +218,7 @@ def test_a_video_is_saved_with_its_own_extension(tool, comfy, project):
     result = tool.run("prompt=A fox in snow\nseed=7\nname=fox", project)
     assert result.exit_code == 0, result.stderr
     video = project / "assets" / "generated" / "fox.mp4"
-    assert video.is_file() and not (project / "assets" / "generated" / "fox.png").exists()
+    assert video.read_bytes() == PNG and not (project / "assets" / "generated" / "fox.png").exists()
     assert json.loads((project / "assets" / "generated" / "fox.json").read_text())["images"] == [
         "assets/generated/fox.mp4"]
 
@@ -226,3 +227,10 @@ def test_an_odd_extension_is_saved_as_png(tool, comfy, project):
     comfy.ext = ".exe"
     assert tool.run("prompt=x\nseed=1\nname=odd", project).exit_code == 0
     assert (project / "assets" / "generated" / "odd.png").is_file()
+
+
+@pytest.mark.parametrize("key", ["gifs", "videos"])
+def test_other_history_keys_are_saved_too(tool, comfy, project, key):
+    comfy.ext, comfy.key = ".webm", key
+    assert tool.run(f"prompt=x\nseed=1\nname={key}", project).exit_code == 0
+    assert (project / "assets" / "generated" / f"{key}.webm").read_bytes() == PNG

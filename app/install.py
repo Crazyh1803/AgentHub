@@ -121,7 +121,8 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
     settings = toolfinder.load_settings(Path(args.settings))
     action = "uninstall" if args.uninstall else "install"
     try:
-        option = find(toolfinder.load_catalog(Path(args.catalog)), args.id)
+        catalog = toolfinder.load_catalog(Path(args.catalog))
+        option = find(catalog, args.id)
         folder = toolfinder.target(option, settings)
         if folder is None:
             raise InstallError("its install folder isn't set (config/settings.yaml tool_install)")
@@ -140,7 +141,8 @@ def main(argv: list[str] | None = None, opener=https_opener) -> int:
                         if args.expect and confirm_token(log, option.id) != args.expect:
                             raise InstallError(f"{option.id}'s files changed since you confirmed; "
                                                "scan again and confirm what is there now", 4)
-                        uninstall(option, pairs, log, done, legacy=args.legacy)
+                        uninstall(option, pairs, log, done, legacy=args.legacy,
+                                  shared=shared_files(option, catalog, settings))
                 else:
                     if args.auto:
                         reasons = toolfinder.auto_reasons(
@@ -671,16 +673,43 @@ def written_by_installer(log: Path, option_id: str) -> dict[str, dict]:
     return files
 
 
+def shared_files(option, catalog: dict, settings) -> dict[str, str]:
+    """Files of this option that another installed comfy_models option lists
+    too (G6: the Wan models share their text encoder): path key -> that
+    option's id. Removing this one keeps them."""
+    shared = {}
+    for options in catalog.values():
+        for other in options:
+            if other.id == option.id or not other.free or other.method != "comfy_models":
+                continue
+            folder = toolfinder.target(other, settings)
+            if folder is None or not toolfinder.installed(other, settings):
+                continue
+            try:
+                pairs = destinations(other, folder)
+            except InstallError:
+                continue
+            for _, dest in pairs:
+                shared.setdefault(_key(dest), other.id)
+    return shared
+
+
 def uninstall(option, pairs: list[tuple[dict, Path]], log: Path, done: list[dict],
-              legacy: bool = False) -> None:
+              legacy: bool = False, shared: dict[str, str] | None = None) -> None:
     """Delete the catalog's files that the installer wrote, while they are
-    the same file and unchanged; keep any other file at those paths. A file
-    logged before identities were (legacy) is deleted only with --legacy,
-    and then only if its sha256 still matches."""
+    the same file and unchanged; keep any other file at those paths, and any
+    that another installed option uses too (`shared`). A file logged before
+    identities were (legacy) is deleted only with --legacy, and then only if
+    its sha256 still matches."""
     ours = written_by_installer(log, option.id)
     waiting = []
+    shared = shared or {}
     for _, dest in pairs:
         if not dest.is_file():
+            continue
+        if _key(dest) in shared:
+            print(f"KEPT {dest}: {shared[_key(dest)]} is installed and uses it too")
+            waiting.append(dest)
             continue
         item = ours.get(str(dest))
         if item and _legacy(item):

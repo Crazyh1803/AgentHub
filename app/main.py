@@ -1837,11 +1837,18 @@ def _installed_route(found, drivers: dict) -> tuple[str, str] | None:
     return worker, params
 
 
+def _param_line(line: str) -> bool:
+    """A `name=value` line, by the tools' own rule (app/tools/base.parse_params)."""
+    name, sep, _ = line.strip().partition("=")
+    name = name.strip()
+    return bool(sep and name and name.replace("_", "").isalnum())
+
+
 def _with_params(params: str, given: str) -> str:
     """The option's parameters, then the step's own; the step's win. A step
     written as plain text (the planner describes a `needs` step in words,
     G6) gives that text as the prompt."""
-    if given.strip() and not any(re.match(r"[A-Za-z_]+\s*=", line.strip()) for line in given.splitlines()):
+    if given.strip() and not any(_param_line(line) for line in given.splitlines()):
         given = "prompt=" + " ".join(given.split())
     names = {line.split("=", 1)[0].strip() for line in given.splitlines() if "=" in line}
     extra = [line for line in params.splitlines() if line.split("=", 1)[0].strip() not in names]

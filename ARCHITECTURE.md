@@ -1108,6 +1108,12 @@ folder in `capabilities.yaml` `workflows:` is read from the hub's folder.
 When an installed catalog option takes a `needs` step whose input has no
 `name=value` line, `main._with_params()` makes that text the `prompt=`.
 ComfyUI's `run_timeout_minutes` is 30, per image or clip.
+Catalog options may share a file (both Wan models use one text encoder):
+the installer keeps it ("HAVE") when another option already put it there,
+and an uninstall keeps any file another installed option lists
+(`install.shared_files()`). The option that downloaded it still owns it in
+the journal, so after that owner is removed the shared file stays until the
+last option using it is removed by hand.
 
 **No free way: paid-service advice** *(added, 2026-12-04, G5)*: the
 checker marks a `needs tool` step `no_free` (`Step.no_free`) when

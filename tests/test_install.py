@@ -738,3 +738,24 @@ def test_the_daily_limit_reads_the_journal_in_comfyui_models_without_tools_root(
     big = option(files=[{"url": "https://x", "to": "a", "size_gb": 2, "sha256": "ab"}])
     reasons = tf.auto_reasons(big, tf.AutoRules(enabled=True), tf.Settings(comfyui_models=tmp_path), now)
     assert reasons == ["24 GB installed in the last 24 hours; this would pass the 25 GB a day"]
+
+
+def test_a_file_another_installed_option_uses_is_kept_on_uninstall(setup, capsys):
+    text = catalog_text() + """
+image_to_video:
+  free:
+    - id: vid2
+      what: a second model sharing the first one's file
+      method: comfy_models
+      files:
+        - {url: "https://x/model.bin", to: "diffusion_models/m.safetensors", size_gb: 0.00001, sha256: "%s"}
+        - {url: "https://x/other.bin", to: "vae/o.safetensors", size_gb: 0.00001, sha256: "%s"}
+      licence: MIT
+""" % (SHA, SHA)
+    shared = setup.models / "diffusion_models" / "m.safetensors"
+    assert setup(text, "--id", "vid") == 0                       # vid downloads the shared file
+    assert setup(text, "--id", "vid2") == 0                      # vid2 keeps it ("HAVE") and adds its own
+    assert setup(text, "--id", "vid", "--uninstall") == 0
+    assert shared.exists() and "vid2 is installed and uses it too" in capsys.readouterr().out
+    assert setup(text, "--id", "vid2", "--uninstall") == 0       # vid2's own file goes; the shared one isn't vid2's
+    assert not (setup.models / "vae" / "o.safetensors").exists() and shared.exists()

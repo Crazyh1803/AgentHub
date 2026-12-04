@@ -55,7 +55,7 @@ video_generation:
       checked: false
       source: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged
     - id: wan22-ti2v-5b
-      what: Wan 2.2 text/image-to-video 5B, 5 s clips at 832x480 (24 fps), in ComfyUI
+      what: Wan 2.2 TI2V 5B, text-to-video here (the model also does image-to-video), 5 s clips at 832x480 (24 fps), in ComfyUI
       method: comfy_models
       files:
         - url: https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors
