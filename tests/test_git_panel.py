@@ -333,6 +333,8 @@ def test_open_pull_request_says_it_is_working(client, settings, monkeypatch):
     page = client.get("/projects/1/git/prs").text
     tag = page.split('hx-post="/projects/1/git/prs/open"')[1].split(">")[0]
     assert "data-working" in tag and 'hx-disabled-elt="find button[type=submit]"' in tag
+    # a click cancels a panel redraw already on its way, so its answer isn't lost
+    assert 'hx-sync="closest #git:replace"' in tag
 
 
 def test_busy_redraw_waits_while_a_panel_request_is_pending(client, settings, monkeypatch):

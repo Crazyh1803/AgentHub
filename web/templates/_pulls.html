@@ -17,7 +17,7 @@
           {% if pr.can_delete %}
           <button type="button" class="quiet" {% if busy %}disabled{% endif %}
                   hx-post="/projects/{{ project.id }}/git/prs/delete-branch" hx-vals='{"name": {{ pr.headRefName|tojson }}, "number": {{ pr.number|tojson }}, "oid": {{ pr.headRefOid|tojson }}}'
-                  hx-target="#pulls" hx-swap="outerHTML" data-working hx-disabled-elt="this"
+                  hx-target="#pulls" hx-swap="outerHTML" data-working hx-sync="closest #git:replace" hx-disabled-elt="this"
                   hx-confirm="Delete the branch {{ pr.headRefName }} on GitHub? It was merged; your local branch stays.">Delete branch on GitHub</button>
           {% endif %}
         </td>
@@ -31,7 +31,7 @@
   {% if git %}
   {% set choices = git.branches|rejectattr("default")|list %}
   {% if choices and git.default %}
-  <form class="git-new" hx-post="/projects/{{ project.id }}/git/prs/open" hx-target="#pulls" hx-swap="outerHTML" data-working hx-disabled-elt="find button[type=submit]">
+  <form class="git-new" hx-post="/projects/{{ project.id }}/git/prs/open" hx-target="#pulls" hx-swap="outerHTML" data-working hx-sync="closest #git:replace" hx-disabled-elt="find button[type=submit]">
     <label class="inline">Open a pull request from
       <select name="name" {% if busy %}disabled{% endif %}>
         {% for b in choices %}<option value="{{ b.name }}" {% if b.current %}selected{% endif %}>{{ b.name }}</option>{% endfor %}
@@ -41,5 +41,5 @@
   <p class="muted">Push the branch first. The pull request lists the hub runs on it.</p>
   {% endif %}
   {% endif %}
-  <button type="button" class="quiet" hx-get="/projects/{{ project.id }}/git/prs" hx-target="#pulls" hx-swap="outerHTML" data-working hx-disabled-elt="this">Refresh</button>
+  <button type="button" class="quiet" hx-get="/projects/{{ project.id }}/git/prs" hx-target="#pulls" hx-swap="outerHTML" data-working hx-sync="closest #git:replace" hx-disabled-elt="this">Refresh</button>
 </section>
