@@ -523,3 +523,40 @@ def test_a_branch_without_settings_deletes_cleanly_in_any_language(repo, monkeyp
     git(repo, "branch", "done")
     gitops.delete_branch(repo, "done")
     assert "done" not in gitops._branches(repo)
+
+
+def test_a_post_commit_hook_that_stages_then_times_out_still_counts(repo, monkeypatch):
+    monkeypatch.setattr(gitops, "TIMEOUT_S", 3)
+    hook = repo / ".git" / "hooks" / "post-commit"
+    hook.write_text("#!/bin/sh" + chr(10) + "echo extra > extra.txt; git add extra.txt" + chr(10)
+                    + "sleep 6" + chr(10), encoding="utf-8")
+    hook.chmod(0o755)
+    git(repo, "branch", "other")
+    (repo / "a.txt").write_text("saved", encoding="utf-8")
+    with pytest.raises(GitError, match="committed, but git then reported"):
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    hook.unlink()
+    assert git(repo, "log", "-1", "--format=%s", "main") == "hub: save before switching to other"
+    # the index follows the commit: nothing staged reverts the save
+    assert "a.txt" not in git(repo, "diff", "--cached", "--name-only").split()
+
+
+def test_settings_of_a_longer_branch_name_are_not_mistaken(repo):
+    git(repo, "branch", "done")
+    git(repo, "branch", "done.extra")
+    git(repo, "config", "branch.done.extra.remote", "origin")
+    gitops.delete_branch(repo, "done")
+    assert git(repo, "config", "branch.done.extra.remote") == "origin"
+
+
+def test_a_settings_lookup_failure_says_the_branch_was_deleted(repo, monkeypatch):
+    git(repo, "branch", "done")
+    real = gitops._run
+
+    def config_fails(folder, *args, **kwargs):
+        if args[:2] == ("config", "--local"):
+            raise GitError("config unreadable")
+        return real(folder, *args, **kwargs)
+    monkeypatch.setattr(gitops, "_run", config_fails)
+    with pytest.raises(GitError, match="was deleted, but its settings"):
+        gitops.delete_branch(repo, "done")

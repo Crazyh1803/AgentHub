@@ -6,6 +6,7 @@ actions while the project is busy. Nothing here forces: no `branch -D`, no
 Git panel.
 """
 import os
+import secrets
 import shutil
 import subprocess
 import time
@@ -169,14 +170,16 @@ def delete_branch(folder: Path, name: str) -> None:
     # Its settings (upstream...) go too, as `git branch -D` does, so a new
     # branch with the same name doesn't inherit them. Whether it has any is
     # read from the key list, not from git's (translated) error text.
-    prefix = f"branch.{name}."
-    keys = _run(folder, "config", "--local", "--list", "--name-only").split(NEWLINE)
-    if not any(key.startswith(prefix) for key in keys):
-        return
+    # A key is <section>.<key>; its section is everything before the last dot,
+    # so branch.done.extra.remote belongs to branch "done.extra", not "done".
+    section = f"branch.{name}"
     try:
-        _run(folder, "config", "--local", "--remove-section", f"branch.{name}")
+        keys = _run(folder, "config", "--local", "--list", "--name-only").split(NEWLINE)
+        if not any(key.rpartition(".")[0] == section for key in keys):
+            return
+        _run(folder, "config", "--local", "--remove-section", section)
     except GitError as exc:
-        raise GitError(f"'{name}' was deleted, but its settings (upstream...) could not be "
+        raise GitError(f"'{name}' was deleted, but its settings (upstream...) could not be checked or "
                        f"removed ({exc}). Remove them from the project's .git/config before "
                        "making a branch with that name again.")
 
@@ -262,14 +265,16 @@ def _save(folder: Path, message: str, branch: str) -> None:
         before = _try(folder, "rev-parse", "HEAD")
         _run(folder, "add", "-A", env=env)
         late_failure = None
+        # A one-off tag for this commit's reflog entry ("<tag>: <subject>").
+        tag = f"hub-save-{secrets.token_hex(8)}"
         try:
-            _run(folder, "commit", "-m", message, env=env)
+            _run(folder, "commit", "-m", message, env={**env, "GIT_REFLOG_ACTION": tag})
         except GitError as exc:
             # A post-commit hook can fail or run past the time limit after
             # the commit landed: then the index must still follow it. Only
             # if this save's own commit is there, on top of `before`, on the
             # branch; anything else keeps the user's index as it was.
-            if not _saved_here(folder, before, branch, env):
+            if not _saved_here(folder, before, branch, tag):
                 raise
             late_failure = exc
         committed = True
@@ -294,20 +299,21 @@ def _save(folder: Path, message: str, branch: str) -> None:
                 lock.unlink(missing_ok=True)
 
 
-def _saved_here(folder: Path, before: str | None, branch: str, env: dict) -> bool:
-    """True if HEAD is a new commit on `branch`, on top of `before` (None:
-    the first commit), holding exactly what the private index holds now
-    (`env` points at it; a commit leaves it matching what was committed,
-    hook changes included). The content is the evidence, not the message,
-    which a commit-msg hook may rewrite. A commit with that same parent and
-    content would make the published index match HEAD anyway."""
+def _saved_here(folder: Path, before: str | None, branch: str, tag: str) -> bool:
+    """True if HEAD is the commit this save made: the branch's latest reflog
+    entry carries the save's one-off `tag` (from GIT_REFLOG_ACTION, which no
+    hook can guess) and points at HEAD, on top of `before` (None: the first
+    commit). Not judged by message or content, which hooks may change.
+    Without a reflog (core.logAllRefUpdates off) it can't be told: False."""
     head = _try(folder, "rev-parse", "--verify", "HEAD")
     if not head or head == before or _current(folder) != branch:
         return False
+    entry = _try(folder, "reflog", "show", "-1", "--format=%H%x09%gs", f"refs/heads/{branch}")
+    if not entry or chr(9) not in entry:
+        return False
+    logged, subject = entry.split(chr(9), 1)
     parent = _try(folder, "rev-parse", "--verify", "HEAD^")
-    staged = _try(folder, "write-tree", env=env)
-    committed = _try(folder, "rev-parse", "--verify", "HEAD^{tree}")
-    return parent == before and staged is not None and staged == committed
+    return logged == head and subject.startswith(f"{tag}: ") and parent == before
 
 
 def _publish(lock: Path, index: Path) -> None:
