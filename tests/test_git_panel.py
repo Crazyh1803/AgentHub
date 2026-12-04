@@ -175,3 +175,28 @@ def test_a_new_project_reusing_the_id_does_not_get_the_run(client, settings, mon
     assert response.status_code == 404
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
+
+
+def test_a_removal_never_takes_a_new_project_that_reused_the_id(client, settings, monkeypatch):
+    """GH1 review: the removal checks, under the lock, that the project is
+    still the one it read before claiming it; else the confirm would remove
+    the new project's folder."""
+    from contextlib import closing
+    from app.db import connect
+    make_project(client, settings)
+    replacement = settings.projects_root / "Other"
+    replacement.mkdir()
+    real_is_standing = main.is_standing
+
+    def replaced_meanwhile(project_type):
+        with closing(connect(settings.db_path)) as other:
+            other.execute("DELETE FROM projects WHERE id = 1")
+            other.execute("INSERT INTO projects (id, name, type, path, created_at) "
+                          "VALUES (1, 'Other', 'game', ?, '2026-12-04T00:00:00+00:00')",
+                          (str(replacement),))
+            other.commit()
+        return real_is_standing(project_type)
+    monkeypatch.setattr(main, "is_standing", replaced_meanwhile)
+    response = client.post("/projects/1/delete", data={"delete_folder": "1"})
+    assert response.status_code == 404
+    assert replacement.is_dir()

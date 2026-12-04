@@ -1585,15 +1585,18 @@ answering with the redrawn panel.
   **Save changes and switch**, which commits them on the current branch
   (`hub: save before switching to <branch>`) after a confirm. Not offered on
   a detached HEAD, where that commit would be left behind, nor during an
-  unfinished merge, cherry-pick, revert, rebase or bisect, or with unmerged
-  files. The save works like `git commit -a`: it takes git's own
+  unfinished merge, cherry-pick, revert, rebase or bisect (a multi-commit
+  cherry-pick or revert counts until its `sequencer/todo` is gone), or with
+  unmerged files. The save works like `git commit -a`: it takes git's own
   `index.lock` (refusing if another program holds it), checks the checkout
   is still the branch the confirm named (a checkout needs that lock too),
   stages and commits in
   a private copy of the index (`GIT_INDEX_FILE`; hooks still run), then
   writes the result into the lock file and renames it over the index. No
   other program can stage meanwhile, and a refused commit (a hook) drops the
-  lock with the index untouched.
+  lock with the index untouched. If the commit lands and a post-commit hook
+  then fails or runs past the time limit, the index is still published and
+  the panel says the changes were committed.
   Uncommitted changes are counted with `status -z --untracked-files=all`,
   whatever the repo's `status.showUntrackedFiles`.
 - Switching never replaces an ignored file (a local `.env`) that the other
@@ -1611,7 +1614,8 @@ answering with the redrawn panel.
   The panel enables Delete by the merged rule. The deletion is one
   `update-ref -z --stdin` transaction with `no-deref`: it verifies the
   containing branch still points where it did and deletes the branch only at
-  the commit that was checked, so a move of either keeps it.
+  the commit that was checked, so a move of either keeps it. Its
+  `branch.<name>` settings go too, as with `git branch -D`.
 - **Default branch**: the remote's `origin/HEAD` if that branch exists
   locally, else `main`, else `master`.
 - **Own repository only**: every action first checks that git's top level
@@ -1621,7 +1625,9 @@ answering with the redrawn panel.
   or pipeline; the same check as Delete project), because runs commit to the
   checked-out branch. Under `main._admission` the panel reads the project,
   checks `_busy()` and claims it (`_claimed`, which `_busy()` counts; Delete
-  project claims the same way, so a removal and a git action never overlap);
+  project claims the same way, after `_still_there` under the lock, so a
+  removal and a git action never overlap and a removal never takes a new
+  project that reused the id);
   every place
   that starts a run, plan or pipeline re-checks `_busy()` under the same
   lock just before starting, after checking the project is still there and

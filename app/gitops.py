@@ -16,6 +16,7 @@ _ENV = {"GIT_TERMINAL_PROMPT": "0"}
 # git ends records with this. Split and strip on it alone: str.split() and
 # strip() also cut at a non-breaking space, which a branch name may hold.
 NEWLINE = chr(10)
+TIMEOUT_S = 60     # per git call; network calls (GH3) get their own
 
 
 class GitError(Exception):
@@ -109,7 +110,10 @@ def _changes(folder: Path) -> int:
 def _unfinished(folder: Path) -> str | None:
     """The git operation left half done here (a merge with conflicts...), or None."""
     markers = {"MERGE_HEAD": "merge", "CHERRY_PICK_HEAD": "cherry-pick", "REVERT_HEAD": "revert",
-               "rebase-merge": "rebase", "rebase-apply": "rebase or am", "BISECT_LOG": "bisect"}
+               "rebase-merge": "rebase", "rebase-apply": "rebase or am", "BISECT_LOG": "bisect",
+               # a multi-commit cherry-pick or revert still has steps to go,
+               # even after a hand-made commit removed CHERRY_PICK_HEAD
+               "sequencer/todo": "cherry-pick or revert sequence"}
     for marker, label in markers.items():
         if (folder / _run(folder, "rev-parse", "--git-path", marker).rstrip(NEWLINE)).exists():
             return label
@@ -162,6 +166,9 @@ def delete_branch(folder: Path, name: str) -> None:
     except GitError:
         raise GitError(f"'{name}' or the branch holding its work changed while it was being "
                        "deleted, so the hub kept it.")
+    # Its settings (upstream...) go too, as `git branch -D` does, so a new
+    # branch with the same name doesn't inherit them. None is fine.
+    _try(folder, "config", "--remove-section", f"branch.{name}")
 
 
 def _in_use(folder: Path, name: str) -> str | None:
@@ -242,12 +249,23 @@ def _save(folder: Path, message: str, branch: str) -> None:
         if index.exists():
             shutil.copyfile(index, private)
         env = {"GIT_INDEX_FILE": str(private)}
+        before = _try(folder, "rev-parse", "HEAD")
         _run(folder, "add", "-A", env=env)
-        _run(folder, "commit", "-m", message, env=env)
+        late_failure = None
+        try:
+            _run(folder, "commit", "-m", message, env=env)
+        except GitError as exc:
+            # A post-commit hook can fail or run past the time limit after
+            # the commit landed: then the index must still follow it.
+            if _try(folder, "rev-parse", "HEAD") == before:
+                raise
+            late_failure = exc
         committed = True
         shutil.copyfile(private, lock)
         _publish(lock, index)
         published = True
+        if late_failure is not None:
+            raise GitError(f"The changes were committed, but git then reported: {late_failure}")
     except OSError as exc:
         if committed:
             raise GitError(f"The changes were committed, but git's index could not be updated "
@@ -325,10 +343,10 @@ def _run(folder: Path, *args: str, env: dict | None = None, stdin: str | None = 
     try:
         result = subprocess.run(
             [git, *args], cwd=folder, capture_output=True, text=True, encoding="utf-8", input=stdin,
-            errors="replace", shell=False, env={**os.environ, **_ENV, **(env or {})}, timeout=60,
+            errors="replace", shell=False, env={**os.environ, **_ENV, **(env or {})}, timeout=TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
-        raise GitError(f"git {args[0]} took over a minute and was stopped.")
+        raise GitError(f"git {args[0]} took over {TIMEOUT_S} seconds and was stopped.")
     except OSError as exc:      # the folder is gone, or git can't start
         raise GitError(f"git {args[0]} could not run in {folder}: {exc}")
     if result.returncode != 0:

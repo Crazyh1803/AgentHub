@@ -392,7 +392,10 @@ def test_a_save_needs_the_confirmed_branch(repo):
 def test_checked_out_in_a_reftable_worktree_is_kept(tmp_path, git_identity):
     folder = tmp_path / "rt"
     folder.mkdir()
-    git(folder, "init", "-q", "-b", "main", "--ref-format=reftable")
+    made = subprocess.run(["git", "init", "-q", "-b", "main", "--ref-format=reftable"],
+                          cwd=folder, capture_output=True, text=True)
+    if made.returncode != 0:
+        pytest.skip("this git has no reftable support (git 2.45+)")
     (folder / "a.txt").write_text("a", encoding="utf-8")
     git(folder, "add", "-A")
     git(folder, "commit", "-qm", "first")
@@ -400,3 +403,43 @@ def test_checked_out_in_a_reftable_worktree_is_kept(tmp_path, git_identity):
     git(folder, "worktree", "add", "-q", str(tmp_path / "rt-side"), "side")
     with pytest.raises(GitError, match="checked out in another worktree"):
         gitops.delete_branch(folder, "side")
+
+
+def test_an_unfinished_cherry_pick_sequence_blocks_a_save(repo):
+    git(repo, "switch", "-qc", "picks")
+    for text in ("pick1", "pick2"):
+        (repo / "a.txt").write_text(text + chr(10), encoding="utf-8")
+        git(repo, "commit", "-qam", text)
+    git(repo, "switch", "-q", "main")
+    (repo / "a.txt").write_text("main" + chr(10), encoding="utf-8")
+    git(repo, "commit", "-qam", "main")
+    subprocess.run(["git", "cherry-pick", "picks~1", "picks"], cwd=repo, capture_output=True)
+    (repo / "a.txt").write_text("resolved" + chr(10), encoding="utf-8")
+    git(repo, "add", "a.txt")
+    git(repo, "commit", "-qm", "resolved by hand")      # CHERRY_PICK_HEAD is gone now
+    (repo / "b.txt").write_text("b", encoding="utf-8")
+    with pytest.raises(GitError, match="sequence is not finished"):
+        gitops.switch_branch(repo, "picks", save_first=True, expected_from="main")
+
+
+def test_deleting_a_branch_drops_its_settings(repo):
+    git(repo, "branch", "done")
+    git(repo, "config", "branch.done.remote", "origin")
+    git(repo, "config", "branch.done.merge", "refs/heads/done")
+    gitops.delete_branch(repo, "done")
+    assert subprocess.run(["git", "config", "branch.done.remote"], cwd=repo,
+                          capture_output=True).returncode != 0
+
+
+def test_a_commit_whose_post_commit_hook_runs_long_still_updates_the_index(repo, monkeypatch):
+    monkeypatch.setattr(gitops, "TIMEOUT_S", 3)
+    hook = repo / ".git" / "hooks" / "post-commit"
+    hook.write_text("#!/bin/sh" + chr(10) + "sleep 6" + chr(10), encoding="utf-8")
+    git(repo, "branch", "other")
+    (repo / "a.txt").write_text("saved", encoding="utf-8")
+    with pytest.raises(GitError, match="committed, but git then reported"):
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    hook.unlink()
+    assert git(repo, "log", "-1", "--format=%s", "main") == "hub: save before switching to other"
+    assert git(repo, "status", "--porcelain") == ""          # the index follows the commit
+    assert not (repo / ".git" / "index.lock").exists()

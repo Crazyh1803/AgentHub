@@ -1199,6 +1199,9 @@ def remove_project(request: Request, project_id: int, delete_folder: str = Form(
             error = f"{project['name']} is a standing project; the hub keeps it."
         else:
             with _admission:        # check and claim together, as for the Git panel
+                # Still the project this request read: never a new one that
+                # took its id meanwhile (its folder would go with this confirm).
+                _still_there(conn, project)
                 busy = _busy(conn, project_id)
                 if not busy:
                     _claimed.add(project_id)
