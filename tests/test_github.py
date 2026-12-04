@@ -366,10 +366,32 @@ def test_a_second_push_url_is_refused_before_anything_is_sent(linked, hub, tmp_p
     git(linked, "remote", "set-url", "--add", "--push", "origin", str(hub))
     git(linked, "remote", "set-url", "--add", "--push", "origin", str(second))
     commit(linked, "b.txt", "two\n")
-    with pytest.raises(GitHubError, match="other push URLs"):
+    with pytest.raises(GitHubError, match="pushes somewhere other"):
         github.push(linked)
     assert git(second, "branch") == ""
     assert git(hub, "rev-parse", "main") == before
+
+
+def test_a_push_url_added_during_the_check_gets_nothing(linked, hub, tmp_path, monkeypatch):
+    second = tmp_path / "second.git"
+    git(tmp_path, "init", "-q", "--bare", str(second))
+    real = github._refuse_secrets
+
+    def check_then_add(folder, commit_id, known):
+        real(folder, commit_id, known)
+        git(folder, "remote", "set-url", "--add", "--push", "origin", str(second))
+    monkeypatch.setattr(github, "_refuse_secrets", check_then_add)
+    github.push(linked)
+    assert git(hub, "rev-parse", "main") == git(linked, "rev-parse", "HEAD")
+    assert git(second, "branch") == ""
+    assert git(linked, "rev-parse", "--abbrev-ref", "main@{upstream}") == "origin/main"
+
+
+def test_a_push_insteadof_rule_is_refused(linked, hub):
+    git(linked, "config", f"url.{hub}-elsewhere.pushInsteadOf", str(hub))
+    with pytest.raises(GitHubError, match="pushes somewhere other"):
+        github.push(linked)
+    assert git(hub, "branch") == ""
 
 
 def test_a_secret_github_already_has_does_not_block_new_pushes(linked, hub):

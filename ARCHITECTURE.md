@@ -1699,10 +1699,14 @@ answering with the redrawn panel.
   a file added while resolving one counts). GitHub's tip is asked with
   `ls-remote`, not read from the local `origin/*` copy, which can be stale;
   for a new branch the whole history is checked. If `origin` has push URLs
-  other than its fetch URL, the hub doesn't push at all (push sends to
-  each, and the check and the lease cover only one). The commit checked is the commit pushed
-  (`<sha>:refs/heads/<b>`, then the upstream is set; if that fails the
-  message says so), so a commit made meanwhile isn't sent unchecked.
+  other than its fetch URL, or a `pushInsteadOf` rule exists, the hub
+  doesn't push at all (push sends to each, and the check and the lease
+  cover only one). origin's URL is read once; the tip lookup and the push
+  both use that URL, so a remote changed meanwhile adds no destination.
+  The commit checked is the commit pushed (`<sha>:refs/heads/<b>`); then
+  the hub sets `origin/<b>` to it and, the first time, the upstream; if
+  that fails the message says so. A commit made meanwhile isn't sent
+  unchecked.
 - **Push is a fast-forward** *(GH3)*: GitHub's tip must be in the branch
   (else "Pull first"), and the push carries `--force-with-lease` on that
   exact tip (or on "no such branch"), so if GitHub's branch changed after

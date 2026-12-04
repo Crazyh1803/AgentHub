@@ -171,15 +171,15 @@ def push(folder: Path) -> str:
     branch = _branch_or_refuse(folder)
     _remote_or_refuse(folder)
     ref = f"refs/heads/{branch}"
-    if not _pushes_only_to_fetch_url(folder):
-        raise GitHubError("origin has other push URLs besides its own; the hub pushes to one "
-                          "place only. Push from a terminal, or remove the extra push URLs.")
+    # One destination, read once: the tip lookup and the push both use this
+    # URL, so a remote changed meanwhile can't add a destination.
+    url = _single_destination(folder)
     # One commit is checked and that same commit is pushed: a commit made
     # meanwhile (in a terminal) is not sent unchecked.
     commit = gitops.run(folder, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
     pull_first = GitHubError(f"GitHub has commits on {branch} that this folder doesn't. "
                              "Pull first, then push.")
-    remote_tip = _remote_tip(folder, ref)
+    remote_tip = _remote_tip(folder, url, ref)
     if remote_tip is not None and _try(folder, "merge-base", "--is-ancestor", remote_tip, commit) is None:
         raise pull_first       # not here, or not in this branch: never overwritten
     # What GitHub's branch already has needn't be checked again; nothing
@@ -189,7 +189,7 @@ def push(folder: Path) -> str:
     try:
         # The lease is the tip checked above (or "no such branch"); with that
         # tip in this branch, the push is a fast-forward, never a forced one.
-        gitops.run(folder, "push", f"--force-with-lease={ref}:{remote_tip or ''}", REMOTE,
+        gitops.run(folder, "push", f"--force-with-lease={ref}:{remote_tip or ''}", url,
                    f"{commit}:{ref}", timeout=NETWORK_TIMEOUT_S)
     except GitError as exc:
         text = str(exc)
@@ -198,12 +198,14 @@ def push(folder: Path) -> str:
             raise pull_first
         raise GitHubError(f"The push failed: {text}")
     message = f"Pushed {branch} to GitHub."
-    if first:
-        # The push set the remote-tracking ref, so the upstream can point at it.
-        try:
+    try:
+        # A push to a URL leaves origin/<branch> alone; the panel's ahead and
+        # behind come from it, and the upstream points at it.
+        gitops.run(folder, "update-ref", f"refs/remotes/{REMOTE}/{branch}", commit)
+        if first:
             gitops.run(folder, "branch", f"--set-upstream-to={REMOTE}/{branch}", branch)
-        except GitError as exc:
-            message += f" It could not be set as the branch's upstream: {exc}"
+    except GitError as exc:
+        message += f" Its upstream (origin/{branch}) could not be set: {exc}"
     return message
 
 
@@ -264,10 +266,10 @@ def _refuse_secrets(folder: Path, commit: str, known: list[str]) -> None:
                           "hub won't do that. Ask an agent, or do it in a terminal.")
 
 
-def _remote_tip(folder: Path, ref: str) -> str | None:
+def _remote_tip(folder: Path, url: str, ref: str) -> str | None:
     """GitHub's commit for `ref` now (asked, not the local origin/* copy,
     which can be stale), or None if GitHub has no such branch."""
-    listing = gitops.run(folder, "ls-remote", REMOTE, ref, timeout=NETWORK_TIMEOUT_S)
+    listing = gitops.run(folder, "ls-remote", url, ref, timeout=NETWORK_TIMEOUT_S)
     for line in listing.split(chr(10)):
         parts = line.split()
         if len(parts) == 2 and parts[1] == ref:
@@ -275,12 +277,18 @@ def _remote_tip(folder: Path, ref: str) -> str | None:
     return None
 
 
-def _pushes_only_to_fetch_url(folder: Path) -> bool:
-    """True if `git push origin` sends only where ls-remote looked: a
-    remote can have extra push URLs, and push sends to every one."""
+def _single_destination(folder: Path) -> str:
+    """origin's URL, if pushes to origin go there and nowhere else: a remote
+    can have extra push URLs (push sends to each), and a pushInsteadOf rule
+    would send a push elsewhere than ls-remote looked. Else GitHubError."""
     fetch = _try(folder, "remote", "get-url", REMOTE)
     pushes = (_try(folder, "remote", "get-url", "--push", "--all", REMOTE) or "").split(chr(10))
-    return fetch is not None and [url.strip() for url in pushes if url.strip()] == [fetch]
+    rewrites = _try(folder, "config", "--get-regexp", r"^url\..*\.pushinsteadof$")
+    if fetch is None or [url.strip() for url in pushes if url.strip()] != [fetch] or rewrites:
+        raise GitHubError("origin pushes somewhere other than (or besides) its own URL; the "
+                          "hub pushes to one place only. Push from a terminal, or remove the "
+                          "extra push URLs.")
+    return fetch
 
 
 def _fetch(folder: Path) -> tuple[str, str]:
