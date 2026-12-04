@@ -218,4 +218,30 @@ def test_gh_stopped_with_an_unrelated_origin_does_not_say_push(tmp_path, monkeyp
     monkeypatch.setattr(github, "config", lambda *a: {"public": False, "owner": ""})
     with pytest.raises(github.RepoMade) as caught:
         github.create_repo(folder, "Slow")
-    assert "someone/else" in str(caught.value) and "Push" not in str(caught.value)
+    assert "fix origin" in str(caught.value) and "Push" not in str(caught.value)
+    assert "someone/else" not in str(caught.value)      # origin's URL may hold a credential
+
+
+@pytest.mark.parametrize("fetch,push,says_push", [
+    ("https://github.com/ME/slow.git", None, True),                       # case differs only
+    ("https://github.com/me/Slow.git", "https://github.com/me/other.git", False),
+])
+def test_recovery_checks_where_pushes_go(tmp_path, monkeypatch, git_identity, fetch, push, says_push):
+    folder = tmp_path / "Dest"
+    folder.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=folder, check=True)
+
+    def gh(args, cwd, check=True):
+        subprocess.run(["git", "remote", "add", "origin", fetch], cwd=cwd, check=True)
+        if push:
+            subprocess.run(["git", "remote", "set-url", "--push", "origin", push], cwd=cwd, check=True)
+        return SimpleNamespace(returncode=124, stdout="https://github.com/me/Slow\n", stderr="stopped")
+    (folder / "a.txt").write_text("x\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=folder, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "first"], cwd=folder, check=True)
+    monkeypatch.setattr(github, "_gh", gh)
+    monkeypatch.setattr(github, "config", lambda *a: {"public": False, "owner": ""})
+    with pytest.raises(github.RepoMade) as caught:
+        github.create_repo(folder, "Slow")
+    assert ("Push from the Git panel" in str(caught.value)) is says_push
+    assert "other.git" not in str(caught.value)
