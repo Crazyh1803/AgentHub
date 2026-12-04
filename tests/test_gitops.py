@@ -843,3 +843,24 @@ def test_no_switch_back_when_the_first_switch_never_moved(repo, monkeypatch):
         gitops.merge_into_default(repo, "feature")
     assert calls == [("switch", "--no-overwrite-ignore", "main")]       # no second switch
     assert git(repo, "branch", "--show-current") == "work"
+
+
+def test_status_on_an_unborn_branch(repo):
+    git(repo, "branch", "feature")
+    git(repo, "switch", "-q", "--orphan", "fresh")
+    state = gitops.status(repo)
+    assert state["branch"] == "fresh"
+    by_name = {b["name"]: b for b in state["branches"]}
+    assert by_name["main"]["in_default"] and by_name["feature"]["in_default"]
+
+
+def test_in_default_marks_only_work_main_has(repo):
+    git(repo, "switch", "-qc", "work")
+    (repo / "w.txt").write_text("w", encoding="utf-8")
+    git(repo, "add", "w.txt")
+    git(repo, "commit", "-qm", "w")
+    git(repo, "branch", "small")
+    by_name = {b["name"]: b for b in gitops.status(repo)["branches"]}
+    assert by_name["main"]["in_default"]
+    assert not by_name["work"]["in_default"] and not by_name["small"]["in_default"]
+    assert by_name["small"]["merged"]            # in the checked-out branch, so deletable

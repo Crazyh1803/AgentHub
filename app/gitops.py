@@ -57,6 +57,10 @@ def _contained_in(folder: Path, branch: str | None) -> set[str]:
     with the same name can't stand in). Empty for None."""
     if not branch:
         return set()
+    # An unborn branch (no commit yet, after `switch --orphan`) or one gone
+    # meanwhile contains nothing; other git errors still show.
+    if _try(folder, "rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}") is None:
+        return set()
     refs = _run(folder, "for-each-ref", f"--merged=refs/heads/{branch}", "--format=%(refname)",
                 "refs/heads").split(NEWLINE)
     return {ref.removeprefix("refs/heads/") for ref in refs if ref}
