@@ -200,3 +200,24 @@ def test_a_removal_never_takes_a_new_project_that_reused_the_id(client, settings
     response = client.post("/projects/1/delete", data={"delete_folder": "1"})
     assert response.status_code == 404
     assert replacement.is_dir()
+
+
+def test_the_same_folder_reimported_in_the_same_second_is_a_new_project(client, settings, monkeypatch, fake_agent):
+    """Same id, same path, same created_at: only the uid tells them apart."""
+    from contextlib import closing
+    from app.db import connect
+    make_project(client, settings)
+    planned = main._plan_task
+
+    def plan_then_reimported(conn, project, form):
+        result = planned(conn, project, form)
+        with closing(connect(settings.db_path)) as other:
+            row = other.execute("SELECT * FROM projects WHERE id = 1").fetchone()
+            other.execute("DELETE FROM projects WHERE id = 1")
+            other.execute("INSERT INTO projects (id, name, type, path, created_at) VALUES (1, ?, ?, ?, ?)",
+                          (row["name"], row["type"], row["path"], row["created_at"]))
+            other.commit()
+        return result
+    monkeypatch.setattr(main, "_plan_task", plan_then_reimported)
+    response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
+    assert response.status_code == 404

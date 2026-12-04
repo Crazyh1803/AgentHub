@@ -1513,10 +1513,11 @@ def _projects_fragment(request: Request, context: dict) -> HTMLResponse:
 
 def _still_there(conn, project) -> None:
     """At run admission: the project read earlier still exists and is the
-    same one (same folder and creation time; SQLite may give a removed
-    project's id to a new one). Otherwise 404, never a run in the wrong place."""
+    same one: same uid (SQLite may give a removed project's id to a new one;
+    a uid is never reused) and folder. Otherwise 404, never a run in the
+    wrong place."""
     now = get_project(conn, project["id"])
-    if now is None or (now["path"], now["created_at"]) != (project["path"], project["created_at"]):
+    if now is None or now["uid"] is None or (now["uid"], now["path"]) != (project["uid"], project["path"]):
         raise HTTPException(status_code=404, detail="Project not found")
 
 

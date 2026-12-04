@@ -213,7 +213,7 @@ run in progress cannot be deleted.
 
 | Table | Columns |
 | --- | --- |
-| `projects` | `id`, `name` (unique), `type`, `status` (default `active`), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at` |
+| `projects` | `id`, `name` (unique), `type`, `status` (default `active`), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows) |
 | `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
 | `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `command` (tool runs: the command line the hub ran; NULL for agents) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
@@ -1638,8 +1638,8 @@ answering with the redrawn panel.
   every place
   that starts a run, plan or pipeline re-checks `_busy()` under the same
   lock just before starting, after checking the project is still there and
-  the same one (`_still_there`: same folder and creation time, since SQLite
-  can reuse a removed project's id); otherwise a 404, not a run in the
+  the same one (`_still_there`: same `uid` and folder, since SQLite can
+  reuse a removed project's id); otherwise a 404, not a run in the
   wrong place. The lock is held only for that check, never
   through a git command, so async routes don't wait on it. While busy the
   buttons show disabled and the panel redraws every 5 s; opening the Git

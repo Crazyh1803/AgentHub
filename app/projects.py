@@ -6,6 +6,7 @@ import shutil
 import stat
 import sqlite3
 import subprocess
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -141,8 +142,8 @@ def create_project(
         _git(git, folder, "commit", "-m", f"hub: create project {name}")
 
         conn.execute(
-            "INSERT INTO projects (name, type, path, created_at) VALUES (?, ?, ?, ?)",
-            (name, project_type["name"], str(folder), created_at),
+            "INSERT INTO projects (name, type, path, created_at, uid) VALUES (?, ?, ?, ?, ?)",
+            (name, project_type["name"], str(folder), created_at, uuid.uuid4().hex),
         )
         conn.commit()
     except Exception:
@@ -264,8 +265,8 @@ def import_project(
             _git(git, folder, "commit", "-m", f"hub: add project files for {name}", "--", *paths)
 
         conn.execute(
-            "INSERT INTO projects (name, type, path, created_at) VALUES (?, ?, ?, ?)",
-            (name, project_type["name"], str(folder), created_at),
+            "INSERT INTO projects (name, type, path, created_at, uid) VALUES (?, ?, ?, ?, ?)",
+            (name, project_type["name"], str(folder), created_at, uuid.uuid4().hex),
         )
         conn.commit()
     except Exception:
