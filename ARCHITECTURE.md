@@ -1731,7 +1731,9 @@ answering with the redrawn panel.
   (inside `#git` or aimed at it, the Git tab included): while one that
   changes something (a POST) waits, no other starts, so its answer is
   never replaced unseen; a read waiting (the Git tab, the 5-second
-  redraw, the pull request list) is cancelled by the next request. The redraw's own
+  redraw, the pull request list) is cancelled by an action, or by a read
+  whose target contains its own (the pull request list's refresh doesn't
+  cancel the Git tab's reload). The redraw's own
   `hx-trigger` filter also doesn't start one while any request in the
   panel waits.
 - **At creation** *(GH4)*: New project and Add an existing folder have
