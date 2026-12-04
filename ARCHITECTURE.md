@@ -1681,8 +1681,8 @@ answering with the redrawn panel.
   and owner from `config/github.yaml`) or **Link** an https/ssh URL (no
   local paths, other transports or `user:token@`; checked with
   `ls-remote`, the remote removed again if it can't be reached). Linked:
-  **Push** the checked-out branch to the same name, `-u` the first time,
-  never forced (a rejection says "Pull first"); **Pull** fetches that one
+  **Push** the checked-out branch to the same name (below), the upstream
+  set the first time; **Pull** fetches that one
   branch into `refs/remotes/origin/<b>` and only fast-forwards
   (`gitops.fast_forward`: git refuses to overwrite local changes, the hub
   refuses to overwrite ignored files); if both sides moved it says so and
@@ -1695,13 +1695,18 @@ answering with the redrawn panel.
   named `.env`, `.env.*` (not `.example`/`.sample`/`.template`),
   `client_secret*.json`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*` or
   `id_ecdsa*` (not `*.pub`) is in the branch, or was added or changed in a
-  commit `origin` doesn't have yet (merges against each parent, so a file
-  added while resolving one counts). What `origin` has is asked with
-  `ls-remote`, not read from the local `origin/*` copies, which can be
-  stale; if pushes go to another URL than fetches, the whole history is
-  checked. The commit checked is the commit pushed (`<sha>:refs/heads/<b>`,
-  then the upstream is set), so a commit made meanwhile isn't sent
-  unchecked. The message names the file and how to untrack it; a secret in
+  commit GitHub's branch doesn't have yet (merges against each parent, so
+  a file added while resolving one counts). GitHub's tip is asked with
+  `ls-remote`, not read from the local `origin/*` copy, which can be stale;
+  for a new branch, or if `origin` has push URLs other than its fetch URL,
+  the whole history is checked. The commit checked is the commit pushed
+  (`<sha>:refs/heads/<b>`, then the upstream is set; if that fails the
+  message says so), so a commit made meanwhile isn't sent unchecked.
+- **Push is a fast-forward** *(GH3)*: GitHub's tip must be in the branch
+  (else "Pull first"), and the push carries `--force-with-lease` on that
+  exact tip (or on "no such branch"), so if GitHub's branch changed after
+  the check the push is refused. With the tip in the branch, the lease
+  only guards; it never overwrites. The message names the file and how to untrack it; a secret in
   an earlier commit needs that commit rewritten, which the hub never does.
 
 ## Themes

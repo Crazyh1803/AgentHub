@@ -122,7 +122,7 @@ def test_link_refuses_a_second_remote(linked):
 
 def test_first_push_sets_upstream_and_state_follows(linked, hub):
     assert github.remote_state(linked)["on_remote"] is False
-    assert github.push(linked) == "main"
+    assert github.push(linked) == "Pushed main to GitHub."
     assert git(hub, "rev-parse", "main") == git(linked, "rev-parse", "main")
     assert git(linked, "rev-parse", "--abbrev-ref", "main@{upstream}") == "origin/main"
     commit(linked, "b.txt", "two\n")
@@ -145,7 +145,7 @@ def test_push_refuses_a_secret_in_an_unpushed_commit_even_if_removed_since(linke
     (linked / ".gitignore").write_text("*.pem\n", encoding="utf-8")
     git(linked, "add", ".gitignore")
     git(linked, "commit", "-q", "-m", "untrack")
-    with pytest.raises(GitHubError, match="earlier commit"):
+    with pytest.raises(GitHubError, match="earlier commit in this branch"):
         github.push(linked)
     assert git(hub, "branch") == ""
 
@@ -326,7 +326,7 @@ def test_push_refuses_a_secret_added_while_resolving_a_merge(linked, hub):
     git(linked, "commit", "-q", "-m", "merge side")
     git(linked, "rm", "-q", "--cached", ".env")
     git(linked, "commit", "-q", "-m", "untrack")
-    with pytest.raises(GitHubError, match="earlier commit"):
+    with pytest.raises(GitHubError, match="earlier commit in this branch"):
         github.push(linked)
 
 
@@ -341,7 +341,7 @@ def test_stale_remote_copies_do_not_hide_a_secret(linked, hub, tmp_path):
     git(linked, "switch", "-q", "-c", "y", "origin/x")
     git(linked, "rm", "-q", "--cached", ".env")
     git(linked, "commit", "-q", "-m", "untrack")
-    with pytest.raises(GitHubError, match="earlier commit"):
+    with pytest.raises(GitHubError, match="earlier commit in this branch"):
         github.push(linked)
 
 
@@ -349,10 +349,58 @@ def test_push_sends_the_commit_it_checked(linked, hub, monkeypatch):
     checked = git(linked, "rev-parse", "HEAD")
     real = github._refuse_secrets
 
-    def check_then_commit(folder, commit_id, linked=True):
-        real(folder, commit_id, linked)
+    def check_then_commit(folder, commit_id, known):
+        real(folder, commit_id, known)
         commit(folder, "late.txt", "made after the check\n")
     monkeypatch.setattr(github, "_refuse_secrets", check_then_commit)
     github.push(linked)
     assert git(hub, "rev-parse", "main") == checked
     assert git(linked, "rev-parse", "HEAD") != checked
+
+
+def test_a_second_push_url_gets_the_whole_history_checked(linked, hub, tmp_path):
+    commit(linked, ".env", "TOKEN=x\n")
+    git(linked, "push", "-q", "origin", "main")       # on 'GitHub' already, outside the hub
+    git(linked, "rm", "-q", "--cached", ".env")
+    (linked / ".gitignore").write_text(".env\n", encoding="utf-8")
+    git(linked, "add", ".gitignore")
+    git(linked, "commit", "-q", "-m", "untrack")
+    github.push(linked)                                # GitHub has it: nothing new is sent
+    second = tmp_path / "second.git"
+    git(tmp_path, "init", "-q", "--bare", str(second))
+    git(linked, "remote", "set-url", "--add", "--push", "origin", str(hub))
+    git(linked, "remote", "set-url", "--add", "--push", "origin", str(second))
+    commit(linked, "b.txt", "two\n")
+    with pytest.raises(GitHubError, match="earlier commit in this branch"):
+        github.push(linked)
+    assert git(second, "branch") == ""
+
+
+def test_github_rewound_after_the_check_is_not_overwritten(linked, hub, tmp_path, monkeypatch):
+    github.push(linked)
+    older = git(linked, "rev-parse", "HEAD")
+    commit(linked, "b.txt", "two\n")
+    github.push(linked)
+    newer = git(hub, "rev-parse", "main")
+    commit(linked, "c.txt", "three\n")
+    real = github._refuse_secrets
+
+    def check_then_rewind(folder, commit_id, known):
+        real(folder, commit_id, known)
+        git(hub, "update-ref", "refs/heads/main", older)  # someone rewinds GitHub meanwhile
+    monkeypatch.setattr(github, "_refuse_secrets", check_then_rewind)
+    with pytest.raises(GitHubError, match="Pull first"):
+        github.push(linked)
+    assert git(hub, "rev-parse", "main") == older != newer
+
+
+def test_push_says_when_the_upstream_could_not_be_set(linked, monkeypatch):
+    real = gitops.run
+
+    def run(folder, *args, **kwargs):
+        if args[:1] == ("branch",) and args[1].startswith("--set-upstream-to"):
+            raise GitError("no such remote-tracking branch")
+        return real(folder, *args, **kwargs)
+    monkeypatch.setattr(gitops, "run", run)
+    message = github.push(linked)
+    assert message.startswith("Pushed main to GitHub.") and "no such remote-tracking branch" in message

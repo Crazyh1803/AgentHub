@@ -1261,9 +1261,8 @@ def git_merge(request: Request, project_id: int, name: str = Form("")) -> HTMLRe
 
 @app.post("/projects/{project_id}/git/push", response_class=HTMLResponse)
 def git_push(request: Request, project_id: int) -> HTMLResponse:
-    """GH3: push the checked-out branch to GitHub (never forced)."""
-    return _git_action(request, project_id,
-                       lambda folder: f"Pushed {github.push(folder)} to GitHub.", None)
+    """GH3: push the checked-out branch to GitHub (only ever a fast-forward)."""
+    return _git_action(request, project_id, github.push, None)
 
 
 @app.post("/projects/{project_id}/git/pull", response_class=HTMLResponse)
