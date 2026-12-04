@@ -30,25 +30,51 @@
 
 video_generation:
   free:
+    # Picked 2026-12-04 by testing both on an RTX 3070 Laptop (8 GB): see
+    # .ai/plans/local-tools-and-finder.md, G6. Sizes and sha256 from the
+    # Hugging Face file pages (Comfy-Org); a person sets checked: true.
     - id: wan21-t2v-1.3b
-      what: Wan 2.1 text-to-video, 1.3B (short 480p clips), in ComfyUI
+      what: Wan 2.1 text-to-video 1.3B, 5 s clips at 832x480 (16 fps), in ComfyUI
       method: comfy_models
       files:
         - url: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors
           to: diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors
-          size_gb: 2.84
+          size_gb: 2.838
+          sha256: be531024cd9018cb5b48c40cfbb6a6191645b1c792eb8bf4f8c1c6e10f924dc5
         - url: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors
           to: text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors
-          size_gb: 6.7       # about
+          size_gb: 6.736
+          sha256: c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68
         - url: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors
           to: vae/wan_2.1_vae.safetensors
-          size_gb: 0.25      # about
+          size_gb: 0.254
+          sha256: 2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b
       needs: {vram_gb: 8, disk_gb: 10}
       licence: Apache-2.0
       becomes: comfyui workflow=wan21-t2v
-      not_ready: the hub's comfyui tool saves images only, not video yet
       checked: false
       source: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged
+    - id: wan22-ti2v-5b
+      what: Wan 2.2 text/image-to-video 5B, 5 s clips at 832x480 (24 fps), in ComfyUI
+      method: comfy_models
+      files:
+        - url: https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors
+          to: diffusion_models/wan2.2_ti2v_5B_fp16.safetensors
+          size_gb: 10.0
+          sha256: 456f901338bd9eadbded3828b819109a9b68e8a525ca5cf8d0049a69fcfeca1e
+        - url: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors
+          to: text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors
+          size_gb: 6.736
+          sha256: c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68
+        - url: https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors
+          to: vae/wan2.2_vae.safetensors
+          size_gb: 1.409
+          sha256: e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156
+      needs: {vram_gb: 8, disk_gb: 19}
+      licence: Apache-2.0
+      becomes: comfyui workflow=wan22-ti2v
+      checked: false
+      source: https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged
   paid:
     - id: sora-api
       what: OpenAI's video model, through its API
@@ -99,4 +125,17 @@ sound_effects:
     - id: elevenlabs-sfx
       what: ElevenLabs sound effects, through its API
       cost: per generation, by plan
+      integration: an API key in config/, an HTTP tool, a confirm before each run
+
+avatar_video:
+  # Digital Dan's local renderer (dan_video) does this where a project may
+  # run it; these are advice for when it can't (G5).
+  paid:
+    - id: heygen-api
+      what: HeyGen talking-avatar videos, through its API
+      cost: credits per minute of video, by plan
+      integration: an API key in config/, an HTTP tool, a confirm before each run; the avatar is set up on HeyGen
+    - id: d-id-api
+      what: D-ID talking-head videos from a photo and a script, through its API
+      cost: credits per minute of video, by plan
       integration: an API key in config/, an HTTP tool, a confirm before each run

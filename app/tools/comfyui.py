@@ -1,5 +1,6 @@
 """ComfyUI: queue an API-format workflow on a local ComfyUI server, wait for
-it, and save the images in the project with a sidecar .json (v0.3 step 8).
+it, and save the images (or videos, G6) in the project with a sidecar .json
+(v0.3 step 8).
 
 ComfyUI is a server, not a program, so this tool talks HTTP (urllib, no new
 dependency) instead of starting a process. The hub never starts ComfyUI:
@@ -17,9 +18,11 @@ Parameters (one name=value per line):
   name=     the file name (v0.4), so a later step can name the image; with
             count, name_1, name_2, ... Default: the prompt's words and the seed
 
-Everything else in the workflow runs as saved. Each image is written as
-<out>/<prompt words>_<seed>.png (or <name>.png) with a sidecar .json:
-workflow, prompt, seed, model and the full graph that was queued.
+Everything else in the workflow runs as saved. Each output is written as
+<out>/<prompt words>_<seed>.<ext> (or <name>.<ext>) with a sidecar .json:
+workflow, prompt, seed, model and the full graph that was queued. <ext> is
+the one ComfyUI gave the file: .png for SaveImage, .mp4 or .webm for
+SaveVideo/SaveWEBM, .webp for SaveAnimatedWEBP.
 """
 
 import copy
@@ -34,12 +37,15 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.settings import ROOT
 from app.adapters.base import EXIT_NOT_FOUND, EXIT_TIMED_OUT, RunResult, make_result
 from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, parse_params
 
 PARAMS = ("prompt", "workflow", "seed", "count", "out", "name")
 MAX_COUNT = 16
 MODEL_INPUTS = ("ckpt_name", "unet_name")
+OUTPUT_KEYS = ("images", "gifs", "videos")     # where save nodes list their files in /history
+EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mov")
 
 
 class ComfyUI(Tool):
@@ -59,7 +65,7 @@ class ComfyUI(Tool):
         if isinstance(entry.get("url"), str) and entry["url"].strip():
             self.url = entry["url"].strip().rstrip("/")
         folders = entry.get("workflows") or []
-        self.workflow_dirs = [Path(str(f)).expanduser() for f in folders if str(f).strip()]
+        self.workflow_dirs = [_folder(str(f)) for f in folders if str(f).strip()]
         self.default_workflow = str(entry.get("workflow") or "")
         self.out_dir = str(entry.get("out") or self.out_dir)
 
@@ -148,14 +154,17 @@ class ComfyUI(Tool):
         if not prompt_id:
             raise _Failed(f"ComfyUI did not queue the workflow: {json.dumps(queued)[:2000]}")
         entry = self._wait(prompt_id)
-        images = [image for node in (entry.get("outputs") or {}).values() for image in node.get("images", [])
-                  if image.get("type", "output") == "output"]
+        images = [image for node in (entry.get("outputs") or {}).values() for key in OUTPUT_KEYS
+                  for image in node.get(key, []) if isinstance(image, dict) and image.get("type", "output") == "output"]
         if not images:
-            raise _Failed("ComfyUI finished but made no images (does the workflow have a SaveImage node?)")
+            raise _Failed("ComfyUI finished but made no images or videos "
+                          "(does the workflow have a SaveImage or SaveVideo node?)")
         saved = []
         stem = job["stems"][seed]
         for index, image in enumerate(images):
-            name = f"{stem}.png" if len(images) == 1 else f"{stem}_{index + 1}.png"
+            ext = Path(str(image.get("filename", ""))).suffix.lower()
+            ext = ext if ext in EXTENSIONS else ".png"
+            name = f"{stem}{ext}" if len(images) == 1 else f"{stem}_{index + 1}{ext}"
             (out / name).write_bytes(self._get_bytes("/view?" + urllib.parse.urlencode(
                 {k: image.get(k, "") for k in ("filename", "subfolder", "type")})))
             saved.append((out / name).relative_to(workdir).as_posix())
@@ -209,6 +218,13 @@ class _Failed(Exception):
     def __init__(self, message: str, exit_code: int = 1):
         super().__init__(message)
         self.exit_code = exit_code
+
+
+def _folder(value: str) -> Path:
+    """A workflow folder from capabilities.yaml: ~ expanded, a relative one
+    from the hub's folder (config/workflows, the hub's own, G6)."""
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else ROOT / path
 
 
 def _load_graph(path: Path) -> dict:

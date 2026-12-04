@@ -114,7 +114,7 @@ comfyui:                        # v0.3: a tool the hub runs itself (app/tools/co
   can_drive: [hub, claude_code, codex, gemini]   # agents via MCP when a project turns on Agent tools
   # API-format workflows (Workflow > Export (API)). A project's own
   # workflows/ folder is searched first, then these.
-  workflows: [~/agent-kit/workflows]
+  workflows: [~/agent-kit/workflows, config/workflows]   # config/workflows: the hub's own (video, G6)
   workflow: z-image-turbo       # the default
   out: assets/generated         # where images go, inside the project
   good_for: [images, textures, concept_art]
