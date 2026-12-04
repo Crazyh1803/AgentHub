@@ -1067,7 +1067,7 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
         if not error and not any(s["status"] == plans.PENDING for s in plan["steps"]):
             error = "The plan has no steps to run."
         if error:
-            plans.write_plan(folder, plan_id, plan)
+            plans.write_keeping_declined(folder, plan_id, project_id, plan)
         else:
             plan["approved_at"] = plans.now()
             error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request))
@@ -2135,7 +2135,7 @@ def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict
         plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
     except planner.PlanError as exc:
         return str(exc)
-    plans.write_plan(Path(project["path"]), plan_id, plan)
+    plans.write_keeping_declined(Path(project["path"]), plan_id, project["id"], plan)
     step = next((s for s in plan["steps"] if s["number"] == number), None)
     waits = plans.can_run_alone(plan, step) if step else []
     if waits:

@@ -267,6 +267,16 @@ def start_unchanged(folder: Path, plan_id: int, project_id: int, plan: dict) -> 
         return True
 
 
+def write_keeping_declined(folder: Path, plan_id: int, project_id: int, plan: dict) -> None:
+    """Write a draft back (an approval that didn't start) keeping what was
+    declined in the saved file meanwhile (G5), never a stale copy of it."""
+    with _lock:
+        current = read_plan(folder, plan_id, project_id)
+        if current is not None:
+            plan["declined"] = current.get("declined", [])
+        write_plan(folder, plan_id, plan)
+
+
 def claim(project_id: int) -> bool:
     """Mark the project as running a plan; False if it already is."""
     with _lock:
@@ -291,8 +301,9 @@ def next_step(plan: dict) -> dict | None:
 def can_run_alone(plan: dict, step: dict) -> list[int] | None:
     """For one step of a draft: None if it can run now, else the steps it
     still waits for (empty if it can't run for another reason)."""
+    fails_with_advice = step.get("no_free") or (step.get("needs") in plan.get("declined", []))   # G5
     if step["status"] not in (PENDING, FAILED) or step["verdict"] == "blocked" or (
-            step["verdict"] == "needs tool" and not step.get("install")):
+            step["verdict"] == "needs tool" and not step.get("install") and not fails_with_advice):
         return []
     status = {s["number"]: s["status"] for s in plan["steps"]}
     waits = [n for n in step["after"] if status.get(n) not in FINISHED_OK]

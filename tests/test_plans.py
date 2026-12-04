@@ -1311,3 +1311,24 @@ def test_undo_shows_on_a_declined_step_that_failed_alone(auto_hub, settings):
     page = auto_hub.get(f"/projects/1/plans/{plan_id}").text
     assert plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]["status"] == "failed"
     assert "Undo: use the free tool after all" in page
+
+
+def test_a_failed_approval_keeps_a_decline_made_meanwhile(auto_hub, monkeypatch, settings):
+    monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
+    plan_id, _ = _video_plan(auto_hub)                                # blocks: a free fit, not automatic
+    folder = next(settings.projects_root.glob("*"))
+    real = main.plans.recheck
+
+    def decline_during_approval(plan, raw, check):
+        real(plan, raw, check)
+        plans.set_declined(folder, plan_id, 1, "video_generation", True)
+    monkeypatch.setattr(main.plans, "recheck", decline_during_approval)
+    assert "Some steps can&#39;t run now" in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+    assert plans.read_plan(folder, plan_id, 1)["declined"] == ["video_generation"]
+
+
+def test_a_step_with_no_free_way_can_run_alone_for_its_advice(research_hub, settings):
+    plan_id, page = _needs_plan(research_hub)
+    research_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX)
+    step = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]
+    assert step["status"] == "failed" and step["note"].startswith("needs paid service")
