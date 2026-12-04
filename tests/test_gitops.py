@@ -866,13 +866,26 @@ def test_in_default_marks_only_work_main_has(repo):
     assert by_name["small"]["merged"]            # in the checked-out branch, so deletable
 
 
-def test_a_git_failure_reading_merged_state_is_not_hidden(repo, monkeypatch):
+def test_a_git_failure_looking_up_the_branch_is_not_hidden(repo, monkeypatch):
     real = gitops._run
 
     def run(folder, *args, **kwargs):
-        if args and args[0] == "for-each-ref" and any(a.startswith("--merged=") for a in args):
+        if args[:1] == ("for-each-ref",) and args[-1] == "refs/heads/main":
             raise GitError("git for-each-ref took over 60 seconds and was stopped.")
         return real(folder, *args, **kwargs)
     monkeypatch.setattr(gitops, "_run", run)
     with pytest.raises(GitError, match="took over"):
-        gitops.status(repo)
+        gitops._contained_in(repo, "main")
+
+
+def test_merged_state_uses_the_commit_found_even_if_the_branch_is_renamed(repo, monkeypatch):
+    git(repo, "branch", "feature/x")
+    real = gitops._run
+
+    def run(folder, *args, **kwargs):
+        out = real(folder, *args, **kwargs)
+        if args[:1] == ("for-each-ref",) and args[-1] == "refs/heads/main":
+            real(folder, "branch", "-m", "main", "trunk")
+        return out
+    monkeypatch.setattr(gitops, "_run", run)
+    assert "feature/x" in gitops._contained_in(repo, "main")
