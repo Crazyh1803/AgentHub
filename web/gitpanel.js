@@ -6,6 +6,7 @@
 // request list) gives way instead: a new request cancels it.
 (function () {
   const pending = new Map();  // element -> {verb, xhr}, for requests still waiting
+  let cancelling = false;
 
   function touchesPanel(elt, target) {
     return Boolean((elt.closest && elt.closest("#git"))
@@ -16,14 +17,19 @@
     const detail = event.detail;
     const elt = detail.elt;
     if (!touchesPanel(elt, detail.target)) return;
+    // Cancelling a read can make htmx start one it queued behind it, right
+    // there: refused, since the request doing the cancelling redraws anyway.
+    if (cancelling) {
+      event.preventDefault();
+      return;
+    }
     for (const [other, entry] of pending) {
       if (other !== elt && entry.verb !== "get") {
         event.preventDefault();
         return;
       }
     }
-    // Registered before the reads are cancelled: cancelling one can start a
-    // request htmx queued behind it, which must already see this one.
+    // Registered before the reads are cancelled, which are forgotten here.
     const xhr = detail.xhr;
     const verb = (detail.requestConfig && detail.requestConfig.verb) || "get";
     const reads = Array.from(pending.keys()).filter(function (other) { return other !== elt; });
@@ -32,6 +38,14 @@
       const entry = pending.get(elt);
       if (entry && entry.xhr === xhr) pending.delete(elt);
     });
-    reads.forEach(function (other) { htmx.trigger(other, "htmx:abort"); });
+    cancelling = true;
+    try {
+      reads.forEach(function (other) {
+        pending.delete(other);
+        htmx.trigger(other, "htmx:abort");
+      });
+    } finally {
+      cancelling = false;
+    }
   });
 })();
