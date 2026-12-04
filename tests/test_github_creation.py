@@ -136,6 +136,7 @@ def test_import_with_github_from_a_cross_site_form_is_refused(client, tmp_path, 
 
 def test_made_on_github_but_not_linked_points_to_link(client, settings, monkeypatch):
     def gh(args, cwd, check=True):
+        assert check is False       # the real wrapper would raise before the recovery
         return SimpleNamespace(returncode=1, stdout="https://github.com/me/Half\n",
                                stderr="could not add remote")
     monkeypatch.setattr(github, "_gh", gh)
@@ -151,3 +152,24 @@ def test_a_config_that_is_not_utf8_falls_back_to_private(tmp_path):
     file = tmp_path / "github.yaml"
     file.write_bytes(b"visibility: \xff\xfe public")
     assert github.config(file) == {"public": False, "owner": ""}
+
+
+def test_gh_stopped_after_making_the_repo_points_to_link(tmp_path, monkeypatch, git_identity):
+    folder = tmp_path / "Slow"
+    folder.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=folder, check=True)
+    (folder / "a.txt").write_text("x\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=folder, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "first"], cwd=folder, check=True)
+    real_run = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        if cmd[0] == "/bin/gh":
+            raise subprocess.TimeoutExpired(cmd, 120, output=b"https://github.com/me/Slow\n")
+        return real_run(cmd, *args, **kwargs)
+    monkeypatch.setattr(github.subprocess, "run", run)
+    monkeypatch.setattr(github.shutil, "which",
+                        lambda name, real=shutil.which: "/bin/gh" if name == "gh" else real(name))
+    monkeypatch.setattr(github, "config", lambda *a: {"public": False, "owner": ""})
+    with pytest.raises(github.RepoMade, match="https://github.com/me/Slow.*Link existing repo"):
+        github.create_repo(folder, "Slow")

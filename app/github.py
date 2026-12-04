@@ -364,8 +364,16 @@ def _gh(args: list[str], cwd: Path | None, check: bool = True) -> subprocess.Com
         result = subprocess.run([gh, *args], cwd=cwd, capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", env=env, shell=False,
                                 timeout=NETWORK_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        raise GitHubError(f"gh {args[0]} took over {NETWORK_TIMEOUT_S} seconds and was stopped.")
+    except subprocess.TimeoutExpired as exc:
+        stopped = f"gh {args[0]} took over {NETWORK_TIMEOUT_S} seconds and was stopped."
+        if check:
+            raise GitHubError(stopped)
+        # What gh printed before it was stopped still counts (the address
+        # of a repo it already made).
+        out = exc.stdout or ""
+        if isinstance(out, bytes):
+            out = out.decode("utf-8", errors="replace")
+        return subprocess.CompletedProcess([gh, *args], 124, out, stopped)
     except OSError as exc:
         raise GitHubError(f"gh {args[0]} could not run: {exc}")
     if check and result.returncode != 0:
