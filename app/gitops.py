@@ -204,6 +204,13 @@ def _ignored_in_the_way(folder: Path, tip: str, source_commit: str) -> list[str]
     return sorted(path for path in ignored if overlaps(path))
 
 
+def _at(folder: Path, original: str | None, original_commit: str) -> bool:
+    branch = _try(folder, "branch", "--show-current")
+    if original:
+        return branch == original
+    return branch == "" and _try(folder, "rev-parse", "--verify", "HEAD") == original_commit
+
+
 def _where(folder: Path) -> str:
     """The checkout as words: a branch name, or the detached commit."""
     branch = _try(folder, "branch", "--show-current")
@@ -217,7 +224,10 @@ def _where(folder: Path) -> str:
 def _go_back(folder: Path, original: str | None, original_commit: str) -> bool:
     """Check out the branch (or detached commit) the user was on. True if
     that is where the checkout is afterwards, judged by HEAD itself: a
-    post-checkout hook can fail after a switch that worked."""
+    post-checkout hook can fail after a switch that worked. Already there
+    (the first switch failed before moving HEAD): no switch, so no hook runs."""
+    if _at(folder, original, original_commit):
+        return True
     if original:
         _try(folder, "switch", "--no-overwrite-ignore", original)
         return _try(folder, "branch", "--show-current") == original

@@ -824,3 +824,22 @@ def test_a_failing_hook_on_the_first_checkout_goes_back(repo):
         gitops.merge_into_default(repo, "feature")
     assert git(repo, "branch", "--show-current") == "work"
     assert git(repo, "log", "-1", "--format=%s", "main") == "first"
+
+
+def test_no_switch_back_when_the_first_switch_never_moved(repo, monkeypatch):
+    _branch_with_commit(repo, "feature")
+    git(repo, "switch", "-qc", "work")
+    calls = []
+    real = gitops._run
+
+    def run(folder, *args, **kwargs):
+        if args and args[0] == "switch":
+            calls.append(args)
+            if args[-1] == "main":
+                raise GitError("refused before moving")
+        return real(folder, *args, **kwargs)
+    monkeypatch.setattr(gitops, "_run", run)
+    with pytest.raises(GitError, match="refused before moving"):
+        gitops.merge_into_default(repo, "feature")
+    assert calls == [("switch", "--no-overwrite-ignore", "main")]       # no second switch
+    assert git(repo, "branch", "--show-current") == "work"
