@@ -75,7 +75,7 @@
   <p class="git-remote">
     <button type="button" {% if busy or not git.branch %}disabled{% endif %}
             hx-post="/projects/{{ project.id }}/git/push" hx-target="#git" hx-swap="outerHTML">Push {{ git.branch or "" }}</button>
-    <button type="button" class="quiet" {% if busy or not git.branch or not remote.on_remote %}disabled{% endif %}
+    <button type="button" class="quiet" {% if busy or not git.branch %}disabled{% endif %}
             hx-post="/projects/{{ project.id }}/git/pull" hx-target="#git" hx-swap="outerHTML">Pull</button>
     {% if remote.ahead and remote.behind %}
     <button type="button" class="quiet" {% if busy or git.changes %}disabled{% endif %}

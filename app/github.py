@@ -141,9 +141,10 @@ def create_repo(folder: Path, name: str, public: bool = False) -> str:
     name = check_repo_name(name)
     _refuse_if_linked(folder)
     branch = _branch_or_refuse(folder)
-    if _try(folder, "rev-parse", "--verify", "-q", "HEAD") is None:
+    commit = _try(folder, "rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}")
+    if commit is None:
         raise GitHubError("There are no commits yet; commit something first.")
-    _refuse_secrets(folder, branch)
+    _refuse_secrets(folder, commit, linked=False)
     owner = config()["owner"]
     full = f"{owner}/{name}" if owner else name
     result = _gh(["repo", "create", full, "--public" if public else "--private",
@@ -167,18 +168,23 @@ def push(folder: Path) -> str:
     gitops.check_root(folder)
     branch = _branch_or_refuse(folder)
     _remote_or_refuse(folder)
-    _refuse_secrets(folder, branch)
     ref = f"refs/heads/{branch}"
+    # One commit is checked and that same commit is pushed: a commit made
+    # meanwhile (in a terminal) is not sent unchecked.
+    commit = gitops.run(folder, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+    _refuse_secrets(folder, commit)
     first = _try(folder, "rev-parse", "--verify", "-q", f"{ref}@{{upstream}}") is None
     try:
-        gitops.run(folder, "push", *(["-u"] if first else []), REMOTE, f"{ref}:{ref}",
-                   timeout=NETWORK_TIMEOUT_S)
+        gitops.run(folder, "push", REMOTE, f"{commit}:{ref}", timeout=NETWORK_TIMEOUT_S)
     except GitError as exc:
         text = str(exc)
         if "rejected" in text and ("fetch first" in text or "non-fast-forward" in text):
             raise GitHubError(f"GitHub has commits on {branch} that this folder doesn't. "
                               "Pull first, then push.")
         raise GitHubError(f"The push failed: {text}")
+    if first:
+        # The push set the remote-tracking ref, so the upstream can point at it.
+        _try(folder, "branch", f"--set-upstream-to={REMOTE}/{branch}", branch)
     return branch
 
 
@@ -216,26 +222,38 @@ def secret_files(paths: list[str]) -> list[str]:
     return sorted({path for path in paths if secret(path)})
 
 
-def _refuse_secrets(folder: Path, branch: str) -> None:
-    """Refuse to send a secret-looking file: one in the branch as it is now,
-    or one added or changed in a commit GitHub doesn't have yet."""
-    ref = f"refs/heads/{branch}"
+def _refuse_secrets(folder: Path, commit: str, linked: bool = True) -> None:
+    """Refuse to send a secret-looking file: one in `commit`'s tree, or one
+    added or changed in a commit GitHub doesn't have yet (merges included,
+    against each parent, so a file added while resolving one is seen)."""
     tip = gitops.run(folder, "-c", "core.quotepath=false", "ls-tree", "-r", "-z",
-                     "--name-only", ref).split(NUL)
+                     "--name-only", commit).split(NUL)
     found = secret_files([path for path in tip if path])
     if found:
         raise GitHubError(f"Not sent: {', '.join(found[:5])} look(s) like secrets. Untrack "
                           f"with `git rm --cached <file>`, add it to .gitignore and commit, "
                           "then try again.")
     history = gitops.run(folder, "-c", "core.quotepath=false", "log", "-z", "--format=",
-                         "--name-only", "--no-renames", "--diff-filter=AMC", ref, "--not",
-                         f"--remotes={REMOTE}").split(NUL)
+                         "--name-only", "--no-renames", "--diff-merges=separate",
+                         "--diff-filter=AMC", commit, "--not",
+                         *(_on_remote(folder) if linked else [])).split(NUL)
     found = secret_files([path.strip(chr(10)) for path in history if path.strip(chr(10))])
     if found:
         raise GitHubError(f"Not sent: an earlier commit not on GitHub yet holds "
                           f"{', '.join(found[:5])}, which look(s) like secrets. That commit must "
                           "be rewritten first; the hub won't do that. Ask an agent, or do it in "
                           "a terminal.")
+
+
+def _on_remote(folder: Path) -> list[str]:
+    """The commits GitHub has now (asked, not the local origin/* copies,
+    which can be stale), as far as this folder knows them. If pushes go to
+    another URL than fetches, nothing is assumed to be there."""
+    if _try(folder, "remote", "get-url", "--push", REMOTE) != _try(folder, "remote", "get-url", REMOTE):
+        return []
+    listing = gitops.run(folder, "ls-remote", "--heads", "--tags", REMOTE, timeout=NETWORK_TIMEOUT_S)
+    commits = {line.split()[0] for line in listing.split(chr(10)) if line.strip()}
+    return sorted(c for c in commits if _try(folder, "cat-file", "-e", f"{c}^{{commit}}") is not None)
 
 
 def _fetch(folder: Path) -> tuple[str, str]:

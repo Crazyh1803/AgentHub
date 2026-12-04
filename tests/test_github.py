@@ -312,3 +312,47 @@ def test_no_gh_is_a_clear_error(repo, monkeypatch):
     monkeypatch.setattr(github.shutil, "which", lambda name, real=shutil.which: None if name == "gh" else real(name))
     with pytest.raises(GitHubError, match="gh auth login"):
         github.create_repo(repo, "my-game")
+
+
+def test_push_refuses_a_secret_added_while_resolving_a_merge(linked, hub):
+    github.push(linked)
+    git(linked, "switch", "-q", "-c", "side")
+    commit(linked, "s.txt", "side\n")
+    git(linked, "switch", "-q", "main")
+    commit(linked, "m.txt", "main\n")
+    git(linked, "merge", "-q", "--no-commit", "side")
+    (linked / ".env").write_text("TOKEN=x\n", encoding="utf-8")
+    git(linked, "add", ".env")
+    git(linked, "commit", "-q", "-m", "merge side")
+    git(linked, "rm", "-q", "--cached", ".env")
+    git(linked, "commit", "-q", "-m", "untrack")
+    with pytest.raises(GitHubError, match="earlier commit"):
+        github.push(linked)
+
+
+def test_stale_remote_copies_do_not_hide_a_secret(linked, hub, tmp_path):
+    github.push(linked)
+    other = other_clone(tmp_path, hub)
+    git(other, "switch", "-q", "-c", "x")
+    commit(other, ".env", "TOKEN=x\n")
+    git(other, "push", "-q", "origin", "x")
+    git(linked, "fetch", "-q", "origin")
+    git(other, "push", "-q", "origin", "--delete", "x")     # origin/x is stale here now
+    git(linked, "switch", "-q", "-c", "y", "origin/x")
+    git(linked, "rm", "-q", "--cached", ".env")
+    git(linked, "commit", "-q", "-m", "untrack")
+    with pytest.raises(GitHubError, match="earlier commit"):
+        github.push(linked)
+
+
+def test_push_sends_the_commit_it_checked(linked, hub, monkeypatch):
+    checked = git(linked, "rev-parse", "HEAD")
+    real = github._refuse_secrets
+
+    def check_then_commit(folder, commit_id, linked=True):
+        real(folder, commit_id, linked)
+        commit(folder, "late.txt", "made after the check\n")
+    monkeypatch.setattr(github, "_refuse_secrets", check_then_commit)
+    github.push(linked)
+    assert git(hub, "rev-parse", "main") == checked
+    assert git(linked, "rev-parse", "HEAD") != checked

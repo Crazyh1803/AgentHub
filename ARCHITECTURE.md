@@ -1695,9 +1695,14 @@ answering with the redrawn panel.
   named `.env`, `.env.*` (not `.example`/`.sample`/`.template`),
   `client_secret*.json`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*` or
   `id_ecdsa*` (not `*.pub`) is in the branch, or was added or changed in a
-  commit `origin` doesn't have yet. The message names the file and how to
-  untrack it; a secret in an earlier commit needs that commit rewritten,
-  which the hub never does.
+  commit `origin` doesn't have yet (merges against each parent, so a file
+  added while resolving one counts). What `origin` has is asked with
+  `ls-remote`, not read from the local `origin/*` copies, which can be
+  stale; if pushes go to another URL than fetches, the whole history is
+  checked. The commit checked is the commit pushed (`<sha>:refs/heads/<b>`,
+  then the upstream is set), so a commit made meanwhile isn't sent
+  unchecked. The message names the file and how to untrack it; a secret in
+  an earlier commit needs that commit rewritten, which the hub never does.
 
 ## Themes
 

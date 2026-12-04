@@ -299,3 +299,13 @@ def test_settings_shows_the_github_cli(client, monkeypatch):
     page = client.get("/settings/github")
     assert "gh auth login" in page.text
     assert 'hx-get="/settings/github"' in client.get("/settings?tab=agents").text
+
+
+def test_pull_is_offered_before_the_first_fetch(client, settings, tmp_path):
+    folder = make_project(client, settings)
+    bare = tmp_path / "hub.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    git(folder, "remote", "add", "origin", str(bare))
+    panel = client.get("/projects/1/git").text
+    pull = panel.split('hx-post="/projects/1/git/pull"')[0].rsplit("<button", 1)[1]
+    assert "disabled" not in pull
