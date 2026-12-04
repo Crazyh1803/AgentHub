@@ -1,0 +1,230 @@
+"""GH5: pull requests. A bare repo stands in for GitHub and a fake for gh."""
+import json
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from app import github, pulls
+from app.github import GitHubError
+
+
+def git(folder, *args):
+    result = subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+def commit(folder, name, text, message="change"):
+    (folder / name).write_text(text, encoding="utf-8")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-q", "-m", message)
+
+
+@pytest.fixture
+def hub(tmp_path):
+    bare = tmp_path / "hub.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    return bare
+
+
+@pytest.fixture
+def repo(tmp_path, hub, git_identity, monkeypatch):
+    folder = tmp_path / "proj"
+    folder.mkdir()
+    git(folder, "init", "-q", "-b", "main")
+    commit(folder, "a.txt", "one\n", "first")
+    git(folder, "remote", "add", "origin", str(hub))
+    git(folder, "push", "-q", "-u", "origin", "main")
+    git(folder, "switch", "-q", "-c", "feature/main-menu")
+    commit(folder, "b.txt", "two\n", "hub: run 7 - Add the main menu")
+    commit(folder, "c.txt", "three\n", "a hand-made commit")
+    commit(folder, "d.txt", "four\n", "hub: run 9 - Fix the menu colours")
+    monkeypatch.setattr(pulls, "repo_slug", lambda folder: "me/game")
+    return folder
+
+
+class FakeGh:
+    def __init__(self):
+        self.calls = []
+        self.prs = []
+
+    def __call__(self, args, cwd, check=True):
+        self.calls.append(args)
+        if args[:2] == ["pr", "create"]:
+            return SimpleNamespace(returncode=0, stdout="https://github.com/me/game/pull/3\n", stderr="")
+        if args[:2] == ["pr", "list"]:
+            state = args[args.index("--state") + 1]
+            prs = [pr for pr in self.prs if state == "all" or pr["state"].lower() == state]
+            if "--head" in args:
+                prs = [pr for pr in prs if pr["headRefName"] == args[args.index("--head") + 1]]
+            return SimpleNamespace(returncode=0, stdout=json.dumps(prs), stderr="")
+        raise AssertionError(args)
+
+
+@pytest.fixture
+def gh(monkeypatch):
+    fake = FakeGh()
+    monkeypatch.setattr(github, "_gh", fake)
+    return fake
+
+
+def merged_pr(branch, oid, cross=False):
+    return {"number": 3, "title": "Main menu", "url": "https://github.com/me/game/pull/3",
+            "state": "MERGED", "headRefName": branch, "baseRefName": "main",
+            "headRefOid": oid, "isCrossRepository": cross}
+
+
+def test_title_and_body(repo):
+    assert pulls.title_for("feature/main-menu") == "Main menu"
+    assert pulls.title_for("fix_colours") == "Fix colours"
+    body = pulls.body_for(repo, "feature/main-menu", "main")
+    assert "- Run 7: Add the main menu" in body and "- Run 9: Fix the menu colours" in body
+    assert "hand-made" not in body
+    assert body.index("Run 7") < body.index("Run 9")
+
+
+def test_open_pr_needs_the_branch_pushed_as_it_is(repo, gh):
+    with pytest.raises(GitHubError, match="isn't on GitHub yet"):
+        pulls.open_pr(repo, "feature/main-menu")
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    commit(repo, "e.txt", "five\n")
+    with pytest.raises(GitHubError, match="isn't the same as yours"):
+        pulls.open_pr(repo, "feature/main-menu")
+    assert gh.calls == []
+
+
+def test_open_pr(repo, gh):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    assert pulls.open_pr(repo, "feature/main-menu") == "https://github.com/me/game/pull/3"
+    args = gh.calls[0]
+    assert args[:4] == ["pr", "create", "--repo", "me/game"]
+    assert args[args.index("--base") + 1] == "main"
+    assert args[args.index("--head") + 1] == "feature/main-menu"
+    assert args[args.index("--title") + 1] == "Main menu"
+    assert "Run 7" in args[args.index("--body") + 1]
+
+
+def test_open_pr_refuses_the_default_and_unknown_branches(repo, gh):
+    with pytest.raises(GitHubError, match="default branch"):
+        pulls.open_pr(repo, "main")
+    with pytest.raises(GitHubError, match="no branch named"):
+        pulls.open_pr(repo, "nope")
+
+
+def test_list_marks_what_can_be_deleted(repo, gh, hub):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    tip = git(repo, "rev-parse", "HEAD")
+    gh.prs = [merged_pr("feature/main-menu", tip),
+              dict(merged_pr("gone", "0" * 40), number=2),
+              dict(merged_pr("feature/main-menu", tip), number=1, state="OPEN")]
+    listed = {pr["number"]: pr for pr in pulls.list_prs(repo)}
+    assert listed[3]["can_delete"] is True
+    assert listed[2]["can_delete"] is False          # branch no longer on GitHub
+    assert listed[1]["can_delete"] is False          # not merged
+
+
+def test_list_does_not_offer_a_branch_that_moved_after_the_merge(repo, gh):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    gh.prs = [merged_pr("feature/main-menu", git(repo, "rev-parse", "HEAD"))]
+    commit(repo, "e.txt", "five\n")
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    assert pulls.list_prs(repo)[0]["can_delete"] is False
+
+
+def test_delete_remote_branch_after_merge(repo, gh, hub):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    gh.prs = [merged_pr("feature/main-menu", git(repo, "rev-parse", "HEAD"))]
+    pulls.delete_remote_branch(repo, "feature/main-menu")
+    assert "feature/main-menu" not in git(hub, "branch")
+    assert "feature/main-menu" in git(repo, "branch")                     # local stays
+    assert git(repo, "for-each-ref", "refs/remotes/origin/feature/main-menu") == ""
+
+
+def test_delete_refused_without_a_merged_pr_at_that_commit(repo, gh, hub):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    old = git(repo, "rev-parse", "HEAD~1")
+    gh.prs = [merged_pr("feature/main-menu", old)]
+    with pytest.raises(GitHubError, match="no merged pull request"):
+        pulls.delete_remote_branch(repo, "feature/main-menu")
+    gh.prs = [merged_pr("feature/main-menu", git(repo, "rev-parse", "HEAD"), cross=True)]
+    with pytest.raises(GitHubError, match="no merged pull request"):
+        pulls.delete_remote_branch(repo, "feature/main-menu")
+    assert "feature/main-menu" in git(hub, "branch")
+
+
+def test_delete_refuses_the_default_branch(repo, gh):
+    with pytest.raises(GitHubError, match="never deleted"):
+        pulls.delete_remote_branch(repo, "main")
+
+
+def test_delete_is_leased_on_the_commit_checked(repo, gh, hub, tmp_path, monkeypatch):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    tip = git(repo, "rev-parse", "HEAD")
+    gh.prs = [merged_pr("feature/main-menu", tip)]
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", "-b", "feature/main-menu", str(hub), str(other))
+    real = github._gh
+
+    def gh_then_push(args, cwd, check=True):
+        out = real(args, cwd, check)
+        commit(other, "late.txt", "late\n")
+        git(other, "push", "-q", "origin", "feature/main-menu")    # someone pushes meanwhile
+        return out
+    monkeypatch.setattr(github, "_gh", gh_then_push)
+    with pytest.raises(GitHubError, match="was not deleted"):
+        pulls.delete_remote_branch(repo, "feature/main-menu")
+    assert "feature/main-menu" in git(hub, "branch")
+
+
+def test_repo_slug_needs_github(tmp_path, git_identity):
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    git(folder, "init", "-q")
+    git(folder, "remote", "add", "origin", "https://gitlab.com/me/game.git")
+    with pytest.raises(GitHubError, match="github.com"):
+        pulls.repo_slug(folder)
+    git(folder, "remote", "set-url", "origin", "git@github.com:me/game.git")
+    assert pulls.repo_slug(folder) == "me/game"
+
+
+def test_bad_gh_output_is_a_clear_error():
+    with pytest.raises(GitHubError, match="couldn't read"):
+        pulls._parse("not json")
+
+
+# --- the panel ------------------------------------------------------------------
+
+HTMX = {"HX-Request": "true"}
+
+
+def test_panel_loads_pull_requests_only_for_a_github_repo(client, settings):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    folder = settings.projects_root / "MyGame"
+    assert 'id="pulls"' not in client.get("/projects/1/git").text
+    git(folder, "remote", "add", "origin", "https://github.com/me/game.git")
+    assert 'hx-get="/projects/1/git/prs"' in client.get("/projects/1/git").text
+
+
+def test_pulls_section_lists_and_offers_open(client, settings, gh, monkeypatch):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    folder = settings.projects_root / "MyGame"
+    git(folder, "branch", "feature/x")
+    monkeypatch.setattr(pulls, "repo_slug", lambda folder: "me/game")
+    monkeypatch.setattr(pulls, "_remote_heads", lambda folder: {})
+    gh.prs = [dict(merged_pr("feature/old", "1" * 40), state="OPEN")]
+    page = client.get("/projects/1/git/prs").text
+    assert 'href="https://github.com/me/game/pull/3"' in page and "Main menu" in page
+    assert '<option value="feature/x"' in page and "Delete branch on GitHub" not in page
+
+
+def test_pulls_section_shows_a_gh_error(client, settings, monkeypatch):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    page = client.get("/projects/1/git/prs").text
+    assert 'class="error"' in page and "github.com repo" in page
+
+
+def test_pull_request_actions_are_htmx_only(client, settings):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    for path in ("prs/open", "prs/delete-branch"):
+        assert client.post(f"/projects/1/git/{path}", data={"name": "x"}).status_code == 403

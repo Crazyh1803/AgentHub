@@ -1,0 +1,45 @@
+{# The Git panel's Pull requests (GH5). Loaded after the panel, since it asks GitHub; its buttons swap only this section. #}
+<section id="pulls">
+  <h3>Pull requests</h3>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if notice %}<p aria-live="polite">{{ notice }}</p>{% endif %}
+  {% if pulls is defined and pulls %}
+  <table>
+    <thead><tr><th>#</th><th>Title</th><th>Branch</th><th>State</th><th></th></tr></thead>
+    <tbody>
+      {% for pr in pulls %}
+      <tr>
+        <td><a href="{{ pr.url }}" target="_blank" rel="noopener">#{{ pr.number }}</a></td>
+        <td>{{ pr.title }}</td>
+        <td><code>{{ pr.headRefName }}</code> <span class="muted">→ {{ pr.baseRefName }}</span></td>
+        <td>{{ pr.state|lower }}</td>
+        <td>
+          {% if pr.can_delete %}
+          <button type="button" class="quiet" {% if busy %}disabled{% endif %}
+                  hx-post="/projects/{{ project.id }}/git/prs/delete-branch" hx-vals='{"name": {{ pr.headRefName|tojson }}}'
+                  hx-target="#pulls" hx-swap="outerHTML"
+                  hx-confirm="Delete the branch {{ pr.headRefName }} on GitHub? It was merged; your local branch stays.">Delete branch on GitHub</button>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% elif pulls is defined %}
+  <p class="muted">No pull requests yet.</p>
+  {% endif %}
+  {% if git %}
+  {% set choices = git.branches|rejectattr("default")|list %}
+  {% if choices and git.default %}
+  <form class="git-new" hx-post="/projects/{{ project.id }}/git/prs/open" hx-target="#pulls" hx-swap="outerHTML">
+    <label class="inline">Open a pull request from
+      <select name="name" {% if busy %}disabled{% endif %}>
+        {% for b in choices %}<option value="{{ b.name }}" {% if b.current %}selected{% endif %}>{{ b.name }}</option>{% endfor %}
+      </select> into {{ git.default }}</label>
+    <button type="submit" {% if busy %}disabled{% endif %}>Open pull request</button>
+  </form>
+  <p class="muted">Push the branch first. The pull request lists the hub runs on it.</p>
+  {% endif %}
+  {% endif %}
+  <button type="button" class="quiet" hx-get="/projects/{{ project.id }}/git/prs" hx-target="#pulls" hx-swap="outerHTML">Refresh</button>
+</section>

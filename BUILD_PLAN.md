@@ -851,7 +851,7 @@ hub never forces and never auto-resolves.
       `*.key` or `id_rsa*` are tracked
 - [x] GH4. "Also create a GitHub repo" checkbox in New project and Import;
       a GitHub failure keeps the local project
-- [ ] GH5. Pull requests (`gh pr create`, list with links); delete the
+- [x] GH5. Pull requests (`gh pr create`, list with links); delete the
       remote branch after merge, with a confirm
 - [ ] GH6. Real check on a throwaway private repo: create, branch, run a
       task on the branch, push, PR, merge, pull, delete branch

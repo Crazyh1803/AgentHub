@@ -84,6 +84,14 @@
             hx-confirm="Merge GitHub's {{ git.branch }} into yours? On a conflict the hub undoes the merge and lists the files.">Merge GitHub changes</button>
     {% endif %}
   </p>
+  {% if remote.web_url %}
+  {# GH5: asks GitHub, so it loads on its own; not again on every 5 s redraw while busy #}
+  <section id="pulls" {% if not busy %}hx-get="/projects/{{ project.id }}/git/prs" hx-trigger="load" hx-swap="outerHTML"{% endif %}>
+    <h3>Pull requests</h3>
+    {% if busy %}<button type="button" class="quiet" hx-get="/projects/{{ project.id }}/git/prs" hx-target="#pulls" hx-swap="outerHTML">Show pull requests</button>
+    {% else %}<p class="muted">Asking GitHub...</p>{% endif %}
+  </section>
+  {% endif %}
   {% else %}
   <p class="muted">Not linked to GitHub. Making a repo needs the GitHub CLI signed in (Settings, Agents and tools).</p>
   <form class="git-new" hx-post="/projects/{{ project.id }}/git/github/create" hx-target="#git" hx-swap="outerHTML"

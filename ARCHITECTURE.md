@@ -72,6 +72,7 @@ agent-hub/
     gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
     gitops.py        # (added, GH1) local git for the Git panel: branches, merge into main (GH2)
     github.py        # (added, GH3) GitHub through gh: link or create the repo, push, pull, secret guard
+    pulls.py         # (added, GH5) pull requests: open, list, delete a merged branch on GitHub
     social_post.py   # (added, S3 M2) post packages: post.yaml, checks, hashes, Metricool post data
     publish_record.py # (added, S3 M3) a post's approvals and Metricool ids: metricool.json, publish-record.md
     social_schedule.py # (added, S3 M4) the schedule run: Drive links, brief, Metricool result lines
@@ -135,6 +136,7 @@ agent-hub/
       _assets.html   # asset table + Rescan button; htmx swaps it
       _git.html      # (added, GH1) the Git tab: branch, uncommitted changes, branch actions, GitHub (GH3)
       _github_settings.html # (added, GH3) Settings > Agents and tools: gh found, signed in, account
+      _pulls.html    # (added, GH5) the Git panel's Pull requests: list with links, Open, Delete branch on GitHub
       _github_choice.html # (added, GH4) "Also create a GitHub repo" + Public, in New project and Add an existing folder
       _health.html   # adapter and tool availability + Recheck button (Settings > Agents and tools since L3)
       settings.html  # (added, v0.4 L3) Settings: General, Agents and tools, This project
@@ -1692,6 +1694,21 @@ answering with the redrawn panel.
   from local refs only, as of the last push or pull; the panel makes no
   network call when it draws. Network calls get 120 s; `GCM_INTERACTIVE`
   is `never`, so no credential window opens.
+- **Pull requests** *(GH5)*: `app/pulls.py`, shown under Push and Pull when
+  `origin` is a github.com repo. The section (`_pulls.html`,
+  `GET .../git/prs`) asks GitHub, so it loads after the panel, and not on
+  the 5-second redraws while busy (a Show button instead). It lists the
+  last 30 (`gh pr list --state all`) with links. **Open pull request**
+  takes a local branch into the default one; the branch must be on GitHub
+  exactly as it is here (else "Push first"). The title comes from the
+  branch (`feature/main-menu` -> "Main menu"), the body lists the hub runs
+  on it, read from the run commits' subjects (`hub: run <id> - <title>`)
+  between the default branch and it. **Delete branch on GitHub** is
+  offered, and allowed, only for a merged pull request from this repo whose
+  branch is still at the merged commit, never the default branch; it is a
+  push of the deletion with `--force-with-lease` on that commit, to the
+  same single destination as Push, and the local branch stays. Open and
+  Delete claim the project like the panel's other actions.
 - **At creation** *(GH4)*: New project and Add an existing folder have
   "Also create a GitHub repo" (unticked) and Public (ticked only if
   `config/github.yaml` says public). Once the project is added,

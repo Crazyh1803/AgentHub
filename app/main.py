@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, github, gitops, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
+from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, inventory, proposals, research
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
@@ -1344,7 +1344,29 @@ def github_settings(request: Request) -> HTMLResponse:
                                       {"gh": github.cli_status(), "github_config": github.config()})
 
 
-def _git_action(request: Request, project_id: int, action, notice: str | None) -> HTMLResponse:
+@app.get("/projects/{project_id}/git/prs", response_class=HTMLResponse)
+def git_pulls(request: Request, project_id: int) -> HTMLResponse:
+    """GH5: the Pull requests part of the Git panel; asks GitHub, so it is
+    loaded on its own, after the panel."""
+    return _git_action(request, project_id, None, None, view="pulls")
+
+
+@app.post("/projects/{project_id}/git/prs/open", response_class=HTMLResponse)
+def git_open_pull(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
+    return _git_action(request, project_id,
+                       lambda folder: f"Opened a pull request: {pulls.open_pr(folder, name)}",
+                       None, view="pulls")
+
+
+@app.post("/projects/{project_id}/git/prs/delete-branch", response_class=HTMLResponse)
+def git_delete_remote_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
+    """GH5: delete a branch on GitHub whose pull request was merged."""
+    return _git_action(request, project_id, lambda folder: pulls.delete_remote_branch(folder, name),
+                       f"Deleted {name} on GitHub. Your local branch is untouched.", view="pulls")
+
+
+def _git_action(request: Request, project_id: int, action, notice: str | None,
+                view: str = "git") -> HTMLResponse:
     """Do `action(folder)` unless the project is busy, show `notice` (or,
     with no `notice`, the message `action` returns), then draw the panel.
     Runs commit to the checked-out branch, so the branch never moves while
@@ -1377,12 +1399,16 @@ def _git_action(request: Request, project_id: int, action, notice: str | None) -
                 _claimed.discard(project_id)
     try:
         context["git"] = gitops.status(folder)
+        if view == "pulls":     # GH5: the Pull requests section alone
+            context["pulls"] = pulls.list_prs(folder)
+            return templates.TemplateResponse(request, "_pulls.html", context)
         context["remote"] = github.remote_state(folder)
         context["repo_name"] = github.suggested_name(folder)
         context["github_public"] = github.config()["public"]
     except gitops.GitError as exc:
         context["error"] = context["error"] or f"Could not read git for this folder: {exc}"
-    return templates.TemplateResponse(request, "_git.html", context)
+    return templates.TemplateResponse(request, "_pulls.html" if view == "pulls" else "_git.html",
+                                      context)
 
 
 @app.get("/sidebar", response_class=HTMLResponse)
