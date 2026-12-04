@@ -853,5 +853,14 @@ hub never forces and never auto-resolves.
       a GitHub failure keeps the local project
 - [x] GH5. Pull requests (`gh pr create`, list with links); delete the
       remote branch after merge, with a confirm
-- [ ] GH6. Real check on a throwaway private repo: create, branch, run a
+- [x] GH6. Real check on a throwaway private repo: create, branch, run a
       task on the branch, push, PR, merge, pull, delete branch
+      Done 2026-12-04 in Dan's hub (project "GH6 Check", private repo
+      Crazyh1803/GH6-Check): created with the New project box (private,
+      main pushed, upstream set); branch feature/gh6-note from the panel;
+      Ollama run 279 committed on it, and while it ran the panel was
+      locked and a direct Push was refused; Push (upstream set); Open pull
+      request made #1 with "Run 279" in its body; merged with `gh pr
+      merge`; Switch to main, Pull fast-forwarded to the merge commit;
+      Delete branch on GitHub removed it there, local branch kept. Found:
+      Open pull request takes about 10 s with no sign it is working.
