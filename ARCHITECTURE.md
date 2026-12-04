@@ -1699,7 +1699,10 @@ answering with the redrawn panel.
   `github.create_repo` with the folder's name made valid. A failure (gh
   missing or signed out, a secret, a folder already linked) leaves the
   project as added; the message under "Added" says why and points to the
-  Git panel's Create GitHub repo to try again.
+  Git panel's Create GitHub repo to try again, or, if the repo was made and
+  only the push failed (`github.RepoMade`), to Push. With the box ticked the
+  form must come from the hub's own page (htmx), else 403 before anything
+  is made, so a cross-site form can't publish a folder.
 - **Secret guard** *(GH3)*: before Create and every Push, refuse if a file
   named `.env`, `.env.*` (not `.example`/`.sample`/`.template`),
   `client_secret*.json`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*` or

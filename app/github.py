@@ -42,6 +42,11 @@ class GitHubError(GitError):
     """A GitHub action the hub refused, or one gh or git refused."""
 
 
+class RepoMade(GitHubError):
+    """create_repo() made the GitHub repo, then a later step failed: making
+    it again won't help (Push, or Link with its URL, will)."""
+
+
 class Diverged(GitHubError):
     """The branch and GitHub's copy both have new commits; a pull can't fast-forward."""
 
@@ -50,6 +55,8 @@ def config(config_file: Path = CONFIG_FILE) -> dict:
     try:
         data = yaml.safe_load(config_file.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
+        data = {}
+    if not isinstance(data, dict):      # a typo must not break the home page
         data = {}
     return {"public": str(data.get("visibility") or "private").lower() == "public",
             "owner": str(data.get("owner") or "").strip()}
@@ -152,13 +159,13 @@ def create_repo(folder: Path, name: str, public: bool = False) -> str:
     page = next((line for line in result.stdout.split() if line.startswith("https://")), None)
     url = _try(folder, "remote", "get-url", REMOTE)
     if url is None:
-        raise GitHubError(f"gh made the repo {page or full} but did not link it; "
+        raise RepoMade(f"gh made the repo {page or full} but did not link it; "
                           "use Link existing repo with its URL.")
     try:
         push(folder)
     except GitError as exc:
-        raise GitHubError(f"The repo {page or url} was made and linked, but the first push "
-                          f"failed: {exc}")
+        raise RepoMade(f"The repo {page or url} was made and linked, but the first push "
+                       f"failed: {exc} Push again from the Git panel.")
     return page or web_url(url) or url
 
 

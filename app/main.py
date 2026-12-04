@@ -192,6 +192,7 @@ def new_project(
     """Create a project, then return the projects section for htmx to swap in.
     With `github` ticked (GH4), also make its GitHub repo; if that fails the
     project stays and the message says so."""
+    _github_needs_htmx(request, make_github)
     types = load_types(TYPES_DIR)
     form = {"name": name, "type": type, "goal": goal, "github": bool(make_github),
             "public": bool(public)}
@@ -226,6 +227,7 @@ def add_existing_folder(
 ) -> HTMLResponse:
     """Add a folder that already exists, then return the projects section.
     With `github` ticked (GH4), also make its GitHub repo, as new_project()."""
+    _github_needs_htmx(request, make_github)
     types = load_types(TYPES_DIR)
     import_form = {"folder": folder, "type": type, "name": name, "goal": goal,
                    "github": bool(make_github), "public": bool(public)}
@@ -248,6 +250,13 @@ def add_existing_folder(
     return _projects_fragment(request, context)
 
 
+def _github_needs_htmx(request: Request, make_github: str) -> None:
+    """Publishing to GitHub comes only from the hub's own forms (htmx), never
+    a cross-site form post, the same rule as the Git panel's actions."""
+    if make_github and not _htmx(request):
+        raise HTTPException(status_code=403, detail="Use the hub's own form to create a GitHub repo.")
+
+
 def _github_for_new_project(project_id: int, public: bool) -> dict:
     """GH4: make the GitHub repo of a project just added, named after its
     folder, claimed like any git action. A failure leaves the project as it
@@ -262,6 +271,8 @@ def _github_for_new_project(project_id: int, public: bool) -> dict:
         folder = Path(project["path"])
         page = github.create_repo(folder, github.suggested_name(folder), public=public)
         return {"ok": True, "message": f"Made the GitHub repo {page} and pushed to it.", "url": page}
+    except github.RepoMade as exc:      # made on GitHub; creating it again won't help
+        return {"ok": False, "message": f"The project is added. {exc}"}
     except gitops.GitError as exc:
         return {"ok": False, "message": f"No GitHub repo was made: {exc}{retry}"}
     finally:

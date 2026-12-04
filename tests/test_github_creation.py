@@ -8,6 +8,8 @@ import pytest
 
 from app import github
 
+HTMX = {"HX-Request": "true"}
+
 
 def git(folder, *args):
     return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True).stdout.strip()
@@ -44,7 +46,7 @@ def test_forms_offer_the_github_box_unticked(client):
 
 
 def test_new_project_with_github(client, settings, hub, fake_gh):
-    response = client.post("/projects", data={"name": "My Game", "type": "game", "github": "1"})
+    response = client.post("/projects", data={"name": "My Game", "type": "game", "github": "1"}, headers=HTMX)
     assert "Made the GitHub repo https://github.com/me/My-Game" in response.text
     assert fake_gh[0][:4] == ["repo", "create", "My-Game", "--private"]
     folder = settings.projects_root / "My Game"
@@ -52,7 +54,7 @@ def test_new_project_with_github(client, settings, hub, fake_gh):
 
 
 def test_public_box(client, settings, fake_gh):
-    client.post("/projects", data={"name": "Open", "type": "game", "github": "1", "public": "1"})
+    client.post("/projects", data={"name": "Open", "type": "game", "github": "1", "public": "1"}, headers=HTMX)
     assert fake_gh[0][3] == "--public"
 
 
@@ -64,7 +66,7 @@ def test_without_the_box_no_repo_is_made(client, settings, fake_gh):
 def test_a_github_failure_keeps_the_project(client, settings, monkeypatch):
     monkeypatch.setattr(github.shutil, "which",
                         lambda name, real=shutil.which: None if name == "gh" else real(name))
-    response = client.post("/projects", data={"name": "Kept", "type": "game", "github": "1"})
+    response = client.post("/projects", data={"name": "Kept", "type": "game", "github": "1"}, headers=HTMX)
     assert "Added" in response.text
     assert "No GitHub repo was made" in response.text and "Create GitHub repo" in response.text
     assert (settings.projects_root / "Kept" / ".git").exists()
@@ -77,7 +79,7 @@ def test_import_with_github(client, tmp_path, hub, fake_gh, git_identity):
     folder.mkdir()
     (folder / "main.py").write_text("print(1)\n", encoding="utf-8")
     response = client.post("/projects/import", data={"folder": str(folder), "type": "game",
-                                                       "github": "1"})
+                                                       "github": "1"}, headers=HTMX)
     assert "Made the GitHub repo https://github.com/me/Existing-App" in response.text
     assert git(hub, "rev-parse", "HEAD") == git(folder, "rev-parse", "HEAD")
 
@@ -89,12 +91,34 @@ def test_import_of_a_linked_folder_says_so(client, tmp_path, fake_gh, git_identi
     subprocess.run(["git", "remote", "add", "origin", "https://github.com/me/linked.git"],
                    cwd=folder, check=True)
     response = client.post("/projects/import", data={"folder": str(folder), "type": "game",
-                                                       "github": "1"})
+                                                       "github": "1"}, headers=HTMX)
     assert "Added" in response.text and "already linked" in response.text
     assert fake_gh == []
 
 
 def test_a_refused_form_keeps_the_boxes(client, fake_gh):
-    response = client.post("/projects", data={"name": "", "type": "game", "github": "1"})
+    response = client.post("/projects", data={"name": "", "type": "game", "github": "1"}, headers=HTMX)
     box = response.text.split('name="github"')[1][:40]
     assert "checked" in box and fake_gh == []
+
+
+def test_github_from_a_cross_site_form_is_refused(client, settings, fake_gh):
+    response = client.post("/projects", data={"name": "Sneaky", "type": "game", "github": "1"})
+    assert response.status_code == 403
+    assert not (settings.projects_root / "Sneaky").exists() and fake_gh == []
+
+
+def test_made_but_not_pushed_says_so(client, settings, fake_gh, monkeypatch):
+    def push(folder):
+        raise github.GitHubError("network down")
+    monkeypatch.setattr(github, "push", push)
+    response = client.post("/projects", data={"name": "Half", "type": "game", "github": "1"},
+                           headers=HTMX)
+    assert "was made and linked, but the first push failed: network down" in response.text
+    assert "Push again" in response.text and "No GitHub repo was made" not in response.text
+
+
+def test_a_config_that_is_not_a_mapping_falls_back_to_private(tmp_path):
+    file = tmp_path / "github.yaml"
+    file.write_text("- public\n", encoding="utf-8")
+    assert github.config(file) == {"public": False, "owner": ""}
