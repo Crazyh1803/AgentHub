@@ -143,7 +143,15 @@ def merge_into_default(folder: Path, name: str) -> str:
     # replaces them (git 2.55), so the hub checks first.
     _refuse_ignored_in_the_way(folder, name, tip_before, source_commit)
     if original != default:
-        _run(folder, "switch", "--no-overwrite-ignore", default)
+        try:
+            _run(folder, "switch", "--no-overwrite-ignore", default)
+        except GitError as exc:
+            # A post-checkout hook can fail after the switch happened.
+            if not _go_back(folder, original, original_commit):
+                raise GitError(f"{exc} The hub could not go back to "
+                               f"{original or 'the commit you were on'}; you are on "
+                               f"{_where(folder)}.")
+            raise
         # Again after the checkout: a post-checkout hook may have made an
         # ignored file, or changed tracked ones. The tree must be clean right
         # before the merge, so undoing a stopped merge only undoes its own work.
@@ -199,6 +207,8 @@ def _ignored_in_the_way(folder: Path, tip: str, source_commit: str) -> list[str]
 def _where(folder: Path) -> str:
     """The checkout as words: a branch name, or the detached commit."""
     branch = _try(folder, "branch", "--show-current")
+    if branch is None:
+        return "a checkout git could not report (run `git status`)"
     if branch:
         return branch
     return f"commit {(_try(folder, 'rev-parse', '--short', 'HEAD') or '?')} (no branch)"

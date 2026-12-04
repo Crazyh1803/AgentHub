@@ -806,6 +806,21 @@ def test_a_switch_back_that_worked_despite_a_failing_hook_counts(repo):
     hook = repo / ".git" / "hooks" / "post-checkout"
     hook.write_text("#!/bin/sh" + chr(10) + "exit 1" + chr(10), encoding="utf-8")
     hook.chmod(0o755)
-    subprocess.run(["git", "switch", "-q", "main"], cwd=repo, capture_output=True)
+    switched = subprocess.run(["git", "switch", "-q", "main"], cwd=repo, capture_output=True)
+    assert switched.returncode != 0 and git(repo, "branch", "--show-current") == "main"
     assert gitops._go_back(repo, "work", git(repo, "rev-parse", "work"))
     assert git(repo, "branch", "--show-current") == "work"
+
+
+def test_a_failing_hook_on_the_first_checkout_goes_back(repo):
+    _branch_with_commit(repo, "feature")
+    git(repo, "switch", "-qc", "work")
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text("#!/bin/sh" + chr(10)
+                    + '[ "$(git branch --show-current)" = main ] && exit 1' + chr(10)
+                    + "exit 0" + chr(10), encoding="utf-8")
+    hook.chmod(0o755)
+    with pytest.raises(GitError):
+        gitops.merge_into_default(repo, "feature")
+    assert git(repo, "branch", "--show-current") == "work"
+    assert git(repo, "log", "-1", "--format=%s", "main") == "first"
