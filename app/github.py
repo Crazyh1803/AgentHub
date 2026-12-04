@@ -186,6 +186,8 @@ def push(folder: Path) -> str:
     # else is assumed to be there.
     _refuse_secrets(folder, commit, [remote_tip] if remote_tip else [])
     first = _try(folder, "rev-parse", "--verify", "-q", f"{ref}@{{upstream}}") is None
+    tracking = f"refs/remotes/{REMOTE}/{branch}"
+    tracking_before = _try(folder, "rev-parse", "--verify", "-q", tracking) or ""
     try:
         # The lease is the tip checked above (or "no such branch"); with that
         # tip in this branch, the push is a fast-forward, never a forced one.
@@ -200,8 +202,12 @@ def push(folder: Path) -> str:
     message = f"Pushed {branch} to GitHub."
     try:
         # A push to a URL leaves origin/<branch> alone; the panel's ahead and
-        # behind come from it, and the upstream points at it.
-        gitops.run(folder, "update-ref", f"refs/remotes/{REMOTE}/{branch}", commit)
+        # behind come from it, and the upstream points at it. Only if origin
+        # is still that URL, and only from the value seen before the push
+        # (a fetch meanwhile wins).
+        if _try(folder, "remote", "get-url", REMOTE) != url:
+            raise GitError("origin points somewhere else now")
+        gitops.run(folder, "update-ref", tracking, commit, tracking_before)
         if first:
             gitops.run(folder, "branch", f"--set-upstream-to={REMOTE}/{branch}", branch)
     except GitError as exc:

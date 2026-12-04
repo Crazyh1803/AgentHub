@@ -433,3 +433,21 @@ def test_push_says_when_the_upstream_could_not_be_set(linked, monkeypatch):
     monkeypatch.setattr(gitops, "run", run)
     message = github.push(linked)
     assert message.startswith("Pushed main to GitHub.") and "no such remote-tracking branch" in message
+
+
+def test_a_fetch_during_the_push_keeps_its_tracking_value(linked, hub, monkeypatch):
+    github.push(linked)
+    first = git(linked, "rev-parse", "HEAD")
+    commit(linked, "b.txt", "two\n")
+    real = gitops.run
+
+    def run(folder, *args, **kwargs):
+        out = real(folder, *args, **kwargs)
+        if args[:1] == ("push",):
+            real(folder, "update-ref", "-d", "refs/remotes/origin/main")  # a pruning fetch meanwhile
+        return out
+    monkeypatch.setattr(gitops, "run", run)
+    message = github.push(linked)
+    assert "could not be set" in message
+    assert git(linked, "for-each-ref", "refs/remotes/origin/main") == ""
+    assert first
