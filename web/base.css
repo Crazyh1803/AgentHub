@@ -1019,6 +1019,13 @@ table.inventory td { vertical-align: top; }
 table.inventory tr.verdict-keep td:nth-child(4) { color: var(--muted); }
 
 /* The project's Git panel (GH1): the new-branch form on one line. */
+/* Slow actions (git and GitHub, GH6 finding): while htmx waits, the button
+   says so. htmx puts .htmx-request on the button, or on the form it submits. */
+button[data-working].htmx-request::after,
+form[data-working].htmx-request button[type=submit]::after {
+  content: " Working\2026";
+}
+
 fieldset.github-choice {
   border: 0;
   padding: 0;

@@ -19,7 +19,7 @@
     {% if error %}
     <p class="error" role="alert">{{ error }}</p>
     {% endif %}
-    <form hx-post="/projects" hx-target="#projects" hx-swap="outerHTML">
+    <form hx-post="/projects" hx-target="#projects" hx-swap="outerHTML" data-working hx-disabled-elt="find button[type=submit]">
       <label>
         Name
         <input type="text" name="name" value="{{ form.name }}" required maxlength="63">
@@ -56,7 +56,7 @@
     {% if import_error %}
     <p class="error" role="alert">{{ import_error }}</p>
     {% endif %}
-    <form hx-post="/projects/import" hx-target="#projects" hx-swap="outerHTML">
+    <form hx-post="/projects/import" hx-target="#projects" hx-swap="outerHTML" data-working hx-disabled-elt="find button[type=submit]">
       <label>
         Folder <span class="muted">(full path; "Copy as path" in Explorer works)</span>
         <input type="text" name="folder" value="{{ import_form.folder }}" required

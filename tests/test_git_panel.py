@@ -309,3 +309,17 @@ def test_pull_is_offered_before_the_first_fetch(client, settings, tmp_path):
     panel = client.get("/projects/1/git").text
     pull = panel.split('hx-post="/projects/1/git/pull"')[0].rsplit("<button", 1)[1]
     assert "disabled" not in pull
+
+
+def test_slow_github_buttons_say_they_are_working(client, settings):
+    folder = make_project(client, settings)
+    panel = client.get("/projects/1/git").text
+    for form in ("git/github/create", "git/github/link"):
+        tag = panel.split(f'hx-post="/projects/1/{form}"')[1].split(">")[0]
+        assert "data-working" in tag and 'hx-disabled-elt="find button[type=submit]"' in tag
+    git(folder, "remote", "add", "origin", "https://github.com/me/game.git")
+    panel = client.get("/projects/1/git").text
+    for action in ("git/push", "git/pull"):
+        tag = panel.split(f'hx-post="/projects/1/{action}"')[1].split(">")[0]
+        assert "data-working" in tag and 'hx-disabled-elt="this"' in tag
+    assert "data-working" in client.get("/").text.split('hx-post="/projects"')[1].split(">")[0]
