@@ -386,6 +386,31 @@ paid entries for `video_generation` and `talking_avatar`. Done when a plan
 "make a 5-second clip of X" goes `needs tool` → Install → runs, with no agent
 tokens past the plan.
 
+Built 2026-12-04 (code lane, `feat/comfy-video`: the repo changes are code
+and config; the models live in ComfyUI's folder, outside git).
+- The ComfyUI tool saves each output with the extension ComfyUI gave it
+  (.mp4 from SaveVideo), and reads `config/workflows/` (the hub's own,
+  `wan21-t2v` and `wan22-ti2v`). A `needs` step the planner wrote in words
+  becomes the tool's `prompt=` when an installed option takes it.
+- ComfyUI's time limit is now 30 minutes per image or clip.
+- Tested on the RTX 3070 Laptop (8 GB), same fox prompt, both installed by
+  the hub's installer (hashes matched):
+  | | Wan 2.1 T2V 1.3B | Wan 2.2 TI2V 5B |
+  |---|---|---|
+  | download | 9.8 GB (fits the 10 GB automatic limit) | +11.4 GB (18.1 GB alone: always a click) |
+  | clip | 5.06 s, 832x480, 16 fps | 5.04 s, 832x480, 24 fps |
+  | time per clip | 11.3 min warm (11.4 cold) | 4.8 min |
+  | look | good colour and light, soft; the fox turns round near the end | smoother run, one direction; washed out, pink cast |
+  Wan 2.1 stays the first free option (it fits the automatic rules); Wan 2.2
+  is listed second. Dan picks after watching both clips.
+- Done-test passed: plan #251 in Test, "make a 5-second clip of a fox",
+  went needs tool -> Install (run #252) -> rechecked onto comfyui -> run #256
+  saved the .mp4; no agent tokens past the plan. (The first try, run #253,
+  hit the old 10-minute limit.)
+- Paid entries: video_generation already had two; `avatar_video` (the
+  planner's name for talking-avatar videos, Digital Dan's dan_video) got
+  HeyGen and D-ID as advice.
+
 **G7. Installed tools and disk: scan, judge, clean up.** A **Tools & disk**
 panel on the Settings page, plus a short line in the header when free disk
 drops under `min_free_gb`.

@@ -1332,3 +1332,9 @@ def test_a_step_with_no_free_way_can_run_alone_for_its_advice(research_hub, sett
     research_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX)
     step = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]
     assert step["status"] == "failed" and step["note"].startswith("needs paid service")
+
+
+def test_a_needs_step_in_words_becomes_the_prompt_of_its_tool():
+    assert main._with_params("workflow=w", "A fox runs.\nIn snow.") == "workflow=w\nprompt=A fox runs. In snow."
+    assert main._with_params("workflow=w", "prompt=x\nseed=1") == "workflow=w\nprompt=x\nseed=1"
+    assert main._with_params("workflow=w", "") == "workflow=w"

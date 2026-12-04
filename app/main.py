@@ -1838,7 +1838,11 @@ def _installed_route(found, drivers: dict) -> tuple[str, str] | None:
 
 
 def _with_params(params: str, given: str) -> str:
-    """The option's parameters, then the step's own; the step's win."""
+    """The option's parameters, then the step's own; the step's win. A step
+    written as plain text (the planner describes a `needs` step in words,
+    G6) gives that text as the prompt."""
+    if given.strip() and not any(re.match(r"[A-Za-z_]+\s*=", line.strip()) for line in given.splitlines()):
+        given = "prompt=" + " ".join(given.split())
     names = {line.split("=", 1)[0].strip() for line in given.splitlines() if "=" in line}
     extra = [line for line in params.splitlines() if line.split("=", 1)[0].strip() not in names]
     return "\n".join([*extra, given] if given else extra)

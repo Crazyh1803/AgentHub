@@ -1099,6 +1099,16 @@ it, and picking a worker such as an agent drops the routing,
 `plans.unroute()`); such a plan starts only from the plan page (htmx), not
 a cross-site form; Stop during the install cancels the step.
 
+**Local video** *(added, 2026-12-04, G6)*: the ComfyUI tool saves every
+output a save node lists (`images`, `gifs`, `videos` in /history) with the
+extension ComfyUI gave it (`EXTENSIONS`; anything else is saved as .png),
+so SaveVideo's .mp4 comes through. The hub ships its own API-format
+workflows in `config/workflows/` (`wan21-t2v`, `wan22-ti2v`); a relative
+folder in `capabilities.yaml` `workflows:` is read from the hub's folder.
+When an installed catalog option takes a `needs` step whose input has no
+`name=value` line, `main._with_params()` makes that text the `prompt=`.
+ComfyUI's `run_timeout_minutes` is 30, per image or clip.
+
 **No free way: paid-service advice** *(added, 2026-12-04, G5)*: the
 checker marks a `needs tool` step `no_free` (`Step.no_free`) when
 `resolve()` gives `none` or `free, doesn't fit`. Such a step doesn't block
