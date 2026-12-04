@@ -168,3 +168,54 @@ def test_merged_into_the_checked_out_branch_counts(repo):
     by_name = {b["name"]: b for b in gitops.status(repo)["branches"]}
     assert by_name["small"]["merged"] and by_name["work"]["merged"]
     gitops.delete_branch(repo, "small")
+
+
+def test_a_folder_inside_another_repo_is_refused(repo):
+    inner = repo / "inner"
+    inner.mkdir()
+    (inner / "f.txt").write_text("f", encoding="utf-8")
+    with pytest.raises(GitError, match="not the top"):
+        gitops.status(inner)
+    with pytest.raises(GitError, match="not the top"):
+        gitops.create_branch(inner, "x")
+    assert "x" not in git(repo, "branch")
+
+
+def test_a_branch_name_with_a_non_breaking_space(repo):
+    name = "fix" + chr(0xA0) + "menu"
+    gitops.create_branch(repo, name)
+    assert gitops.status(repo)["branch"] == name
+    gitops.switch_branch(repo, "main")
+    assert name in [b["name"] for b in gitops.status(repo)["branches"]]
+    gitops.delete_branch(repo, name)
+    assert [b["name"] for b in gitops.status(repo)["branches"]] == ["main"]
+
+
+def test_a_branch_moved_after_the_check_is_kept(repo, monkeypatch):
+    git(repo, "branch", "work")
+    checked = gitops._merged
+
+    def merged_then_moved(*args):
+        result = checked(*args)
+        git(repo, "switch", "-q", "work")
+        (repo / "late.txt").write_text("late", encoding="utf-8")
+        git(repo, "add", "late.txt")
+        git(repo, "commit", "-qm", "late")
+        git(repo, "switch", "-q", "main")
+        return result
+    monkeypatch.setattr(gitops, "_merged", merged_then_moved)
+    with pytest.raises(GitError, match="changed while"):
+        gitops.delete_branch(repo, "work")
+    assert git(repo, "log", "-1", "--format=%s", "work") == "late"
+
+
+def test_a_refused_save_keeps_intent_to_add(repo):
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh" + chr(10) + "exit 1" + chr(10), encoding="utf-8")
+    git(repo, "branch", "other")
+    (repo / "new.txt").write_text("n", encoding="utf-8")
+    git(repo, "add", "-N", "new.txt")
+    before = (repo / ".git" / "index").read_bytes()
+    with pytest.raises(GitError):
+        gitops.switch_branch(repo, "other", save_first=True)
+    assert (repo / ".git" / "index").read_bytes() == before

@@ -12,6 +12,9 @@ from pathlib import Path
 
 # A missing login must fail with a message, never wait for a password.
 _ENV = {"GIT_TERMINAL_PROMPT": "0"}
+# git ends records with this. Split and strip on it alone: str.split() and
+# strip() also cut at a non-breaking space, which a branch name may hold.
+NEWLINE = chr(10)
 
 
 class GitError(Exception):
@@ -22,6 +25,7 @@ def status(folder: Path) -> dict:
     """What the panel shows: the branch, uncommitted changes, every branch.
     `merged`: every commit of the branch is in the default branch or the
     checked-out one, the same rule delete_branch() uses."""
+    _check_root(folder)
     current = _current(folder)
     names = _branches(folder)
     default = default_branch(folder, names)
@@ -33,7 +37,7 @@ def status(folder: Path) -> dict:
         "changes": len(changes),
         "branches": [
             {"name": name, "current": name == current, "default": name == default,
-             "merged": _merged(folder, name, default, current)}
+             "merged": _merged(folder, f"refs/heads/{name}", name, default, current)}
             for name in sorted(names, key=lambda n: (n != default, n.lower()))
         ],
     }
@@ -55,6 +59,7 @@ def default_branch(folder: Path, names: list[str] | None = None) -> str | None:
 def create_branch(folder: Path, name: str) -> None:
     """A new branch from the current commit, checked out. Uncommitted
     changes come along with it, so nothing is lost."""
+    _check_root(folder)
     name = check_name(folder, name)
     if name in _branches(folder):
         raise GitError(f"A branch named '{name}' already exists.")
@@ -65,6 +70,7 @@ def switch_branch(folder: Path, name: str, save_first: bool = False) -> None:
     """Check out another branch. With uncommitted changes this refuses,
     unless `save_first`: then they are committed on the current branch
     (never on a detached HEAD, where the commit would be left behind)."""
+    _check_root(folder)
     if name not in _branches(folder):
         raise GitError(f"There is no branch named '{name}'.")
     if _run(folder, "status", "--porcelain").strip():
@@ -82,6 +88,7 @@ def delete_branch(folder: Path, name: str) -> None:
     branch or the checked-out one. Never the current or default branch.
     (`-D` only after that check: plain `-d` compares with the checked-out
     branch alone, so it refuses a branch merged into main while on another.)"""
+    _check_root(folder)
     current = _current(folder)
     default = default_branch(folder)
     if name == current:
@@ -90,36 +97,62 @@ def delete_branch(folder: Path, name: str) -> None:
         raise GitError(f"'{name}' is the default branch; the hub does not delete it.")
     if name not in _branches(folder):
         raise GitError(f"There is no branch named '{name}'.")
-    if not _merged(folder, name, default, current):
+    worktrees = _run(folder, "worktree", "list", "--porcelain").split(NEWLINE)
+    if f"branch refs/heads/{name}" in worktrees:
+        raise GitError(f"'{name}' is checked out in another worktree; the hub leaves it.")
+    commit = _run(folder, "rev-parse", "--verify", f"refs/heads/{name}").strip()
+    if not _merged(folder, commit, name, default, current):
         raise GitError(f"'{name}' is not fully merged into {default or 'another branch'}; "
                        "the hub only deletes merged branches.")
-    _run(folder, "branch", "-D", name)
+    # Only if the branch still points at the commit that was checked: a
+    # commit made meanwhile (a terminal, another program) keeps it.
+    try:
+        _run(folder, "update-ref", "-d", f"refs/heads/{name}", commit)
+    except GitError:
+        raise GitError(f"'{name}' changed while it was being deleted, so the hub kept it.")
 
 
-def _merged(folder: Path, name: str, default: str | None, current: str | None) -> bool:
-    """Every commit of `name` is in the default or the checked-out branch.
-    Full refs throughout, so a tag with the same name can't stand in."""
+def _merged(folder: Path, commit: str, name: str, default: str | None, current: str | None) -> bool:
+    """Every commit up to `commit` (branch `name`) is in the default or the
+    checked-out branch. Full refs, so a tag with the same name can't stand in."""
     targets = {f"refs/heads/{b}" for b in (default, current) if b and b != name}
-    return any(_try(folder, "merge-base", "--is-ancestor", f"refs/heads/{name}", target) is not None
+    return any(_try(folder, "merge-base", "--is-ancestor", commit, target) is not None
                for target in targets)
 
 
 def _save(folder: Path, message: str) -> None:
-    """Commit everything. If the commit fails (a hook refused it...), the
-    index is put back as it was, so nothing ends up staged by the hub."""
-    index = _try(folder, "write-tree")
-    if index is None:
-        raise GitError("The index has unresolved conflicts; resolve them before saving.")
-    _run(folder, "add", "-A")
+    """Commit everything. If staging or the commit fails (a hook refused
+    it...), the index file is put back byte for byte, so the hub leaves no
+    staging behind; if even that fails, the error says so."""
+    index = folder / _run(folder, "rev-parse", "--git-path", "index").strip()
     try:
+        saved = index.read_bytes()
+    except OSError as exc:
+        raise GitError(f"Could not read git's index to keep a copy: {exc}")
+    try:
+        _run(folder, "add", "-A")
         _run(folder, "commit", "-m", message)
-    except GitError:
-        _try(folder, "read-tree", index)
+    except GitError as exc:
+        try:
+            index.write_bytes(saved)
+        except OSError as restore:
+            raise GitError(f"{exc} The hub could not put the staging area back ({restore}); "
+                           "check `git status` before going on.")
         raise
 
 
 def _current(folder: Path) -> str | None:
-    return _run(folder, "branch", "--show-current").strip() or None
+    return _run(folder, "branch", "--show-current").rstrip(NEWLINE) or None
+
+
+def _check_root(folder: Path) -> None:
+    """The folder must be its own repository's top level. Otherwise git
+    would find an enclosing repository (a project that lost its .git inside
+    another repo) and the panel would act on that one."""
+    top = _run(folder, "rev-parse", "--show-toplevel").rstrip(NEWLINE)
+    if Path(top).resolve() != folder.resolve():
+        raise GitError(f"{folder} is not the top of its own git repository (git found {top}); "
+                       "the hub leaves it alone.")
 
 
 def check_name(folder: Path, name: str) -> str:
@@ -135,14 +168,16 @@ def check_name(folder: Path, name: str) -> str:
 def _branches(folder: Path) -> list[str]:
     """Local branch names. Full refnames, since the short form of a branch
     that shares its name with a tag is "heads/<name>"."""
-    refs = _run(folder, "for-each-ref", "--format=%(refname)", "refs/heads").split()
-    return [ref.removeprefix("refs/heads/") for ref in refs]
+    # One per line; split on newlines only, since a name may hold other
+    # whitespace (a non-breaking space) but never a newline.
+    refs = _run(folder, "for-each-ref", "--format=%(refname)", "refs/heads").split(NEWLINE)
+    return [ref.removeprefix("refs/heads/") for ref in refs if ref]
 
 
 def _try(folder: Path, *args: str) -> str | None:
     """git's output, or None if it failed."""
     try:
-        return _run(folder, *args).strip()
+        return _run(folder, *args).rstrip(NEWLINE)
     except GitError:
         return None
 

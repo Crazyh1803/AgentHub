@@ -1242,18 +1242,24 @@ def _git_action(request: Request, project_id: int, action, notice: str | None) -
         project = _project_or_404(conn, project_id)
     folder = Path(project["path"])
     context = {"project": project, "error": None, "notice": None, "git": None}
-    # Held through the action, so no run can start on this branch meanwhile.
-    with _admission:
-        with closing(connect(settings.db_path)) as conn:
-            context["busy"] = _busy(conn, project_id)
-        if action is not None and context["busy"]:
-            context["error"] = "A run, plan or pipeline is in progress. Wait for it to finish."
-        elif action is not None:
-            try:
-                action(folder)
-                context["notice"] = notice
-            except gitops.GitError as exc:
-                context["error"] = str(exc)
+    # Check and claim in one step under the lock; while claimed, _busy() is
+    # true, so nothing can start a run on this branch until the action ends.
+    with _admission, closing(connect(settings.db_path)) as conn:
+        context["busy"] = _busy(conn, project_id)
+        claimed = action is not None and not context["busy"]
+        if claimed:
+            _git_active.add(project_id)
+    if action is not None and not claimed:
+        context["error"] = "A run, plan, pipeline or git action is in progress. Wait for it to finish."
+    elif claimed:
+        try:
+            action(folder)
+            context["notice"] = notice
+        except gitops.GitError as exc:
+            context["error"] = str(exc)
+        finally:
+            with _admission:
+                _git_active.discard(project_id)
     try:
         context["git"] = gitops.status(folder)
     except gitops.GitError as exc:
@@ -1441,16 +1447,20 @@ def _run_in_progress() -> bool:
         return any_run_in_progress(conn)
 
 
-# Starting a run, plan or pipeline, and every Git panel action, happen under
-# this lock: each checks _busy() and acts before the next may check (GH1).
+# Starting a run, plan or pipeline, and claiming a project for a Git panel
+# action, happen under this lock: each checks _busy() and starts (or claims)
+# before the next may check (GH1). Held only for that quick step, never
+# through a run or a git command, so async routes never wait long on it.
 _admission = threading.Lock()
+_git_active: set[int] = set()      # project ids with a Git panel action going
 BUSY_ERROR = "This project already has a run in progress. Wait for it to finish."
 
 
 def _busy(conn, project_id: int) -> bool:
-    """A run in progress, or a pipeline or plan between two of its steps."""
+    """A run in progress, a pipeline or plan between two of its steps, or a
+    Git panel action (it may be moving the branch)."""
     return (project_is_busy(conn, project_id) or pipeline.is_active(project_id)
-            or plans.is_active(project_id))
+            or plans.is_active(project_id) or project_id in _git_active)
 
 
 def _page(request: Request, template: str, context: dict) -> HTMLResponse:
@@ -2247,7 +2257,8 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
         return "A step here installs a tool by itself: start it from the plan page."
     with _admission:
         with closing(connect(settings.db_path)) as conn:
-            if project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"]):
+            if (project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"])
+                    or project["id"] in _git_active):
                 return BUSY_ERROR
         if not plans.claim(project["id"]):
             return "This project is already running a plan."

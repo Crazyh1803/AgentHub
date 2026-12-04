@@ -80,9 +80,9 @@ def test_a_branch_merged_into_the_checked_out_one_can_be_deleted(client, setting
     assert "disabled" not in delete_button
 
 
-def test_a_task_waits_while_a_git_action_holds_the_branch(client, settings, monkeypatch, fake_agent):
-    """GH1 review: the busy check and the git action are one step, so a run
-    can't start between them and commit to the wrong branch."""
+def test_a_task_is_refused_while_a_git_action_holds_the_branch(client, settings, monkeypatch, fake_agent):
+    """GH1 review: the busy check and the git claim are one step, so a run
+    can't start while the branch may be moving and commit to the wrong one."""
     make_project(client, settings)
     inside, release = threading.Event(), threading.Event()
 
@@ -94,14 +94,14 @@ def test_a_task_waits_while_a_git_action_holds_the_branch(client, settings, monk
     git_thread = threading.Thread(
         target=lambda: client.post("/projects/1/git/branch", data={"name": "x"}))
     git_thread.start()
-    assert inside.wait(5)
-    task = {}
-    task_thread = threading.Thread(target=lambda: task.setdefault(
-        "response", client.post("/projects/1/tasks", data={"title": "T", "type": "code"})))
-    task_thread.start()
-    task_thread.join(0.5)
-    assert task_thread.is_alive()             # waiting for the git action
-    release.set()
-    git_thread.join(5)
-    task_thread.join(10)
-    assert "HX-Redirect" in task["response"].headers
+    try:
+        assert inside.wait(5)
+        response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
+        assert "HX-Redirect" not in response.headers
+        assert "already has a run in progress" in response.text
+        assert not main._admission.locked()   # never held through the git command
+    finally:
+        release.set()
+        git_thread.join(5)
+    response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
+    assert "HX-Redirect" in response.headers

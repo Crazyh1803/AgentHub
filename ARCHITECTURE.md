@@ -1589,18 +1589,27 @@ answering with the redrawn panel.
 - **Delete**: only a branch whose commits are all in the default branch or
   the checked-out one (`merge-base --is-ancestor` on full `refs/heads/`
   refs, so a same-named tag can't stand in); never the checked-out or
-  default branch. The panel enables Delete by the same rule.
+  default branch, nor one checked out in another worktree. The panel
+  enables Delete by the same rule. The deletion is `update-ref -d` with the
+  commit that was checked, so a branch that moved meanwhile is kept.
 - **Default branch**: the remote's `origin/HEAD` if that branch exists
   locally, else `main`, else `master`.
+- **Own repository only**: every action first checks that git's top level
+  is the project folder itself, so a project that lost its `.git` inside
+  another repository never touches that one.
 - **Lock**: every action is refused while the project is busy (a run, plan
   or pipeline; the same check as Delete project), because runs commit to the
-  checked-out branch. `main._admission` makes check and action one step:
-  every place that starts a run, plan or pipeline re-checks `_busy()` under
-  the same lock just before starting. While busy the buttons show disabled
-  and the panel redraws every 5 s; opening the Git tab redraws it too.
-- Never forced: no `reset`, no `checkout --` of files, `branch -D` only
-  after the merged check. Every call sets `GIT_TERMINAL_PROMPT=0` and a
-  60-second limit, so git never waits for a password.
+  checked-out branch. Under `main._admission` the panel checks `_busy()` and
+  claims the project (`_git_active`, which `_busy()` counts); every place
+  that starts a run, plan or pipeline re-checks `_busy()` under the same
+  lock just before starting. The lock is held only for that check, never
+  through a git command, so async routes don't wait on it. While busy the
+  buttons show disabled and the panel redraws every 5 s; opening the Git
+  tab redraws it too.
+- Never forced: no `reset`, no `checkout --` of files. Every call sets
+  `GIT_TERMINAL_PROMPT=0` and a 60-second limit, so git never waits for a
+  password. Branch names are read one per line (a name may hold a
+  non-breaking space).
 
 ## Themes
 
