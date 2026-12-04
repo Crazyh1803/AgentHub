@@ -52,12 +52,20 @@ def list_prs(folder: Path) -> list[dict]:
 def github_default(folder: Path, slug: str) -> str:
     """GitHub's default branch for the repo (not the local guess, which can
     be out of date)."""
-    result = github._gh(["repo", "view", slug, "--json", "defaultBranchRef",
-                         "--jq", ".defaultBranchRef.name"], cwd=folder)
-    name = result.stdout.strip()
-    if not name:
-        raise GitHubError("GitHub didn't say which branch is the repo's default.")
-    return name
+    return repo_info(folder, slug)["default"]
+
+
+def repo_info(folder: Path, slug: str) -> dict:
+    """The repo as GitHub knows it now: its id, its current owner/name (gh
+    follows a rename, so an old origin URL still finds it) and its default
+    branch."""
+    data = _parse("[" + github._gh(["repo", "view", slug, "--json",
+                                    "id,nameWithOwner,defaultBranchRef"], cwd=folder).stdout + "]")
+    info = data[0] if data else {}
+    default = (info.get("defaultBranchRef") or {}).get("name")
+    if not default or not info.get("id") or not info.get("nameWithOwner"):
+        raise GitHubError("GitHub didn't say which repo this is or which branch is its default.")
+    return {"id": info["id"], "slug": info["nameWithOwner"], "default": default}
 
 
 def open_pr(folder: Path, branch: str) -> str:
@@ -96,7 +104,8 @@ def delete_remote_branch(folder: Path, branch: str, number: int, oid: str) -> No
     it would close that one), and never the default branch."""
     gitops.check_root(folder)
     slug = repo_slug(folder)
-    if branch == github_default(folder, slug):
+    repo = repo_info(folder, slug)
+    if branch == repo["default"]:
         raise GitHubError("The default branch is never deleted.")
     ref = f"refs/heads/{branch}"
     url = github._single_destination(folder)
@@ -115,7 +124,7 @@ def delete_remote_branch(folder: Path, branch: str, number: int, oid: str) -> No
                           "current commit, so the branch was not deleted.")
     # Asked last, right before the push. GitHub has no guard a push can
     # carry, so a pull request opened in the second between is not seen.
-    _refuse_if_open(folder, slug, branch)
+    _refuse_if_open(folder, repo, branch)
     try:
         # The lease: deleted only if GitHub's branch is still the commit shown.
         gitops.run(folder, "push", f"--force-with-lease={ref}:{tip}", url, f":{ref}",
@@ -127,17 +136,20 @@ def delete_remote_branch(folder: Path, branch: str, number: int, oid: str) -> No
         github._try(folder, "update-ref", "-d", tracking, tip)
 
 
-def _refuse_if_open(folder: Path, slug: str, branch: str) -> None:
+def _refuse_if_open(folder: Path, repo: dict, branch: str) -> None:
     """An open pull request from this repo's `branch` (any base, however old)
     would be closed by deleting the branch."""
     # The REST API filters by owner:branch and pages through every match
-    # (gh fails if a page can't be read); the head repo is then checked.
-    owner = slug.split("/", 1)[0]
+    # (gh fails if a page can't be read). Owner and repo are GitHub's
+    # current ones (repo_info), and each head repo is matched by its node id,
+    # which a rename doesn't change.
+    owner = repo["slug"].split("/", 1)[0]
     head = urllib.parse.quote(f"{owner}:{branch}", safe="")
-    result = github._gh(["api", "--paginate", f"repos/{slug}/pulls?state=open&head={head}&per_page=100",
-                         "--jq", ".[].head.repo.full_name"], cwd=folder)
-    repos = [line.strip().lower() for line in result.stdout.split(chr(10)) if line.strip()]
-    if slug.lower() in repos:
+    result = github._gh(["api", "--paginate",
+                         f"repos/{repo['slug']}/pulls?state=open&head={head}&per_page=100",
+                         "--jq", ".[].head.repo.node_id"], cwd=folder)
+    ids = [line.strip() for line in result.stdout.split(chr(10)) if line.strip()]
+    if repo["id"] in ids:
         raise GitHubError(f"An open pull request still uses {branch}; deleting it would close "
                           "that one, so it was not deleted.")
 

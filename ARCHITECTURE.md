@@ -1712,8 +1712,10 @@ answering with the redrawn panel.
   The button sends the pull request's number and the commit it showed; the
   server checks that pull request by number (`gh pr view`), then, last
   before the push, asks for every open pull request from this repo's
-  branch (`gh api --paginate`, `head=<owner>:<branch>`, each one's head
-  repo checked; forks' don't count; a page that can't be read stops it). GitHub has no guard a push can carry, so one
+  branch (`gh api --paginate`, `head=<owner>:<branch>` with GitHub's
+  current owner, each head repo matched by its id, so an old origin URL
+  after a rename still finds them; forks' don't count; a page that can't
+  be read stops it). GitHub has no guard a push can carry, so one
   opened in the second between isn't seen. The deletion is a push with
   `--force-with-lease` on that commit, to the same single destination as
   Push, so a branch that moved or was reused since is left alone. The

@@ -51,6 +51,8 @@ class FakeGh:
         self.calls = []
         self.prs = []
         self.default = "main"
+        self.slug = "me/game"
+        self.api_error = None
 
     def __call__(self, args, cwd, check=True):
         self.calls.append(args)
@@ -58,12 +60,17 @@ class FakeGh:
             assert "--paginate" in args
             query = urllib.parse.parse_qs(args[2].split("?", 1)[1])
             owner, branch = query["head"][0].split(":", 1)
-            assert owner == "me" and query["state"] == ["open"]
-            repos = ["fork/game" if pr["isCrossRepository"] else "me/game" for pr in self.prs
+            assert owner == self.slug.split("/")[0] and query["state"] == ["open"]
+            assert args[2].startswith(f"repos/{self.slug}/")
+            if self.api_error:
+                raise GitHubError(self.api_error)
+            repos = ["R_fork" if pr["isCrossRepository"] else "R_game" for pr in self.prs
                      if pr["state"] == "OPEN" and pr["headRefName"] == branch]
             return SimpleNamespace(returncode=0, stdout=chr(10).join(repos), stderr="")
         if args[:2] == ["repo", "view"]:
-            return SimpleNamespace(returncode=0, stdout=self.default + chr(10), stderr="")
+            info = {"id": "R_game", "nameWithOwner": self.slug,
+                    "defaultBranchRef": {"name": self.default}}
+            return SimpleNamespace(returncode=0, stdout=json.dumps(info), stderr="")
         if args[:2] == ["pr", "view"]:
             found = [pr for pr in self.prs if pr["number"] == int(args[2])]
             assert found, args
@@ -306,3 +313,24 @@ def test_a_failed_fetch_of_the_default_stops_opening(repo, gh):
     with pytest.raises(GitError):
         pulls.open_pr(repo, "feature/main-menu")
     assert [call for call in gh.calls if call[:2] == ["pr", "create"]] == []
+
+
+def test_a_renamed_repo_is_checked_under_its_new_name(repo, gh, hub):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    tip = git(repo, "rev-parse", "HEAD")
+    gh.slug = "new-owner/new-name"        # origin still says me/game
+    gh.prs = [merged_pr("feature/main-menu", tip),
+              dict(merged_pr("feature/main-menu", tip), number=4, state="OPEN")]
+    with pytest.raises(GitHubError, match="open pull request still uses"):
+        pulls.delete_remote_branch(repo, "feature/main-menu", 3, tip)
+    assert "feature/main-menu" in git(hub, "branch")
+
+
+def test_a_failed_page_of_open_prs_stops_the_delete(repo, gh, hub):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    tip = git(repo, "rev-parse", "HEAD")
+    gh.prs = [merged_pr("feature/main-menu", tip)]
+    gh.api_error = "HTTP 502 on page 2"
+    with pytest.raises(GitHubError, match="page 2"):
+        pulls.delete_remote_branch(repo, "feature/main-menu", 3, tip)
+    assert "feature/main-menu" in git(hub, "branch")
