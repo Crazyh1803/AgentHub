@@ -1,0 +1,6 @@
+# Google Drive links for post media (S3 step M1, Dan 2026-12-02).
+# The hub uploads a post's media to this folder in your Drive and shares it
+# "anyone with the link", because Metricool only takes media as a link.
+# Secrets are not kept here: the OAuth client and the sign-in live in the
+# data folder (<data>/gdrive/, gitignored). Setup: README, "Google Drive".
+folder: AgentHub posts

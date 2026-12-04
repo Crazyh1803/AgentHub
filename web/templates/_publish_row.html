@@ -1,0 +1,51 @@
+{# One post package. Schedule records Dan's approval of exactly these files, then starts the schedule run. #}
+<article class="post" id="post-{{ post.name }}">
+  <h3>{{ post.name }}</h3>
+  <p><strong>{{ post.time or "No time" }}</strong>{% if post.timezone %} <span class="muted">{{ post.timezone }}</span>{% endif %}</p>
+
+  <div class="post-media">
+    {% for m in post.media %}
+    {% set url = "/projects/" ~ project.id ~ "/play/" ~ post.rel ~ "/" ~ m.file %}
+    {% if m.video %}
+    <video src="{{ url }}" controls preload="metadata"{% if post.cover %} poster="/projects/{{ project.id }}/play/{{ post.rel }}/{{ post.cover }}"{% endif %}></video>
+    {% else %}
+    <a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="{{ m.file }}" loading="lazy"></a>
+    {% endif %}
+    {% endfor %}
+  </div>
+
+  {% for n in post.networks %}
+  <div class="post-network">
+    <p><strong>{{ n.name }}</strong> <span class="muted">{{ n.type }}{% if n.title %} · title: {{ n.title }}{% endif %}</span></p>
+    <pre class="post-caption">{{ n.caption or "(no caption)" }}</pre>
+  </div>
+  {% endfor %}
+
+  {% if post.problems %}
+  <ul class="error" role="alert">{% for p in post.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  {% if post.scheduled %}
+  <p>In Metricool: {% for m in post.scheduled %}{{ m.networks|join(", ") }} (uuid {{ m.uuid }}){% if m.plannerUrl %} <a href="{{ m.plannerUrl }}" target="_blank" rel="noopener">open</a>{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}</p>
+  {% endif %}
+  {% if post.approval and not post.scheduled %}
+  <p class="muted">Approved {{ post.approval.at }}; nothing is in Metricool yet. The run page and publish-record.md say why.{% if post.changed %} <strong>The files changed since then.</strong>{% endif %}</p>
+  {% elif not post.approval %}
+  <p class="muted">Not approved yet.</p>
+  {% endif %}
+
+  <details>
+    <summary class="muted">Files (sha256)</summary>
+    <ul class="muted">{% for f, h in post.hashes.items() %}<li><code>{{ f }}</code> {{ h[:16] }}…</li>{% endfor %}</ul>
+  </details>
+
+  {% if post.can_schedule %}
+  <form class="actions" hx-post="/projects/{{ project.id }}/posts/{{ post.name }}/schedule"
+        hx-target="#post-{{ post.name }}" hx-swap="outerHTML"
+        hx-confirm="Schedule {{ post.name }} for {{ post.time }} on {{ post.to_send|join(', ') }}? Its media is shared on Google Drive and sent to Metricool, set to publish automatically.">
+    <input type="hidden" name="digest" value="{{ post.digest }}">
+    <button type="submit" hx-disabled-elt="this">{% if post.scheduled %}Schedule the rest ({{ post.to_send|join(", ") }}){% else %}Schedule{% endif %}</button>
+  </form>
+  {% endif %}
+  {% if post_error %}<p class="error" role="alert">{{ post_error }}</p>{% endif %}
+</article>

@@ -1,0 +1,36 @@
+{# Sketchbook (standing, Dan 2026-12-02): the prompt box, then the gallery. #}
+{% include "_sketch_form.html" %}
+
+<section id="sketches" class="panel">
+  <h2>Sketches <span class="muted">{{ sketches|length }}</span></h2>
+  {% if not sketches %}<p class="muted">No sketches yet.</p>{% endif %}
+  <div class="sketch-grid">
+    {% for sketch in sketches %}
+    <figure class="sketch">
+      <a href="/projects/{{ project.id }}/play/{{ sketch.image }}" target="_blank" rel="noopener">
+        <img src="/projects/{{ project.id }}/play/{{ sketch.image }}" alt="{{ sketch.prompt }}" loading="lazy">
+      </a>
+      <figcaption>
+        <p>{{ sketch.prompt }}</p>
+        <p class="muted">seed {{ sketch.seed }}{% if sketch.workflow %} · {{ sketch.workflow }}{% endif %}</p>
+        <form class="actions" hx-post="/projects/{{ project.id }}/sketches/again" hx-target="#sketch-form" hx-swap="outerHTML show:top">
+          <input type="hidden" name="image" value="{{ sketch.image }}">
+          <button type="submit" hx-disabled-elt="this" title="The same prompt with a new seed">Again</button>
+          <button type="button" class="quiet" hx-get="/projects/{{ project.id }}/sketches/edit"
+                  hx-vals='{"image": "{{ sketch.image }}"}' hx-target="#sketch-form" hx-swap="outerHTML show:top">Change prompt</button>
+        </form>
+        {% if send_targets %}
+        <form class="actions" hx-post="/projects/{{ project.id }}/sketches/send" hx-target="next .sent">
+          <input type="hidden" name="image" value="{{ sketch.image }}">
+          <select name="target" aria-label="Project">
+            {% for row in send_targets %}<option value="{{ row.id }}">{{ row.name }}</option>{% endfor %}
+          </select>
+          <button type="submit" class="quiet" hx-disabled-elt="this">Send to project</button>
+        </form>
+        <p class="sent"></p>
+        {% endif %}
+      </figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+</section>

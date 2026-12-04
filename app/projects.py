@@ -96,8 +96,12 @@ def create_project(
     project_type: dict,
     name: str,
     goal: str = "",
+    files: dict[str, str] | None = None,
 ) -> Path:
-    """Create the folder, files, git repo and DB row. Returns the folder."""
+    """Create the folder, files, git repo and DB row. Returns the folder.
+
+    `files` (relative path -> text) are written before the first commit,
+    e.g. notes/idea.md for a project made from an idea."""
     name = name.strip()
     if not NAME_PATTERN.fullmatch(name):
         raise ProjectError(
@@ -127,6 +131,10 @@ def create_project(
         _write_project_yaml(folder, name, project_type, goal.strip(), created_at)
         (folder / "decisions.md").write_text("", encoding="utf-8")
         state.ensure(folder)
+        for rel, text in (files or {}).items():
+            path = folder / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
 
         _git(git, folder, "init")
         _git(git, folder, "add", "-A")
@@ -142,6 +150,40 @@ def create_project(
         _remove_folder(folder)
         raise
     return folder
+
+
+def is_standing(project_type: dict | None) -> bool:
+    """A standing type (Ideas, Sketchbook) has one project the hub keeps."""
+    return bool((project_type or {}).get("standing"))
+
+
+def addable_types(types: dict[str, dict]) -> list[dict]:
+    """The types the add-project forms offer: every type but the standing ones."""
+    return [t for t in types.values() if not is_standing(t)]
+
+
+def ensure_standing(conn: sqlite3.Connection, projects_root: Path, types: dict[str, dict]) -> list[str]:
+    """Create the project of each standing type that has none, named after
+    the type's label and pinned. A folder of that name that isn't a project
+    yet is added as one. Returns the problems, one line each; never raises,
+    so the hub still starts without git configured."""
+    problems = []
+    for project_type in types.values():
+        if not is_standing(project_type):
+            continue
+        if conn.execute("SELECT 1 FROM projects WHERE type = ?", (project_type["name"],)).fetchone():
+            continue
+        name = str(project_type.get("label") or project_type["name"])
+        try:
+            if (projects_root / name).exists():
+                import_project(conn, project_type, str(projects_root / name), name)
+            else:
+                create_project(conn, projects_root, project_type, name)
+            row = conn.execute("SELECT id FROM projects WHERE name = ?", (name,)).fetchone()
+            set_pinned(conn, row["id"], True)
+        except ProjectError as exc:
+            problems.append(f"{name}: {exc}")
+    return problems
 
 
 def import_project(

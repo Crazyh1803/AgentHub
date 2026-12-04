@@ -57,13 +57,25 @@ agent-hub/
     tool_rewrite.py  # (added, v0.4) Qwen turns plain words into a tool's name=value parameters
     pipeline.py      # (added, v0.3 step 5) runs a project type's pipeline as chained tool runs
     planner.py       # (added, v0.4 steps 1-3) reads and checks a plan, keyword rules, the planner's brief; runs nothing
+    toolfinder.py    # (added, 2026-12-03, G2) the tool catalog: installed, free to install, doesn't fit, paid
+    install.py       # (added, 2026-12-03, G3) installs or uninstalls one catalog option, as its own process
+    inventory.py     # (added, 2026-12-03, G7) what is installed, its size, last use and verdict; read-only
+    proposals.py     # (added, 2026-12-04, G4) reads, checks and records tool proposals from an agent's reply
+    research.py      # (added, 2026-12-04, G4) the web-research run's brief and its locked-down Claude Code
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
     quality.py       # (added, v0.4 step 6b) the speed/quality setting
     play.py          # (added, v0.4 W3) which project files the Play button may serve
     launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
+    ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
+    sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project
+    gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
+    social_post.py   # (added, S3 M2) post packages: post.yaml, checks, hashes, Metricool post data
+    publish_record.py # (added, S3 M3) a post's approvals and Metricool ids: metricool.json, publish-record.md
+    social_schedule.py # (added, S3 M4) the schedule run: Drive links, brief, Metricool result lines
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
+    access.py        # (added, 2026-12-03) per-project extra folders and commands for agent runs
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
     usage_tap.py     # (added, v0.2) Claude Code status-line command: saves Claude's quota
     heavy_lock.py    # (added) one heavy local job at a time, shared with agent-kit's lock
@@ -86,6 +98,7 @@ agent-hub/
       model3d.py     # (v0.4 step 6) image -> raw 3D model, TRELLIS.2 on ComfyUI
       mesh_finish.py # (v0.4 step 6) raw mesh -> game model: remesh, reduce, bake colours (Blender)
       sprites.py     # (v0.4 step 6) model -> sprites from N angles (Blender)
+      installer.py   # (added, 2026-12-03, G3) runs app/install.py; hub only, never a plan worker
       blender_make.py # (v0.4 step 6) crate, rock, tree, terrain generators (Blender)
       blender_script.py # (v0.4 step 6) reruns a project's own Blender script; hub only
       scripts/       # run inside other programs, never imported by the hub (no __init__.py)
@@ -101,10 +114,14 @@ agent-hub/
   config/
     routing.yaml
     capabilities.yaml
-    settings.yaml    # (added) projects_root, db_path, default_theme, close_with_browser, heavy_jobs
+    settings.yaml    # (added) projects_root, db_path, default_theme, close_with_browser, heavy_jobs, tool_install
     gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
+    access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
+    recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
+    tool_catalog.yaml  # (added, 2026-12-03, G2) per capability: free tools to install, paid ones as advice
+    tool_catalog_accepted.yaml  # (added, 2026-12-04, G4) proposals a person accepted; written by the hub, checked: false
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
@@ -136,6 +153,7 @@ agent-hub/
     sidebar.js       # (added) collapses the sidebar; remembered in the browser
     dialogs.js       # (added) opens the pop-up forms (<dialog>)
     tabs.js          # (added, v0.4 L4) [data-tabs] groups; data-remember keeps the last tab
+    nudge.js         # (added, 2026-12-03) the task form's tool hint buttons
     plan.js          # (added, v0.4 W4) the plan table's rows that open in place
   tests/             # (added) pytest tests, one file per core module
 ```
@@ -598,6 +616,68 @@ fail. Now:
   only fills the form.
 - Without Ollama the old "Line 1 is not name=value" error stays.
 
+### Recipes *(added, 2026-12-03)*
+
+`app/tools/recipe.py`. A tool defined by an entry in `config/recipes.yaml`
+instead of a Python file: one program (`executable`, no placeholders) with
+a fixed `args` list and the `params` a task may set. Used for the Digital
+Dan scripts and, later, tools the hub installs itself
+(`.ai/plans/local-tools-and-finder.md`).
+
+- **Loading:** `load_tools(capabilities_file)` adds each usable entry of the
+  `recipes.yaml` beside that file as a `Recipe` (a `Tool`). A bad entry is
+  skipped with a warning in the hub's log (`entry_problem()`). A recipe
+  never replaces a Python tool of the same name, and a Python tool never
+  takes settings from `recipes.yaml`. `Recipe` has no class-level `name`,
+  so the subclass scan skips it. Recheck reads `recipes.yaml` again:
+  `reload_recipes()` returns a new registry (same Python tool instances),
+  and `main.py` swaps it and its health in together, so added, changed or
+  removed recipes apply without a restart and no request sees half a
+  registry.
+- **Parameters:** each is exactly one of `file: [suffixes]` (must exist
+  inside the project), `folder: true` (inside the project), `int` /
+  `number: [low, high]`, `choice: [...]`, `text: true`; plus `required`,
+  `default` and `about`. Names are lower case, not `project` and not
+  ending in `_dir` (those are placeholders). A default may use only
+  parameters listed above it. Unknown names and NUL characters are refused. Files and folders are
+  passed project-relative (posix); the run's working folder is the project.
+  `file` must be a list of suffixes (`[.wav]`).
+- **Arguments:** `{project}`, `{<param>}` and `{<param>_dir}` (a file or
+  folder parameter's folder, `.` at the project root) are replaced inside each list item; nothing
+  goes through a shell. A nested list is a group, left out when any value
+  in it is empty; a lone item with an empty value is refused.
+- **Settings:** `check` (args for the health check; default: the
+  executable exists), `heavy_job` (the GPU lock, any name), `hub_only`
+  (never offered over MCP), `run_timeout_minutes`, `can_drive`. A
+  `capabilities.yaml` entry of the same name overrides any of them. There
+  is one merge, `_entry()` in `app/tools/__init__.py` (an invalid
+  `run_timeout_minutes` there is ignored, not a reset), and recipes are
+  built from it, so hub runs, MCP and `timeout_s()` (which replaces the
+  adapters' `run_timeout_s()` for tool runs, same 30-minute default) agree.
+- **Only where the type lists it:** a recipe may run the project's own
+  scripts, so it is offered only in projects whose type lists it in
+  `tools:`: the task form's Tools list and its check (`_tool_allowed()` in
+  `main.py`), the pipeline, plan steps and the Agent tools panel
+  (`_drivers(project, name)` gives it no drivers), the planner's worker
+  list, and over MCP (`tools_for(agent, folder=...)`).
+  The MCP server takes the project's type from the hub's database, matched
+  on the folder, and the type by name from `types/`, never from the
+  project's own editable `project.yaml`. Python tools are offered as before.
+- **Recheck safety:** a direct task and a pipeline resolve their tools
+  before any run is recorded, so a Recheck that drops a recipe meanwhile
+  refuses them instead of leaving a run unfinished. A plan step whose tool
+  is gone fails (`StepError`); it never falls through to an agent.
+- **Shipped recipes** *(added, 2026-12-03)*: `dan_voice` and `dan_video` run
+  the Social Media Manager's `tools/local_avatar/` scripts (Digital Dan voice
+  takes, then the video). The `social` type lists them, `planner.yaml` has
+  `social` rules for them, and `planner_brief()` adds a Digital Dan recipe
+  when both are workers: only the script and the captions use a model.
+- **Help:** `help_text()` in `app/tools/__init__.py` is a recipe's `about`
+  plus its parameter list, else the tool module's docstring. The planner,
+  Qwen's rewrites and the MCP tool list use it.
+- Deleting `recipe.py` and the `_recipes()` call removes recipes and
+  nothing else; no `recipes.yaml` means no recipes.
+
 ### OpenSCAD *(v0.3 step 3)*
 
 `app/tools/openscad.py`. For each `scad/<name>.scad` (or only the one named
@@ -890,6 +970,240 @@ free worker keeps its agent and gets a `hint` ("\"sprite\" usually goes to
 comfyui, which costs no tokens"). The rules are also listed in the planner's
 brief. `max_plan_steps` (12) replaces `MAX_STEPS` at run time.
 
+**Tool hint on one task** *(added, 2026-12-03)*: with the agent on `auto`,
+the task form's preview runs the same rules over the title and description
+(`_tool_nudge()` in `main.py`), counting only tools this project may run
+that are up. On a match it shows "\"<word>\" looks like a <tool> job" with
+two buttons (`web/nudge.js`): run it as a tool (picks the tool and previews
+it) or make a plan instead (copies the task into the plan form). Neither
+sends anything, and an agent picked by hand never gets the hint.
+
+**Steps only a tool can do** *(added, 2026-12-03, G1)*: `capabilities:` in
+`config/planner.yaml` maps a capability (`video_generation`, `speech`, ...)
+to the tools that provide it, first choice first. The planner's brief says
+agents can't make images, sound or video and lists the capability names; a
+step no worker can do comes back with `"needs": "<capability>"` and no
+worker. `check_plan()` gives it the first listed tool that is up and the hub
+may run in this project (`_tool_for()`), else the first the hub may run (then
+`blocked`, with the reason), else worker `none` and the verdict `needs tool`.
+Like `blocked`, that step stops Approve and Run, and it is never given to an
+agent by itself: only a worker picked on the plan page, or "Give to an
+agent", replaces it. `needs` is kept on the step (and in the page's hidden
+`needs_<n>` field), so a Recheck after a tool is added finds it. Only a step
+with no worker yet gets one: once it has a tool it keeps it (its input was
+written for that tool, and a step that ran stays matched to its run). If that
+tool goes down the step is `blocked` and the note names any other listed tool
+that is up, to pick by hand. Any check that would move a `needs` step to an
+agent (`_move()`) blocks it instead.
+
+**The tool catalog** *(added, 2026-12-03, G2)*: `config/tool_catalog.yaml`,
+edited by people, lists per capability the free options to install (method,
+files with url, target and size, needs, licence, what it `becomes`, and
+`checked` once a person has checked it) and the paid ones (advice only).
+`app/toolfinder.py` reads it and installs nothing: `resolve()` returns
+`installed` (every file in place), `free fit` (the first free option that
+fits), `free, doesn't fit` (why, per option) or `none`, plus the paid options.
+`fits()` checks GPU memory (`nvidia-smi`, read once), RAM and the disk left
+after the download against `tool_install.min_free_gb` in `settings.yaml`,
+which also sets where ComfyUI's models and other tools go. The plan checker
+in `main.py` (`_add_finder_notes()`) appends that to each `needs tool`
+step's note, so the plan page says what could be done. Installing is G3.
+An installed option whose `becomes` names a ComfyUI workflow that isn't in
+the project's `workflows/` or ComfyUI's workflow folders says so instead of
+`use it`. The GPU and RAM are read once in a thread at the hub's start
+(`toolfinder.warm()`), not on a request. Numbers that aren't finite and zero
+or more are ignored (the reserve falls back to 30 GB).
+An entry's `not_ready` says why the hub can't run it even once installed
+(today: the comfyui tool saves images only, so video and audio wait for G6);
+an installed option with no such gap is preferred. Paths that can't be read
+count as missing; relative install folders are under the repo root.
+
+**Installing** *(added, 2026-12-03, G3)*: the `installer` tool
+(`app/tools/installer.py`, `id=`, `action=install|uninstall`) runs
+`app/install.py` with the project as its folder, so every install is a run
+with its log. Fixed methods only; today `comfy_models`: each catalog file,
+https only (redirects too, `HttpsOnly`), into ComfyUI's models folder under
+its `to` (never outside it), downloaded to a new temporary file beside it,
+checked (length against the server's Content-Length and the catalog's
+`size_gb`, sha256 against the catalog's; an entry with none prints the one it
+got), then hard-linked into place only if nothing is there (a file that
+appears meanwhile is left alone). A dropped connection, a short body, HTTP
+429 or 5xx is tried again (3 tries, backoff, the server's Retry-After); a
+4xx, size or hash failure is not. It refuses to leave less than
+`min_free_gb` (checked before, every 256 MB and before publishing; an
+unreadable free space refuses too). One install runs at a time: an OS lock
+on `<tools_root>/install.lock` held to the end, released by the OS if the
+process dies. Each file is logged in `<tools_root>/installs.jsonl` (sha256,
+bytes, file identity: device and file ID, and a random mark stored on the
+file itself: an NTFS stream or xattr that links and renames keep and a new
+file never has) as "pending" before it is put in place and "install" after.
+The download's temporary file stays linked until that line is written; if
+it can't be, the published file is moved aside (to a path logged earlier)
+and deleted only if it is still the downloaded file, and the run fails. A
+run killed in between is settled at the next run, under the lock: the file
+counts as installed only if it is that same file with that sha256. Each
+temporary file (a download, a file moved aside) gets a new random name,
+made with O_EXCL and logged before it exists and again with its identity;
+at the next run, a file a dead run moved aside is put back (never over
+another file; an interrupted put-back is finished), and a download it left
+is removed only while it is that file, or still empty if the run stopped
+before logging its identity. A log that can't
+be read stops the run; a line cut off by a killed run is kept apart from
+the next one. The project's `notes/installs.md` gets one line per run, for
+people. Uninstall deletes only files an install logged that are still the
+same file, with the hub's mark and that sha256 (moved aside first, checked,
+then deleted or put back), so a model that was already there, or a copy put
+back by hand, is kept. Files logged without the mark (older entries, or a
+file system that can't keep one, which the install warns about) are listed
+as LEGACY and deleted only with `action=uninstall-legacy` (`--legacy`), when
+the logged file ID (if any) and sha256 still match. A cut-off body (`IncompleteRead`) is retried;
+Retry-After is read as seconds or an HTTP date, anything else falls back to
+the backoff. The
+Install route, and a task sent to a tool kept out of plans (the installer),
+answer only htmx requests (`HX-Request`), so a form on another site can't
+start one.
+It is `hub_only` (never offered over MCP) and `in_plans = False`:
+`_hub_tools()` gives it no drivers, so plans can't use it and the planner
+isn't told of it. The plan page shows **Install <id> (free, <size> GB,
+<licence>)** on a pending `needs tool` step whose free option fits
+(`_install_offers()`, route `POST /projects/<id>/plans/<plan>/install/<option>`,
+which only installs an option offered for that plan), with why it isn't
+automatic: `toolfinder.auto_reasons()` checks `auto_install:` in
+`settings.yaml` (enabled, max_gb, per_day_gb from `installs.jsonl`, methods,
+licences), the entry's `checked` and sha256s, and `not_ready`. Automatic
+installs are off (`enabled: false`) in the shipped config.
+
+**Automatic installs** *(added, 2026-12-03, G3b)*: the plan checker
+(`_plan_checker`) re-checks a `needs` step whose catalog option is installed
+and ready as a step of the tool it `becomes` (`toolfinder.becomes_of()`,
+`main._route_installed()`; the option's parameters come first, the step's
+own win). A `needs` step whose free option fits, passes every
+`auto_install` rule and has the installer up gets `Step.install = <id>`
+(`main._auto_option()`): it can be approved, its cost reads "will install
+<id> first (free), then no tokens", and its note says the hub installs it.
+When it runs, `main._prepare_needs_step()` routes it to its worker if the
+option is installed by then; otherwise it checks the rules again and runs
+the installer as its own run (`phase: install`, `install_tried`, title
+"... install <id>"). `plans.finish` then sets the step back to pending (or
+failed if the install failed) and the step is prepared again. One install
+try per run of the plan (Retry tries again); an install that still leaves no
+worker fails the step with why. Details: the install is promised only if
+what the option `becomes` is up and allowed in the project and its workflow
+is found (`main._auto_reasons()`); the installer runs with `action=auto`
+(`install.py --auto`), which checks the `auto_install` rules again under
+its lock, against the journal `toolfinder.install_log()` names; a routed
+step keeps `uses` and `given_input`, so `plans.raw_steps()` gives the
+checker what was asked and a removed model is offered again (the draft
+form posts what was asked too, `plans._same()` matches a step that ran by
+it, and picking a worker such as an agent drops the routing,
+`plans.unroute()`); such a plan starts only from the plan page (htmx), not
+a cross-site form; Stop during the install cancels the step.
+
+**Local video** *(added, 2026-12-04, G6)*: the ComfyUI tool saves every
+output a save node lists (`images`, `gifs`, `videos` in /history) with the
+extension ComfyUI gave it (`EXTENSIONS`; anything else is saved as .png),
+so SaveVideo's .mp4 comes through. A .png's sidecar is `<stem>.json` (what
+the sketchbook reads); any other output's is `<stem><ext>.json`
+(`comfyui.sidecar_name()`), so an image and a video with one name keep
+their own. The hub ships its own API-format
+workflows in `config/workflows/` (`wan21-t2v`, `wan22-ti2v`); a relative
+folder in `capabilities.yaml` `workflows:` is read from the hub's folder.
+When an installed catalog option takes a `needs` step whose input has no
+`name=value` line, `main._with_params()` makes that text the `prompt=`.
+ComfyUI's `run_timeout_minutes` is 30, per image or clip.
+Catalog options may share a file (both Wan models use one text encoder):
+the installer keeps it ("HAVE") when another option already put it there,
+and an uninstall keeps any file another installed option lists
+(`install.shared_files()`; an option whose last journal line is its
+uninstall doesn't count, `install.uninstalled()`). When the owner is
+removed first, the file is handed over: the journal gets an `install` line
+for the other option (`handed_from`, 0 GB, so the daily limit ignores it)
+and an `uninstall` line for the owner, so the last option's uninstall
+deletes it. Every uninstall ends with an empty `uninstall` line. The
+Finder's disk check counts only an option's files that aren't there yet
+(`toolfinder._still_to_download()`).
+
+**No free way: paid-service advice** *(added, 2026-12-04, G5)*: the
+checker marks a `needs tool` step `no_free` (`Step.no_free`) when
+`resolve()` gives `none` or `free, doesn't fit`. Such a step doesn't block
+approval (`main._fails_with_advice()`), nor does one whose capability is in
+the plan's `declined` list: a free option that fits can be declined with
+**Go on without it** (shown whatever the installer's health, `main._declinable()`; written under the plan lock by `plans.set_declined()`; `POST .../plans/<plan>/decline` with form `capability`, Undo is
+`.../undecline`, draft and htmx only; approval starts only if the declined list is unchanged, `plans.start_unchanged()`); a declined capability
+is never installed by itself. When the step runs, `_prepare_needs_step()`
+checks again (an installed tool still wins) and, with no free way or
+declined, fails it with `toolfinder.paid_advice()` as its note: why, the
+catalog's paid options (what, cost, what the integration takes) and the
+first one recommended. No run starts and no tokens are spent; steps not
+waiting on it run, the plan ends in "needs attention". Nothing is signed
+up for; adding a paid service is its own build step.
+
+**Tool research** *(added, 2026-12-04, G4)*: a pending `needs tool` step
+whose catalog has no free option that fits (`resolve()` gives `none` or
+`free, doesn't fit`) shows **Look for a free tool (uses tokens)** while
+Claude Code is up (`main._research_offers()`, route
+`POST /projects/<id>/plans/<plan>/research/<step>`, htmx only). It starts a
+run of the project with Claude Code (`research.AGENT`), model
+`tool_research.model` in settings.yaml, and `research.RUN_ARGS`:
+`--restricted --strict-mcp-config --permission-mode default --tools
+WebSearch,WebFetch --allowedTools WebSearch,WebFetch`, so web search and
+fetch are its only tools (no file reading or edits, no commands, no MCP
+servers, no settings files); no access grants or agent tools. Only a draft
+plan offers it. Proposals use method `comfy_models` only (what the
+installer does); the notes keep each proposal's known fields as written, so
+a wrong one is still refused when read back; keys are `<run>-<n>-<id>`. `research.brief()` gives it the capability, the
+machine's limits, the allowed licences, the catalog format and the ids
+already known. After the run, `research.record()` takes up to 3 yaml
+blocks from its reply (`proposals.extract()`), checks each
+(`proposals.check()`) and appends them to the project's
+`notes/tool-proposals.md`. The plan page lists a draft's proposals for that
+capability not yet in the catalog (`main._proposal_offers()`), each with
+what is wrong with it or **Accept** (route
+`POST .../proposals/<run>-<id>`, htmx only, checked again), which writes
+it to `config/tool_catalog_accepted.yaml` (`proposals.accept()`, always
+`checked: false`) and rechecks the plan, so the G3 Install button shows.
+`toolfinder.load_catalog()` merges that file after the reviewed catalog
+(reviewed ids win). An accepted entry is never installed by itself until a
+person checks it.
+
+**Tools & disk** *(added, 2026-12-03, G7)*: a Settings tab (`tools`,
+`_inventory.html`) listing what is installed for the hub's tools, with its
+size, last use, what depends on it and a verdict. `app/inventory.py`:
+`scan()` finds hub installs (`installs.jsonl`, files still there), other
+ComfyUI model files, `ollama list`, the folder each recipe's program lives
+in (a venv's root) and anything else in `tools_root`; dependencies are
+workflows naming a file (ComfyUI's workflow folders and projects'
+`workflows/`), hub tools whose source names it (model3d builds its graph in
+code), recipes and the project types listing them, and the hub's Ollama
+model. `usage()` reads last use from the runs table, agents' tool calls
+(`runs/tool-calls.md`) and ComfyUI sidecars (`model`). `judge()` (pure):
+keep (something depends on it, or used within `inventory.keep_days`, or a
+hub install newer than that), superseded (an installed catalog entry
+`replaces` it), orphan (in `tools_root`, or a ComfyUI file nothing explains;
+ComfyUI's own window may still use it), unused (not used for `keep_days`),
+unknown use (installed outside the hub, never seen used: never called
+unused). Cached in `data/inventory.json`; a background loop scans when the
+cache is older than `inventory.scan_hours` or than the install log, and
+**Scan now** (htmx only) scans at once. The install log is where the
+installer writes it (`toolfinder.install_log()`: `tools_root`, else
+ComfyUI's models folder). **Remove** is offered only for hub installs: an
+`installer` run with `action=uninstall` in the project that installed it
+(the journal records the project folder), after a confirm naming the files.
+The button sends `install.confirm_token()` (the files still there, each with
+its install's sha256, file ID and mark, so a reinstall at the same paths
+needs a new confirm); the route refuses a missing or different token, and
+the installer checks it again (`expect=`) while holding
+its own lock and the machine-wide heavy-job lock as `comfy`, which every
+ComfyUI job takes (comfyui, model3d, agents' MCP calls, ak-comfy), so
+nothing is deleted while one runs or if the files changed since the confirm.
+The panel also refuses while a plan, a comfyui, model3d or installer run is
+active. Everything else says it wasn't installed by the hub. The header
+shows a line when free disk at ComfyUI's models or `tools_root` is under
+`min_free_gb`, and a plan step whose free option doesn't fit for disk says
+what removing the unused, superseded and orphan items on the disk of the
+first free option that is short only of disk would free (each path counted
+once, a path inside a counted folder not again).
+
 **Making a plan** (step 3): the Plans panel on the project page
 (`_plans.html`, `POST /projects/<id>/plans`) asks a cheap agent, not Qwen
 (Dan, 2026-11-27). The router picks it as for a `planner_task_type` task
@@ -1089,6 +1403,171 @@ third-party blender-mcp / openscad-mcp / comfyui-mcp-server).
   inside the project (the Blender tool runs only the hub's script, not
   arbitrary Python).
 
+## Extra access for agent runs *(added, Dan 2026-12-03)*
+
+A headless agent can't ask for permission, so it is refused anything outside
+its project folder and any command it would have to ask about (Claude Code's
+`acceptEdits` refuses python, ffmpeg...). `config/access.yaml` lists, per
+project name, the `folders` outside the project and the `commands` its agent
+runs may use; `app/access.py` turns the entry into flags for each run, on a
+copy of the adapter, after the Agent tools flags (task runs and plan steps):
+
+- Claude Code: `--add-dir <folder>` for each folder, and each command as a
+  `Bash(<command>:*)` rule in one `--allowedTools` (joined with the Agent
+  tools' `mcp__agent-hub`, one tool per argument).
+- Codex: `--add-dir <folder>` (writable); it already runs commands without
+  asking, inside its sandbox.
+- agy and Ollama: nothing (agy already allows commands; Ollama runs none).
+
+Folders that don't exist are skipped. Read at each run. No entry, no file:
+runs are as before. A project's own `.claude/settings.json` still applies
+to Claude Code runs too; the hub's file covers every agent and stays out of
+the project's git.
+
+## Standing projects: Ideas and Sketchbook *(added, Dan 2026-12-02)*
+
+A type with `standing: true` (`types/ideas.yaml`, `types/sketchbook.yaml`) has one
+project the hub keeps. Still five concepts: it is an ordinary project.
+
+- **Created at startup** (`projects.ensure_standing()`, from `lifespan`):
+  each standing type with no project gets one named after its label, pinned.
+  A folder of that name that isn't a project yet is added with
+  `import_project()`, never replaced. Problems (git not configured) are
+  printed and the hub starts anyway.
+- **Kept:** `POST /projects/<id>/delete` refuses a standing project, the
+  Settings tab hides Delete, and the add-project forms list only
+  `addable_types()`.
+- **Ideas page:** for the `ideas` type, `project.html` shows `_ideas.html`
+  instead of What next?: a New idea form and the idea threads
+  (`ideas.threads()`: runs grouped by the first run of their follow-up
+  chain, newest first). Both forms post to the ordinary
+  `POST /projects/<id>/tasks` as `docs` tasks: **Ask Qwen** / **Reply**
+  send `agent=ollama` (free), **Give to agent** sends `auto` (router,
+  tokens). A reply follows the thread's latest run, so the brief carries
+  the thread as any follow-up does. The type's `conventions` tell the
+  worker to spitball, not build.
+- **Make this a project:** `GET .../ideas/<root run>/promote` returns
+  `_promote.html`, prefilled by `ideas.defaults()` (name from the title,
+  made valid and unused; type by words of the type names and labels found in the
+  idea, else `utility`; goal = the idea's first message).
+  `POST` creates the project with `create_project(..., files=)`, which puts
+  the thread (`ideas.transcript()`) in `notes/idea.md` before the first
+  commit, records `root run id -> project name` in the Ideas folder's
+  `notes/promoted.json`, and redirects to `/projects/<new>?from_idea=1`,
+  where Make a plan starts with the goal. The idea then links to the
+  project and loses the button.
+- **Sketchbook page:** for the `sketchbook` type, `project.html` shows
+  `_sketchbook.html`: the prompt box (`_sketch_form.html`) and a gallery.
+  - **Draw** (`POST .../sketches`) is an ordinary ComfyUI tool run, started
+    by `_start_task()` (shared with `POST .../tasks`), with parameters from
+    `sketchbook.params()`: the prompt on one line, `out=sketches`, `count`
+    1-4. The browser goes to the run page.
+  - The **gallery** is read from the sidecar `.json` files the ComfyUI tool
+    writes (`sketchbook.gallery()`, newest 60), so nothing new is stored;
+    images are served by the Play route.
+  - **Again** reruns an image's prompt and workflow with a new seed. There is
+    no quality choice: `config/quality.yaml` has nothing for ComfyUI yet.
+  - **Change prompt** loads an image's prompt into the box. **Rewrite with
+    Qwen** (`.../sketches/rewrite`, `_ask_qwen()`, shared with the task
+    form's rewrite) turns plain words, or a change to that image, into a
+    prompt and puts it in the box; nothing is drawn until Draw.
+  - **Send to project** copies the image and its sidecar into another
+    (non-standing) project's `assets/generated/sketchbook/`, never over a
+    file and never into `assets/final/`, then rescans that project. Not
+    committed there: its next run's snapshot commits it.
+
+## Google Drive links *(added, S3 step M1, Dan 2026-12-02)*
+
+`app/gdrive.py`, for the Metricool steps (Metricool takes media only as a
+public link). `Drive.share_file(path)` uploads the file to the folder named
+in `config/gdrive.yaml` (made on first use, its id remembered in the token
+file), adds an "anyone with the link" reader permission, and returns
+`https://drive.google.com/file/d/<id>/view?usp=sharing`. Each call uploads a
+new copy. The upload is resumable, sent in one PUT.
+
+- **Scope** `drive.file` only: the hub sees what it made, so a folder of the
+  same name made by hand is not reused.
+- **Sign-in:** OAuth for a desktop client with PKCE. `GET
+  /settings/gdrive/connect` sends the browser to Google with the hub's own
+  `/settings/gdrive/callback` as the loopback redirect; the callback trades
+  the code for tokens. The state lives in the one `Drive` object of the
+  process (`main.drive()`), so only the latest sign-in counts. Access
+  tokens are refreshed when expired; `invalid_grant` forgets the sign-in.
+- **Secrets** stay in `<data>/gdrive/` (gitignored): `client_secret.json`
+  (Dan downloads it from Google Cloud) and `token.json`. Settings >
+  Agents and tools shows not set up / not connected / connected, with
+  Connect and Disconnect.
+- All HTTP goes through `Drive.http` (plain urllib), which the tests replace
+  with a fake Google.
+
+## Post packages *(added, S3 step M2, Dan 2026-12-02)*
+
+`app/social_post.py`, pure (no network). A post package is
+`posts/<date>-<slug>/` in a social project with a `post.yaml`: `time` (ISO,
+with its UTC offset), `timezone` (IANA name, passed to Metricool),
+`media` (files in the folder, in order), optional `cover` (jpg/png, video
+only) and `networks` (instagram, facebook, tiktok, each with its `caption`
+file; `type`; TikTok's `title`, `privacy`, `own_brand`; `ai_generated`).
+The agents' own `manifest.json` files are free-form and differ from post to
+post, so the hub never reads them; `post.yaml` is the one fixed format.
+
+- `find()` lists packages, newest folder first; `load()` turns an unreadable
+  file into a package with a problem, never an exception.
+- `check(package, now)` lists what would stop the post or send it wrong: a
+  time without an offset or not in the future, a missing timezone, media or
+  cover outside the folder or missing, a Reel without a video, Instagram or
+  TikTok without media, a missing or empty caption, TikTok without a title,
+  an unknown type, privacy or network. The offset is required because this
+  Windows Python has no time-zone database (`tzdata` would be a new
+  dependency).
+- `fingerprint()` hashes `post.yaml`, the media, cover and captions, so an
+  approval covers exactly those bytes.
+- `metricool_posts(package, links)` builds the `createScheduledPost` data,
+  `draft: false`, `autoPublish: true`. Networks with the same caption share
+  one Metricool post; each different caption is its own post, since
+  Metricool has one text per post.
+
+## Publish panel *(added, S3 step M3, Dan 2026-12-02)*
+
+Social projects (`type: social`) show a **Publish** panel under What next?:
+one row per post package (`_publish.html`, `_publish_row.html`) with its
+time, media (served by the Play route), each network's type and caption,
+the checker's problems, the file hashes and the Metricool state.
+`app/publish_record.py` keeps that state in two files in the post folder:
+
+- `metricool.json`, the hub's own: `approvals` (time and sha256 of each
+  file) and `posts` (each Metricool post's networks, id, uuid, plannerUrl;
+  filled by the schedule run, M4).
+- `publish-record.md`, the human record the conventions ask for. The hub
+  only appends, in the file's own line endings.
+
+**Schedule** (`POST /projects/{id}/posts/{name}/schedule`) shows only for a
+package with no problems and no Metricool uuid. The form carries a digest of
+the hashes Dan saw; if any file changed since, the click is refused. Else
+the approval is written to both files first. Before that it also needs Google
+Drive connected, `brand_id` in `config/metricool.yaml`, the Claude Code CLI
+healthy and no run in progress.
+
+**The schedule run** *(S3 step M4)*, `app/social_schedule.py`, in the
+background after the click (an ordinary run: brief file, snapshot and run
+commits, run page):
+
+1. The media and cover are shared on Google Drive. If that fails the run
+   fails before Metricool is touched.
+2. The brief gives the exact `getScheduledPosts` call for that day and one
+   exact `createScheduledPost` call per post (`info` as a JSON string).
+   Only networks not yet in `metricool.json` are sent, so after a partial
+   failure the button becomes **Schedule the rest**.
+3. `claude -p` on the configured cheap model (`haiku`) uses Metricool
+   through Dan's claude.ai connector. It runs in the default permission mode
+   with only those two tools in `--allowedTools`, so every other tool is
+   refused headless; the shell, file and web tools are also in
+   `--disallowedTools`. (`--tools ""` would hide the MCP tools too.)
+4. The agent ends with `METRICOOL:`, `DUPLICATE:` (same text and time
+   already queued: not created again) or `ERROR:` lines, each with a JSON
+   object. The hub adds made and found posts to `metricool.json` and every
+   line to `publish-record.md`. Nothing is retried.
+
 ## Themes
 
 A theme is one CSS file that sets variables only: `--bg`, `--panel`, `--text`, `--muted`, `--accent`, `--font-ui`, `--font-mono`, `--radius`. The UI uses those variables and nothing else for colour and type. Hackers = black background, neon green/cyan, monospace, scanline overlay; Comfy = warm neutrals, rounded corners, a sans-serif UI font.
@@ -1123,7 +1602,7 @@ beside the content (above it in windows narrower than 48rem).
   Projects are listed pinned first, then by latest activity (the newest task,
   else `created_at`). The current project is marked.
 - *(added, v0.4, Dan 2026-11-29)* Projects are grouped by their type's
-  `group` and `group_order` (`types/*.yaml`: Games, Apps, Print & model, and *(Dan 2026-12-01)* Social & web for the `social` and `website` types);
+  `group` and `group_order` (`types/*.yaml`: Games, Apps, Print & model, and *(Dan 2026-12-01)* Social & web for the `social` and `website` types, and *(Dan 2026-12-02)* Notebook, order 0, for the standing Ideas and Sketchbook projects);
   a type without one, or a deleted type, goes under "Other" at the end
   (`projects.sidebar_groups()`). Each group is a `<details>`, open by
   default; `sidebar.js` keeps the closed groups' keys in the

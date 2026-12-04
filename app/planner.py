@@ -43,6 +43,8 @@ OK = "ok"
 MOVED = "moved to agent"
 BLOCKED = "blocked"     # right worker, but it can't run now (not started, not set up)
 DROPPED = "dropped"
+NEEDS = "needs tool"    # G1: a step only a tool can do, and no tool here does it
+NO_WORKER = "none"      # the worker of a NEEDS step
 
 
 class PlanError(ValueError):
@@ -61,6 +63,7 @@ class PlannerConfig:
     task_type: str = "docs"                     # how the router sees the planner's run
     models: dict[str, str] = field(default_factory=dict)    # agent -> model for planning
     rules: dict[str, list[Rule]] = field(default_factory=dict)  # project type (or default) -> rules
+    capabilities: dict[str, tuple[str, ...]] = field(default_factory=dict)  # G1: what only tools do -> tools
 
     def rules_for(self, project_type: str) -> list[Rule]:
         """The type's own rules first, then the default ones."""
@@ -71,7 +74,7 @@ def load_config(path: Path = CONFIG_FILE) -> PlannerConfig:
     """`config/planner.yaml`; defaults for anything missing or malformed."""
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         raw = {}
     if not isinstance(raw, dict):
         raw = {}
@@ -83,15 +86,26 @@ def load_config(path: Path = CONFIG_FILE) -> PlannerConfig:
     models = raw.get("planner_models")
     if isinstance(models, dict):
         config.models = {str(agent): str(model) for agent, model in models.items() if model}
+    capabilities = raw.get("capabilities")
+    if isinstance(capabilities, dict):
+        config.capabilities = {
+            capability_name(name): tuple(str(worker).lower() for worker in workers or [])
+            for name, workers in capabilities.items() if isinstance(workers, list) or workers is None
+        }
     rules = raw.get("rules")
     if isinstance(rules, dict):
         for type_name, entries in rules.items():
             config.rules[str(type_name)] = [
                 Rule(str(entry["worker"]).lower(), tuple(str(word).lower() for word in entry.get("words") or []))
-                for entry in entries or []
+                for entry in (entries if isinstance(entries, list) else [])
                 if isinstance(entry, dict) and entry.get("worker") and isinstance(entry.get("words"), list)
             ]
     return config
+
+
+def capability_name(text) -> str:
+    """`Video generation` and `video_generation` are the same capability."""
+    return "_".join(str(text).lower().split())
 
 
 def suggest_worker(text: str, rules: Sequence[Rule]) -> tuple[str, str] | None:
@@ -115,11 +129,16 @@ class Step:
     after: tuple[int, ...]
     file: str | None
     task_type: str
-    verdict: str                # OK, MOVED, BLOCKED or DROPPED
+    verdict: str                # OK, MOVED, BLOCKED, NEEDS or DROPPED
     note: str = ""              # why, when the verdict is not OK
     hint: str = ""              # a keyword rule's suggestion for an agent step
     final: bool = False         # the hub's independent review of the whole plan (W2)
     agent: str = ""             # an agent step's agent picked on the plan page; "" = the router picks
+    needs: str = ""             # G1: what the step needs a tool for, e.g. video_generation
+    install: str = ""           # G3b: the catalog option installed by itself before it runs
+    no_free: bool = False       # G5: no free option fits (or none exists): it fails with paid advice
+    uses: str = ""              # G3b: the installed catalog option this `needs` step runs as
+    given_input: str = ""       # G3b: with uses, the step's own input (before the option's parameters)
 
 
 FINAL_TITLE = "Independent review"
@@ -159,18 +178,20 @@ def parse_plan(text: str) -> list[dict]:
 
 def check_plan(raw: list[dict], tool_health: Mapping[str, bool], drivers: Mapping[str, list[str]],
                ollama_available: bool, max_steps: int = MAX_STEPS,
-               rules: Sequence[Rule] = ()) -> list[Step]:
+               rules: Sequence[Rule] = (),
+               capabilities: Mapping[str, Sequence[str]] | None = None) -> list[Step]:
     """Check every step and return them with a verdict each.
 
     `tool_health` is each tool's `available()`, `drivers` each tool's
-    `can_drive`, `rules` the keyword rules for the project's type. Raises
+    `can_drive`, `rules` the keyword rules for the project's type,
+    `capabilities` which tools can do what a `needs` step asks for. Raises
     PlanError for problems with the plan as a whole.
     """
     counted = [data for data in raw if not data.get("final")]     # the hub's review is extra
     if len(counted) > max_steps:
         raise PlanError(f"The plan has {len(counted)} steps; the most is {max_steps}. "
                         "Split this into milestones")
-    steps = [_step(number, data, tool_health, drivers, ollama_available, rules)
+    steps = [_step(number, data, tool_health, drivers, ollama_available, rules, capabilities or {})
              for number, data in enumerate(raw, start=1)]
     _drop_duplicates(steps)
     _final_review(steps)
@@ -216,13 +237,17 @@ def _text(data: dict, name: str) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _step(number: int, data: dict, tool_health, drivers, ollama_available, rules) -> Step:
+def _step(number: int, data: dict, tool_health, drivers, ollama_available, rules, capabilities) -> Step:
     after = data.get("after") or []
     after = after if isinstance(after, list) else [after]
     task_type = _text(data, "task_type")
     title = _text(data, "title")
     suggested = suggest_worker(title, rules)
-    worker = _text(data, "worker").lower() or (suggested[0] if suggested else AGENT)
+    needs = capability_name(_text(data, "needs"))
+    worker = _text(data, "worker").lower()
+    if needs and worker in ("", NO_WORKER):     # once a step has a worker, it keeps it
+        worker = _tool_for(needs, capabilities, tool_health, drivers)
+    worker = worker or (suggested[0] if suggested else AGENT)
     step = Step(
         number=number,
         title=title,
@@ -235,9 +260,12 @@ def _step(number: int, data: dict, tool_health, drivers, ollama_available, rules
         verdict=OK,
         final=bool(data.get("final")),
         agent=_text(data, "agent") if worker == AGENT else "",
+        needs=needs,
     )
     if not step.title:
         step.verdict, step.note = DROPPED, "no title"
+    elif step.worker == NO_WORKER:
+        step.verdict, step.note = NEEDS, _needs_note(needs, capabilities)
     elif step.worker == AGENT:
         if suggested and suggested[0] != AGENT:
             step.hint = f"\"{suggested[1]}\" usually goes to {suggested[0]}, which costs no tokens"
@@ -245,7 +273,30 @@ def _step(number: int, data: dict, tool_health, drivers, ollama_available, rules
         _check_ollama(step, ollama_available)
     else:
         _check_tool(step, tool_health, drivers)
+    if step.needs and step.verdict == BLOCKED:
+        others = [w for w in capabilities.get(step.needs, ())
+                  if w != step.worker and tool_health.get(w) and "hub" in drivers.get(w, [])]
+        if others:
+            step.note += f"; or pick {' or '.join(others)} on the plan page and check its input"
     return step
+
+
+def _tool_for(needs: str, capabilities, tool_health, drivers) -> str:
+    """The tool for a `needs` step: the first listed one that is up and the
+    hub may run here; else the first the hub may run (it is then blocked,
+    with the reason); else NO_WORKER. Never an agent: a step that needs a
+    tool is not given to one without the owner choosing it."""
+    listed = [w for w in capabilities.get(needs, ()) if w in tool_health and "hub" in drivers.get(w, [])]
+    up = [w for w in listed if tool_health[w]]
+    return (up or listed or [NO_WORKER])[0]
+
+
+def _needs_note(needs: str, capabilities) -> str:
+    if not needs:
+        return "no worker; pick one, or give it to an agent (uses tokens)"
+    known = "" if needs in capabilities else f" ({needs} is not a capability in config/planner.yaml)"
+    return (f"needs a tool for {needs}, and nothing here can do it{known}. "
+            "Add a tool, pick another worker, or delete the step")
 
 
 def _check_ollama(step: Step, available: bool) -> None:
@@ -272,7 +323,11 @@ def _check_tool(step: Step, tool_health, drivers) -> None:
 
 def _move(step: Step, why: str) -> None:
     """Give the step to an agent. The original worker stays in the note, so
-    the plan page can show what was suggested."""
+    the plan page can show what was suggested. A step that needs a tool (G1)
+    is blocked instead: only the owner gives it to an agent."""
+    if step.needs:
+        step.verdict, step.note = BLOCKED, f"{why}; fix that, or pick another worker"
+        return
     step.note = f"suggested {step.worker}, but {why}"
     step.worker, step.verdict = AGENT, MOVED
 
@@ -289,7 +344,7 @@ def _drop_duplicates(steps: list[Step]) -> None:
     for step in steps:
         if step.verdict == DROPPED:
             continue
-        key = (step.worker, step.title.lower(), step.input)
+        key = (step.worker, step.title.lower(), step.input, step.needs)
         if key in seen:
             step.verdict, step.note = DROPPED, f"same as step {seen[key]}"
             for other in steps:
@@ -347,6 +402,8 @@ Reply with only a JSON list of steps, no other text. Each step is an object:
   "after":     numbers of earlier steps it needs (1 is the first step); [] if none
   "file":      for "ollama" steps: the file to write its answer to, e.g. notes/items.md
   "task_type": for "agent" steps: code, review, docs or other
+  "needs":     only when no worker listed can do the step: leave "worker" out
+               and name what it needs, one of the capabilities listed
 Example:
 [{"title": "Crop sprites", "worker": "comfyui", "input": "prompt=five pixel-art crops, white background\ncount=5\nout=assets/sprites",
   "reason": "images are free in ComfyUI", "after": []},
@@ -355,10 +412,12 @@ Example:
 
 
 def planner_brief(description: str, project: Mapping, workers: Mapping[str, str],
-                  rules: Sequence[Rule], max_steps: int, files: Sequence[str] = ()) -> str:
+                  rules: Sequence[Rule], max_steps: int, files: Sequence[str] = (),
+                  capabilities: Sequence[str] = ()) -> str:
     """The brief that asks an agent for a plan. `workers` is each free
     worker's name and what it does (a tool's docstring); `files` are paths
-    already in the project, so the plan builds on them."""
+    already in the project, so the plan builds on them; `capabilities` the
+    names a step with no worker may need (G1)."""
     lines = [
         f"# Plan the next milestone for the project \"{project.get('name', '')}\"",
         "",
@@ -392,6 +451,23 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
                   "3. mesh_finish: file=assets/models/raw/<model>.glb (after step 2).",
                   "Then sprites: file=assets/models/<model>.glb for a 2D game. For quick filler",
                   "(crate, rock, tree, terrain) use blender_make instead."]
+    if "dan_voice" in workers and "dan_video" in workers:
+        lines += ["", "## Recipe: a Digital Dan video (the voice and video steps cost no tokens)",
+                  "1. agent (task_type docs): write posts/<date>-<slug>/script.yaml in the format of",
+                  "   tools/local_avatar/dan_script.py: name (use <date>-<slug>: voice takes are kept",
+                  "   by name, so it must be unique), then lines with id, text and pause",
+                  "   (optional label, deadpan, brow, image for a cut-away, music). Short lines.",
+                  "2. dan_voice: script=posts/<date>-<slug>/script.yaml (after step 1).",
+                  "3. dan_video: script=posts/<date>-<slug>/script.yaml (after step 2).",
+                  "4. ollama: one caption per platform, file=posts/<date>-<slug>/<platform>-caption.txt.",
+                  "Nothing is scheduled or posted in the plan: the owner approves the files first."]
+    lines += ["", "## What no agent can do",
+              "Agents and ollama write text and code only. They can't make images, speech, music,",
+              "sound or video themselves, and must not fake it (no placeholder files)."]
+    if capabilities:
+        lines += ["A step that needs one of these and that no worker above does: leave \"worker\"",
+                  "out and set \"needs\" to one of: " + ", ".join(capabilities) + ".",
+                  "The hub then finds a tool for it, or tells the owner what is missing."]
     if rules:
         lines += ["", "## Usual choices"]
         for rule in rules:

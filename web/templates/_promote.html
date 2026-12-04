@@ -1,0 +1,25 @@
+{# Make this a project (Ideas, Dan 2026-12-02): prefilled from the idea. #}
+<form class="promote" hx-post="/projects/{{ project.id }}/ideas/{{ thread.root }}/promote"
+      hx-target="#promote-{{ thread.root }}" hx-swap="innerHTML">
+  <p class="muted">The whole thread is saved as <code>notes/idea.md</code> in the new project, and its Make a plan box starts with the goal.</p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <label>
+    Name
+    <input type="text" name="name" value="{{ promote.name }}" required>
+  </label>
+  <label>
+    Type
+    <select name="type">
+      {% for type in types %}
+      <option value="{{ type.name }}" {% if promote.type == type.name %}selected{% endif %}>{{ type.label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>
+    Goal
+    <textarea name="goal" rows="3">{{ promote.goal }}</textarea>
+  </label>
+  <div class="actions">
+    <button type="submit" hx-disabled-elt="this">Create project</button>
+  </div>
+</form>

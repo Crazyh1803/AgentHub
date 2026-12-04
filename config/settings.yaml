@@ -13,3 +13,34 @@ heavy_jobs:
   wait_minutes: 30                  # then the run fails with exit code 4, not run
   ollama_url: http://localhost:11434    # asked to unload its models before ComfyUI/Blender
   comfyui_url: http://127.0.0.1:8188    # asked to free its models before Qwen/Blender
+
+# Tools the hub can find for a plan step that needs one (G2; installing is
+# G3). Read at each use, no restart needed.
+tool_install:
+  comfyui_models: C:/AI/ComfyUI_windows_portable/ComfyUI/models   # where ComfyUI models go
+  tools_root: C:/AI/hub-tools       # where other installed tools go
+  min_free_gb: 30                   # disk always left free after an install
+
+# Tool research (G4): "Look for a free tool" on a plan step asks Claude Code
+# (web search and fetch only) for catalog entries. Proposals go to the
+# project's notes/tool-proposals.md; Accept adds one, unchecked, to
+# config/tool_catalog_accepted.yaml.
+tool_research:
+  model: sonnet                     # a cheap model is enough to look things up
+
+# The Tools & disk panel (G7, Settings): what is installed and whether it
+# is worth its space. Scanned on demand and when older than scan_hours.
+inventory:
+  keep_days: 30                     # used within this many days: keep
+  scan_hours: 24
+
+# Automatic installs (G3, Dan 2026-12-03). A free catalog option is installed
+# without a click only when every rule holds; otherwise the plan page shows
+# an Install button and why it wasn't automatic. Off until the Tools & disk
+# panel (G7) is built. Read at each use.
+auto_install:
+  enabled: false
+  max_gb: 10                        # one install, all files together
+  per_day_gb: 25                    # all installs in 24 hours together
+  methods: [comfy_models]           # winget needs an agreement: always a click
+  licences: [MIT, Apache-2.0]       # anything else (or unknown) always needs a click

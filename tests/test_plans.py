@@ -1,10 +1,12 @@
 """Plans (v0.4 steps 3-5): the plan file, running it, and the plan pages."""
 
 import json
+import re
 from contextlib import closing
 from datetime import datetime, timezone
 
 import pytest
+import yaml
 from conftest import FakeAgent, FakeTool
 
 from app import limits, main, planner, plans
@@ -546,3 +548,797 @@ def test_an_agent_step_s_brief_carries_the_plan_s_last_two_runs(hub, settings):
     assert f"### Run {plan['steps'][0]['run_id']}: Plan {plan_id}, step 1: Crop sprites" in brief
     assert f"### Run {plan['steps'][1]['run_id']}: Plan {plan_id}, step 2: Item names" in brief
     assert "notes/items.md" in brief                            # what step 2 changed
+
+
+def test_a_needs_step_stops_approval_and_finds_a_tool_once_there_is_one(hub, monkeypatch):
+    plan_id = make_plan(hub)
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "", "after_1": ""}
+    page = hub.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+    assert "needs a tool for video_generation, and nothing here can do it" in page
+    assert 'name="needs_1" value="video_generation"' in page
+    assert "no worker yet" in page
+    assert "Some steps can&#39;t run now: step 1: needs a tool" in hub.post(f"/projects/1/plans/{plan_id}/run").text
+    assert "Step 1 can&#39;t run now: needs a tool" in hub.post(f"/projects/1/plans/{plan_id}/steps/1/run").text
+
+    config = main.planner.load_config()
+    config.capabilities["video_generation"] = ("faketool",)
+    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    assert (plan["steps"][0]["worker"], plan["steps"][0]["verdict"]) == ("faketool", "ok")
+
+
+def test_a_needs_step_with_prose_for_its_tool_blocks_both_run_paths(hub, monkeypatch):
+    config = main.planner.load_config()
+    config.capabilities["video_generation"] = ("faketool",)
+    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    plan_id = make_plan(hub)
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation",
+            "input_1": "a short trailer", "after_1": ""}
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    assert (plan["steps"][0]["worker"], plan["steps"][0]["verdict"]) == ("faketool", "blocked")
+    assert "Step 1 can&#39;t run now: bad input" in hub.post(f"/projects/1/plans/{plan_id}/steps/1/run").text
+    assert "Some steps can&#39;t run now: step 1: bad input" in hub.post(f"/projects/1/plans/{plan_id}/run").text
+
+
+def test_a_needs_step_that_ran_keeps_its_run_when_its_tool_goes_down(hub, monkeypatch, settings):
+    config = main.planner.load_config()
+    config.capabilities["video_generation"] = ("faketool",)
+    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    plan_id = make_plan(hub)
+    folder = next(settings.projects_root.glob("*"))
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation",
+            "input_1": "prompt=trailer", "after_1": ""}
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
+    first = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert (first["worker"], first["status"]) == ("faketool", "done")
+    monkeypatch.setattr(main, "tool_health", {"faketool": False})
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form | {"worker_1": "faketool"})
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert (step["worker"], step["status"], step["run_id"]) == ("faketool", "done", first["run_id"])
+
+
+def test_a_needs_step_shows_what_the_catalog_offers(hub, monkeypatch, tmp_path):
+    monkeypatch.setattr(main.toolfinder, "load_settings",
+                        lambda: main.toolfinder.Settings(comfyui_models=tmp_path / "models"))
+    monkeypatch.setattr(main.toolfinder, "machine", lambda folder: main.toolfinder.Machine(8, 16, 500))
+    plan_id = make_plan(hub)
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "", "after_1": "",
+            "title_2": "Jingle", "worker_2": "none", "needs_2": "speech_to_text", "input_2": "", "after_2": ""}
+    page = hub.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+    assert "Catalog: free option: wan21-t2v-1.3b" in page
+    assert "Catalog: no free option for speech_to_text" in page
+    monkeypatch.setattr(main.toolfinder, "machine", lambda folder: main.toolfinder.Machine(4, 16, 500))
+    page = hub.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+    assert "free options don&#39;t fit this machine: wan21-t2v-1.3b: needs 8 GB of GPU memory" in page
+    assert "Paid: sora-api" in page
+
+
+class FakeInstaller(FakeTool):
+    name = "installer"
+    hub_only = True
+    in_plans = False
+
+
+@pytest.fixture
+def installer_hub(hub, monkeypatch, tmp_path):
+    """The hub with a stand-in installer (nothing is downloaded) and a
+    catalog option that fits."""
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text(caps.read_text(encoding="utf-8") + "installer:\n  can_drive: [hub]\n", encoding="utf-8")
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": FakeInstaller()})
+    monkeypatch.setattr(main, "tool_health", {"faketool": True, "installer": True})
+    monkeypatch.setattr(main.toolfinder, "load_settings",
+                        lambda: main.toolfinder.Settings(comfyui_models=tmp_path / "models", tools_root=tmp_path / "t"))
+    monkeypatch.setattr(main.toolfinder, "machine", lambda folder: main.toolfinder.Machine(8, 16, 500))
+    return hub
+
+
+def _needs_plan(client):
+    plan_id = make_plan(client)
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "", "after_1": ""}
+    return plan_id, client.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+
+
+def test_a_needs_step_with_a_free_fit_gets_an_install_button_and_why_not_automatic(installer_hub):
+    plan_id, page = _needs_plan(installer_hub)
+    assert f'hx-post="/projects/1/plans/{plan_id}/install/wan21-t2v-1.3b"' in page
+    assert "Install wan21-t2v-1.3b (free, 10 GB, Apache-2.0)" in page
+    assert "Not automatic: automatic installs are off" in page
+    assert "its catalog entry isn&#39;t checked yet" in page
+
+
+def test_the_install_button_starts_an_installer_run(installer_hub, settings):
+    plan_id, _ = _needs_plan(installer_hub)
+    assert installer_hub.post(f"/projects/1/plans/{plan_id}/install/wan21-t2v-1.3b").status_code == 403
+    response = installer_hub.post(f"/projects/1/plans/{plan_id}/install/wan21-t2v-1.3b",
+                                  headers={"HX-Request": "true"})
+    run_id = int(response.headers["HX-Redirect"].rsplit("/", 1)[1])
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    assert (run["agent"], run["title"]) == ("installer", "Install wan21-t2v-1.3b")
+    folder = next(settings.projects_root.glob("*"))
+    assert (folder / "out" / "params.txt").read_text() == "id=wan21-t2v-1.3b"
+
+
+def test_only_an_offered_option_can_be_installed(installer_hub):
+    plan_id, _ = _needs_plan(installer_hub)
+    page = installer_hub.post(f"/projects/1/plans/{plan_id}/install/stable-audio-open-1.0",
+                              headers={"HX-Request": "true"}).text
+    assert "stable-audio-open-1.0 isn&#39;t offered for this plan now" in page
+
+
+def test_the_installer_is_never_a_plan_worker(installer_hub):
+    plan_id, page = _needs_plan(installer_hub)
+    assert '<option value="installer"' not in page
+    form = {"title_1": "Sneaky", "worker_1": "installer", "input_1": "id=wan21-t2v-1.3b", "after_1": ""}
+    installer_hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    assert plan["steps"][0]["verdict"] == "blocked"
+    assert "- installer:" not in Planner.last_brief
+
+
+def test_the_installer_cant_be_started_by_a_plain_form_post(installer_hub):
+    data = {"title": "Install", "description": "id=wan21-t2v-1.3b", "type": "other", "agent": "installer"}
+    assert installer_hub.post("/projects/1/tasks", data=data).status_code == 403
+    assert installer_hub.post("/projects/1/tasks", data=data, headers={"HX-Request": "true"}).headers["HX-Redirect"]
+
+
+
+# ---------- Tools & disk (G7) ----------
+
+@pytest.fixture
+def tools_hub(installer_hub, monkeypatch, tmp_path, settings):
+    """The installer hub with one hub-installed model logged by this project
+    and one model put in ComfyUI's folder by hand."""
+    folder = next(settings.projects_root.glob("*"))
+    models = tmp_path / "models" / "diffusion_models"
+    models.mkdir(parents=True)
+    (models / "wan.safetensors").write_bytes(b"w" * 100)
+    with open(models / "byhand.safetensors", "wb") as big:     # 150 MB, not written out
+        big.truncate(150 * 1024 * 1024)
+    (tmp_path / "t").mkdir()
+    entry = {"time": "2026-10-01T00:00:00+00:00", "action": "install", "id": "wan21-t2v-1.3b",
+             "project": str(folder), "files": [{"file": str(models / "wan.safetensors"), "sha256": "ab"}]}
+    (tmp_path / "t" / "installs.jsonl").write_text(json.dumps(entry) + chr(10), encoding="utf-8")
+    monkeypatch.setattr(main.inventory, "ollama_list", lambda: [])
+    monkeypatch.setattr(main, "_tool_sources", lambda: {})       # the fakes live in this file
+    return installer_hub
+
+
+def test_the_tools_tab_scans_and_lists_what_is_installed(tools_hub):
+    assert tools_hub.post("/settings/tools/scan").status_code == 403
+    page = tools_hub.post("/settings/tools/scan", headers={"HX-Request": "true"}).text
+    assert "wan21-t2v-1.3b" in page and "installed by the hub" in page
+    assert 'hx-post="/settings/tools/remove/wan21-t2v-1.3b"' in page
+    assert "diffusion_models/byhand.safetensors" in page and "orphan" in page
+    assert "free to reinstall: 10 GB" in page
+    full = tools_hub.get("/settings?tab=tools").text
+    assert "Tools &amp; disk" in full and "Last scan:" in full
+
+
+def test_remove_starts_an_uninstall_run_in_the_installing_project(tools_hub, settings):
+    page = tools_hub.post("/settings/tools/scan", headers={"HX-Request": "true"}).text
+    token = page.split('"files": "', 1)[1].split('"', 1)[0]
+    assert tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b").status_code == 403
+    stale = tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b", data={"files": "0" * 64},
+                           headers={"HX-Request": "true"}).text
+    assert "changed since this page was shown" in stale
+    empty = tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b", headers={"HX-Request": "true"}).text
+    assert "changed since this page was shown" in empty                      # no token: refused
+    response = tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b", data={"files": token},
+                              headers={"HX-Request": "true"})
+    run_id = int(response.headers["HX-Redirect"].rsplit("/", 1)[1])
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    assert (run["agent"], run["title"]) == ("installer", "Remove wan21-t2v-1.3b")
+    folder = next(settings.projects_root.glob("*"))
+    assert (folder / "out" / "params.txt").read_text() == f"action=uninstall expect={token} id=wan21-t2v-1.3b"
+
+
+def test_nothing_is_removed_while_comfyui_runs_or_for_a_hand_installed_file(tools_hub, settings):
+    tools_hub.post("/settings/tools/scan", headers={"HX-Request": "true"})
+    page = tools_hub.post("/settings/tools/remove/byhand", headers={"HX-Request": "true"}).text
+    assert "isn&#39;t a tool the hub installed" in page
+    with closing(connect(settings.db_path)) as conn:
+        conn.execute("INSERT INTO tasks (project_id, title, type, created_at) VALUES (1, 't', 'other', 'x')")
+        conn.execute("INSERT INTO runs (task_id, agent, started_at) VALUES (last_insert_rowid(), 'comfyui', 'x')")
+        conn.commit()
+    page = tools_hub.post("/settings/tools/remove/wan21-t2v-1.3b", headers={"HX-Request": "true"}).text
+    assert "Not now: a comfyui run is in progress" in page
+    assert "Remove: not while a comfyui run is in progress" in tools_hub.get("/settings?tab=tools").text
+
+
+def test_low_disk_shows_in_the_header(tools_hub, monkeypatch):
+    monkeypatch.setattr(main.installer_cli, "_free_gb", lambda folder: 12.0)
+    page = tools_hub.get("/").text
+    assert "Disk low: 12 GB free at ComfyUI models, under the 30 GB kept free." in page
+
+
+def test_a_step_that_doesnt_fit_for_disk_says_what_cleanup_would_free(tools_hub, monkeypatch):
+    tools_hub.post("/settings/tools/scan", headers={"HX-Request": "true"})    # byhand: an orphan
+    monkeypatch.setattr(main.toolfinder, "machine", lambda folder: main.toolfinder.Machine(8, 16, 35))
+    _, page = _needs_plan(tools_hub)
+    assert "would free 0.1 GB" in page and "Tools &amp; disk" in page
+
+
+def test_a_cache_time_without_a_timezone_still_triggers_a_rescan(tools_hub, monkeypatch, settings, tmp_path):
+    cache = settings.db_path.parent / "inventory.json"
+    cache.write_text(json.dumps({"version": main.inventory.CACHE_VERSION, "scanned_at": "2026-01-01T00:00:00", "items": []}), encoding="utf-8")
+    scans = []
+    monkeypatch.setattr(main, "refresh_inventory", lambda: scans.append(1))
+    main._scan_if_stale()                                         # the install log is newer: no TypeError
+    assert scans == [1]
+
+
+def test_cleanup_advice_uses_the_option_that_ran_short_of_disk(tmp_path, monkeypatch):
+    tf = main.toolfinder
+    gpu_hungry = tf.Option(id="big", what="", free=True, method="comfy_models", needs={"vram_gb": 24})
+    tool = tf.Option(id="tool", what="", free=True, method="winget", needs={"disk_gb": 20})
+    finder = tf.Settings(comfyui_models=tmp_path / "models", tools_root=tmp_path / "tools", min_free_gb=30)
+    monkeypatch.setattr(tf, "machine", lambda folder: tf.Machine(8, 16, 40))
+    found = tf.Resolution(kind=tf.NO_FIT)
+    assert main._disk_short_target(found, [gpu_hungry, tool], finder) == tmp_path / "tools"
+    assert main._disk_short_target(found, [gpu_hungry], finder) is None
+
+
+
+# ---------- automatic installs (G3b) ----------
+
+HX = {"HX-Request": "true"}
+
+
+class AutoInstaller(FakeInstaller):
+    """Stands in for app/install.py: puts the model file in place (or not)."""
+    target = None
+    seen: list = []
+
+    def command_args(self, params, workdir):
+        AutoInstaller.seen.append(dict(params))
+        script = (f"import pathlib; p = pathlib.Path(r'{self.target}'); "
+                  "p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(b'model')") if self.target else "pass"
+        return ["-c", script]
+
+
+READY = """
+video_generation:
+  free:
+    - id: vid
+      what: a video model
+      method: comfy_models
+      files: [{url: "https://x/v.bin", to: diffusion_models/v.safetensors, size_gb: 1, sha256: "%s"}]
+      licence: MIT
+      checked: true
+      becomes: faketool mode=video
+""" % ("a" * 64)
+
+
+@pytest.fixture
+def auto_hub(installer_hub, monkeypatch, tmp_path):
+    catalog = tmp_path / "ready-catalog.yaml"
+    catalog.write_text(READY, encoding="utf-8")
+    real_load = main.toolfinder.load_catalog
+    monkeypatch.setattr(main.toolfinder, "load_catalog", lambda path=catalog: real_load(catalog))
+    monkeypatch.setattr(main.toolfinder, "load_auto_rules",
+                        lambda path=None: main.toolfinder.AutoRules(enabled=True))
+    AutoInstaller.target = tmp_path / "models" / "diffusion_models" / "v.safetensors"
+    AutoInstaller.seen = []
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": AutoInstaller()})
+    return installer_hub
+
+
+def _video_plan(client, text="Trailer"):
+    plan_id = make_plan(client)
+    form = {"title_1": text, "worker_1": "none", "needs_1": "video_generation", "input_1": "clip=5", "after_1": ""}
+    return plan_id, client.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+
+
+def test_an_allowed_install_is_promised_then_runs_before_its_step(auto_hub, settings):
+    plan_id, page = _video_plan(auto_hub)
+    assert "will install vid first (free), then no tokens" in page
+    assert "installs it by itself when the step runs" in page
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    step = plan["steps"][0]
+    assert (step["status"], step["worker"], step["verdict"]) == ("done", "faketool", "ok")
+    assert step["input"] == "mode=video" + chr(10) + "clip=5"
+    with closing(connect(settings.db_path)) as conn:
+        titles = [r["title"] for r in conn.execute("SELECT t.title FROM runs r JOIN tasks t ON t.id = r.task_id "
+                                                   "ORDER BY r.id")]
+    assert [t for t in titles if t.startswith(f"Plan {plan_id}, step")] == [
+        f"Plan {plan_id}, step 1: install vid", f"Plan {plan_id}, step 1: Trailer"]
+    assert (folder / "out" / "params.txt").read_text() == "clip=5 mode=video"
+    assert AutoInstaller.seen == [{"id": "vid", "action": "auto"}]     # the installer checks the rules again
+
+
+def test_an_installed_option_makes_the_step_its_tools_step(auto_hub, settings):
+    AutoInstaller.target.parent.mkdir(parents=True)
+    AutoInstaller.target.write_bytes(b"model")
+    plan_id, page = _video_plan(auto_hub)
+    assert "will install" not in page and "no worker yet" not in page
+    step = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]
+    assert (step["worker"], step["verdict"], step["uses"]) == ("faketool", "ok", "vid")
+    assert step["input"] == "mode=video" + chr(10) + "clip=5" and step["given_input"] == "clip=5"
+
+
+def test_an_install_that_leaves_no_worker_fails_the_step(auto_hub, settings):
+    AutoInstaller.target = None                                   # the run "succeeds" but puts nothing there
+    plan_id, _ = _video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert plan["steps"][0]["status"] == "failed"
+    assert "vid was installed, but this step still has no worker" in plan["steps"][0]["note"]
+
+
+def test_a_failed_install_fails_the_step(auto_hub, monkeypatch, settings):
+    class Broken(AutoInstaller):
+        def command_args(self, params, workdir):
+            return ["-c", "import sys; sys.exit(1)"]
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": Broken()})
+    plan_id, _ = _video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert plan["steps"][0]["status"] == "failed" and "installing vid failed" in plan["steps"][0]["note"]
+
+
+def test_with_the_rules_off_the_step_still_blocks_approval(auto_hub, monkeypatch):
+    monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
+    plan_id, page = _video_plan(auto_hub)
+    assert "no worker yet" in page and "Not automatic: automatic installs are off" in page
+    assert "Some steps can&#39;t run now" in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+
+
+def test_the_rules_are_checked_again_when_the_step_runs(auto_hub, monkeypatch, settings):
+    plan_id, _ = _video_plan(auto_hub)
+    real = main.plans.finish
+
+    def rules_off_then_finish(*args, **kwargs):
+        monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
+        return real(*args, **kwargs)
+    monkeypatch.setattr(main.plans, "finish", rules_off_then_finish)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert plan["steps"][0]["status"] == "failed"
+    assert "can&#39;t be installed by itself now" in auto_hub.get(f"/projects/1/plans/{plan_id}").text
+    assert not AutoInstaller.target.exists()
+
+
+def test_a_plan_that_installs_by_itself_starts_only_from_the_plan_page(auto_hub):
+    plan_id, _ = _video_plan(auto_hub)
+    assert "start it from the plan page" in auto_hub.post(f"/projects/1/plans/{plan_id}/run").text
+    assert "start it from the plan page" in auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run").text
+    assert not AutoInstaller.target.exists()
+
+
+def test_no_install_is_promised_when_the_tool_it_becomes_is_down(auto_hub, monkeypatch):
+    monkeypatch.setattr(main, "tool_health", {"faketool": False, "installer": True})
+    _, page = _video_plan(auto_hub)
+    assert "will install" not in page and "installs vid by itself" not in page
+
+
+def test_retry_after_a_failed_install_installs_again(auto_hub, monkeypatch, settings):
+    class Broken(AutoInstaller):
+        def command_args(self, params, workdir):
+            return ["-c", "import sys; sys.exit(1)"]
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": Broken()})
+    plan_id, _ = _video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": AutoInstaller()})
+    auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/retry", headers=HX)
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert plan["steps"][0]["status"] == "done" and AutoInstaller.target.exists()
+
+
+def test_stopping_during_an_install_cancels_the_step(auto_hub, monkeypatch, settings):
+    plan_id, _ = _video_plan(auto_hub)
+    folder = next(settings.projects_root.glob("*"))
+    real = plans.execute_run
+
+    def stop_then_run(*args, **kwargs):
+        plans.stop(folder, plan_id)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(plans, "execute_run", stop_then_run)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert step["status"] == "cancelled" and "stopped before the step ran" in step["note"]
+    assert not (folder / "out" / "params.txt").exists()
+
+
+def test_a_removed_model_is_offered_again_not_kept_as_the_steps_worker(auto_hub, settings):
+    AutoInstaller.target.parent.mkdir(parents=True)
+    AutoInstaller.target.write_bytes(b"model")
+    plan_id, _ = _video_plan(auto_hub)
+    folder = next(settings.projects_root.glob("*"))
+    raw = plans.raw_steps(plans.read_plan(folder, plan_id, 1))
+    assert (raw[0]["worker"], raw[0]["input"]) == ("", "clip=5")      # what was asked, not the routing
+    AutoInstaller.target.unlink()
+    auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX)
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert step["status"] == "done" and AutoInstaller.target.exists()
+    assert step["input"] == "mode=video" + chr(10) + "clip=5"
+
+
+def _installed_video_plan(client):
+    AutoInstaller.target.parent.mkdir(parents=True)
+    AutoInstaller.target.write_bytes(b"model")
+    return _video_plan(client)
+
+
+def test_a_done_routed_step_stays_done_when_its_model_is_removed(auto_hub, settings, monkeypatch):
+    plan_id, _ = _installed_video_plan(auto_hub)
+    spaced = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "clip=5  ",
+              "after_1": ""}
+    auto_hub.post(f"/projects/1/plans/{plan_id}/save", data=spaced)     # saved and run with trailing spaces
+    auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX)
+    folder = next(settings.projects_root.glob("*"))
+    run_id = plans.read_plan(folder, plan_id, 1)["steps"][0]["run_id"]
+    assert run_id
+    AutoInstaller.target.unlink()
+    monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "clip=5  ",
+            "after_1": "", "title_2": "Notes", "worker_2": "faketool", "input_2": "mode=x", "after_2": "1"}
+    auto_hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    steps = plans.read_plan(folder, plan_id, 1)["steps"]
+    assert (steps[0]["status"], steps[0]["run_id"]) == ("done", run_id)
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text     # the done step doesn't block
+    assert "Some steps can&#39;t run now" not in page
+    assert plans.read_plan(folder, plan_id, 1)["steps"][1]["status"] == "done"
+
+
+def test_the_draft_form_posts_what_was_asked_for_a_routed_step(auto_hub, settings):
+    plan_id, page = _installed_video_plan(auto_hub)
+    assert 'name="input_1" rows="4">clip=5</textarea>' in page
+    assert '<option value="none" selected>none</option>' in page
+
+
+def test_giving_a_routed_step_to_an_agent_drops_the_routing(auto_hub, settings):
+    plan_id, _ = _installed_video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/agent", headers=HX)
+    step = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]
+    assert (step["worker"], step["input"], step.get("uses", "")) == ("agent", "clip=5", "")
+
+
+def test_stopping_during_an_install_that_fails_still_cancels_the_step(auto_hub, monkeypatch, settings):
+    class Broken(AutoInstaller):
+        def command_args(self, params, workdir):
+            return ["-c", "import sys; sys.exit(1)"]
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": Broken()})
+    plan_id, _ = _video_plan(auto_hub)
+    folder = next(settings.projects_root.glob("*"))
+    real = plans.execute_run
+
+    def stop_then_run(*args, **kwargs):
+        plans.stop(folder, plan_id)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(plans, "execute_run", stop_then_run)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert step["status"] == "cancelled" and "installing vid failed" in step["note"]
+
+
+def test_a_step_that_ran_is_matched_with_what_it_needs(auto_hub, settings):
+    plan_id, _ = _installed_video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX)
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "clip=5", "after_1": "",
+            "title_2": "Trailer", "worker_2": "none", "needs_2": "image_generation", "input_2": "clip=5", "after_2": ""}
+    auto_hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    steps = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"]
+    assert [s["status"] for s in steps] == ["done", "pending"]
+
+
+# ---------- tool research (G4) ----------
+
+SHA = "b" * 64
+REPLY = f"""Here is what I found.
+
+```yaml
+id: vidgen-2
+what: a small video model
+source: https://huggingface.co/org/vidgen-2
+licence: Apache-2.0
+method: comfy_models
+files:
+  - url: https://huggingface.co/org/vidgen-2/resolve/main/v.safetensors
+    to: diffusion_models/vidgen-2.safetensors
+    size_gb: 2
+    sha256: {SHA}
+becomes: faketool mode=video
+```
+
+```yaml
+id: nohash
+what: missing its hash
+source: https://example.org/nohash
+licence: MIT
+method: comfy_models
+files:
+  - url: https://example.org/n.bin
+    to: diffusion_models/n.bin
+    size_gb: 1
+```
+"""
+
+PAID_ONLY = """
+video_generation:
+  paid:
+    - {id: cloudvid, what: a cloud video service, cost: per second}
+"""
+
+
+class Researcher(FakeAgent):
+    """Claude Code answering a G4 research brief."""
+
+    def run(self, brief, workdir):
+        type(self).last_brief, type(self).last_args = brief, list(self.run_args)
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1,
+                         exit_code=0, stdout=REPLY, stderr="")
+
+
+@pytest.fixture
+def research_hub(installer_hub, monkeypatch, tmp_path):
+    catalog, accepted = tmp_path / "paid-catalog.yaml", tmp_path / "accepted.yaml"
+    catalog.write_text(PAID_ONLY, encoding="utf-8")
+    real_load = main.toolfinder.load_catalog
+    monkeypatch.setattr(main.toolfinder, "load_catalog", lambda path=None, accepted=accepted: real_load(catalog, accepted))
+    monkeypatch.setattr(main.toolfinder, "ACCEPTED_FILE", accepted)
+
+    def researcher(adapter, model, timeout_s):
+        agent = Researcher()
+        agent.model, agent.run_args = model, list(main.research.RUN_ARGS)
+        Researcher.model = model
+        return agent
+    monkeypatch.setattr(main.research, "adapter_for", researcher)
+    return installer_hub
+
+
+def test_a_needs_step_with_no_free_tool_offers_research_and_lists_proposals(research_hub, settings, tmp_path):
+    plan_id, page = _needs_plan(research_hub)
+    assert "Look for a free tool (uses tokens)" in page
+    response = research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX)
+    assert response.headers["HX-Redirect"].startswith("/runs/")
+    assert "Find at most 3 free, locally run tools for this capability: video_generation" in Researcher.last_brief
+    assert "cloudvid" in Researcher.last_brief and "MIT, Apache-2.0" in Researcher.last_brief
+    assert Researcher.model == "sonnet"
+    notes = (next(settings.projects_root.glob("*")) / "notes" / "tool-proposals.md").read_text(encoding="utf-8")
+    assert "vidgen-2" in notes and "nohash" in notes
+    page = research_hub.get(f"/projects/1/plans/{plan_id}").text
+    assert "Accept vidgen-2" in page and "Accept nohash<" not in page
+    assert "Can't accept: File 1 sha256 must have 64 hexadecimal characters.<" in page
+
+
+def test_accepting_a_proposal_adds_it_unchecked_and_offers_its_install(research_hub, settings, tmp_path):
+    plan_id, _ = _needs_plan(research_hub)
+    research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX)
+    page = research_hub.get(f"/projects/1/plans/{plan_id}").text
+    key = re.search(r'/proposals/([^"]+)"', page).group(1)
+    page = research_hub.post(f"/projects/1/plans/{plan_id}/proposals/{key}", headers=HX).text
+    accepted = yaml.safe_load((tmp_path / "accepted.yaml").read_text(encoding="utf-8"))
+    entry = accepted["video_generation"]["free"][0]
+    assert entry["id"] == "vidgen-2" and entry["checked"] is False
+    assert "Install vidgen-2 (free, 2 GB, Apache-2.0)" in page
+    assert "Not automatic:" in page and "Accept vidgen-2" not in page
+
+
+def test_research_and_accept_only_from_the_plan_page(research_hub):
+    plan_id, _ = _needs_plan(research_hub)
+    assert research_hub.post(f"/projects/1/plans/{plan_id}/research/1").status_code == 403
+    assert research_hub.post(f"/projects/1/plans/{plan_id}/proposals/1-1-vidgen-2").status_code == 403
+
+
+def test_a_proposal_with_problems_is_refused(research_hub):
+    plan_id, _ = _needs_plan(research_hub)
+    research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX)
+    page = research_hub.get(f"/projects/1/plans/{plan_id}").text
+    run_id = re.search(r'/proposals/(\d+)-', page).group(1)
+    page = research_hub.post(f"/projects/1/plans/{plan_id}/proposals/{run_id}-2-nohash", headers=HX).text
+    assert "nohash can&#39;t be accepted" in page
+
+
+def test_no_research_offer_without_claude_code(research_hub, monkeypatch):
+    monkeypatch.setattr(main, "health", {"claude_code": False, "codex": True, "ollama": True})
+    _, page = _needs_plan(research_hub)
+    assert "Look for a free tool" not in page
+
+
+def test_the_research_run_can_only_search_and_fetch():
+    from app import research
+    args = research.RUN_ARGS
+    assert args[args.index("--permission-mode") + 1] == "default" and "--restricted" in args
+    assert args[args.index("--tools") + 1] == "WebSearch,WebFetch" and "--strict-mcp-config" in args
+    assert args[args.index("--allowedTools") + 1] == "WebSearch,WebFetch"
+    original = FakeAgent()
+    original.run_args = ["-p", "--permission-mode", "acceptEdits"]
+    copy_ = research.adapter_for(original, "sonnet", 60)
+    assert copy_.run_args == args and copy_.model == "sonnet" and original.run_args[-1] == "acceptEdits"
+
+
+def test_research_settings_fall_back_to_sonnet(tmp_path):
+    from app import research
+    path = tmp_path / "settings.yaml"
+    assert research.load_settings(path).model == "sonnet"                  # missing file
+    path.write_text("tool_research: [oops", encoding="utf-8")
+    assert research.load_settings(path).model == "sonnet"                  # bad yaml
+    path.write_text("tool_research:\n  model: haiku\n", encoding="utf-8")
+    assert research.load_settings(path).model == "haiku"
+    path.write_text("tool_research:\n  model:\n", encoding="utf-8")
+    assert research.load_settings(path).model is None                      # the CLI's default
+
+
+def test_a_failed_research_run_writes_no_notes(research_hub, monkeypatch, settings):
+    class Failing(Researcher):
+        def run(self, brief, workdir):
+            result = super().run(brief, workdir)
+            result.exit_code = 1
+            return result
+    monkeypatch.setattr(main.research, "adapter_for", lambda adapter, model, timeout_s: Failing())
+    plan_id, _ = _needs_plan(research_hub)
+    research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX)
+    assert not (next(settings.projects_root.glob("*")) / "notes" / "tool-proposals.md").exists()
+
+
+def test_research_is_only_for_a_draft(research_hub, settings):
+    plan_id, _ = _needs_plan(research_hub)
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    plan["status"] = plans.STOPPED
+    plans.write_plan(folder, plan_id, plan)
+    page = research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX).text
+    assert "has nothing to look for now" in page
+
+
+# ---------- no free way: paid-service advice (G5) ----------
+
+def test_paid_advice_names_the_options_and_recommends_the_first():
+    tf = main.toolfinder
+    a = tf.Option(id="a-api", what="A's model", free=False, cost="per second", integration="an API key")
+    b = tf.Option(id="b-api", what="B's model", free=False)
+    text = tf.paid_advice("video_generation", tf.Resolution(tf.NONE, paid=[a, b]))
+    assert text.startswith("needs paid service: there is no free option for video_generation")
+    assert "a-api (A's model; per second; takes an API key); b-api (B's model; cost not listed" in text
+    assert "Recommended: a-api (first in the catalog)" in text and "Nothing was signed up for" in text
+    no_fit = tf.Resolution(tf.NO_FIT, why_not=["big: needs 24 GB GPU memory"], paid=[a])
+    assert "the free options don't fit this machine: big: needs 24 GB GPU memory" in tf.paid_advice("v", no_fit)
+    assert "you chose to go on without" in tf.paid_advice("v", tf.Resolution(tf.FREE_FIT, paid=[a]), True)
+    assert "lists no paid service for v either" in tf.paid_advice("v", tf.Resolution(tf.NONE))
+
+
+def _mixed_plan(client):
+    plan_id = make_plan(client)
+    form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "", "after_1": "",
+            "title_2": "Sprites", "worker_2": "faketool", "input_2": "mode=x", "after_2": "",
+            "title_3": "Cut", "worker_3": "faketool", "input_3": "mode=y", "after_3": "1"}
+    return plan_id, client.post(f"/projects/1/plans/{plan_id}/save", data=form).text
+
+
+def test_a_step_with_no_free_way_fails_with_advice_and_the_rest_runs(research_hub, settings):
+    plan_id, page = _mixed_plan(research_hub)
+    assert "no free tool: fails with paid-service advice (no tokens)" in page
+    assert "you can approve the plan anyway" in page
+    page = research_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+    assert "Some steps can&#39;t run now" not in page
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert [s["status"] for s in plan["steps"]] == ["failed", "done", "pending"]
+    assert plan["steps"][0]["note"].startswith("needs paid service: there is no free option for video_generation")
+    assert "Recommended: cloudvid" in plan["steps"][0]["note"]
+    assert plan["status"] == plans.ATTENTION
+
+
+def test_declining_a_free_tool_lets_the_plan_go_on_without_it(auto_hub, settings):
+    plan_id, page = _video_plan(auto_hub)
+    assert "Go on without it" in page
+    assert auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}).status_code == 403
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}, headers=HX).text
+    assert "You chose to go on without a free tool" in page and "Go on without it" not in page
+    assert "no free tool: fails with paid-service advice" in page
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/undecline", data={"capability": "video_generation"}, headers=HX).text
+    assert "Go on without it" in page and "You chose to go on" not in page
+    auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}, headers=HX)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
+    step = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]
+    assert step["status"] == "failed" and "you chose to go on without the free option" in step["note"]
+    assert not AutoInstaller.target.exists()                   # declined: never installed by itself
+
+
+def test_a_free_tool_not_installed_by_itself_still_blocks_until_declined(auto_hub, monkeypatch):
+    monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
+    plan_id, _ = _video_plan(auto_hub)
+    assert "Some steps can&#39;t run now" in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+    auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}, headers=HX)
+    assert "Some steps can&#39;t run now" not in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+
+
+def test_only_a_capability_the_plan_needs_can_be_declined(auto_hub):
+    plan_id, _ = _video_plan(auto_hub)
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "music"}, headers=HX).text
+    assert "No step of this plan needs music now" in page
+
+
+def test_go_on_without_it_shows_with_the_installer_down(auto_hub, monkeypatch, settings):
+    monkeypatch.setattr(main, "tool_health", {"faketool": True, "installer": False})
+    plan_id, page = _video_plan(auto_hub)
+    assert "Go on without it" in page and "Install vid" not in page
+    auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}, headers=HX)
+    assert "Some steps can&#39;t run now" not in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+
+
+def test_a_decline_never_writes_over_an_approved_plan(auto_hub, settings):
+    plan_id, _ = _video_plan(auto_hub)
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    plan["status"] = plans.RUNNING
+    plans.write_plan(folder, plan_id, plan)
+    assert plans.set_declined(folder, plan_id, 1, "video_generation", True) == "Only a draft plan can change that."
+    after = plans.read_plan(folder, plan_id, 1)        # (read_plan settles a plan no runner holds)
+    assert after["status"] != plans.DRAFT and "declined" not in after
+
+
+def test_an_installed_but_unusable_tool_keeps_the_paid_advice(tmp_path):
+    tf = main.toolfinder
+    free = tf.Option(id="vid", what="", free=True, method="comfy_models",
+                     files=[{"url": "https://x", "to": "m.bin", "size_gb": 1}], becomes="comfyui workflow=w")
+    paid = tf.Option(id="cloud", what="a cloud", free=False)
+    (tmp_path / "m.bin").write_bytes(b"x")
+    found = tf.resolve("video", {"video": [free, paid]}, tf.Settings(comfyui_models=tmp_path),
+                       lambda folder: tf.Machine(8, 16, 500), lambda name: False)
+    assert found.kind == tf.INSTALLED and found.missing_workflow == "w"
+    assert "Recommended: cloud" in tf.paid_advice("video", found, declined=True)
+
+
+def test_an_approval_never_writes_over_a_decline_made_meanwhile(auto_hub, monkeypatch, settings):
+    plan_id, _ = _video_plan(auto_hub)
+    folder = next(settings.projects_root.glob("*"))
+    real = main.plans.recheck
+
+    def decline_during_approval(plan, raw, check):
+        real(plan, raw, check)
+        assert plans.set_declined(folder, plan_id, 1, "video_generation", True) is None
+    monkeypatch.setattr(main.plans, "recheck", decline_during_approval)
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+    assert "The plan changed meanwhile" in page
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == plans.DRAFT and plan["declined"] == ["video_generation"]
+    assert not AutoInstaller.target.exists() and not plans.is_active(1)
+
+
+def test_undo_shows_on_a_declined_step_that_failed_alone(auto_hub, settings):
+    plan_id, _ = _video_plan(auto_hub)
+    auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}, headers=HX)
+    page = auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX).text
+    page = auto_hub.get(f"/projects/1/plans/{plan_id}").text
+    assert plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]["status"] == "failed"
+    assert "Undo: use the free tool after all" in page
+
+
+def test_a_failed_approval_keeps_a_decline_made_meanwhile(auto_hub, monkeypatch, settings):
+    monkeypatch.setattr(main.toolfinder, "load_auto_rules", lambda path=None: main.toolfinder.AutoRules())
+    plan_id, _ = _video_plan(auto_hub)                                # blocks: a free fit, not automatic
+    folder = next(settings.projects_root.glob("*"))
+    real = main.plans.recheck
+
+    def decline_during_approval(plan, raw, check):
+        real(plan, raw, check)
+        plans.set_declined(folder, plan_id, 1, "video_generation", True)
+    monkeypatch.setattr(main.plans, "recheck", decline_during_approval)
+    assert "Some steps can&#39;t run now" in auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX).text
+    assert plans.read_plan(folder, plan_id, 1)["declined"] == ["video_generation"]
+
+
+def test_a_step_with_no_free_way_can_run_alone_for_its_advice(research_hub, settings):
+    plan_id, page = _needs_plan(research_hub)
+    research_hub.post(f"/projects/1/plans/{plan_id}/steps/1/run", headers=HX)
+    step = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]
+    assert step["status"] == "failed" and step["note"].startswith("needs paid service")
+
+
+def test_a_needs_step_in_words_becomes_the_prompt_of_its_tool():
+    assert main._with_params("workflow=w", "A fox runs.\nIn snow.") == "workflow=w\nprompt=A fox runs. In snow."
+    assert main._with_params("workflow=w", "prompt=x\nseed=1") == "workflow=w\nprompt=x\nseed=1"
+    assert main._with_params("workflow=w", "") == "workflow=w"
+
+
+def test_a_param_name_with_digits_is_not_taken_for_words():
+    assert main._with_params("workflow=w", "width2=832") == "workflow=w\nwidth2=832"

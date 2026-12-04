@@ -681,6 +681,24 @@ def test_turning_agent_tools_on_gives_agent_runs_the_hub_server(client, fake_age
     assert not (folder / ".mcp.json").exists()
 
 
+def test_a_projects_access_entry_reaches_its_agent_runs(client, fake_agent, settings, tmp_path, monkeypatch):
+    from app import access
+    songs = tmp_path / "songs"
+    songs.mkdir()
+    config = tmp_path / "access.yaml"
+    config.write_text(f"projects:\n  MyGame:\n    folders: ['{songs.as_posix()}']\n"
+                      "    commands: [ffmpeg]\n", encoding="utf-8")
+    monkeypatch.setattr(access, "CONFIG_FILE", config)
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+
+    client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
+
+    args = type(fake_agent).last_run_args
+    assert args[args.index("--add-dir") + 1] == songs.as_posix()
+    assert "Bash(ffmpeg:*)" in args
+    assert fake_agent.run_args == []            # the shared adapter is left alone
+
+
 def test_a_3d_print_project_shows_the_printer_panel(client, monkeypatch):
     from app.tools.printer import Printer
     monkeypatch.setattr(main, "tools", {"printer": Printer()})      # no address set
@@ -834,3 +852,141 @@ def test_a_failed_run_without_a_usage_limit_offers_no_retry(client, monkeypatch)
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
     assert "Retry with" not in client.get("/runs/1").text
+
+
+@pytest.fixture
+def recipe_tool(client, monkeypatch, tmp_path):
+    """A recipe (`writer`) in a 3d-print project, whose type doesn't list it yet."""
+    import sys
+    from app.tools.recipe import Recipe
+    writer = Recipe("writer", {
+        "executable": sys.executable, "args": ["-c", "print('made')"], "params": {},
+        "run_timeout_minutes": 2,
+    })
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("{}\n", encoding="utf-8")
+    (tmp_path / "recipes.yaml").write_text(
+        "writer:\n  executable: python\n  args: []\n  can_drive: [hub]\n  run_timeout_minutes: 2\n",
+        encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "tools", {"writer": writer})
+    monkeypatch.setattr(main, "tool_health", {"writer": True})
+    types = tmp_path / "types"
+    types.mkdir()
+    for path in main.TYPES_DIR.glob("*.yaml"):
+        (types / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(main, "TYPES_DIR", types)
+    client.post("/projects", data={"name": "Bracket", "type": "3d-print"})
+    return types / "3d-print.yaml"
+
+
+def test_a_recipe_the_type_doesnt_list_is_not_offered_or_run(client, recipe_tool):
+    assert '<option value="writer"' not in client.get("/projects/1").text
+    response = client.post("/projects/1/tasks", data={
+        "title": "Make", "description": "", "type": "other", "agent": "writer"})
+    assert "a recipe this project&#39;s type doesn&#39;t list" in response.text
+    assert client.get("/runs/1").status_code == 404
+
+
+def test_a_listed_recipe_runs_with_its_own_time_limit(client, recipe_tool, monkeypatch):
+    recipe_tool.write_text(recipe_tool.read_text(encoding="utf-8").replace("tools: [", "tools: [writer, "),
+                           encoding="utf-8")
+    assert '<option value="writer"' in client.get("/projects/1").text
+    seen = {}
+    monkeypatch.setattr(main, "_run_and_rescan",
+                        lambda run_id, project_id, runner, *rest: seen.update(timeout=runner.run_timeout_s))
+    response = client.post("/projects/1/tasks", data={
+        "title": "Make", "description": "", "type": "other", "agent": "writer"})
+    assert response.headers["HX-Redirect"] == "/runs/1"
+    assert seen["timeout"] == 120
+
+
+def test_a_recipe_the_type_doesnt_list_never_runs_in_its_pipeline(client, recipe_tool):
+    text = recipe_tool.read_text(encoding="utf-8")
+    recipe_tool.write_text(text.replace("pipeline:", "pipeline:\n  - writer: a recipe step"), encoding="utf-8")
+    page = client.get("/projects/1").text
+    assert "writer" in page and "not set up to be run by the hub" in page
+    response = client.post("/projects/1/pipeline", data={"title": "Go"})
+    assert "Can&#39;t run the pipeline" in response.text
+    assert client.get("/runs/1").status_code == 404
+
+
+def test_the_agent_tools_panel_shows_only_what_mcp_offers(client, recipe_tool, monkeypatch):
+    (recipe_tool.parent.parent / "recipes.yaml").write_text(
+        "writer:\n  executable: python\n  args: []\n  can_drive: [hub, claude_code]\n", encoding="utf-8")
+    assert "writer" not in str(main._agent_tools_context(_project(1))["agent_tools"])
+    recipe_tool.write_text(recipe_tool.read_text(encoding="utf-8").replace("tools: [", "tools: [writer, "),
+                           encoding="utf-8")
+    assert "writer" in main._agent_tools_context(_project(1))["agent_tools"]["claude_code"]
+    monkeypatch.setattr(main.tools["writer"], "hub_only", True)
+    assert "writer" not in str(main._agent_tools_context(_project(1))["agent_tools"])
+
+
+def test_a_plan_step_whose_tool_is_gone_fails_instead_of_going_to_an_agent(client, recipe_tool):
+    from app import plans
+    step = {"worker": "gone_recipe", "input": "", "title": "Make it"}
+    with pytest.raises(plans.StepError, match="not a hub tool any more"):
+        main._prepare_step(_project(1), step, {"quality": None, "steps": [step]})
+    step["worker"] = "writer"                      # exists, but the type doesn't list it
+    with pytest.raises(plans.StepError):
+        main._prepare_step(_project(1), step, {"quality": None, "steps": [step]})
+
+
+def _project(project_id: int):
+    with closing(connect(main.settings.db_path)) as conn:
+        return conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+
+
+@pytest.fixture
+def nudge_rules(monkeypatch):
+    from app.planner import PlannerConfig, Rule
+    config = PlannerConfig()
+    config.rules = {"3d-print": [Rule("faketool", ("render",)), Rule("agent", ("code",))]}
+    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+
+
+def _preview(agent="auto", title="Render the bracket"):
+    return {"title": title, "description": "", "type": "other", "agent": agent}
+
+
+def test_auto_shows_a_tool_hint_when_the_words_match(client, fake_tool, nudge_rules):
+    page = client.post("/projects/1/brief", data=_preview()).text
+    assert '"render" looks like a <strong>faketool</strong> job' in page
+    assert 'data-nudge-tool="faketool"' in page
+
+
+@pytest.mark.parametrize("data", [
+    _preview(agent="claude_code"),           # an agent picked by hand: never
+    _preview(agent="faketool"),
+    _preview(title="Write the save code"),   # the rule says agent
+    _preview(title="Rendering notes"),       # whole words only
+])
+def test_no_tool_hint_otherwise(client, fake_tool, nudge_rules, data):
+    assert "data-nudge-tool" not in client.post("/projects/1/brief", data=data).text
+
+
+def test_no_tool_hint_for_a_tool_that_is_down(client, fake_tool, nudge_rules, monkeypatch):
+    monkeypatch.setattr(main, "tool_health", {"faketool": False})
+    assert "data-nudge-tool" not in client.post("/projects/1/brief", data=_preview()).text
+
+
+def test_a_description_alone_can_bring_the_hint(client, fake_tool, nudge_rules):
+    data = _preview(title="The bracket") | {"description": "Render it at 40 mm"}
+    assert 'data-nudge-tool="faketool"' in client.post("/projects/1/brief", data=data).text
+
+
+def test_no_tool_hint_for_a_tool_the_hub_may_not_run(client, fake_tool, nudge_rules):
+    fake_tool.write_text("faketool:\n  can_drive: [claude_code]\n", encoding="utf-8")
+    assert "data-nudge-tool" not in client.post("/projects/1/brief", data=_preview()).text
+
+
+def test_no_tool_hint_for_a_recipe_the_type_doesnt_list(client, recipe_tool, monkeypatch):
+    from app.planner import PlannerConfig, Rule
+    config = PlannerConfig()
+    config.rules = {"3d-print": [Rule("writer", ("write",))]}
+    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    data = _preview(title="Write the notes")
+    assert "data-nudge-tool" not in client.post("/projects/1/brief", data=data).text
+    recipe_tool.write_text(recipe_tool.read_text(encoding="utf-8").replace("tools: [", "tools: [writer, "),
+                           encoding="utf-8")
+    assert 'data-nudge-tool="writer"' in client.post("/projects/1/brief", data=data).text

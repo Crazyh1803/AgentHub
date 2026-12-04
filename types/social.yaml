@@ -9,11 +9,13 @@ default_agents:
   review: claude_code
   images: comfyui
   cheap: ollama
-tools: [git, comfyui]
+tools: [git, comfyui, dan_voice, dan_video]   # dan_*: recipes (config/recipes.yaml)
 # Copied into project.yaml, so every brief carries it (Dan, 2026-12-01).
 conventions: >-
   Each post lives in posts/<date>-<slug>/ with its media, one caption file
-  per platform, and a publish-record.md. Nothing is posted or scheduled
+  per platform, a post.yaml the hub schedules from (time with its UTC offset,
+  timezone, media, cover, and per network its caption file, type, and for
+  TikTok a title; see the hub's app/social_post.py), and a publish-record.md. Nothing is posted or scheduled
   without the owner's explicit approval of the final files and captions;
   check the live queue for duplicates first, submit each platform once,
   never retry blindly, and record the result in publish-record.md.

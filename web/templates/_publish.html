@@ -1,0 +1,8 @@
+{# Publish panel (social projects, S3 step M3): one row per post package with a post.yaml. #}
+<section id="publish" class="panel">
+  <h2>Publish <span class="muted">{{ posts|length }}</span></h2>
+  {% if not posts %}
+  <p class="muted">No posts ready yet. A post is a folder <code>posts/&lt;date&gt;-&lt;slug&gt;/</code> with a <code>post.yaml</code>.</p>
+  {% endif %}
+  {% for post in posts %}{% set post_error = None %}{% include "_publish_row.html" %}{% endfor %}
+</section>

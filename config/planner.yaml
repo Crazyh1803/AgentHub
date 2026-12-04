@@ -11,6 +11,21 @@ planner_task_type: docs
 planner_models:
   claude_code: haiku
 
+# What only a tool can do (G1), and the tools that do it, first choice first.
+# A plan step may say `needs: <capability>` instead of a worker: it gets the
+# first tool here that is up and that this project may run. With none, the
+# step is marked "needs tool" and can't run until a tool is added or the
+# owner picks another worker; it is never handed to an agent by itself. An
+# empty list still tells the planner the capability's name.
+capabilities:
+  image_generation: [comfyui]
+  3d_model: [model3d, blender_make]
+  speech: [dan_voice]
+  avatar_video: [dan_video]
+  video_generation: []
+  music: []
+  sound_effects: []
+
 # Keyword rules: obvious steps and the worker that does them for free. The
 # planner is told them, a step an agent was given that matches a free worker
 # is flagged on the plan page, and a step added by hand with no worker gets
@@ -33,6 +48,11 @@ rules:
     - worker: agent
       words: [code, gameplay, game loop, build, script, refactor, test, tests, ui,
               save system, physics, network]
+  social:
+    - worker: dan_voice
+      words: [dan voice, digital dan voice, voice lines, voice takes]
+    - worker: dan_video
+      words: [digital dan video, dan video, digital dan teaser, talking head, avatar video]
   3d-print:
     - worker: openscad
       words: [scad, parametric model, render the model]

@@ -968,3 +968,52 @@ nav.tabs button[aria-selected="true"] {
   overflow-wrap: anywhere;
   font-size: 0.85em;
 }
+
+/* Ideas (standing project, Dan 2026-12-02) */
+.idea {
+  border-top: 1px solid var(--muted);
+  padding: 0.75rem 0;
+}
+.idea-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.idea-head h3 { margin: 0; }
+.idea-reply {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.25rem 0 0.75rem;
+}
+.idea-reply.mine { color: var(--muted); }
+
+/* Sketchbook (standing project, Dan 2026-12-02) */
+.sketch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 1rem;
+}
+.sketch { margin: 0; }
+.sketch img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+}
+.sketch figcaption p { margin: 0.4rem 0; overflow-wrap: anywhere; }
+.sketch .actions { flex-wrap: wrap; }
+
+/* Publish panel (social projects, S3 M3) */
+.post { border-top: 1px solid var(--muted); padding-top: 0.75rem; margin-top: 0.75rem; }
+.post h3 { margin: 0 0 0.25rem; }
+.post-media { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.post-media img, .post-media video { max-height: 240px; max-width: 100%; border-radius: var(--radius); }
+.post-caption { white-space: pre-wrap; margin: 0.25rem 0 0.5rem; font-family: inherit; }
+
+/* Tools & disk (G7) */
+.disk-low, .disk-low-banner { color: var(--dot-failed); }
+.disk-low-banner { margin: 0 1rem; }
+table.inventory td { vertical-align: top; }
+table.inventory tr.verdict-keep td:nth-child(4) { color: var(--muted); }

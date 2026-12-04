@@ -43,7 +43,7 @@ from pathlib import Path
 from app import limits
 from app.adapters.base import RunResult
 from app.db import connect
-from app.planner import DROPPED, PlanError, Step, check_plan, parse_plan
+from app.planner import DROPPED, NO_WORKER, PlanError, Step, check_plan, parse_plan
 from app.runs import create_task, execute_run, get_run, start_run
 
 DRAFT, RUNNING, DONE, ATTENTION, STOPPED = "draft", "running", "done", "attention", "stopped"
@@ -120,10 +120,28 @@ def step_dict(step: Step, status: str | None = None, run_id: int | None = None) 
     return data
 
 
+def unroute(step: dict) -> None:
+    """Forget that a step was given to an installed tool (G3b): its own input
+    comes back, for a worker the person picks instead."""
+    if step.pop("uses", None):
+        step["input"] = step.pop("given_input", None) or ""
+    step.pop("given_input", None)
+
+
 def raw_steps(plan: dict) -> list[dict]:
-    """The plan's kept steps as the checker reads them, for a recheck."""
-    keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent")
-    return [{key: step.get(key) for key in keys} for step in plan["steps"] if step["status"] != DROPPED]
+    """The plan's kept steps as the checker reads them, for a recheck. A step
+    given to an installed tool (G3b, `uses`) goes back to what was asked, so
+    the tool is found again (or offered again if it was removed)."""
+    keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent", "needs")
+    raw = []
+    for step in plan["steps"]:
+        if step["status"] == DROPPED:
+            continue
+        entry = {key: step.get(key) for key in keys}
+        if step.get("uses"):
+            entry["worker"], entry["input"] = "", step.get("given_input") or ""
+        raw.append(entry)
+    return raw
 
 
 def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step]]) -> None:
@@ -152,8 +170,13 @@ RAN = ("done", "failed")       # statuses a draft's step keeps through a recheck
 
 
 def _same(step: dict) -> tuple:
-    """What makes an edited step the same step that ran."""
-    return step["title"], step["worker"], step["input"]
+    """What makes an edited step the same step that ran. A step given to an
+    installed tool (G3b) is matched by what was asked, so it stays done if
+    the tool is removed or its parameters change."""
+    needs = step.get("needs") or ""
+    if step.get("uses"):
+        return step["title"], NO_WORKER, (step.get("given_input") or "").strip(), needs
+    return step["title"], step["worker"], (step["input"] or "").strip(), needs
 
 
 SUMMARY_CHARS = 80
@@ -232,6 +255,28 @@ def any_active() -> bool:
         return bool(_active)
 
 
+def start_unchanged(folder: Path, plan_id: int, project_id: int, plan: dict) -> bool:
+    """Write the plan as started, under the lock, only if what was declined
+    (G5) is still what the person saw; else release the claim and False."""
+    with _lock:
+        current = read_plan(folder, plan_id, project_id)
+        if current is None or current.get("declined", []) != plan.get("declined", []):
+            _active.discard(project_id)
+            return False
+        write_plan(folder, plan_id, plan)
+        return True
+
+
+def write_keeping_declined(folder: Path, plan_id: int, project_id: int, plan: dict) -> None:
+    """Write a draft back (an approval that didn't start) keeping what was
+    declined in the saved file meanwhile (G5), never a stale copy of it."""
+    with _lock:
+        current = read_plan(folder, plan_id, project_id)
+        if current is not None:
+            plan["declined"] = current.get("declined", [])
+        write_plan(folder, plan_id, plan)
+
+
 def claim(project_id: int) -> bool:
     """Mark the project as running a plan; False if it already is."""
     with _lock:
@@ -256,7 +301,9 @@ def next_step(plan: dict) -> dict | None:
 def can_run_alone(plan: dict, step: dict) -> list[int] | None:
     """For one step of a draft: None if it can run now, else the steps it
     still waits for (empty if it can't run for another reason)."""
-    if step["status"] not in (PENDING, FAILED) or step["verdict"] == "blocked":
+    fails_with_advice = step.get("no_free") or (step.get("needs") in plan.get("declined", []))   # G5
+    if step["status"] not in (PENDING, FAILED) or step["verdict"] == "blocked" or (
+            step["verdict"] == "needs tool" and not step.get("install") and not fails_with_advice):
         return []
     status = {s["number"]: s["status"] for s in plan["steps"]}
     waits = [n for n in step["after"] if status.get(n) not in FINISHED_OK]
@@ -319,6 +366,8 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                     continue
                 with closing(connect(db_path)) as conn:
                     title = f"Plan {plan_id}, step {step['number']}: {step['title']}"
+                    if step.get("phase") == "install":
+                        title = f"Plan {plan_id}, step {step['number']}: install {step['install_tried']}"
                     task_id = create_task(conn, project_id, title, step["input"] or step["title"],
                                           step["task_type"] if step["worker"] == "agent" else "other",
                                           asked, plan.get("last_run_id"))
@@ -337,7 +386,14 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                 for saved in plan["steps"]:
                     if saved["number"] != step["number"]:
                         continue
-                    if limited:
+                    if saved.pop("phase", None) == "install":     # G3b: the step itself runs next
+                        saved["status"] = PENDING if ok else FAILED
+                        saved["note"] = (f"installed {saved['install_tried']} (run #{run_id})" if ok else
+                                         f"installing {saved['install_tried']} failed: see run #{run_id}")
+                        if plan["status"] == STOPPED:      # Stop: the step itself never starts
+                            saved["status"] = CANCELLED
+                            saved["note"] += "; the plan was stopped before the step ran"
+                    elif limited:
                         saved["status"] = PENDING
                         saved["note"] = (f"{run['agent']} hit its usage limit (run #{run_id}), "
                                          "so another agent takes it")
@@ -351,6 +407,24 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
     finally:
         with _lock:
             _active.discard(project_id)
+
+
+def set_declined(folder: Path, plan_id: int, project_id: int, capability: str, declined: bool) -> str | None:
+    """Go on without the free option for a capability (G5), or take that
+    back, on a draft read again under the lock, so a plan approved meanwhile
+    is never written over. Why not, or None."""
+    with _lock:
+        plan = read_plan(folder, plan_id, project_id)     # the page's restart recovery too
+        if plan is None or plan["status"] != DRAFT or project_id in _active:
+            return "Only a draft plan can change that."
+        needed = {s["needs"] for s in plan["steps"] if s["verdict"] == "needs tool" and s.get("needs")
+                  and s["status"] == PENDING}
+        if declined and capability not in needed:
+            return f"No step of this plan needs {capability} now. Press Recheck."
+        plan["declined"] = [c for c in plan.get("declined", []) if c != capability] + (
+            [capability] if declined else [])
+        write_plan(folder, plan_id, plan)
+        return None
 
 
 def set_agent(folder: Path, plan_id: int, number: int, agent: str) -> bool:

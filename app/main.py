@@ -1,16 +1,20 @@
 """FastAPI routes."""
 
 import copy
+import inspect
 from html import escape
 import dataclasses
 import json
+import re
 import sys
 import threading
 import time
+import urllib.parse
 from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yaml
 from fastapi import (
     BackgroundTasks,
     FastAPI,
@@ -25,7 +29,9 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import autoclose, launch, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality
+from app import access, autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
+from app import install as installer_cli, inventory, proposals, research
+from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
@@ -33,8 +39,11 @@ from app.heavy_lock import run_with_lock
 from app.packer import OUTPUT_RULES, budget_for, build_brief
 from app.projects import (
     ProjectError,
+    addable_types,
     create_project,
     delete_project,
+    ensure_standing,
+    is_standing,
     get_project,
     import_project,
     list_projects,
@@ -61,7 +70,7 @@ from app.runs import (
 from app.usage import read_usage, write_usage
 from app.settings import (ROOT, SETTINGS_FILE, ensure_folders, load_settings,
                           save_close_with_browser, save_theme)
-from app.tools import can_drive, check_tools, load_tools
+from app.tools import can_drive, check_tools, help_text, load_tools, reload_recipes, timeout_s
 from app.tools.base import ParamError, parse_params
 
 WEB_DIR = ROOT / "web"
@@ -138,8 +147,13 @@ async def lifespan(app: FastAPI):
     with closing(connect(settings.db_path)) as conn:
         init_db(conn)
         fail_unfinished_runs(conn)
+        # Ideas and Sketchbook always exist (Dan, 2026-12-02).
+        for problem in ensure_standing(conn, settings.projects_root, load_types(TYPES_DIR)):
+            print(f"Agent Hub: could not create a standing project: {problem}", file=sys.stderr)
     health.update(check_health(adapters))
     tool_health.update(check_tools(tools))
+    threading.Thread(target=toolfinder.warm, daemon=True).start()   # nvidia-smi, off the request path
+    threading.Thread(target=_scan_loop, daemon=True).start()         # Tools & disk (G7)
     if settings.close_with_browser:
         autoclose.watch(presence, _run_in_progress)
     yield
@@ -221,9 +235,12 @@ def add_existing_folder(
 
 
 @app.get("/projects/{project_id}", response_class=HTMLResponse)
-def project_page(request: Request, project_id: int, follow: int | None = None) -> HTMLResponse:
+def project_page(request: Request, project_id: int, follow: int | None = None,
+                 from_idea: int = 0) -> HTMLResponse:
     """The project page. With ?follow=<run id> the task form starts as a
-    follow-up of that run: same agent and model, linked to its thread."""
+    follow-up of that run: same agent and model, linked to its thread.
+    With ?from_idea=1 (a project just made from an idea) Make a plan starts
+    with the project's goal."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         form = {}
@@ -250,14 +267,301 @@ def project_page(request: Request, project_id: int, follow: int | None = None) -
             "current_project_id": project_id,
             "assets": list_assets(conn, project_id),
             "runs": list_runs(conn, project_id),
-            **_task_context(form),
+            **_task_context(form, project),
             **_pipeline_context(project),
             **_plans_context(project),
             "has_printer": _has_printer(project),
             "play_choices": launch.choices(Path(project["path"]), project_id,
                                            launch.godot_program(CAPABILITIES_FILE)),
         }
+        if project["type"] == IDEAS_TYPE:
+            context |= _ideas_context(conn, project)
+        elif project["type"] == SKETCHBOOK_TYPE:
+            context |= _sketchbook_context(conn, project)
+        elif project["type"] == SOCIAL_TYPE:
+            context["posts"] = [publish_record.row(p) for p in social_post.find(Path(project["path"]))]
+    if from_idea:
+        context["plan_description"] = ideas.plan_text(_project_goal(project))
     return _page(request, "project.html", context)
+
+
+# --- Ideas (standing project, Dan 2026-12-02) -----------------------------------
+
+IDEAS_TYPE = "ideas"
+
+
+@app.get("/projects/{project_id}/ideas/{root}/promote", response_class=HTMLResponse)
+def promote_form(request: Request, project_id: int, root: int) -> HTMLResponse:
+    """Make this a project: the form, prefilled from the idea."""
+    with closing(connect(settings.db_path)) as conn:
+        project, thread = _idea_or_404(conn, project_id, root)
+    form = ideas.defaults(thread, load_types(TYPES_DIR), settings.projects_root)
+    return _promote_response(request, project, thread, form)
+
+
+@app.post("/projects/{project_id}/ideas/{root}/promote", response_class=HTMLResponse)
+def promote_idea(request: Request, project_id: int, root: int, name: str = Form(""),
+                 type: str = Form(""), goal: str = Form("")) -> Response:
+    """Create the project with the thread in notes/idea.md, mark the idea,
+    and open the new project with Make a plan prefilled."""
+    types = load_types(TYPES_DIR)
+    form = {"name": name, "type": type, "goal": goal}
+    with closing(connect(settings.db_path)) as conn:
+        project, thread = _idea_or_404(conn, project_id, root)
+        try:
+            if type not in {t["name"] for t in addable_types(types)}:
+                raise ProjectError("Pick a project type.")
+            folder = create_project(conn, settings.projects_root, types[type], name, goal,
+                                    files={"notes/idea.md": ideas.transcript(thread)})
+            new_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            scan_project(conn, new_id, folder)
+        except ProjectError as exc:
+            return _promote_response(request, project, thread, form, str(exc))
+    ideas.mark_promoted(Path(project["path"]), root, name.strip())
+    return Response(headers={"HX-Redirect": f"/projects/{new_id}?from_idea=1"})
+
+
+def _ideas_context(conn, project) -> dict:
+    """The Ideas page: its threads, and which became projects (name -> id)."""
+    made = ideas.promoted(Path(project["path"]))
+    ids = {row["name"]: row["id"] for row in list_projects(conn)}
+    return {"idea_threads": ideas.threads(list_runs(conn, project["id"])),
+            "promoted": {root: (name, ids.get(name)) for root, name in made.items()},
+            "qwen_up": health.get("ollama", False)}
+
+
+def _idea_or_404(conn, project_id: int, root: int):
+    project = _project_or_404(conn, project_id)
+    thread = ideas.find(list_runs(conn, project_id), root)
+    if project["type"] != IDEAS_TYPE or thread is None:
+        raise HTTPException(status_code=404, detail="Idea not found")
+    return project, thread
+
+
+def _promote_response(request, project, thread, form: dict, error: str | None = None) -> HTMLResponse:
+    context = {"project": project, "thread": thread, "promote": form, "error": error,
+               "types": addable_types(load_types(TYPES_DIR))}
+    return templates.TemplateResponse(request, "_promote.html", context)
+
+
+# --- Sketchbook (standing project, Dan 2026-12-02) -------------------------------
+
+SKETCHBOOK_TYPE = "sketchbook"
+
+
+@app.post("/projects/{project_id}/sketches", response_class=HTMLResponse)
+def draw_sketch(request: Request, background: BackgroundTasks, project_id: int,
+                prompt: str = Form(""), count: int = Form(1), based_on: str = Form("")) -> Response:
+    """Draw: a ComfyUI run into sketches/, then the run page."""
+    form = {"prompt": prompt, "count": count, "based_on": based_on}
+    project = _sketchbook_or_404(project_id)
+    return _draw(request, background, project, form, prompt, count)
+
+
+@app.post("/projects/{project_id}/sketches/again", response_class=HTMLResponse)
+def sketch_again(request: Request, background: BackgroundTasks, project_id: int,
+                 image: str = Form("")) -> Response:
+    """Again: the same prompt and workflow, a new seed. (No quality choice:
+    config/quality.yaml has nothing for ComfyUI yet, so it would change nothing.)"""
+    project = _sketchbook_or_404(project_id)
+    sketch = _sketch_or_404(project, image)
+    form = {"prompt": sketch["prompt"], "count": 1, "based_on": image}
+    return _draw(request, background, project, form, sketch["prompt"], 1, sketch["workflow"])
+
+
+@app.get("/projects/{project_id}/sketches/edit", response_class=HTMLResponse)
+def edit_sketch(request: Request, project_id: int, image: str = "") -> HTMLResponse:
+    """The sketch form, starting from one image's prompt."""
+    project = _sketchbook_or_404(project_id)
+    sketch = _sketch_or_404(project, image)
+    form = {"prompt": sketch["prompt"], "count": 1, "based_on": image,
+            "based_prompt": sketch["prompt"]}
+    return _sketch_form(request, project, form)
+
+
+@app.post("/projects/{project_id}/sketches/rewrite", response_class=HTMLResponse)
+def rewrite_sketch(request: Request, project_id: int, prompt: str = Form(""), count: int = Form(1),
+                   based_on: str = Form("")) -> HTMLResponse:
+    """Rewrite with Qwen: plain words (a change to the image it's based on,
+    or a rough idea) to an image prompt. Nothing is drawn."""
+    project = _sketchbook_or_404(project_id)
+    based = sketchbook.find(Path(project["path"]), based_on) if based_on else None
+    form = {"prompt": prompt, "count": count, "based_on": based_on if based else "",
+            "based_prompt": based["prompt"] if based else ""}
+    error = None
+    if not _qwen_up():
+        error = "Ollama is not running, so Qwen can't rewrite this. Write the prompt yourself."
+    elif not prompt.strip():
+        error = "Write what you want first."
+    else:
+        previous = f"prompt={sketchbook.one_line(based['prompt'])}" if based else ""
+        tool_help = help_text(tools["comfyui"])
+        brief = tool_rewrite.rewrite_brief("comfyui", tool_help, previous, prompt)
+        result = _ask_qwen(brief, Path(project["path"]))
+        new_prompt = sketchbook.prompt_of(result.stdout)
+        if result.exit_code != 0:
+            error = f"Qwen failed (exit code {result.exit_code}): {result.stderr.strip()[:300]}"
+        elif not new_prompt:
+            error = "Qwen's answer had no prompt= line. Try again, or write the prompt yourself."
+        else:
+            form["prompt"] = new_prompt
+            form["rewritten"] = True
+    return _sketch_form(request, project, form, error)
+
+
+@app.post("/projects/{project_id}/sketches/send", response_class=HTMLResponse)
+def send_sketch(project_id: int, image: str = Form(""), target: int = Form(0)) -> HTMLResponse:
+    """Send to project: copy the image and its sidecar into the other
+    project's assets/generated/sketchbook/ (never assets/final/)."""
+    project = _sketchbook_or_404(project_id)
+    sketch = _sketch_or_404(project, image)
+    with closing(connect(settings.db_path)) as conn:
+        other = get_project(conn, target)
+        if other is None or other["id"] == project_id or not Path(other["path"]).is_dir():
+            return HTMLResponse('<span class="error" role="alert">Pick a project to send it to.</span>')
+        copied = sketchbook.send(Path(project["path"]), sketch, Path(other["path"]))
+        scan_project(conn, other["id"], Path(other["path"]))
+    return HTMLResponse(f'<span class="muted">Copied to <a href="/projects/{other["id"]}">'
+                        f'{escape(other["name"])}</a>: <code>{escape(copied[0])}</code></span>')
+
+
+def _draw(request, background, project, form: dict, prompt: str, count: int,
+          workflow: str = "") -> Response:
+    try:
+        params = sketchbook.params(prompt, count, workflow)
+    except ParamError as exc:
+        return _sketch_form(request, project, form, str(exc))
+    task = {"title": sketchbook.title(prompt), "description": params, "type": "other",
+            "agent": "comfyui", "model": "", "follows": "", "quality": ""}
+    run_id, plan = _start_task(background, project, task)
+    if run_id is None:
+        return _sketch_form(request, project, form, plan["error"])
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+def _sketchbook_context(conn, project) -> dict:
+    others = [row for row in list_projects(conn)
+              if not is_standing(load_types(TYPES_DIR).get(row["type"]))]
+    return {"sketches": sketchbook.gallery(Path(project["path"])),
+            "sketch_form": {"count": 1}, "sketch_error": None,
+            "send_targets": sorted(others, key=lambda row: row["name"].lower()),
+            "comfy_up": tool_health.get("comfyui", False), "qwen_up": _qwen_up()}
+
+
+def _sketch_form(request, project, form: dict, error: str | None = None) -> HTMLResponse:
+    context = {"project": project, "sketch_form": form, "sketch_error": error,
+               "comfy_up": tool_health.get("comfyui", False), "qwen_up": _qwen_up()}
+    return templates.TemplateResponse(request, "_sketch_form.html", context)
+
+
+def _sketchbook_or_404(project_id: int):
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if project["type"] != SKETCHBOOK_TYPE:
+        raise HTTPException(status_code=404, detail="Not the Sketchbook")
+    return project
+
+
+def _sketch_or_404(project, image: str) -> dict:
+    sketch = sketchbook.find(Path(project["path"]), image)
+    if sketch is None:
+        raise HTTPException(status_code=404, detail="No such sketch")
+    return sketch
+
+
+
+# --- Publish panel (social projects, S3 step M3, Dan 2026-12-02) ----------------
+
+SOCIAL_TYPE = "social"
+SCHEDULE_STOPPED = "# Schedule run\n\nStopped before Metricool: the media could not be shared.\n"
+
+
+@app.post("/projects/{project_id}/posts/{name}/schedule", response_class=HTMLResponse)
+def schedule_post(request: Request, background: BackgroundTasks, project_id: int, name: str,
+                  digest: str = Form("")) -> Response:
+    """Schedule: Dan approves exactly the files he saw (their hashes went
+    into the form). The hub records that approval first, then starts the
+    schedule run (app/social_schedule.py) and goes to its run page."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        busy = _busy(conn, project_id)
+    if project["type"] != SOCIAL_TYPE:
+        raise HTTPException(status_code=404, detail="Not a social project")
+    package = next((p for p in social_post.find(Path(project["path"])) if p.name == name), None)
+    if package is None:
+        raise HTTPException(status_code=404, detail="No such post")
+    row = publish_record.row(package)
+    config = social_schedule.load_config()
+    if not row["can_schedule"]:
+        error = "It is already in Metricool." if row["scheduled"] else "Fix the problems first."
+    elif digest != row["digest"]:
+        error = "The files changed since this page was opened. Look them over again."
+    elif drive().status() != "connected":
+        error = "Connect Google Drive in Settings > Agents and tools first: Metricool takes media as links."
+    elif not config.brand_id:
+        error = "Set brand_id in config/metricool.yaml first."
+    elif config.agent not in adapters or not health.get(config.agent, False):
+        error = f"{config.agent} isn't available right now, and only it has the Metricool connector."
+    elif busy:
+        error = "This project already has a run in progress. Wait for it to finish."
+    else:
+        error = None
+    if error:
+        context = {"project": project, "post": row, "post_error": error}
+        return templates.TemplateResponse(request, "_publish_row.html", context)
+    posts = social_schedule.pending(
+        social_post.metricool_posts(package, {f: f for f in social_post.files(package)}), row["scheduled"])
+    publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
+    with closing(connect(settings.db_path)) as conn:
+        task_id = create_task(conn, project_id, f"Schedule {name} in Metricool",
+                              f"Schedule post {name}: {', '.join(row['to_send'])}.", "other", config.agent)
+        run_id = start_run(conn, task_id, config.agent, config.model)
+    background.add_task(_schedule_run, run_id, project_id, Path(project["path"]), package,
+                        row["scheduled"], config)
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+def _schedule_run(run_id: int, project_id: int, folder: Path, package, done: list[dict], config) -> None:
+    """The background job: share the media on Drive, run the agent with only
+    the Metricool tools, then record its result lines. Never retries."""
+    try:
+        links = social_schedule.share_media(package, drive())
+    except gdrive.DriveError as exc:
+        execute_run(settings.db_path, run_id, _Refused(config.agent, f"Google Drive: {exc}"),
+                    SCHEDULE_STOPPED, folder)
+        return
+    posts = social_schedule.pending(social_post.metricool_posts(package, links), done)
+    adapter = copy.copy(adapters[config.agent])
+    adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
+    adapter.model = config.model
+    adapter.run_args = config.run_args()
+    note = f"schedule run: {config.agent} with only {', '.join(config.tool_names())}"
+    execute_run(settings.db_path, run_id, adapter, social_schedule.brief(package.name, posts, config), folder, note)
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    found = social_schedule.results(run["stdout"] or "")
+    publish_record.add_results(package.folder, found, run_id, datetime.now(timezone.utc))
+    _rescan(project_id, folder)
+
+
+@dataclasses.dataclass
+class _Refused:
+    """Stands in for the agent when the run stops before it (exit code 1)."""
+    name: str
+    message: str
+
+    def run(self, brief: str, workdir: Path):
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=0,
+                         exit_code=1, stdout="", stderr=self.message)
+
+
+def _project_goal(project) -> str:
+    try:
+        data = yaml.safe_load((Path(project["path"]) / "project.yaml").read_text(encoding="utf-8"))
+        return str((data or {}).get("goal") or "")
+    except (OSError, yaml.YAMLError):
+        return ""
 
 
 @app.post("/projects/{project_id}/launch", response_class=HTMLResponse)
@@ -340,7 +644,7 @@ def preview_brief(
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         plan = _plan_task(conn, project, form)
-    context = {"project": project, **plan, **_task_context(form)}
+    context = {"project": project, **plan, **_task_context(form, project)}
     return templates.TemplateResponse(request, "_task.html", context)
 
 
@@ -375,12 +679,9 @@ def rewrite_tool_params(
         error = "Write what you want first."
     else:
         previous = _previous_params(project, followed) if followed and followed["agent"] == agent else ""
-        tool_help = (sys.modules[tools[agent].__class__.__module__].__doc__ or agent).strip()
+        tool_help = help_text(tools[agent])
         brief = tool_rewrite.rewrite_brief(agent, tool_help, previous, description)
-        qwen = copy.copy(adapters["ollama"])
-        qwen.model = run_model("ollama", CAPABILITIES_FILE)
-        qwen.run_timeout_s = run_timeout_s("ollama", CAPABILITIES_FILE)
-        result = run_with_lock(qwen, brief, Path(project["path"]))
+        result = _ask_qwen(brief, Path(project["path"]))
         try:
             if result.exit_code != 0:
                 raise ParamError(f"Qwen failed (exit code {result.exit_code}): {result.stderr.strip()[:300]}")
@@ -391,7 +692,7 @@ def rewrite_tool_params(
         plan = _plan_task(conn, project, form)
     if error:
         plan |= {"error": error, "command": None, "rewrite": False}
-    context = {"project": project, **plan, **_task_context(form)}
+    context = {"project": project, **plan, **_task_context(form, project)}
     return templates.TemplateResponse(request, "_task.html", context)
 
 
@@ -415,31 +716,51 @@ def send_task(
     }
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+    if not getattr(tools.get(agent), "in_plans", True) and request.headers.get("HX-Request") != "true":
+        raise HTTPException(status_code=403, detail="Run the installer from the hub's own pages")
+    run_id, plan = _start_task(background, project, form)
+    if run_id is None:
+        context = {"project": project, **plan, "brief": None, **_task_context(form, project)}
+        return templates.TemplateResponse(request, "_task.html", context)
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int | None, dict]:
+    """Create the task and start its run in the background: (run id, plan),
+    or (None, plan) with plan["error"] saying why not."""
+    project_id = project["id"]
+    title, description = form["title"], form["description"]
+    with closing(connect(settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
         if not plan["error"] and _busy(conn, project_id):
             plan["error"] = "This project already has a run in progress. Wait for it to finish."
         if plan["error"]:
-            context = {"project": project, **plan, "brief": None, **_task_context(form)}
-            return templates.TemplateResponse(request, "_task.html", context)
+            return None, plan
         route = plan["route"]
+        # Resolved before the run is recorded: a Recheck may reload recipes meanwhile.
+        runner = tools.get(route.agent) or adapters.get(route.agent)
+        if runner is None:
+            return None, plan | {"error": f"{route.agent} is gone (recipes.yaml changed?). Press Recheck."}
         # A tool gets the task's parameters (with the quality setting's), not a packed brief.
         text = plan["brief"].text if plan["brief"] is not None else plan["params"]
         follows = plan["followed"]["id"] if plan["followed"] is not None else None
-        task_id = create_task(conn, project_id, title, description, type, agent, follows)
+        task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
         run_id = start_run(conn, task_id, route.agent, plan["model"])
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     # A copy, so the settings for this run never leak into another.
-    adapter = copy.copy(tools.get(route.agent) or adapters[route.agent])
-    adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
+    adapter = copy.copy(runner)
+    adapter.run_timeout_s = (run_timeout_s(route.agent, CAPABILITIES_FILE) if route.agent in adapters
+                             else timeout_s(route.agent, CAPABILITIES_FILE))
     if route.agent in adapters:
         adapter.model = plan["model"]
         if _agent_tools_on(Path(project["path"])):
             mcp_config.refresh(Path(project["path"]))
             adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, Path(project["path"]))]
+        _grant_access(adapter, route.agent, project)
     background.add_task(
         _run_and_rescan, run_id, project_id, adapter, text, Path(project["path"]), note
     )
-    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+    return run_id, plan
 
 
 @app.post("/projects/{project_id}/pipeline", response_class=HTMLResponse)
@@ -459,11 +780,13 @@ async def run_pipeline(request: Request, background: BackgroundTasks, project_id
         if error:
             context = {"project": project, **context, "pipeline_error": error}
             return templates.TemplateResponse(request, "_pipeline.html", context)
+        # Every step's tool, resolved now: a Recheck may reload recipes meanwhile.
+        runners = {tool: _tool_for_run(tool) for tool, _ in steps}
         first_run_id = pipeline.start(conn, project_id, title, steps)
     folder = Path(project["path"])
     background.add_task(
         pipeline.finish, settings.db_path, project_id, folder, title, steps, first_run_id,
-        _tool_for_run, lambda: _rescan(project_id, folder),
+        lambda name: copy.copy(runners[name]), lambda: _rescan(project_id, folder),
     )
     return Response(headers={"HX-Redirect": f"/runs/{first_run_id}"})
 
@@ -499,7 +822,7 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
         brief = planner.planner_brief(
             description, dict(project), _plan_workers(project_type),
             config.rules_for(project["type"]), config.max_steps,
-            [asset["path"] for asset in list_assets(conn, project_id)][:60])
+            [asset["path"] for asset in list_assets(conn, project_id)][:60], list(config.capabilities))
         first_line = description.strip().splitlines()[0][:60]
         task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
                               config.task_type, AUTO)
@@ -576,7 +899,7 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
         if not plans.set_agent(folder, plan_id, number, picked):
             error = "That step can't be changed now."
     elif action == "run":
-        error = _run_one_step(background, project, plan_id, plan, number)
+        error = _run_one_step(background, project, plan_id, plan, number, _htmx(request))
     elif action == "reviewer":
         if not (plan["status"] == plans.ATTENTION and step["status"] == plans.FAILED and step.get("final")):
             error = "That step can't be changed now."
@@ -585,8 +908,9 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
         else:
             step["reviewer"], step["status"] = form["agent"], plans.PENDING
             step["note"] = f"{form['agent']} picked on the plan page, though it worked on this plan"
-            error = _start_plan(background, project, plan_id, plan)
+            error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request))
     elif plan["status"] == plans.DRAFT and action == "agent":
+        plans.unroute(step)
         step["worker"] = "agent"
         try:
             plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
@@ -598,15 +922,118 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
             error = str(exc)
     elif plan["status"] == plans.ATTENTION and step["status"] == plans.FAILED:
         if action == "agent":
+            plans.unroute(step)
             step["worker"], step["verdict"] = "agent", planner.OK
             step["note"] = "given to an agent after it failed (uses tokens)"
         if action == "retry" and picked:
             step["agent"] = picked
             step.pop("reviewer", None)
+        step.pop("install_tried", None)     # Retry may install again
         step["status"] = plans.SKIPPED if action == "skip" else plans.PENDING
-        error = _start_plan(background, project, plan_id, plan)
+        error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request))
     else:
         error = "That step can't be changed now."
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
+@app.post("/projects/{project_id}/plans/{plan_id}/install/{option_id}")
+def install_for_plan(request: Request, background: BackgroundTasks, project_id: int, plan_id: int,
+                     option_id: str) -> Response:
+    """The plan page's Install button (G3): run the installer for a free
+    catalog option this plan's steps need, as a run of this project."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if request.headers.get("HX-Request") != "true":    # only the plan page's button (htmx), not a cross-site form
+        raise HTTPException(status_code=403, detail="Install from the plan page")
+    plan = _plan_or_404(project, plan_id)
+    error = None
+    if option_id not in {offer["id"] for offer in _install_offers(plan).values()}:
+        error = f"{option_id} isn't offered for this plan now. Press Recheck."
+    else:
+        form = {"title": f"Install {option_id}", "description": f"id={option_id}", "type": "other",
+                "agent": "installer", "model": "", "follows": "", "quality": ""}
+        run_id, started = _start_task(background, project, form)
+        if run_id is not None:
+            return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+        error = started["error"]
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
+@app.post("/projects/{project_id}/plans/{plan_id}/research/{number}")
+def research_for_plan(request: Request, background: BackgroundTasks, project_id: int, plan_id: int,
+                      number: int) -> Response:
+    """Look for a free tool (G4, uses tokens): an agent searches the web for
+    what a `needs tool` step needs, and its proposals go to the notes."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if not _htmx(request):      # only the plan page's button, not a cross-site form
+        raise HTTPException(status_code=403, detail="Start it from the plan page")
+    plan = _plan_or_404(project, plan_id)
+    capability = _research_offers(plan).get(number) if plan["status"] == plans.DRAFT else None
+    if capability is None:
+        error = f"Step {number} has nothing to look for now. Press Recheck."
+    else:
+        run_id, error = _start_research(background, project, capability)
+        if run_id is not None:
+            return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
+@app.post("/projects/{project_id}/plans/{plan_id}/proposals/{key}", response_class=HTMLResponse)
+def accept_proposal(request: Request, project_id: int, plan_id: int, key: str) -> HTMLResponse:
+    """Accept a G4 proposal: it goes into config/tool_catalog_accepted.yaml
+    (checked: false, so never installed by itself) and the plan is checked
+    again, so its Install button can show."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if not _htmx(request):
+        raise HTTPException(status_code=403, detail="Accept it from the plan page")
+    plan = _plan_or_404(project, plan_id)
+    found = next((p for offers in _proposal_offers(project, plan).values() for p in offers
+                  if p["key"] == key), None)
+    error = None
+    if found is None:
+        error = "That proposal isn't on this plan now."
+    elif found["problems"]:
+        error = f"{found['id']} can't be accepted: {' '.join(found['problems'])}"
+    elif plan["status"] != plans.DRAFT:
+        error = "Accept it while the plan is a draft."
+    else:
+        try:
+            proposals.accept(found["entry"], found["capability"], toolfinder.ACCEPTED_FILE, plans.now())
+            plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
+            plans.write_plan(Path(project["path"]), plan_id, plan)
+        except (ValueError, OSError, planner.PlanError) as exc:
+            error = str(exc)
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
+@app.post("/projects/{project_id}/plans/{plan_id}/decline", response_class=HTMLResponse)
+async def decline_free_tool(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
+    form = await request.form()
+    return _set_declined(request, project_id, plan_id, "decline", str(form.get("capability", "")))
+
+
+@app.post("/projects/{project_id}/plans/{plan_id}/undecline", response_class=HTMLResponse)
+async def undecline_free_tool(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
+    form = await request.form()
+    return _set_declined(request, project_id, plan_id, "undecline", str(form.get("capability", "")))
+
+
+def _set_declined(request: Request, project_id: int, plan_id: int, choice: str, capability: str) -> HTMLResponse:
+    """Go on without the free option for a capability (G5, `decline`): its
+    steps fail with paid-service advice instead of blocking the plan; `undecline`
+    takes that back. Draft plans only, from the plan page."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if not _htmx(request):
+        raise HTTPException(status_code=403, detail="Choose it on the plan page")
+    _plan_or_404(project, plan_id)
+    error = plans.set_declined(Path(project["path"]), plan_id, project_id, capability, choice == "decline")
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
     return templates.TemplateResponse(request, "_plan.html", context)
 
@@ -626,7 +1053,9 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
             plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
         except planner.PlanError as exc:
             error = str(exc)
-        blocked = [s for s in plan["steps"] if s["verdict"] == planner.BLOCKED]
+        blocked = [s for s in plan["steps"] if s["status"] not in plans.FINISHED_OK and (
+                   s["verdict"] == planner.BLOCKED or (s["verdict"] == planner.NEEDS and not s.get("install")
+                                                      and not _fails_with_advice(plan, s)))]
         if not error and blocked:
             error = ("Some steps can't run now: "
                      + "; ".join(f"step {s['number']}: {s['note']}" for s in blocked)
@@ -634,13 +1063,14 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
         for step in plan["steps"]:      # a step run alone that failed runs again
             if step["status"] == plans.FAILED:
                 step["status"] = plans.PENDING
+            step.pop("install_tried", None)     # one automatic install try per run
         if not error and not any(s["status"] == plans.PENDING for s in plan["steps"]):
             error = "The plan has no steps to run."
         if error:
-            plans.write_plan(folder, plan_id, plan)
+            plans.write_keeping_declined(folder, plan_id, project_id, plan)
         else:
             plan["approved_at"] = plans.now()
-            error = _start_plan(background, project, plan_id, plan)
+            error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request))
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
     return templates.TemplateResponse(request, "_plan.html", context)
 
@@ -746,7 +1176,9 @@ def remove_project(request: Request, project_id: int, delete_folder: str = Form(
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         error = None
-        if _busy(conn, project_id):
+        if is_standing(load_types(TYPES_DIR).get(project["type"])):
+            error = f"{project['name']} is a standing project; the hub keeps it."
+        elif _busy(conn, project_id):
             error = "This project has a run in progress. Wait for it to finish."
         else:
             try:
@@ -794,17 +1226,23 @@ def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
 @app.post("/health/recheck", response_class=HTMLResponse)
 def recheck_health(request: Request) -> HTMLResponse:
     """Run the adapter and tool checks again, then return the header list for htmx."""
+    global tools, tool_health
     health.update(check_health(adapters))
-    tool_health.update(check_tools(tools))
+    # recipes.yaml edits apply on Recheck: a whole new registry and health,
+    # swapped in together, so a request never sees half of either.
+    reloaded = reload_recipes(tools, CAPABILITIES_FILE)
+    tools, tool_health = reloaded, check_tools(reloaded)
     context = {"health": health, "tool_health": tool_health}
     return templates.TemplateResponse(request, "_health.html", context)
 
 
-SETTINGS_TABS = {"general": "General", "agents": "Agents and tools", "project": "This project"}
+SETTINGS_TABS = {"general": "General", "agents": "Agents and tools", "tools": "Tools & disk",
+                 "project": "This project"}
 
 
 @app.get("/settings", response_class=HTMLResponse)
-def settings_page(request: Request, tab: str = "general", project: int | None = None) -> HTMLResponse:
+def settings_page(request: Request, tab: str = "general", project: int | None = None,
+                  gdrive: str = "") -> HTMLResponse:
     """The hub's settings (v0.4 L3), in tabs: General, Agents and tools, and
     This project (Agent tools, Delete) when opened from a project."""
     row = None
@@ -817,9 +1255,63 @@ def settings_page(request: Request, tab: str = "general", project: int | None = 
     context = {"tab": tab, "tabs": tabs, "project": row,
                "current_project_id": row["id"] if row else None,
                "close_with_browser_saved": _close_with_browser_saved()}
+    if tab == "agents":
+        context |= {"gdrive_status": drive().status(), "gdrive_message": gdrive,
+                    "gdrive_client_file": drive().client_file, "gdrive_folder": drive().folder}
+    if tab == "tools":
+        context |= _inventory_context()
     if tab == "project":
         context |= _agent_tools_context(row)
+        context["standing"] = is_standing(load_types(TYPES_DIR).get(row["type"]))
     return _page(request, "settings.html", context)
+
+
+# --- Google Drive (S3 step M1, Dan 2026-12-02) ----------------------------------
+
+_drive = None
+
+
+def drive() -> gdrive.Drive:
+    """The hub's Drive helper; one per process, so a sign-in's state survives
+    until Google sends the browser back."""
+    global _drive
+    data_dir = settings.db_path.parent / "gdrive"
+    if _drive is None or _drive.data_dir != data_dir:
+        _drive = gdrive.Drive(data_dir, gdrive.folder_name())
+    return _drive
+
+
+@app.get("/settings/gdrive/connect")
+def gdrive_connect(request: Request) -> Response:
+    """Send the browser to Google to connect Drive; it comes back to the callback."""
+    redirect = str(request.url_for("gdrive_callback"))
+    try:
+        url = drive().sign_in_url(redirect)
+    except gdrive.DriveError as exc:
+        return _gdrive_back(str(exc))
+    return Response(status_code=303, headers={"Location": url})
+
+
+@app.get("/settings/gdrive/callback", name="gdrive_callback")
+def gdrive_callback(state: str = "", code: str = "", error: str = "") -> Response:
+    if error or not code:
+        return _gdrive_back(f"Google Drive was not connected ({error or 'no code'}).")
+    try:
+        drive().finish_sign_in(state, code)
+    except gdrive.DriveError as exc:
+        return _gdrive_back(str(exc))
+    return _gdrive_back("Google Drive is connected.")
+
+
+@app.post("/settings/gdrive/disconnect")
+def gdrive_disconnect() -> Response:
+    drive().disconnect()
+    return _gdrive_back("Google Drive is disconnected. Files already shared stay on Drive.")
+
+
+def _gdrive_back(message: str) -> Response:
+    query = urllib.parse.urlencode({"tab": "agents", "gdrive": message})
+    return Response(status_code=303, headers={"Location": f"/settings?{query}#gdrive"})
 
 
 @app.post("/settings/close-with-browser", response_class=HTMLResponse)
@@ -887,6 +1379,7 @@ def _busy(conn, project_id: int) -> bool:
 
 
 def _page(request: Request, template: str, context: dict) -> HTMLResponse:
+    context["disk_low"] = _disk_low()
     context["theme"] = settings.default_theme
     context["asset_version"] = ASSET_VERSION
     context["themes"] = _themes()
@@ -924,7 +1417,7 @@ def _projects_context(conn, form: dict | None = None, error: str | None = None) 
     return {
         "has_projects": bool(list_projects(conn)),
         "created": None,
-        "types": load_types(TYPES_DIR).values(),
+        "types": addable_types(load_types(TYPES_DIR)),
         "form": form or {},
         "error": error,
         "import_form": {},
@@ -932,16 +1425,33 @@ def _projects_context(conn, form: dict | None = None, error: str | None = None) 
     }
 
 
-def _task_context(form: dict) -> dict:
+def _task_context(form: dict, project) -> dict:
+    allowed = [name for name in tools if _tool_allowed(project, name)]
     return {
         "form": form,
         "task_types": TASK_TYPES,
         "agents": [AUTO, *adapters],
-        "tools": list(tools),
+        "tools": allowed,
+        "nudge": _tool_nudge(form, project, allowed),
         "quality_positions": quality.POSITIONS,
         "quality_default": quality.load(QUALITY_FILE).default,
         **_model_field_context(form.get("agent", AUTO), form.get("model", "")),
     }
+
+
+def _tool_nudge(form: dict, project, allowed: list[str]) -> dict | None:
+    """With the agent on auto, a hint when the planner's keyword rules say
+    the task looks like a job for a tool this project may run, and it is up:
+    {"tool", "word"}. Only a tool the hub may run (as on the preview). Only
+    a hint; nothing switches by itself."""
+    if form.get("agent", AUTO) != AUTO:
+        return None
+    text = form.get("title", "") + "\n" + form.get("description", "")
+    rules = planner.load_config().rules_for(project["type"])
+    usable = [rule for rule in rules if rule.worker in allowed and tool_health.get(rule.worker)
+              and "hub" in _drivers(project, rule.worker)]
+    found = planner.suggest_worker(text, usable)
+    return {"tool": found[0], "word": found[1]} if found else None
 
 
 def _model_field_context(agent: str, chosen: str) -> dict:
@@ -1029,6 +1539,9 @@ def _plan_task(conn, project, form: dict) -> dict:
     if not folder.is_dir():
         return plan | {"error": f"The project folder is missing: {folder}"}
     if form["agent"] in tools:
+        if not _tool_allowed(project, form["agent"]):
+            return plan | {"error": f"{form['agent']} is a recipe this project's type doesn't list "
+                                    "(add it to the type's tools: to use it here)."}
         return plan | _plan_tool(form, folder, plan["quality"])
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     route = pick_agent(form["agent"], form["type"], project_type, load_routing(ROUTING_FILE),
@@ -1073,6 +1586,15 @@ def _plan_tool(form: dict, folder: Path, position: str) -> dict:
     return {"route": route, "command": command, "params": params}
 
 
+def _ask_qwen(brief: str, folder: Path):
+    """Qwen's answer to a brief, run here and now (it waits for the
+    one-heavy-job lock). Not a run: nothing is recorded or committed."""
+    qwen = copy.copy(adapters["ollama"])
+    qwen.model = run_model("ollama", CAPABILITIES_FILE)
+    qwen.run_timeout_s = run_timeout_s("ollama", CAPABILITIES_FILE)
+    return run_with_lock(qwen, brief, folder)
+
+
 def _qwen_up() -> bool:
     return bool(health.get("ollama")) and "ollama" in adapters
 
@@ -1092,14 +1614,18 @@ def _pipeline_context(project, form: dict | None = None) -> dict:
     """The project type's pipeline steps for the project page; empty for a
     type without one."""
     project_type = load_types(TYPES_DIR).get(project["type"], {})
-    steps = pipeline.load_steps(project_type, tools, tool_health,
-                                lambda tool: can_drive(tool, CAPABILITIES_FILE))
+    steps = pipeline.load_steps(project_type, tools, tool_health, lambda tool: _drivers(project, tool))
     return {"pipeline_steps": steps, "pipeline_form": form or {}, "pipeline_error": None}
 
 
 def _has_printer(project) -> bool:
     """A project whose type lists the printer, and the printer tool exists."""
     return "printer" in tools and "printer" in (load_types(TYPES_DIR).get(project["type"], {}).get("tools") or [])
+
+
+def _grant_access(adapter, agent: str, project) -> None:
+    """Give the run the project's extra folders and commands (config/access.yaml)."""
+    adapter.run_args = access.extend(agent, adapter.run_args, access.for_project(project["name"]))
 
 
 def _agent_tools_on(folder: Path) -> bool:
@@ -1111,8 +1637,8 @@ def _agent_tools_on(folder: Path) -> bool:
 
 def _agent_tools_context(project) -> dict:
     """The Agent tools panel: on or off, and which tools each agent gets."""
-    names = list(tools)
-    drivers = {name: can_drive(name, CAPABILITIES_FILE) for name in names}
+    names = [name for name, tool in tools.items() if not getattr(tool, "hub_only", False)]
+    drivers = {name: _drivers(project, name) for name in names}
     per_agent = {agent: [name for name in names if agent in drivers[name]]
                  for agent in adapters if mcp_config.agent_args(agent, Path(project["path"]))}
     return {"agent_tools_on": _agent_tools_on(Path(project["path"])),
@@ -1149,7 +1675,7 @@ def _pipeline_error(conn, project, all_steps, steps: list[tuple[str, str]]) -> s
 def _tool_for_run(name: str):
     """A copy of the tool with its time limit, so a run's settings never leak."""
     tool = copy.copy(tools[name])
-    tool.run_timeout_s = run_timeout_s(name, CAPABILITIES_FILE)
+    tool.run_timeout_s = timeout_s(name, CAPABILITIES_FILE)
     return tool
 
 
@@ -1236,17 +1762,35 @@ def _plan_or_404(project, plan_id: int) -> dict:
     return plan
 
 
-def _hub_tools() -> dict[str, list[str]]:
-    """Each tool's can_drive."""
-    return {name: can_drive(name, CAPABILITIES_FILE) for name in tools}
+def _hub_tools(project=None) -> dict[str, list[str]]:
+    """Each tool's can_drive, for plans; with a project, a recipe its type
+    doesn't list gets none, so plans can't run it there. A tool kept out of
+    plans (`in_plans = False`, the installer) gets none either."""
+    return {name: [] if not getattr(tool, "in_plans", True)
+            else can_drive(name, CAPABILITIES_FILE) if project is None else _drivers(project, name)
+            for name, tool in tools.items()}
+
+
+def _drivers(project, name: str) -> list[str]:
+    """Who may run the tool in this project: its can_drive, or nobody for a
+    recipe the project's type doesn't list."""
+    return can_drive(name, CAPABILITIES_FILE) if _tool_allowed(project, name) else []
+
+
+def _tool_allowed(project, name: str) -> bool:
+    """A recipe may run the project's own scripts, so it is offered only in
+    projects whose type lists it in `tools:`. Python tools: always."""
+    if not getattr(tools.get(name), "is_recipe", False):
+        return True
+    return name in (load_types(TYPES_DIR).get(project["type"], {}).get("tools") or [])
 
 
 def _plan_workers(project_type: dict) -> dict[str, str]:
     """The tools a plan may use, with what each does (its module docstring):
     the hub-run tools the project type lists (all of them when it lists none)."""
-    listed = set(project_type.get("tools") or tools)
+    listed = set(project_type.get("tools") or [n for n in tools if not getattr(tools[n], "is_recipe", False)])
     drivers = _hub_tools()
-    return {name: (sys.modules[type(tool).__module__].__doc__ or name).strip()
+    return {name: help_text(tool)
             for name, tool in tools.items() if name in listed and "hub" in drivers[name]}
 
 
@@ -1254,12 +1798,263 @@ def _plan_checker(project):
     """check_plan with this hub's tools, health and the type's rules."""
     config = planner.load_config()
     rules = config.rules_for(project["type"])
-    drivers = _hub_tools()
+    drivers = _hub_tools(project)
 
     def check(raw: list[dict]) -> list:
-        return planner.check_plan(raw, tool_health, drivers, health.get("ollama", False),
-                                  config.max_steps, rules)
+        steps = planner.check_plan(raw, tool_health, drivers, health.get("ollama", False),
+                                   config.max_steps, rules, config.capabilities)
+        routed = _route_installed(steps, raw, Path(project["path"]), drivers)
+        if routed is not None:      # a needed tool is installed now: check those steps as its steps
+            routed_raw, uses = routed
+            steps = planner.check_plan(routed_raw, tool_health, drivers, health.get("ollama", False),
+                                       config.max_steps, rules, config.capabilities)
+            for step in steps:      # kept, so a recheck starts again from what was asked
+                if step.number in uses:
+                    step.uses, step.given_input = uses[step.number]
+        _add_finder_notes(steps, Path(project["path"]), drivers)
+        return steps
     return check
+
+
+def _needs_finder(folder: Path):
+    """(catalog, finder settings, workflow_found) for a project's needs steps."""
+    comfyui = tools.get("comfyui")
+    folders = [folder / "workflows", *getattr(comfyui, "workflow_dirs", [])]
+
+    def workflow_found(name: str) -> bool:
+        return comfyui is not None and any(toolfinder.is_file(f / f"{name}.json") for f in folders)
+    return toolfinder.load_catalog(), toolfinder.load_settings(), workflow_found
+
+
+def _installed_route(found, drivers: dict) -> tuple[str, str] | None:
+    """(worker, parameters) when the catalog option for a need is installed,
+    ready, and what it `becomes` is a tool that is up and the hub may run."""
+    if found.kind != toolfinder.INSTALLED or found.option.not_ready or found.missing_workflow:
+        return None
+    worker, params = toolfinder.becomes_of(found.option)
+    if worker not in tools or not tool_health.get(worker) or "hub" not in drivers.get(worker, []):
+        return None
+    return worker, params
+
+
+def _param_line(line: str) -> bool:
+    """A `name=value` line, by the tools' own rule (app/tools/base.parse_params)."""
+    name, sep, _ = line.strip().partition("=")
+    name = name.strip()
+    return bool(sep and name and name.replace("_", "").isalnum())
+
+
+def _with_params(params: str, given: str) -> str:
+    """The option's parameters, then the step's own; the step's win. A step
+    written as plain text (the planner describes a `needs` step in words,
+    G6) gives that text as the prompt."""
+    if given.strip() and not any(_param_line(line) for line in given.splitlines()):
+        given = "prompt=" + " ".join(given.split())
+    names = {line.split("=", 1)[0].strip() for line in given.splitlines() if "=" in line}
+    extra = [line for line in params.splitlines() if line.split("=", 1)[0].strip() not in names]
+    return "\n".join([*extra, given] if given else extra)
+
+
+def _route_installed(steps: list, raw: list[dict], folder: Path,
+                     drivers: dict) -> tuple[list[dict], dict[int, tuple[str, str]]] | None:
+    """raw with each `needs` step whose tool is now installed given to that
+    tool (G3b), and for each such step number (option id, its own input);
+    None if there is none."""
+    needing = [s for s in steps if s.verdict == planner.NEEDS and s.needs and s.number <= len(raw)]
+    if not needing:
+        return None
+    catalog, finder, workflow_found = _needs_finder(folder)
+    routed, uses = [dict(entry) for entry in raw], {}
+    for step in needing:
+        found = toolfinder.resolve(step.needs, catalog, finder, toolfinder.machine, workflow_found)
+        route = _installed_route(found, drivers)
+        if route is not None:
+            entry = routed[step.number - 1]
+            given = str(entry.get("input") or "")
+            entry["worker"], entry["input"] = route[0], _with_params(route[1], given)
+            uses[step.number] = (found.option.id, given)
+    return (routed, uses) if uses else None
+
+
+def _auto_reasons(found, drivers: dict, workflow_found) -> list[str]:
+    """Why the hub won't install a need's free option by itself (G3b); empty
+    when it will: it fits, passes every `auto_install` rule, the installer
+    is up, and what it `becomes` could then run here."""
+    if found.kind != toolfinder.FREE_FIT:
+        return ["no free option fits this machine"]
+    reasons = toolfinder.auto_reasons(found.option, toolfinder.load_auto_rules(), toolfinder.load_settings())
+    if not tool_health.get("installer"):
+        reasons.append("the installer isn't up")
+    worker, _ = toolfinder.becomes_of(found.option)
+    if worker not in tools or not tool_health.get(worker) or "hub" not in drivers.get(worker, []):
+        reasons.append(f"{worker or 'the tool it becomes'} isn't up or isn't allowed in this project")
+    workflow = toolfinder.workflow_of(found.option)
+    if workflow and not workflow_found(workflow):
+        reasons.append(f"its workflow {workflow} isn't in ComfyUI's workflow folders")
+    return reasons
+
+
+def _auto_option(found, drivers: dict, workflow_found):
+    """The option the hub installs by itself for a need (G3b), or None."""
+    return None if _auto_reasons(found, drivers, workflow_found) else found.option
+
+
+def _install_offers(plan: dict) -> dict[int, dict]:
+    """For each pending `needs tool` step with a free catalog option that fits
+    this machine: the Install button (G3) and why it isn't automatic."""
+    needing = [s for s in plan["steps"] if s["verdict"] == planner.NEEDS and s.get("needs")
+               and s["status"] == plans.PENDING]
+    if not needing or not tool_health.get("installer"):
+        return {}
+    catalog, finder_settings = toolfinder.load_catalog(), toolfinder.load_settings()
+    rules = toolfinder.load_auto_rules()
+    offers = {}
+    for step in needing:
+        found = toolfinder.resolve(step["needs"], catalog, finder_settings, toolfinder.machine)
+        if found.kind == toolfinder.FREE_FIT:
+            option = found.option
+            offers[step["number"]] = {
+                "id": option.id,
+                "label": f"Install {option.id} (free, {option.size_gb:g} GB, {option.licence or 'licence unknown'})",
+                "why": toolfinder.auto_reasons(option, rules, finder_settings),
+            }
+    return offers
+
+
+def _declinable(plan: dict) -> dict[int, str]:
+    """For each pending `needs tool` step that blocks the plan because a free
+    option fits (or is installed but can't run yet), and not declined: that
+    option's id, for Go on without it (G5). The installer's health doesn't
+    matter: declining needs no install."""
+    catalog, finder = toolfinder.load_catalog(), toolfinder.load_settings()
+    offers = {}
+    for step in plan["steps"]:
+        if (step["verdict"] == planner.NEEDS and step.get("needs") and step["status"] == plans.PENDING
+                and not _fails_with_advice(plan, step)):
+            found = toolfinder.resolve(step["needs"], catalog, finder, toolfinder.machine)
+            if found.kind in (toolfinder.FREE_FIT, toolfinder.INSTALLED):
+                offers[step["number"]] = found.option.id
+    return offers
+
+
+def _research_offers(plan: dict) -> dict[int, str]:
+    """For each pending `needs tool` step whose catalog has no free option
+    that fits or is installed: what an agent could look for (G4). Only
+    while Claude Code, the agent that can search the web, is up."""
+    if research.AGENT not in _agents_up():
+        return {}
+    catalog, finder = toolfinder.load_catalog(), toolfinder.load_settings()
+    offers = {}
+    for step in plan["steps"]:
+        if step["verdict"] == planner.NEEDS and step.get("needs") and step["status"] == plans.PENDING:
+            found = toolfinder.resolve(step["needs"], catalog, finder, toolfinder.machine)
+            if found.kind in (toolfinder.NONE, toolfinder.NO_FIT):
+                offers[step["number"]] = step["needs"]
+    return offers
+
+
+def _proposal_offers(project, plan: dict) -> dict[int, list[dict]]:
+    """For each pending `needs tool` step: the proposals in the project's
+    notes for what it needs, not in the catalog yet, each with its problems."""
+    needing = {s["number"]: s["needs"] for s in plan["steps"]
+               if s["verdict"] == planner.NEEDS and s.get("needs") and s["status"] == plans.PENDING}
+    if not needing:
+        return {}
+    found = proposals.read_notes(Path(project["path"]) / research.NOTES)
+    if not found:
+        return {}
+    catalog = toolfinder.load_catalog()
+    known = {option.id for options in catalog.values() for option in options}
+    offers = {}
+    for number, capability in needing.items():
+        for proposal in found:
+            entry = proposal.entry
+            if proposal.capability != capability or entry.get("id") in known:
+                continue
+            files = entry.get("files") if isinstance(entry.get("files"), list) else []
+            size = sum(f["size_gb"] for f in files if isinstance(f, dict)
+                       and proposals.is_number(f.get("size_gb")) and f["size_gb"] > 0)
+            offers.setdefault(number, []).append({
+                "key": proposal.key, "id": str(entry.get("id")), "capability": capability, "entry": entry,
+                "what": str(entry.get("what") or ""), "licence": str(entry.get("licence") or "unknown"),
+                "source": str(entry.get("source") or ""), "size_gb": size, "run_id": proposal.run_id,
+                "problems": proposals.check(entry, catalog),
+            })
+    return offers
+
+
+def _start_research(background: BackgroundTasks, project, capability: str) -> tuple[int | None, str | None]:
+    """Start a G4 research run in the project: (run id, None) or (None, why not)."""
+    adapter = adapters.get(research.AGENT)
+    if adapter is None or research.AGENT not in _agents_up():
+        return None, "Claude Code isn't available now, and it is the agent that can search the web."
+    finder, rules = toolfinder.load_settings(), toolfinder.load_auto_rules()
+    model = research.load_settings().model
+    folder = Path(project["path"])
+    catalog = toolfinder.load_catalog()
+    text = research.brief(capability, toolfinder.machine(finder.comfyui_models), finder.min_free_gb,
+                          rules.licences, catalog)
+    with closing(connect(settings.db_path)) as conn:
+        if _busy(conn, project["id"]):
+            return None, "This project already has a run in progress. Wait for it to finish."
+        task_id = create_task(conn, project["id"], f"Look for a free tool: {capability}",
+                              f"G4 research for {capability}", "other", research.AGENT, None)
+        run_id = start_run(conn, task_id, research.AGENT, model)
+    runner = research.adapter_for(adapter, model, run_timeout_s(research.AGENT, CAPABILITIES_FILE))
+    background.add_task(_research_and_record, run_id, runner, text, folder, capability)
+    return run_id, None
+
+
+def _research_and_record(run_id: int, runner, text: str, folder: Path, capability: str) -> None:
+    """The background job: the research run, then its proposals in the notes."""
+    execute_run(settings.db_path, run_id, runner, text, folder,
+                f"G4 research for {capability}: web search and fetch only, no file edits")
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+        if run is not None:
+            plans.rest_if_limited(run, load_routing(ROUTING_FILE)["rest_minutes"])
+    if run is not None and run["exit_code"] == 0 and folder.is_dir():
+        research.record(run["stdout"] or "", capability, run_id, toolfinder.load_catalog(),
+                        folder / research.NOTES, plans.now())
+
+
+def _add_finder_notes(steps: list, folder: Path, drivers: dict) -> None:
+    """A step that needs a tool nobody here has gets what the catalog says
+    (G2): installed already, a free option to install, why the free ones
+    don't fit, or the paid ones. Advice only; nothing is installed."""
+    needing = [s for s in steps if s.verdict == planner.NEEDS and s.needs]
+    if not needing:
+        return
+    catalog, finder_settings, workflow_found = _needs_finder(folder)
+    for step in needing:
+        found = toolfinder.resolve(step.needs, catalog, finder_settings, toolfinder.machine, workflow_found)
+        step.note += f" Catalog: {found.note(step.needs)}."
+        step.no_free = found.kind in (toolfinder.NONE, toolfinder.NO_FIT)
+        auto = _auto_option(found, drivers, workflow_found)
+        if auto is not None:
+            step.install = auto.id
+            step.note += f" The hub installs {auto.id} by itself when this step runs ({auto.size_gb:g} GB, free)."
+        target = _disk_short_target(found, catalog.get(step.needs, []), finder_settings)
+        if target is not None:
+            freeable = inventory.freeable_gb(inventory.load(_inventory_file())[1], on=target)
+            if freeable >= 0.1:
+                step.note += (f" Removing the unused, superseded and orphan items in Settings >"
+                              f" Tools & disk would free {freeable:.1f} GB.")
+
+
+def _disk_short_target(found, options: list, finder_settings) -> Path | None:
+    """The install folder of the first free option that doesn't fit only
+    because of disk space (None if none does, or it has no folder)."""
+    if found.kind != toolfinder.NO_FIT:
+        return None
+    for option in options:
+        folder = toolfinder.target(option, finder_settings) if option.free else None
+        if folder is None:
+            continue
+        reasons = toolfinder.fits(option, toolfinder.machine(folder), finder_settings.min_free_gb)
+        if reasons and all("kept free" in why for why in reasons):
+            return folder
+    return None
 
 
 def _route_agent_step(project, task_type: str, exclude: frozenset | set = frozenset(),
@@ -1330,13 +2125,19 @@ def _rows_from_form(form: dict) -> list[dict]:
             "task_type": form.get(f"task_type_{key}", ""),
             "final": form.get(f"final_{key}") == "1",
             "agent": form.get(f"agent_{key}", ""),
+            "needs": form.get(f"needs_{key}", ""),
             "delete": bool(form.get(f"delete_{key}")),
         })
     return rows
 
 
+def _htmx(request: Request) -> bool:
+    """A request from the hub's own page (htmx), not a cross-site form."""
+    return request.headers.get("HX-Request") == "true"
+
+
 def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict,
-                  number: int) -> str | None:
+                  number: int, htmx: bool) -> str | None:
     """Run one step of a draft (v0.4 W4): checked again first, and only
     once the steps it waits for are done. Why not, or None."""
     if plan["status"] != plans.DRAFT:
@@ -1345,23 +2146,30 @@ def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict
         plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
     except planner.PlanError as exc:
         return str(exc)
-    plans.write_plan(Path(project["path"]), plan_id, plan)
+    plans.write_keeping_declined(Path(project["path"]), plan_id, project["id"], plan)
     step = next((s for s in plan["steps"] if s["number"] == number), None)
     waits = plans.can_run_alone(plan, step) if step else []
     if waits:
         return f"Step {number} waits for step {', '.join(map(str, waits))}. Run that first."
     if waits is not None:
-        note = f": {step['note']}" if step and step["verdict"] == planner.BLOCKED else ""
+        note = f": {step['note']}" if step and step["verdict"] in (planner.BLOCKED, planner.NEEDS) else ""
         return f"Step {number} can't run now{note}."
     step["status"] = plans.PENDING
-    return _start_plan(background, project, plan_id, plan, single=number)
+    step.pop("install_tried", None)
+    return _start_plan(background, project, plan_id, plan, single=number, htmx=htmx)
 
 
 def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
-                single: int | None = None) -> str | None:
+                single: int | None = None, htmx: bool = False) -> str | None:
     """Mark the plan running and start it in the background; why not, or
-    None. With `single`, only that step runs and the plan stays a draft."""
+    None. With `single`, only that step runs and the plan stays a draft.
+    A step that installs a tool by itself (G3b) starts only from the plan
+    page (`htmx`), never from a cross-site form."""
     folder = Path(project["path"])
+    installs = [s for s in plan["steps"] if s.get("install") and s["status"] == plans.PENDING
+                and (single is None or s["number"] == single)]
+    if installs and not htmx:
+        return "A step here installs a tool by itself: start it from the plan page."
     with closing(connect(settings.db_path)) as conn:
         if project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"]):
             return "This project already has a run in progress. Wait for it to finish."
@@ -1370,7 +2178,8 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
     plan["status"] = plans.RUNNING
     if single is not None:
         plan["single"] = single
-    plans.write_plan(folder, plan_id, plan)
+    if not plans.start_unchanged(folder, plan_id, project["id"], plan):
+        return "The plan changed meanwhile (a free tool was declined or taken back). Check it and start it again."
     background.add_task(plans.finish, settings.db_path, project["id"], folder, plan_id,
                         lambda step, plan: _prepare_step(project, step, plan),
                         lambda: _rescan(project["id"], folder),
@@ -1382,10 +2191,15 @@ def _prepare_step(project, step: dict, plan: dict):
     """What runs a plan step: (runner, text, asked, agent, model, note)."""
     folder = Path(project["path"])
     worker = step["worker"]
+    if worker == planner.NO_WORKER and step.get("needs"):
+        return _prepare_needs_step(project, step, plan)
     settings_quality = quality.load(QUALITY_FILE)
     position = settings_quality.pick(plan.get("quality"))
+    if worker not in (planner.AGENT, planner.OLLAMA) and worker not in tools:
+        # A tool step never falls through to an agent (that would spend tokens).
+        raise plans.StepError(f"{worker} is not a hub tool any more (recipes.yaml changed?); press Recheck")
     if worker in tools:
-        route = pick_tool(worker, tool_health, can_drive(worker, CAPABILITIES_FILE))
+        route = pick_tool(worker, tool_health, _drivers(project, worker))
         if route.agent is None:
             raise plans.StepError(route.reason)
         params = settings_quality.tool_params(worker, step["input"], position)
@@ -1435,6 +2249,7 @@ def _prepare_step(project, step: dict, plan: dict):
     if _agent_tools_on(folder):
         mcp_config.refresh(folder)
         adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, folder)]
+    _grant_access(adapter, route.agent, project)
     notes = [route.reason, *route.skipped, f"quality: {position}"]
     if authors and step.get("final"):
         notes.append(f"not {', '.join(sorted(authors))}: they worked on this plan")
@@ -1443,6 +2258,50 @@ def _prepare_step(project, step: dict, plan: dict):
     elif picked == route.agent:
         notes.append(f"{'reviewer' if step.get('final') else route.agent} picked on the plan page")
     return adapter, brief.text, AUTO, route.agent, model, "; ".join(notes)
+
+
+def _declined(plan: dict, step: dict) -> bool:
+    """Dan chose to go on without the free option for what this step needs (G5)."""
+    return bool(step.get("needs")) and step["needs"] in plan.get("declined", [])
+
+
+def _fails_with_advice(plan: dict, step: dict) -> bool:
+    """A `needs tool` step that will fail with paid-service advice (G5), not block."""
+    return bool(step.get("no_free")) or _declined(plan, step)
+
+
+def _prepare_needs_step(project, step: dict, plan: dict):
+    """A step that needs a tool (G3b): if its catalog option is installed and
+    ready, it becomes that tool's step; else, once per run of the plan, the
+    installer runs first (the rules are checked again now), and the step is
+    prepared again after it."""
+    catalog, finder, workflow_found = _needs_finder(Path(project["path"]))
+    found = toolfinder.resolve(step["needs"], catalog, finder, toolfinder.machine, workflow_found)
+    drivers = _hub_tools(project)
+    route = _installed_route(found, drivers)
+    if route is not None:
+        step["uses"], step["given_input"] = found.option.id, step["input"]
+        step["worker"], step["input"] = route[0], _with_params(route[1], step["input"])
+        step["verdict"], step["note"] = planner.OK, f"uses {found.option.id}, installed"
+        return _prepare_step(project, step, plan)
+    if step.get("install_tried"):
+        raise plans.StepError(f"{step['install_tried']} was installed, but this step still has no worker: "
+                              f"{found.note(step['needs'])}")
+    declined = _declined(plan, step)
+    if declined or found.kind in (toolfinder.NONE, toolfinder.NO_FIT):     # G5: no free way
+        raise plans.StepError(toolfinder.paid_advice(step["needs"], found, declined))
+    reasons = _auto_reasons(found, drivers, workflow_found)
+    if not reasons and found.option.id != step.get("install"):
+        reasons = [f"the catalog now offers {found.option.id}, not {step.get('install') or 'an install'}"]
+    if reasons:
+        why = ", ".join(reasons) if found.kind == toolfinder.FREE_FIT else found.note(step["needs"])
+        raise plans.StepError(f"needs a tool for {step['needs']}, and it can't be installed by itself now: "
+                              f"{why}. Install it from the plan page, or pick a worker")
+    option = found.option
+    step["phase"], step["install_tried"] = "install", option.id
+    # action=auto: the installer checks the rules again under its lock (the day's limit may have filled)
+    return (_tool_for_run("installer"), f"id={option.id}\naction=auto", "installer", "installer", None,
+            f"installs {option.id} first (automatic install, {option.size_gb:g} GB, free)")
 
 
 def _prepare_qwen_step(step: dict, folder: Path, assets):
@@ -1470,6 +2329,14 @@ def _plan_page_context(project, plan_id: int) -> dict:
     with closing(connect(settings.db_path)) as conn:
         given = _plan_agents(conn, plan)
     for step in plan["steps"]:
+        if step["worker"] == planner.NO_WORKER:
+            if step.get("needs") and _fails_with_advice(plan, step):
+                costs[step["number"]] = "no free tool: fails with paid-service advice (no tokens)"
+            elif step.get("install"):
+                costs[step["number"]] = f"will install {step['install']} first (free), then no tokens"
+            else:
+                costs[step["number"]] = "no worker yet"
+            continue
         if step["worker"] != "agent":
             costs[step["number"]] = "no tokens"
             continue
@@ -1500,16 +2367,206 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "plan_id": plan_id,
         "plan": plan,
         "costs": costs,
+        "installs": _install_offers(plan),
+        "declined": plan.get("declined", []),
+        "declinable": _declinable(plan) if plan["status"] == plans.DRAFT else {},
+        "research": _research_offers(plan) if plan["status"] == plans.DRAFT else {},
+        "proposals": _proposal_offers(project, plan) if plan["status"] == plans.DRAFT else {},
         "agents_up": _agents_up(),
         "no_reviewer": NO_REVIEWER,
         "review_warning": (finals and plan["status"] == plans.DRAFT and len(_agents_up()) < 2),
         "waiting": {s["number"]: plans.waiting_on(plan, s) for s in plan["steps"]
                     if s["status"] == plans.PENDING},
         "run_alone": {s["number"]: plans.can_run_alone(plan, s) for s in plan["steps"]},
-        "workers": ["agent", "ollama", *(name for name, d in _hub_tools().items() if "hub" in d)],
+        "workers": ["agent", "ollama", *(name for name, d in _hub_tools(project).items() if "hub" in d)],
         "task_types": TASK_TYPES,
         "quality_positions": quality.POSITIONS,
         "quality_position": position,
         "quality_default": settings_quality.default,
         "plan_error": None,
     }
+
+
+# --- Tools & disk (G7, Dan 2026-12-03) -----------------------------------------
+
+_scan_lock = threading.Lock()
+
+
+def _inventory_file() -> Path:
+    return settings.db_path.parent / "inventory.json"
+
+
+def _project_folders() -> dict[str, dict]:
+    """Normalized folder -> project row, for every project."""
+    with closing(connect(settings.db_path)) as conn:
+        return {installer_cli._key(Path(row["path"])): row for row in list_projects(conn)}
+
+
+def _inventory_sources() -> inventory.Sources:
+    finder = toolfinder.load_settings()
+    comfyui = tools.get("comfyui")
+    projects = [Path(key) for key in _project_folders()]
+    recipes = {name: tool.executable for name, tool in tools.items() if getattr(tool, "is_recipe", False)}
+    types = {name: list(t.get("tools") or []) for name, t in load_types(TYPES_DIR).items()}
+    return inventory.Sources(
+        log=toolfinder.install_log(finder),
+        comfy_models=finder.comfyui_models, tools_root=finder.tools_root, recipes=recipes,
+        catalog=toolfinder.load_catalog(), ollama_list=inventory.ollama_list,
+        workflow_dirs=[*getattr(comfyui, "workflow_dirs", []), *(p / "workflows" for p in projects)],
+        type_tools=types, ollama_default=run_model("ollama", CAPABILITIES_FILE) or "",
+        tool_sources=_tool_sources())
+
+
+def _tool_sources() -> dict[str, str]:
+    """Each hub tool's Python source: some build their ComfyUI graph in code
+    and name the model files there (model3d)."""
+    sources = {}
+    for name, tool in tools.items():
+        if getattr(tool, "is_recipe", False):
+            continue
+        try:
+            sources[name] = Path(inspect.getsourcefile(type(tool)) or "").read_text(encoding="utf-8")
+        except (OSError, TypeError, UnicodeDecodeError):
+            continue
+    return sources
+
+
+def refresh_inventory() -> bool:
+    """Scan, judge and cache (read-only, no tokens). False if a scan is
+    already running."""
+    if not _scan_lock.acquire(blocking=False):
+        return False
+    try:
+        src = _inventory_sources()
+        now = datetime.now(timezone.utc)
+        items = inventory.scan(src)
+        uses = inventory.usage(settings.db_path, [Path(k) for k in _project_folders()], src.ollama_default)
+        finder = toolfinder.load_settings()
+        installed = {o.id for options in src.catalog.values() for o in options if toolfinder.installed(o, finder)}
+        inventory.judge(items, uses, installed, src.catalog, now, inventory.load_settings(SETTINGS_FILE).keep_days)
+        inventory.save(_inventory_file(), items, now)
+        return True
+    finally:
+        _scan_lock.release()
+
+
+def _scan_loop() -> None:
+    """Scan at startup and whenever the cache gets stale while the hub runs."""
+    while True:
+        try:
+            _scan_if_stale()
+        except Exception as exc:     # a scan must never stop the hub; try again later
+            print(f"Agent Hub: the Tools & disk scan failed: {exc}", file=sys.stderr)
+        time.sleep(600)
+
+
+def _scan_if_stale() -> None:
+    """Scan when the cache is older than scan_hours, or older than the
+    install log (an install or Remove happened since)."""
+    scanned_at, _ = inventory.load(_inventory_file())
+    hours = inventory.load_settings(SETTINGS_FILE).scan_hours
+    log = toolfinder.install_log(toolfinder.load_settings())
+    scanned = inventory.when(scanned_at)
+    try:
+        changed = log is not None and scanned is not None and (
+            datetime.fromtimestamp(log.stat().st_mtime, timezone.utc) > scanned)
+    except OSError:
+        changed = False
+    if changed or inventory.stale(scanned_at, datetime.now(timezone.utc), hours):
+        refresh_inventory()
+
+
+def _disk_folders() -> list[tuple[str, Path]]:
+    finder = toolfinder.load_settings()
+    return [(label, folder) for label, folder in (("ComfyUI models", finder.comfyui_models),
+                                                  ("Hub tools", finder.tools_root)) if folder]
+
+
+def _disk_low() -> str:
+    """A header line when free disk where tools go is under min_free_gb."""
+    keep = toolfinder.load_settings().min_free_gb
+    for label, folder in _disk_folders():
+        free = installer_cli._free_gb(folder)
+        if free is not None and free < keep:
+            return f"Disk low: {free:.0f} GB free at {label}, under the {keep:g} GB kept free."
+    return ""
+
+
+def _current_token(option_id: str) -> str:
+    """The token of the files Remove would delete now (from the install log,
+    not the cached scan); the installer checks it again under its locks."""
+    log = toolfinder.install_log(toolfinder.load_settings())
+    try:
+        return installer_cli.confirm_token(log, option_id) if log else ""
+    except installer_cli.InstallError:
+        return ""
+
+
+def _removal_blocked() -> str:
+    """Why nothing may be removed now ("" when it may)."""
+    if plans.any_active():
+        return "a plan is running"
+    with closing(connect(settings.db_path)) as conn:
+        row = conn.execute("SELECT agent FROM runs WHERE finished_at IS NULL "
+                           "AND agent IN ('comfyui', 'model3d', 'installer') LIMIT 1").fetchone()
+    return f"a {row['agent']} run is in progress" if row else ""
+
+
+def _inventory_context() -> dict:
+    scanned_at, items = inventory.load(_inventory_file())
+    folders = _project_folders()
+    blocked = _removal_blocked()
+    rows = []
+    catalog = {o.id: o for options in toolfinder.load_catalog().values() for o in options}
+    for item in sorted(items, key=lambda i: -i.size_bytes):
+        project = folders.get(installer_cli._key(Path(item.project))) if item.project else None
+        option = catalog.get(item.catalog_id)
+        rows.append({"item": item, "project": project, "blocked": blocked,
+                     "reinstall": (f"free to reinstall: {option.size_gb:g} GB, from the catalog"
+                                   if option is not None and option.free else "")})
+    keep = toolfinder.load_settings().min_free_gb
+    disks = [(label, folder, installer_cli._free_gb(folder)) for label, folder in _disk_folders()]
+    return {"inventory_rows": rows, "scanned_at": scanned_at[:16].replace("T", " "),
+            "freeable_gb": inventory.freeable_gb(items), "disks": disks, "min_free_gb": keep,
+            "scanning": _scan_lock.locked()}
+
+
+@app.post("/settings/tools/scan", response_class=HTMLResponse)
+def scan_tools(request: Request) -> HTMLResponse:
+    """Scan now (htmx), then show the table again."""
+    if request.headers.get("HX-Request") != "true":
+        raise HTTPException(status_code=403, detail="Scan from the Settings page")
+    note = "" if refresh_inventory() else "A scan is already running; this shows the last one."
+    return templates.TemplateResponse(request, "_inventory.html", _inventory_context() | {"inventory_note": note})
+
+
+@app.post("/settings/tools/remove/{option_id}")
+def remove_tool(request: Request, background: BackgroundTasks, option_id: str,
+                files: str = Form("")) -> Response:
+    """Remove a hub-installed catalog option: an installer run (action
+    uninstall) in the project that installed it. It deletes only the files
+    its install logged, and only while they are unchanged."""
+    if request.headers.get("HX-Request") != "true":    # only the panel's button, not a cross-site form
+        raise HTTPException(status_code=403, detail="Remove from the Settings page")
+    context = _inventory_context()
+    row = next((r for r in context["inventory_rows"] if r["item"].hub and r["item"].catalog_id == option_id), None)
+    error = ""
+    if row is None:
+        error = f"{option_id} isn't a tool the hub installed. Scan again."
+    elif row["blocked"]:
+        error = f"Not now: {row['blocked']}. Try again when it has finished."
+    elif not re.fullmatch(r"[0-9a-f]{64}", files) or files != _current_token(option_id):
+        error = (f"{option_id}'s files changed since this page was shown. Scan now, check what Remove "
+                 "will delete, and try again.")
+    elif row["project"] is None:
+        error = (f"The project that installed {option_id} isn't known; run "
+                 f"python app/install.py --id {option_id} --uninstall from that project's folder.")
+    else:
+        form = {"title": f"Remove {option_id}",
+                "description": f"id={option_id}\naction=uninstall\nexpect={files}",
+                "type": "other", "agent": "installer", "model": "", "follows": "", "quality": ""}
+        run_id, started = _start_task(background, row["project"], form)
+        if run_id is not None:
+            return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+        error = started["error"]
+    return templates.TemplateResponse(request, "_inventory.html", context | {"inventory_note": error})

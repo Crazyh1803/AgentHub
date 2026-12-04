@@ -1,0 +1,44 @@
+{# Tools & disk (G7): what is installed, its size, last use and verdict.
+   Re-rendered in place by Scan now and by a refused Remove. #}
+<div id="inventory">
+  <p>
+    {% for label, folder, free in disks %}
+    <span class="{{ 'disk-low' if free is not none and free < min_free_gb }}">{{ label }}: {% if free is none %}free space unknown{% else %}{{ "%.0f"|format(free) }} GB free{% endif %}</span>{% if not loop.last %} · {% endif %}
+    {% endfor %}
+    <span class="muted">(installs always leave {{ "%g"|format(min_free_gb) }} GB)</span>
+  </p>
+  <p>
+    {% if scanned_at %}Last scan: {{ scanned_at }} UTC.{% else %}Not scanned yet.{% endif %}
+    {% if freeable_gb >= 0.1 %}Unused, superseded and orphan items take <strong>{{ "%.1f"|format(freeable_gb) }} GB</strong>.{% endif %}
+    <button type="button" class="quiet" hx-post="/settings/tools/scan" hx-target="#inventory" hx-swap="outerHTML"
+            hx-params="none" hx-disabled-elt="this">{% if scanning %}Scanning…{% else %}Scan now{% endif %}</button>
+  </p>
+  {% if inventory_note %}<p role="status">{{ inventory_note }}</p>{% endif %}
+  {% if inventory_rows %}
+  <table class="inventory">
+    <thead><tr><th>What</th><th>Size</th><th>Last used</th><th>Verdict</th><th></th></tr></thead>
+    <tbody>
+    {% for row in inventory_rows %}{% set item = row.item %}
+    <tr class="verdict-{{ item.verdict|replace(' ', '-') }}">
+      <td><strong>{{ item.name }}</strong> <span class="muted">{{ {"hub": "installed by the hub", "comfy": "ComfyUI model", "ollama": "Ollama model", "recipe": "recipe program", "folder": "in the hub's tools folder"}[item.kind] }}</span>
+        {% if item.paths and item.kind in ("recipe", "folder") %}<br><code class="muted">{{ item.paths[0] }}</code>{% endif %}</td>
+      <td>{{ "%.1f"|format(item.size_gb) }} GB</td>
+      <td>{{ item.last_used[:10] if item.last_used else "never seen" }}</td>
+      <td>{{ item.verdict }}<br><span class="muted">{{ item.reason }}</span>
+        {% if row.reinstall %}<br><span class="muted">{{ row.reinstall }}</span>{% endif %}</td>
+      <td>
+        {% if item.hub %}
+          {% if row.blocked %}<span class="muted">Remove: not while {{ row.blocked }}</span>
+          {% else %}
+          <button type="button" class="quiet" hx-post="/settings/tools/remove/{{ item.catalog_id }}" hx-target="#inventory"
+                  hx-swap="outerHTML" hx-vals='{"files": "{{ item.token }}"}'
+                  hx-confirm="Remove {{ item.name }} ({{ '%.1f'|format(item.size_gb) }} GB)? This deletes the {{ item.paths|length }} file(s) the hub installed: {{ item.paths|join(', ') }}. Files changed since are kept.">Remove</button>
+          {% endif %}
+        {% else %}<span class="muted">not installed by the hub: remove it yourself if you want</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% elif scanned_at %}<p class="muted">Nothing found.</p>{% endif %}
+</div>

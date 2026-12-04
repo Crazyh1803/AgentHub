@@ -15,16 +15,23 @@ call is also written to runs/tool-calls.md in the project.
 
 import argparse
 import json
+import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yaml
+
+from app.db import connect
 from app.heavy_lock import run_with_lock
-from app.settings import ROOT
-from app.tools import can_drive, load_tools
+from app.projects import load_types
+from app.settings import ROOT, load_settings
+from app.tools import can_drive, help_text, load_tools
 from app.tools.base import Tool
 
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
+TYPES_DIR = ROOT / "types"
 SERVER_NAME = "agent-hub"
 PROTOCOL_VERSION = "2025-06-18"
 CALL_LOG = "runs/tool-calls.md"
@@ -78,7 +85,7 @@ class Server:
 
 def describe(name: str, tool: Tool) -> dict:
     """The MCP tool entry: the tool module's docstring says its parameters."""
-    doc = (sys.modules[type(tool).__module__].__doc__ or "").strip()
+    doc = help_text(tool)
     return {
         "name": name,
         "description": f"Run {name} in the project (no tokens). {doc}",
@@ -92,12 +99,40 @@ def describe(name: str, tool: Tool) -> dict:
     }
 
 
-def tools_for(agent: str, capabilities_file: Path = CAPABILITIES_FILE) -> dict[str, Tool]:
+def tools_for(agent: str, capabilities_file: Path = CAPABILITIES_FILE,
+              folder: Path | None = None) -> dict[str, Tool]:
     """The tools this agent may drive, configured as the hub's own. A
     `hub_only` tool (one that runs any code, e.g. blender_script) is never
-    offered, whatever capabilities.yaml says."""
+    offered, whatever capabilities.yaml says. With the project folder, a
+    recipe is offered only when the project's type lists it in `tools:`
+    (a recipe may run the project's own scripts)."""
+    listed = _type_tools(folder) if folder is not None else None
     return {name: tool for name, tool in load_tools(capabilities_file).items()
-            if agent in can_drive(name, capabilities_file) and not getattr(tool, "hub_only", False)}
+            if agent in can_drive(name, capabilities_file) and not getattr(tool, "hub_only", False)
+            and (listed is None or not getattr(tool, "is_recipe", False) or name in listed)}
+
+
+def _type_tools(folder: Path) -> set[str]:
+    """The `tools:` of the project's type as the hub records it: the type
+    from the hub's database (never the project's own, editable files),
+    looked up by name among the hub's types. Empty when either is unknown."""
+    kind = _project_type(folder)
+    try:
+        tools = load_types(TYPES_DIR).get(kind or "", {}).get("tools")
+    except (OSError, yaml.YAMLError, KeyError, TypeError):
+        return set()
+    return {str(name) for name in tools} if isinstance(tools, list) else set()
+
+
+def _project_type(folder: Path) -> str | None:
+    """The project's type in the hub's database, matched on its folder."""
+    try:
+        with closing(connect(load_settings().db_path)) as conn:
+            rows = conn.execute("SELECT path, type FROM projects").fetchall()
+    except (sqlite3.Error, OSError, KeyError, TypeError, yaml.YAMLError):
+        return None
+    target = folder.resolve()
+    return next((row["type"] for row in rows if Path(row["path"]).resolve() == target), None)
 
 
 def log_call(folder: Path, name: str, text: str, exit_code: int, command: str) -> None:
@@ -140,7 +175,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
-    serve(Server(args.folder.resolve(), tools_for(args.agent)), sys.stdin, sys.stdout)
+    serve(Server(args.folder.resolve(), tools_for(args.agent, folder=args.folder.resolve())), sys.stdin, sys.stdout)
 
 
 if __name__ == "__main__":

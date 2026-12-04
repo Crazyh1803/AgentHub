@@ -73,6 +73,13 @@
       <button type="button" hx-post="/projects/{{ project.id }}/tasks" hx-disabled-elt="this">Send to agent</button>
     </div>
   </form>
+  {% if nudge %}
+  <p class="nudge" role="note">
+    "{{ nudge.word }}" looks like a <strong>{{ nudge.tool }}</strong> job.
+    <button type="button" class="quiet" data-nudge-tool="{{ nudge.tool }}">Run it as a tool (no tokens)</button>
+    <button type="button" class="quiet" data-nudge-plan>Make a plan instead</button>
+  </p>
+  {% endif %}
   {% if command %}
   <p class="muted">Would run <strong>{{ route.agent }}</strong> ({{ route.reason }}). No agent tokens are spent.</p>
   <pre class="block">{{ command }}</pre>
