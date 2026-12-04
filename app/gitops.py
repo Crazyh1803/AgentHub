@@ -288,8 +288,10 @@ def _save(folder: Path, message: str, branch: str) -> None:
             now = _try(folder, "rev-parse", "--verify", ref)
             if now is None:
                 raise GitError(f"git reported an error moving '{branch}' ({exc}) and the hub "
-                               "could not check whether it moved. If `git log` shows the save, "
-                               "run `git reset` in a terminal to bring the index in line.")
+                               f"could not check whether it moved. The save would be commit "
+                               f"{commit[:12]}. If '{branch}' is checked out at that commit, "
+                               "`git reset` in a terminal brings the index in line; it also "
+                               "unstages anything you staged since, so check `git status` first.")
             if now != commit:
                 raise GitError(f"'{branch}' moved while the hub was saving, or git refused to "
                                f"move it ({exc}), so nothing was saved. Look again, then retry.")

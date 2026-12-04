@@ -546,7 +546,7 @@ def test_a_malformed_signing_setting_is_an_error_not_an_unsigned_save(repo):
     git(repo, "config", "commit.gpgSign", "maybe")
     git(repo, "branch", "other")
     (repo / "a.txt").write_text("saved", encoding="utf-8")
-    with pytest.raises(GitError):
+    with pytest.raises(GitError, match="bad boolean|invalid|maybe"):
         gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
     assert git(repo, "log", "-1", "--format=%s") == "first"
     assert not (repo / ".git" / "index.lock").exists()
