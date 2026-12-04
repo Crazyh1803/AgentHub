@@ -162,9 +162,13 @@ def create_repo(folder: Path, name: str, public: bool = False) -> str:
     if result.returncode != 0:
         error = (result.stderr or result.stdout).strip() or "gh repo create failed."
         if page:    # gh prints the new repo's address once it exists, before linking it
-            if _try(folder, "remote", "get-url", REMOTE) is not None:
+            linked = _try(folder, "remote", "get-url", REMOTE)
+            if linked is not None and web_url(linked) == page.rstrip("/").removesuffix(".git"):
                 raise RepoMade(f"gh made and linked the repo {page}, then failed: {error} "
                                "Push from the Git panel.")
+            if linked is not None:
+                raise RepoMade(f"gh made the repo {page}, then failed: {error} origin points "
+                               f"to {linked}, not to it; fix origin in a terminal.")
             raise RepoMade(f"gh made the repo {page}, then failed: {error} Use Link existing "
                            "repo with its URL.")
         raise GitHubError(error)

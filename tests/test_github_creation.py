@@ -175,7 +175,7 @@ def test_gh_stopped_after_making_the_repo_points_to_link(tmp_path, monkeypatch, 
         github.create_repo(folder, "Slow")
 
 
-def test_gh_stopped_after_linking_points_to_push(tmp_path, monkeypatch, git_identity, hub):
+def test_gh_stopped_after_linking_points_to_push(tmp_path, monkeypatch, git_identity):
     folder = tmp_path / "Linked Slow"
     folder.mkdir()
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=folder, check=True)
@@ -184,7 +184,8 @@ def test_gh_stopped_after_linking_points_to_push(tmp_path, monkeypatch, git_iden
     subprocess.run(["git", "commit", "-q", "-m", "first"], cwd=folder, check=True)
 
     def gh(args, cwd, check=True):
-        subprocess.run(["git", "remote", "add", "origin", str(hub)], cwd=cwd, check=True)
+        subprocess.run(["git", "remote", "add", "origin", "https://github.com/me/Slow.git"],
+                       cwd=cwd, check=True)
         return SimpleNamespace(returncode=124, stdout="https://github.com/me/Slow\n", stderr="stopped")
     monkeypatch.setattr(github, "_gh", gh)
     monkeypatch.setattr(github, "config", lambda *a: {"public": False, "owner": ""})
@@ -199,3 +200,22 @@ def test_settings_says_when_gh_auth_status_was_stopped(monkeypatch):
         returncode=124, stdout="github.com\n", stderr="gh auth took over 120 seconds and was stopped."))
     status = github.cli_status()
     assert status["signed_in"] is False and "was stopped" in status["detail"]
+
+
+def test_gh_stopped_with_an_unrelated_origin_does_not_say_push(tmp_path, monkeypatch, git_identity):
+    folder = tmp_path / "Other Origin"
+    folder.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=folder, check=True)
+    (folder / "a.txt").write_text("x\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=folder, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "first"], cwd=folder, check=True)
+
+    def gh(args, cwd, check=True):
+        subprocess.run(["git", "remote", "add", "origin", "https://github.com/someone/else.git"],
+                       cwd=cwd, check=True)
+        return SimpleNamespace(returncode=124, stdout="https://github.com/me/Slow\n", stderr="stopped")
+    monkeypatch.setattr(github, "_gh", gh)
+    monkeypatch.setattr(github, "config", lambda *a: {"public": False, "owner": ""})
+    with pytest.raises(github.RepoMade) as caught:
+        github.create_repo(folder, "Slow")
+    assert "someone/else" in str(caught.value) and "Push" not in str(caught.value)
