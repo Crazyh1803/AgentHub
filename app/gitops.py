@@ -2,7 +2,8 @@
 
 Runs commit to whichever branch is checked out, so callers must refuse these
 actions while the project is busy. Nothing here forces: no `branch -D`, no
-`reset`, no `checkout --` of files. Deleting this module only removes the
+`reset` (one exception: `reset --merge` to undo a merge the hub itself
+started from a clean tree), no `checkout --` of files. Deleting this module only removes the
 Git panel.
 """
 import os
@@ -140,12 +141,15 @@ def merge_into_default(folder: Path, name: str) -> str:
     # Ignored files (a local .env) are never overwritten, here or below. The
     # merge's own --no-overwrite-ignore isn't enough: the ort strategy still
     # replaces them (git 2.55), so the hub checks first.
-    in_the_way = _ignored_in_the_way(folder, tip_before, source_commit)
-    if in_the_way:
-        raise GitError(f"Merging '{name}' would replace ignored local file(s) "
-                       f"{', '.join(in_the_way[:5])}. Move them aside first.")
+    _refuse_ignored_in_the_way(folder, name, tip_before, source_commit)
     if original != default:
         _run(folder, "switch", "--no-overwrite-ignore", default)
+        # Again after the checkout: a post-checkout hook may have made one.
+        try:
+            _refuse_ignored_in_the_way(folder, name, tip_before, source_commit)
+        except GitError:
+            _go_back(folder, original, original_commit)
+            raise
     try:
         _run(folder, "merge", "--no-ff", "--no-edit", "--no-overwrite-ignore",
              "-m", f"hub: merge {name} into {default}", source_commit,
@@ -156,16 +160,38 @@ def merge_into_default(folder: Path, name: str) -> str:
     return default
 
 
+def _refuse_ignored_in_the_way(folder: Path, name: str, tip: str, source_commit: str) -> None:
+    in_the_way = _ignored_in_the_way(folder, tip, source_commit)
+    if in_the_way:
+        raise GitError(f"Merging '{name}' would replace ignored local file(s) "
+                       f"{', '.join(in_the_way[:5])}. Move them aside first.")
+
+
 def _ignored_in_the_way(folder: Path, tip: str, source_commit: str) -> list[str]:
-    """Ignored files on disk at paths the branch changed since it left `tip`'s
-    line: a merge would write over them."""
+    """Ignored files on disk where the merge would write: a path the branch
+    added or changed since it left `tip`'s line (deletions write nothing),
+    the same path, a folder above it (an incoming file `local` replaces the
+    folder `local/` and what is in it) or below it (an incoming `local/x`
+    needs `local` to be a folder)."""
     base = _run(folder, "merge-base", tip, source_commit).rstrip(NEWLINE)
     nul = chr(0)
-    changed = set(_run(folder, "-c", "core.quotepath=false", "diff", "--name-only", "--no-renames",
-                       "-z", base, source_commit).split(nul))
-    ignored = _run(folder, "-c", "core.quotepath=false", "ls-files", "-z", "--others", "--ignored",
-                   "--exclude-standard").split(nul)
-    return sorted(path for path in ignored if path and path in changed)
+    written = [path for path in _run(
+        folder, "-c", "core.quotepath=false", "diff", "--name-only", "--no-renames",
+        "--diff-filter=d", "-z", base, source_commit).split(nul) if path]
+    ignored = [path for path in _run(
+        folder, "-c", "core.quotepath=false", "ls-files", "-z", "--others", "--ignored",
+        "--exclude-standard").split(nul) if path]
+
+    def overlaps(local: str) -> bool:
+        return any(local == path or local.startswith(path + "/") or path.startswith(local + "/")
+                   for path in written)
+    return sorted(path for path in ignored if overlaps(path))
+
+
+def _go_back(folder: Path, original: str | None, original_commit: str) -> bool:
+    """Check out the branch (or detached commit) the user was on. False if git refused."""
+    args = ["switch", "--no-overwrite-ignore", original] if original else            ["switch", "--no-overwrite-ignore", "--detach", original_commit]
+    return _try(folder, *args) is not None
 
 
 def _merge_failed(folder: Path, exc: GitError, name: str, default: str, target: str,
@@ -183,16 +209,20 @@ def _merge_failed(folder: Path, exc: GitError, name: str, default: str, target: 
                        f"was ({tip_before[:12]}); check `git log` in a terminal.")
     files = _conflicted(folder)
     if _merging(folder):
-        aborted = _try(folder, "merge", "--abort")
-        if aborted is None or _merging(folder) or _conflicted(folder):
-            raise GitError(f"The merge of '{name}' stopped ({exc}) and the hub could not undo it; "
-                           f"{default} has the half-done merge. Run `git merge --abort` in a "
-                           "terminal.")
+        _try(folder, "merge", "--abort")
+    elif _changes(folder):
+        # Stopped before MERGE_HEAD was written (a pre-merge-commit hook ran
+        # out of time) with the merged result staged. The tree was clean
+        # before the merge, so everything changed is the merge's own:
+        # `reset --merge` is git's way to undo exactly that.
+        _try(folder, "reset", "-q", "--merge")
+    if _merging(folder) or _conflicted(folder) or _changes(folder):
+        raise GitError(f"The merge of '{name}' stopped ({exc}) and the hub could not undo it; "
+                       f"{default} has the half-done merge. Run `git merge --abort` (or "
+                       "`git reset --merge`) in a terminal.")
     back = ""
     if original != default:
-        restore = ["switch", "--no-overwrite-ignore", original] if original else \
-                  ["switch", "--no-overwrite-ignore", "--detach", original_commit]
-        if _try(folder, *restore) is None:
+        if not _go_back(folder, original, original_commit):
             back = f" The hub could not go back to {original or 'the commit you were on'}; you are on {default}."
     if files:
         raise MergeConflict(f"Merging '{name}' into {default} hit conflicts in "

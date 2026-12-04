@@ -1635,7 +1635,10 @@ answering with the redrawn panel.
   it says so instead. The hub never resolves conflicts. It refuses a merge
   that would write over an ignored local file (`.env`): git's own
   `--no-overwrite-ignore` doesn't stop the ort strategy, so the hub compares
-  the branch's changed paths with `ls-files --others --ignored` first.
+  the paths the branch writes (not deletions) with `ls-files --others
+  --ignored` first, folders included (an incoming file `local` would remove
+  an ignored `local/` folder), and again after checking out the default
+  branch (a post-checkout hook may make one).
 - **Default branch**: the remote's `origin/HEAD` if that branch exists
   locally, else `main`, else `master`.
 - **Own repository only**: every action first checks that git's top level
@@ -1657,7 +1660,9 @@ answering with the redrawn panel.
   through a git command, so async routes don't wait on it. While busy the
   buttons show disabled and the panel redraws every 5 s; opening the Git
   tab redraws it too.
-- Never forced: no `reset`, no `checkout --` of files. Every call sets
+- Never forced: no `reset` (except `reset --merge` to undo a merge the hub
+  started from a clean tree and that stopped before `MERGE_HEAD`), no
+  `checkout --` of files. Every call sets
   `GIT_TERMINAL_PROMPT=0` and a 60-second limit, so git never waits for a
   password. Branch names are read one per line (a name may hold a
   non-breaking space).

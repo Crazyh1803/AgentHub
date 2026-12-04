@@ -689,3 +689,78 @@ def test_a_failed_merge_from_a_detached_head_goes_back_there(repo):
         gitops.merge_into_default(repo, "feature")
     assert git(repo, "branch", "--show-current") == ""
     assert git(repo, "rev-parse", "HEAD") == where
+
+
+def test_merge_never_removes_an_ignored_folder_an_incoming_file_replaces(repo):
+    (repo / ".gitignore").write_text("local/" + chr(10), encoding="utf-8")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "ignore local/")
+    git(repo, "switch", "-qc", "adds-file")
+    (repo / "local").write_text("a file now", encoding="utf-8")
+    git(repo, "add", "-f", "local")
+    git(repo, "commit", "-qm", "local is a file")
+    git(repo, "switch", "-q", "main")
+    (repo / "local").mkdir()
+    (repo / "local" / "secret").write_text("keep me", encoding="utf-8")
+    with pytest.raises(GitError, match="local/secret"):
+        gitops.merge_into_default(repo, "adds-file")
+    assert (repo / "local" / "secret").read_text(encoding="utf-8") == "keep me"
+
+
+def test_an_ignored_file_made_by_a_checkout_hook_still_blocks_and_goes_back(repo):
+    (repo / ".gitignore").write_text(".env" + chr(10), encoding="utf-8")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "ignore .env")
+    git(repo, "switch", "-qc", "adds-env")
+    (repo / ".env").write_text("tracked", encoding="utf-8")
+    git(repo, "add", "-f", ".env")
+    git(repo, "commit", "-qm", "track env")
+    git(repo, "switch", "-qc", "work", "main")
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text("#!/bin/sh" + chr(10) + "[ -f .env ] || echo made-by-hook > .env" + chr(10),
+                    encoding="utf-8")
+    hook.chmod(0o755)
+    with pytest.raises(GitError, match="ignored local file"):
+        gitops.merge_into_default(repo, "adds-env")
+    assert (repo / ".env").read_text(encoding="utf-8").strip() == "made-by-hook"
+    assert git(repo, "branch", "--show-current") == "work"
+
+
+def test_a_merge_stopped_before_merge_head_is_undone(repo, monkeypatch):
+    _branch_with_commit(repo, "feature")
+    real = gitops._run
+
+    def run(folder, *args, **kwargs):
+        if args and args[0] == "merge" and "--no-ff" in args:
+            real(folder, "merge", "--no-commit", "--no-ff", args[-1])     # stages the result
+            (folder / ".git" / "MERGE_HEAD").unlink()                     # as if cut off before it
+            (folder / ".git" / "MERGE_MSG").unlink(missing_ok=True)
+            (folder / ".git" / "MERGE_MODE").unlink(missing_ok=True)
+            raise GitError("git merge took over 60 seconds and was stopped.")
+        return real(folder, *args, **kwargs)
+    monkeypatch.setattr(gitops, "_run", run)
+    git(repo, "switch", "-qc", "work")
+    with pytest.raises(GitError, match="stopped and was undone"):
+        gitops.merge_into_default(repo, "feature")
+    assert git(repo, "branch", "--show-current") == "work"
+    assert git(repo, "status", "--porcelain") == ""
+    assert not (repo / "b.txt").exists()
+
+
+def test_a_path_deleted_on_both_sides_and_recreated_ignored_does_not_block(repo):
+    (repo / "old.txt").write_text("old", encoding="utf-8")
+    git(repo, "add", "old.txt")
+    git(repo, "commit", "-qm", "old")
+    git(repo, "switch", "-qc", "feature")
+    git(repo, "rm", "-q", "old.txt")
+    (repo / "b.txt").write_text("b", encoding="utf-8")
+    git(repo, "add", "b.txt")
+    git(repo, "commit", "-qm", "feature drops old")
+    git(repo, "switch", "-q", "main")
+    git(repo, "rm", "-q", "old.txt")
+    (repo / ".gitignore").write_text("old.txt" + chr(10), encoding="utf-8")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "main drops old, ignores it")
+    (repo / "old.txt").write_text("local", encoding="utf-8")
+    gitops.merge_into_default(repo, "feature")
+    assert (repo / "old.txt").read_text(encoding="utf-8") == "local"
