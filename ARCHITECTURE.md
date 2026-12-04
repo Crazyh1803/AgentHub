@@ -1594,9 +1594,13 @@ answering with the redrawn panel.
   needs that lock too), stages everything in a private copy of the index
   (`GIT_INDEX_FILE`), runs `write-tree` and `commit-tree` on the branch tip,
   moves the branch with `update-ref <new> <old tip>` (refused if it moved
-  meanwhile), then writes the private index into the lock file and renames
-  it over the index. No other program can stage meanwhile, and any failure
-  before the branch moves drops the lock with the index untouched.
+  meanwhile; if update-ref errors but the branch is on the hub's exact
+  commit, the save counts), then writes the private index into the lock
+  file and renames it over the index. No other program can stage
+  meanwhile, and any failure before the branch moves drops the lock with
+  the index untouched. The commit is signed (`-S`) when `commit.gpgSign`
+  is on. A save that would change nothing (changes only inside a
+  submodule) is refused, and the switch with it.
   Uncommitted changes are counted with `status -z --untracked-files=all`,
   whatever the repo's `status.showUntrackedFiles`.
 - Switching never replaces an ignored file (a local `.env`) that the other

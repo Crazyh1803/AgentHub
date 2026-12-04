@@ -487,3 +487,56 @@ def test_the_save_runs_no_commit_hooks(repo):
     assert git(repo, "show", "main:a.txt") == "saved"
     assert not (repo / "ran.txt").exists()
     assert git(repo, "status", "--porcelain") == ""
+
+
+def test_a_ref_move_reported_as_failed_after_it_happened_still_counts(repo, monkeypatch):
+    """E.g. a reference-transaction hook timing out after the ref moved:
+    update-ref errors, but the branch is on the hub's exact commit."""
+    real = gitops._run
+
+    def run(folder, *args, **kwargs):
+        result = real(folder, *args, **kwargs)
+        if args and args[0] == "update-ref" and "-m" in args:
+            raise GitError("git update-ref took over 60 seconds and was stopped.")
+        return result
+    monkeypatch.setattr(gitops, "_run", run)
+    git(repo, "branch", "other")
+    (repo / "a.txt").write_text("saved", encoding="utf-8")
+    gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    assert git(repo, "show", "main:a.txt") == "saved"
+    assert git(repo, "branch", "--show-current") == "other"
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def test_a_save_is_signed_when_the_repo_signs_commits(repo, monkeypatch):
+    git(repo, "config", "commit.gpgSign", "true")
+    git(repo, "branch", "other")
+    (repo / "a.txt").write_text("saved", encoding="utf-8")
+    seen = []
+    real = gitops._run
+
+    def run(folder, *args, **kwargs):
+        if args and args[0] == "commit-tree":
+            seen.append(args)
+            args = tuple(a for a in args if a != "-S")      # no key in tests
+        return real(folder, *args, **kwargs)
+    monkeypatch.setattr(gitops, "_run", run)
+    gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    assert "-S" in seen[0]
+
+
+def test_changes_only_inside_a_submodule_are_not_an_empty_save(repo, tmp_path):
+    sub_source = tmp_path / "sub-src"
+    sub_source.mkdir()
+    git(sub_source, "init", "-q", "-b", "main")
+    (sub_source / "s.txt").write_text("s", encoding="utf-8")
+    git(sub_source, "add", "-A")
+    git(sub_source, "commit", "-qm", "sub")
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub_source), "sub")
+    git(repo, "commit", "-qm", "add sub")
+    git(repo, "branch", "other")
+    (repo / "sub" / "s.txt").write_text("changed in the submodule", encoding="utf-8")
+    with pytest.raises(GitError, match="inside a submodule"):
+        gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+    assert git(repo, "branch", "--show-current") == "main"
+    assert git(repo, "log", "-1", "--format=%s") == "add sub"

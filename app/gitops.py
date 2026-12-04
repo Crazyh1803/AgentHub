@@ -272,14 +272,22 @@ def _save(folder: Path, message: str, branch: str) -> None:
         before = _try(folder, "rev-parse", "--verify", f"{ref}^{{commit}}")
         _run(folder, "add", "-A", env=env)
         tree = _run(folder, "write-tree", env=env).rstrip(NEWLINE)
+        if before and tree == _try(folder, "rev-parse", "--verify", f"{before}^{{tree}}"):
+            raise GitError("Nothing the hub can save here: the changes are inside a submodule "
+                           "(or only in files git can't stage). Commit them there first.")
         parents = ["-p", before] if before else []
-        commit = _run(folder, "commit-tree", tree, *parents, "-m", message).rstrip(NEWLINE)
+        # Signed like `git commit` would sign it; commit-tree doesn't read the setting.
+        sign = ["-S"] if _try(folder, "config", "--type=bool", "commit.gpgSign") == "true" else []
+        commit = _run(folder, "commit-tree", *sign, tree, *parents, "-m", message).rstrip(NEWLINE)
         try:
             # "" as the old value: the branch must not exist yet (no commits).
             _run(folder, "update-ref", "-m", f"hub: {message}", ref, commit, before or "")
-        except GitError:
-            raise GitError(f"'{branch}' moved while the hub was saving, so nothing was saved. "
-                           "Look again, then retry.")
+        except GitError as exc:
+            # A reference-transaction hook can fail after the ref moved: the
+            # exact commit id tells whether it did.
+            if _try(folder, "rev-parse", "--verify", ref) != commit:
+                raise GitError(f"'{branch}' moved while the hub was saving, or git refused to "
+                               f"move it ({exc}), so nothing was saved. Look again, then retry.")
         committed = True
         shutil.copyfile(private, lock)
         _publish(lock, index)
