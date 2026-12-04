@@ -135,6 +135,7 @@ agent-hub/
       _assets.html   # asset table + Rescan button; htmx swaps it
       _git.html      # (added, GH1) the Git tab: branch, uncommitted changes, branch actions, GitHub (GH3)
       _github_settings.html # (added, GH3) Settings > Agents and tools: gh found, signed in, account
+      _github_choice.html # (added, GH4) "Also create a GitHub repo" + Public, in New project and Add an existing folder
       _health.html   # adapter and tool availability + Recheck button (Settings > Agents and tools since L3)
       settings.html  # (added, v0.4 L3) Settings: General, Agents and tools, This project
       _play_menu.html # (added, v0.4 L2) the project's Play menu
@@ -1691,6 +1692,14 @@ answering with the redrawn panel.
   from local refs only, as of the last push or pull; the panel makes no
   network call when it draws. Network calls get 120 s; `GCM_INTERACTIVE`
   is `never`, so no credential window opens.
+- **At creation** *(GH4)*: New project and Add an existing folder have
+  "Also create a GitHub repo" (unticked) and Public (ticked only if
+  `config/github.yaml` says public). Once the project is added,
+  `main._github_for_new_project` claims it like a git action and calls
+  `github.create_repo` with the folder's name made valid. A failure (gh
+  missing or signed out, a secret, a folder already linked) leaves the
+  project as added; the message under "Added" says why and points to the
+  Git panel's Create GitHub repo to try again.
 - **Secret guard** *(GH3)*: before Create and every Push, refuse if a file
   named `.env`, `.env.*` (not `.example`/`.sample`/`.template`),
   `client_secret*.json`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*` or

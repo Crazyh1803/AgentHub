@@ -186,10 +186,15 @@ def new_project(
     name: str = Form(""),
     type: str = Form(""),
     goal: str = Form(""),
+    make_github: str = Form("", alias="github"),
+    public: str = Form(""),
 ) -> HTMLResponse:
-    """Create a project, then return the projects section for htmx to swap in."""
+    """Create a project, then return the projects section for htmx to swap in.
+    With `github` ticked (GH4), also make its GitHub repo; if that fails the
+    project stays and the message says so."""
     types = load_types(TYPES_DIR)
-    form = {"name": name, "type": type, "goal": goal}
+    form = {"name": name, "type": type, "goal": goal, "github": bool(make_github),
+            "public": bool(public)}
     error = created = None
     with closing(connect(settings.db_path)) as conn:
         try:
@@ -202,7 +207,10 @@ def new_project(
             created = {"id": project_id, "name": name.strip()}
         except ProjectError as exc:
             error = str(exc)
-        context = _projects_context(conn, form=form, error=error) | {"created": created}
+        context = _projects_context(conn, form=form, error=error)
+    if created and make_github:
+        created["github"] = _github_for_new_project(project_id, bool(public))
+    context["created"] = created
     return _projects_fragment(request, context)
 
 
@@ -213,10 +221,14 @@ def add_existing_folder(
     type: str = Form(""),
     name: str = Form(""),
     goal: str = Form(""),
+    make_github: str = Form("", alias="github"),
+    public: str = Form(""),
 ) -> HTMLResponse:
-    """Add a folder that already exists, then return the projects section."""
+    """Add a folder that already exists, then return the projects section.
+    With `github` ticked (GH4), also make its GitHub repo, as new_project()."""
     types = load_types(TYPES_DIR)
-    import_form = {"folder": folder, "type": type, "name": name, "goal": goal}
+    import_form = {"folder": folder, "type": type, "name": name, "goal": goal,
+                   "github": bool(make_github), "public": bool(public)}
     import_error = created = None
     with closing(connect(settings.db_path)) as conn:
         try:
@@ -229,9 +241,32 @@ def add_existing_folder(
             created = {"id": project_id, "name": get_project(conn, project_id)["name"]}
         except ProjectError as exc:
             import_error = str(exc)
-        context = _projects_context(conn) | {
-            "import_form": import_form, "import_error": import_error, "created": created}
+        context = _projects_context(conn) | {"import_form": import_form, "import_error": import_error}
+    if created and make_github:
+        created["github"] = _github_for_new_project(project_id, bool(public))
+    context["created"] = created
     return _projects_fragment(request, context)
+
+
+def _github_for_new_project(project_id: int, public: bool) -> dict:
+    """GH4: make the GitHub repo of a project just added, named after its
+    folder, claimed like any git action. A failure leaves the project as it
+    is; the Git panel's Create GitHub repo button is there to try again."""
+    retry = " The project is added; try again from its Git panel (Create GitHub repo)."
+    with _admission, closing(connect(settings.db_path)) as conn:
+        project = get_project(conn, project_id)
+        if project is None or _busy(conn, project_id):
+            return {"ok": False, "message": "No GitHub repo was made: the project is busy." + retry}
+        _claimed.add(project_id)
+    try:
+        folder = Path(project["path"])
+        page = github.create_repo(folder, github.suggested_name(folder), public=public)
+        return {"ok": True, "message": f"Made the GitHub repo {page} and pushed to it.", "url": page}
+    except gitops.GitError as exc:
+        return {"ok": False, "message": f"No GitHub repo was made: {exc}{retry}"}
+    finally:
+        with _admission:
+            _claimed.discard(project_id)
 
 
 @app.get("/projects/{project_id}", response_class=HTMLResponse)
@@ -1589,6 +1624,7 @@ def _projects_context(conn, form: dict | None = None, error: str | None = None) 
         "error": error,
         "import_form": {},
         "import_error": None,
+        "github_public": github.config()["public"],     # GH4: the Public box's default
     }
 
 

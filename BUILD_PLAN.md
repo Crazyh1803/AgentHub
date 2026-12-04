@@ -849,7 +849,7 @@ hub never forces and never auto-resolves.
       time), Pull (`--ff-only`, then a separate Merge remote changes).
       Secret guard: refuse while `.env`, `client_secret*.json`, `*.pem`,
       `*.key` or `id_rsa*` are tracked
-- [ ] GH4. "Also create a GitHub repo" checkbox in New project and Import;
+- [x] GH4. "Also create a GitHub repo" checkbox in New project and Import;
       a GitHub failure keeps the local project
 - [ ] GH5. Pull requests (`gh pr create`, list with links); delete the
       remote branch after merge, with a confirm

@@ -1,0 +1,100 @@
+"""GH4: "Also create a GitHub repo" in New project and Add an existing folder.
+A bare repo stands in for GitHub and a fake for gh."""
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from app import github
+
+
+def git(folder, *args):
+    return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def hub(tmp_path):
+    bare = tmp_path / "hub.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    return bare
+
+
+@pytest.fixture
+def fake_gh(monkeypatch, hub):
+    calls = []
+
+    def gh(args, cwd, check=True):
+        calls.append(args)
+        assert args[:2] == ["repo", "create"]
+        subprocess.run(["git", "remote", "add", "origin", str(hub)], cwd=cwd, check=True)
+        return SimpleNamespace(returncode=0, stdout=f"https://github.com/me/{args[2]}\n", stderr="")
+    monkeypatch.setattr(github, "_gh", gh)
+    monkeypatch.setattr(github.shutil, "which",
+                        lambda name, real=shutil.which: "/bin/gh" if name == "gh" else real(name))
+    monkeypatch.setattr(github, "config", lambda *a: {"public": False, "owner": ""})
+    return calls
+
+
+def test_forms_offer_the_github_box_unticked(client):
+    page = client.get("/").text
+    assert page.count('name="github"') == 2
+    box = page.split('name="github"')[1][:40]
+    assert "checked" not in box
+
+
+def test_new_project_with_github(client, settings, hub, fake_gh):
+    response = client.post("/projects", data={"name": "My Game", "type": "game", "github": "1"})
+    assert "Made the GitHub repo https://github.com/me/My-Game" in response.text
+    assert fake_gh[0][:4] == ["repo", "create", "My-Game", "--private"]
+    folder = settings.projects_root / "My Game"
+    assert git(hub, "rev-parse", "HEAD") == git(folder, "rev-parse", "HEAD")
+
+
+def test_public_box(client, settings, fake_gh):
+    client.post("/projects", data={"name": "Open", "type": "game", "github": "1", "public": "1"})
+    assert fake_gh[0][3] == "--public"
+
+
+def test_without_the_box_no_repo_is_made(client, settings, fake_gh):
+    response = client.post("/projects", data={"name": "Local", "type": "game"})
+    assert "Added" in response.text and fake_gh == []
+
+
+def test_a_github_failure_keeps_the_project(client, settings, monkeypatch):
+    monkeypatch.setattr(github.shutil, "which",
+                        lambda name, real=shutil.which: None if name == "gh" else real(name))
+    response = client.post("/projects", data={"name": "Kept", "type": "game", "github": "1"})
+    assert "Added" in response.text
+    assert "No GitHub repo was made" in response.text and "Create GitHub repo" in response.text
+    assert (settings.projects_root / "Kept" / ".git").exists()
+    panel = client.get("/projects/1/git").text
+    assert 'hx-post="/projects/1/git/github/create"' in panel
+
+
+def test_import_with_github(client, tmp_path, hub, fake_gh, git_identity):
+    folder = tmp_path / "Existing App"
+    folder.mkdir()
+    (folder / "main.py").write_text("print(1)\n", encoding="utf-8")
+    response = client.post("/projects/import", data={"folder": str(folder), "type": "game",
+                                                       "github": "1"})
+    assert "Made the GitHub repo https://github.com/me/Existing-App" in response.text
+    assert git(hub, "rev-parse", "HEAD") == git(folder, "rev-parse", "HEAD")
+
+
+def test_import_of_a_linked_folder_says_so(client, tmp_path, fake_gh, git_identity):
+    folder = tmp_path / "Linked"
+    folder.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/me/linked.git"],
+                   cwd=folder, check=True)
+    response = client.post("/projects/import", data={"folder": str(folder), "type": "game",
+                                                       "github": "1"})
+    assert "Added" in response.text and "already linked" in response.text
+    assert fake_gh == []
+
+
+def test_a_refused_form_keeps_the_boxes(client, fake_gh):
+    response = client.post("/projects", data={"name": "", "type": "game", "github": "1"})
+    box = response.text.split('name="github"')[1][:40]
+    assert "checked" in box and fake_gh == []

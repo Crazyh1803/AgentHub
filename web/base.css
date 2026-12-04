@@ -1019,6 +1019,12 @@ table.inventory td { vertical-align: top; }
 table.inventory tr.verdict-keep td:nth-child(4) { color: var(--muted); }
 
 /* The project's Git panel (GH1): the new-branch form on one line. */
+fieldset.github-choice {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
 form.git-new {
   display: flex;
   align-items: center;

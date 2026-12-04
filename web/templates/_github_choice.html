@@ -1,0 +1,8 @@
+{# GH4: in New project and Add an existing folder. `f` is that form's values after a refusal. #}
+<fieldset class="github-choice">
+  <label class="inline"><input type="checkbox" name="github" value="1" {% if f.github %}checked{% endif %}>
+    Also create a GitHub repo</label>
+  <label class="inline"><input type="checkbox" name="public" value="1"
+    {% if f.public or (f.public is not defined and github_public) %}checked{% endif %}> Public</label>
+  <span class="muted">Named after the folder; private unless Public is ticked. Needs the GitHub CLI signed in (Settings, Agents and tools).</span>
+</fieldset>
