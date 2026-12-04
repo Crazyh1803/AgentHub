@@ -6,6 +6,7 @@ Deleting this module only removes the Pull requests part of the panel.
 """
 import json
 import re
+import urllib.parse
 from pathlib import Path
 
 from app import github, gitops
@@ -78,8 +79,9 @@ def open_pr(folder: Path, branch: str) -> str:
         raise GitHubError(f"GitHub's {branch} isn't the same as yours. Switch to it and Push "
                           "(or Pull) first.")
     # GitHub's default branch, fetched, so the body compares against it.
-    github._try(folder, "fetch", "--no-tags", github.REMOTE,
-                f"+refs/heads/{default}:refs/remotes/{github.REMOTE}/{default}")
+    gitops.run(folder, "fetch", "--no-tags", github.REMOTE,
+               f"+refs/heads/{default}:refs/remotes/{github.REMOTE}/{default}",
+               timeout=github.NETWORK_TIMEOUT_S)
     result = github._gh(["pr", "create", "--repo", slug, "--base", default, "--head", branch,
                          "--title", title_for(branch), "--body", body_for(folder, branch, default)],
                         cwd=folder)
@@ -128,10 +130,14 @@ def delete_remote_branch(folder: Path, branch: str, number: int, oid: str) -> No
 def _refuse_if_open(folder: Path, slug: str, branch: str) -> None:
     """An open pull request from this repo's `branch` (any base, however old)
     would be closed by deleting the branch."""
-    open_prs = _parse(github._gh(["pr", "list", "--repo", slug, "--head", branch, "--state", "open",
-                                 "--limit", "1000", "--json", "number,isCrossRepository"],
-                                cwd=folder).stdout)
-    if any(not pr.get("isCrossRepository") for pr in open_prs):
+    # The REST API filters by owner:branch and pages through every match
+    # (gh fails if a page can't be read); the head repo is then checked.
+    owner = slug.split("/", 1)[0]
+    head = urllib.parse.quote(f"{owner}:{branch}", safe="")
+    result = github._gh(["api", "--paginate", f"repos/{slug}/pulls?state=open&head={head}&per_page=100",
+                         "--jq", ".[].head.repo.full_name"], cwd=folder)
+    repos = [line.strip().lower() for line in result.stdout.split(chr(10)) if line.strip()]
+    if slug.lower() in repos:
         raise GitHubError(f"An open pull request still uses {branch}; deleting it would close "
                           "that one, so it was not deleted.")
 

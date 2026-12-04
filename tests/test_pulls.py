@@ -1,12 +1,14 @@
 """GH5: pull requests. A bare repo stands in for GitHub and a fake for gh."""
 import json
 import subprocess
+import urllib.parse
 from types import SimpleNamespace
 
 import pytest
 
 from app import github, pulls
 from app.github import GitHubError
+from app.gitops import GitError
 
 
 def git(folder, *args):
@@ -52,6 +54,14 @@ class FakeGh:
 
     def __call__(self, args, cwd, check=True):
         self.calls.append(args)
+        if args[0] == "api":                     # open pull requests by owner:branch
+            assert "--paginate" in args
+            query = urllib.parse.parse_qs(args[2].split("?", 1)[1])
+            owner, branch = query["head"][0].split(":", 1)
+            assert owner == "me" and query["state"] == ["open"]
+            repos = ["fork/game" if pr["isCrossRepository"] else "me/game" for pr in self.prs
+                     if pr["state"] == "OPEN" and pr["headRefName"] == branch]
+            return SimpleNamespace(returncode=0, stdout=chr(10).join(repos), stderr="")
         if args[:2] == ["repo", "view"]:
             return SimpleNamespace(returncode=0, stdout=self.default + chr(10), stderr="")
         if args[:2] == ["pr", "view"]:
@@ -176,8 +186,9 @@ def test_delete_is_leased_on_the_commit_checked(repo, gh, hub, tmp_path, monkeyp
 
     def gh_then_push(args, cwd, check=True):
         out = real(args, cwd, check)
-        commit(other, "late.txt", "late\n")
-        git(other, "push", "-q", "origin", "feature/main-menu")    # someone pushes meanwhile
+        if args[0] == "api":        # the last lookup before the push
+            commit(other, "late.txt", "late\n")
+            git(other, "push", "-q", "origin", "feature/main-menu")    # someone pushes meanwhile
         return out
     monkeypatch.setattr(github, "_gh", gh_then_push)
     with pytest.raises(GitHubError, match="was not deleted"):
@@ -287,3 +298,11 @@ def test_open_pr_body_without_a_local_default_ref(repo, gh, hub, tmp_path):
     pulls.open_pr(other, "feature/main-menu")
     body = gh.calls[-1][gh.calls[-1].index("--body") + 1]
     assert "Run 7" in body and "Run 9" in body
+
+
+def test_a_failed_fetch_of_the_default_stops_opening(repo, gh):
+    git(repo, "push", "-q", "origin", "feature/main-menu")
+    gh.default = "trunk"            # GitHub has no trunk branch: the fetch fails
+    with pytest.raises(GitError):
+        pulls.open_pr(repo, "feature/main-menu")
+    assert [call for call in gh.calls if call[:2] == ["pr", "create"]] == []

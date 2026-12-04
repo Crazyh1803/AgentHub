@@ -1703,7 +1703,8 @@ answering with the redrawn panel.
   exactly as it is here (else "Push first"). The title comes from the
   branch (`feature/main-menu` -> "Main menu"), the body lists the hub runs
   on it, read from the run commits' subjects (`hub: run <id> - <title>`)
-  between GitHub's default branch (fetched first) and it. The default
+  between GitHub's default branch (fetched first; if that fetch fails, no
+  pull request is opened) and it. The default
   branch is GitHub's own (`gh repo view`), not the local guess. **Delete branch on GitHub** is
   offered, and allowed, only for a merged pull request from this repo whose
   branch is still at the merged commit, with no open pull request using
@@ -1711,7 +1712,8 @@ answering with the redrawn panel.
   The button sends the pull request's number and the commit it showed; the
   server checks that pull request by number (`gh pr view`), then, last
   before the push, asks for every open pull request from this repo's
-  branch (forks' don't count). GitHub has no guard a push can carry, so one
+  branch (`gh api --paginate`, `head=<owner>:<branch>`, each one's head
+  repo checked; forks' don't count; a page that can't be read stops it). GitHub has no guard a push can carry, so one
   opened in the second between isn't seen. The deletion is a push with
   `--force-with-lease` on that commit, to the same single destination as
   Push, so a branch that moved or was reused since is left alone. The
