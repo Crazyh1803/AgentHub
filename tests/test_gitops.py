@@ -566,3 +566,72 @@ def test_an_unverifiable_ref_move_says_so(repo, monkeypatch):
     (repo / "a.txt").write_text("saved", encoding="utf-8")
     with pytest.raises(GitError, match="could not check whether it moved"):
         gitops.switch_branch(repo, "other", save_first=True, expected_from="main")
+
+
+# --- GH2: merge into main ---------------------------------------------------
+
+def _branch_with_commit(repo, name, path="b.txt", text="from branch"):
+    git(repo, "switch", "-qc", name)
+    (repo / path).write_text(text, encoding="utf-8")
+    git(repo, "add", path)
+    git(repo, "commit", "-qm", f"work on {name}")
+    git(repo, "switch", "-q", "main")
+
+
+def test_merge_makes_one_merge_commit_and_stays_on_main(repo):
+    _branch_with_commit(repo, "feature")
+    git(repo, "switch", "-q", "feature")
+    assert gitops.merge_into_default(repo, "feature") == "main"
+    assert git(repo, "branch", "--show-current") == "main"
+    assert git(repo, "log", "-1", "--format=%s") == "hub: merge feature into main"
+    assert git(repo, "rev-list", "--parents", "-1", "HEAD").count(" ") == 2   # a real merge commit
+    assert (repo / "b.txt").read_text(encoding="utf-8") == "from branch"
+
+
+def test_a_conflict_is_undone_lists_files_and_switches_back(repo):
+    _branch_with_commit(repo, "feature", "a.txt", "feature side")
+    (repo / "a.txt").write_text("main side", encoding="utf-8")
+    git(repo, "commit", "-qam", "main side")
+    main_tip = git(repo, "rev-parse", "main")
+    git(repo, "switch", "-q", "feature")
+    with pytest.raises(gitops.MergeConflict) as conflict:
+        gitops.merge_into_default(repo, "feature")
+    assert conflict.value.files == ["a.txt"]
+    assert git(repo, "branch", "--show-current") == "feature"
+    assert git(repo, "rev-parse", "main") == main_tip
+    assert git(repo, "status", "--porcelain") == ""
+    assert not (repo / ".git" / "MERGE_HEAD").exists()
+
+
+def test_merge_refuses_uncommitted_changes(repo):
+    _branch_with_commit(repo, "feature")
+    (repo / "a.txt").write_text("dirty", encoding="utf-8")
+    with pytest.raises(GitError, match="uncommitted"):
+        gitops.merge_into_default(repo, "feature")
+    assert (repo / "a.txt").read_text(encoding="utf-8") == "dirty"
+
+
+@pytest.mark.parametrize("name, message", [("main", "default branch"), ("nope", "no branch")])
+def test_merge_refuses_the_default_and_missing_branches(repo, name, message):
+    with pytest.raises(GitError, match=message):
+        gitops.merge_into_default(repo, name)
+
+
+def test_merge_of_an_already_merged_branch_does_nothing(repo):
+    git(repo, "branch", "same")
+    with pytest.raises(GitError, match="already merged"):
+        gitops.merge_into_default(repo, "same")
+    assert git(repo, "log", "-1", "--format=%s") == "first"
+
+
+def test_a_refused_merge_is_undone(repo):
+    _branch_with_commit(repo, "feature")
+    hook = repo / ".git" / "hooks" / "pre-merge-commit"
+    hook.write_text("#!/bin/sh" + chr(10) + "exit 1" + chr(10), encoding="utf-8")
+    hook.chmod(0o755)
+    git(repo, "switch", "-q", "feature")
+    with pytest.raises(GitError, match="stopped and was undone"):
+        gitops.merge_into_default(repo, "feature")
+    assert git(repo, "branch", "--show-current") == "feature"
+    assert git(repo, "log", "-1", "--format=%s", "main") == "first"
+    assert git(repo, "status", "--porcelain") == ""

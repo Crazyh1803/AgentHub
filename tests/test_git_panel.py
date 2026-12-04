@@ -221,3 +221,35 @@ def test_the_same_folder_reimported_in_the_same_second_is_a_new_project(client, 
     monkeypatch.setattr(main, "_plan_task", plan_then_reimported)
     response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
     assert response.status_code == 404
+
+
+# --- GH2 ---------------------------------------------------------------------
+
+def test_merge_button_merges_and_a_conflict_lists_its_files(client, settings):
+    folder = make_project(client, settings)
+    main_branch = git(folder, "branch", "--show-current")
+    client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "feature"})
+    (folder / "notes" / "f.md").write_text("feature", encoding="utf-8")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-qm", "feature work")
+    panel = client.get("/projects/1/git").text
+    assert f"Merge into {main_branch}" in panel
+    response = client.post(headers=HTMX, url="/projects/1/git/merge", data={"name": "feature"})
+    assert "Merged feature" in response.text
+    assert git(folder, "branch", "--show-current") == main_branch
+    assert f"Merge into {main_branch}</button>" not in response.text       # nothing left to merge
+
+    client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "clash"})
+    (folder / "notes" / "f.md").write_text("clash side", encoding="utf-8")
+    git(folder, "commit", "-qam", "clash")
+    git(folder, "switch", "-q", main_branch)
+    (folder / "notes" / "f.md").write_text("main side", encoding="utf-8")
+    git(folder, "commit", "-qam", "main")
+    response = client.post(headers=HTMX, url="/projects/1/git/merge", data={"name": "clash"})
+    assert "hit conflicts" in response.text and "<code>notes/f.md</code>" in response.text
+    assert git(folder, "status", "--porcelain") == ""
+
+
+def test_merge_is_htmx_only(client, settings):
+    make_project(client, settings)
+    assert client.post("/projects/1/git/merge", data={"name": "x"}).status_code == 403

@@ -70,7 +70,7 @@ agent-hub/
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project
     gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
-    gitops.py        # (added, GH1) local git for the Git panel: branches
+    gitops.py        # (added, GH1) local git for the Git panel: branches, merge into main (GH2)
     social_post.py   # (added, S3 M2) post packages: post.yaml, checks, hashes, Metricool post data
     publish_record.py # (added, S3 M3) a post's approvals and Metricool ids: metricool.json, publish-record.md
     social_schedule.py # (added, S3 M4) the schedule run: Drive links, brief, Metricool result lines
@@ -1623,6 +1623,14 @@ answering with the redrawn panel.
   are any is read from the key list by exact section, not git's translated
   messages); if they can't be checked or removed, the panel says the
   branch was deleted and the settings were not.
+- **Merge into main** *(GH2)*: offered on each branch whose work the default
+  branch doesn't have yet (`POST .../git/merge`). Needs a clean tree, then
+  checks out the default branch and runs `git merge --no-ff` (message
+  `hub: merge <branch> into <default>`), so the merge is one revertible
+  commit; it stays on the default branch afterwards. If the merge stops (a
+  conflict, a hook), the hub runs `git merge --abort`, checks out the
+  branch it was on, and the panel lists the conflicting files. The hub never
+  resolves conflicts.
 - **Default branch**: the remote's `origin/HEAD` if that branch exists
   locally, else `main`, else `master`.
 - **Own repository only**: every action first checks that git's top level

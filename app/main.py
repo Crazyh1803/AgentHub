@@ -1252,6 +1252,13 @@ def git_delete_branch(request: Request, project_id: int, name: str = Form("")) -
                        f"Deleted {name}.")
 
 
+@app.post("/projects/{project_id}/git/merge", response_class=HTMLResponse)
+def git_merge(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
+    """GH2: merge a branch into the default one; a conflict is undone and listed."""
+    return _git_action(request, project_id, lambda folder: gitops.merge_into_default(folder, name),
+                       f"Merged {name} into the default branch, which is checked out now.")
+
+
 def _git_action(request: Request, project_id: int, action, notice: str | None) -> HTMLResponse:
     """Do `action(folder)`, then show `notice`, unless the project is busy,
     then draw the panel. Runs commit to the checked-out branch, so the
@@ -1263,7 +1270,7 @@ def _git_action(request: Request, project_id: int, action, notice: str | None) -
     # _busy() is true, so no run starts and the project isn't removed.
     with _admission, closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
-        context = {"project": project, "error": None, "notice": None, "git": None,
+        context = {"project": project, "error": None, "notice": None, "git": None, "conflicts": [],
                    "busy": _busy(conn, project_id)}
         claimed = action is not None and not context["busy"]
         if claimed:
@@ -1277,6 +1284,7 @@ def _git_action(request: Request, project_id: int, action, notice: str | None) -
             context["notice"] = notice
         except gitops.GitError as exc:
             context["error"] = str(exc)
+            context["conflicts"] = getattr(exc, "files", [])     # a merge conflict (GH2)
         finally:
             with _admission:
                 _claimed.discard(project_id)

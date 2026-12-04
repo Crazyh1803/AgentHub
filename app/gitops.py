@@ -1,4 +1,4 @@
-"""Local git for a project's Git panel: branches (GH1).
+"""Local git for a project's Git panel: branches (GH1), merging into main (GH2).
 
 Runs commit to whichever branch is checked out, so callers must refuse these
 actions while the project is busy. Nothing here forces: no `branch -D`, no
@@ -38,7 +38,10 @@ def status(folder: Path) -> dict:
         "changes": _changes(folder),
         "branches": [
             {"name": name, "current": name == current, "default": name == default,
-             "merged": _merged(folder, f"refs/heads/{name}", name, default, current)}
+             "merged": _merged(folder, f"refs/heads/{name}", name, default, current),
+             # GH2: Merge into main is offered only for work main doesn't have yet.
+             "in_default": bool(default) and _try(
+                 folder, "merge-base", "--is-ancestor", f"refs/heads/{name}", f"refs/heads/{default}") is not None}
             for name in sorted(names, key=lambda n: (n != default, n.lower()))
         ],
     }
@@ -90,6 +93,74 @@ def switch_branch(folder: Path, name: str, save_first: bool = False,
         _save(folder, f"hub: save before switching to {name}", expected_from)
     # Never replace an ignored file (a local .env...) that the other branch tracks.
     _run(folder, "switch", "--no-overwrite-ignore", name)
+
+
+class MergeConflict(GitError):
+    """The merge stopped on conflicts; it was undone. `files` lists them."""
+
+    def __init__(self, message: str, files: list[str]):
+        super().__init__(message)
+        self.files = files
+
+
+def merge_into_default(folder: Path, name: str) -> str:
+    """Merge branch `name` into the default branch (GH2) and return the
+    default's name. Needs a clean tree: the hub never mixes uncommitted work
+    into a merge. Checks out the default branch, then `git merge --no-ff`,
+    so the merge is one commit that can be reverted. It stays on the
+    default branch afterwards.
+
+    If the merge stops (conflicts, a hook refused it...), it is undone with
+    `git merge --abort`, the branch that was checked out before is checked
+    out again, and the error lists the conflicting files (MergeConflict).
+    Conflicts are never resolved by the hub."""
+    _check_root(folder)
+    default = default_branch(folder)
+    if default is None:
+        raise GitError("This project has no main or master branch to merge into.")
+    if name == default:
+        raise GitError(f"'{name}' is the default branch; pick a branch to merge into it.")
+    if name not in _branches(folder):
+        raise GitError(f"There is no branch named '{name}'.")
+    unfinished = _unfinished(folder)
+    if unfinished:
+        raise GitError(f"A {unfinished} is not finished in this folder. Finish or abort it "
+                       "in a terminal first.")
+    if _changes(folder):
+        raise GitError("There are uncommitted changes. Commit them, or save them with a "
+                       "branch switch, before merging.")
+    source = f"refs/heads/{name}"
+    target = f"refs/heads/{default}"
+    if _try(folder, "merge-base", "--is-ancestor", source, target) is not None:
+        raise GitError(f"'{name}' is already merged into {default}; nothing to merge.")
+    original = _current(folder)
+    if original != default:
+        _run(folder, "switch", "--no-overwrite-ignore", default)
+    try:
+        _run(folder, "merge", "--no-ff", "--no-edit", "-m", f"hub: merge {name} into {default}",
+             source, env={"GIT_MERGE_AUTOEDIT": "no"})
+    except GitError as exc:
+        files = _conflicted(folder)
+        if _merging(folder):
+            _try(folder, "merge", "--abort")
+        back = ""
+        if original and original != default and _try(folder, "switch", original) is None:
+            back = f" The hub could not switch back to '{original}'; you are on {default}."
+        if files:
+            raise MergeConflict(f"Merging '{name}' into {default} hit conflicts in "
+                                f"{len(files)} file(s), so the hub undid the merge.{back}", files)
+        raise GitError(f"The merge of '{name}' into {default} stopped and was undone: {exc}{back}")
+    return default
+
+
+def _conflicted(folder: Path) -> list[str]:
+    """Paths with unresolved conflicts (NUL-separated, so no name is misread)."""
+    out = _try(folder, "-c", "core.quotepath=false", "diff", "--name-only", "--diff-filter=U", "-z")
+    return [path for path in (out or "").split(chr(0)) if path]
+
+
+def _merging(folder: Path) -> bool:
+    return (folder / _run(folder, "rev-parse", "--git-path", "MERGE_HEAD").rstrip(NEWLINE)).exists()
 
 
 def _changes(folder: Path) -> int:

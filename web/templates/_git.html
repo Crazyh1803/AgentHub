@@ -1,9 +1,13 @@
-{# The project's Git panel (GH1): branches. Every action swaps this section;
+{# The project's Git panel (GH1): branches; GH2: merge into main. Every action swaps this section;
    while the project is busy it redraws itself every 5 s until the work ends. #}
 <section id="git" class="panel"{% if busy %} hx-get="/projects/{{ project.id }}/git" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
   <h2>Git</h2>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {% if notice %}<p aria-live="polite">{{ notice }}</p>{% endif %}
+  {% if conflicts %}
+  <p class="muted">Conflicting files (resolve them in the branch, or ask an agent to, then merge again):</p>
+  <ul>{% for path in conflicts %}<li><code>{{ path }}</code></li>{% endfor %}</ul>
+  {% endif %}
   {% if git %}
   <p>
     {% if git.branch %}On branch <strong><code>{{ git.branch }}</code></strong>{% else %}Not on a branch (at <code>{{ git.detached_at }}</code>){% endif %}
@@ -11,7 +15,7 @@
   </p>
   {% if busy %}<p class="muted">A run, plan or pipeline is in progress; branch actions wait until it finishes, because runs commit to the checked-out branch.</p>{% endif %}
   <table>
-    <thead><tr><th>Branch</th><th></th><th></th></tr></thead>
+    <thead><tr><th>Branch</th><th></th><th></th><th></th></tr></thead>
     <tbody>
       {% for b in git.branches %}
       <tr>
@@ -30,6 +34,15 @@
                   hx-post="/projects/{{ project.id }}/git/switch" hx-vals='{"name": {{ b.name|tojson }}}'
                   hx-target="#git" hx-swap="outerHTML">Switch</button>
           {% endif %}
+          {% endif %}
+        </td>
+        <td>
+          {% if not b.default and not b.in_default and git.default %}
+          <button type="button" class="quiet" {% if busy or git.changes %}disabled{% endif %}
+                  {% if git.changes %}title="Commit or save the uncommitted changes first"{% endif %}
+                  hx-post="/projects/{{ project.id }}/git/merge" hx-vals='{"name": {{ b.name|tojson }}}'
+                  hx-target="#git" hx-swap="outerHTML"
+                  hx-confirm="Merge {{ b.name }} into {{ git.default }}? The hub checks out {{ git.default }} and makes one merge commit; on a conflict it undoes the merge.">Merge into {{ git.default }}</button>
           {% endif %}
         </td>
         <td>
