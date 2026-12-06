@@ -126,7 +126,9 @@ def test_a_codex_brief_says_not_to_start_a_browser(client, monkeypatch):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     response = client.post("/projects/1/brief",
                            data={"title": "Check it", "description": "Look.", "agent": "codex"})
-    assert "start a browser yourself" in response.text.replace("&#39;", "'")
+    text = response.text.replace("&#39;", "'")
+    assert "start a browser yourself" in text
+    assert "project's own tests" in text and "needs a look in a real browser" in text
 
 
 def test_brief_preview_needs_a_title(client):
