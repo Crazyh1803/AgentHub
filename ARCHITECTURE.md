@@ -1704,7 +1704,9 @@ new code. The hub now runs in its own window.
   already started may finish on its own. Seen 2026-12-06: an agent's
   headless Edge crashed in that sandbox (access denied) and showed an
   "Application Error" box; the same happened on 2026-11-27, before the
-  window.
+  window. Codex briefs now end with one more output rule
+  (`codex.NO_BROWSER_RULE`, Dan 2026-12-06): don't start a browser; check
+  pages with the project's tests and say what needs a real browser.
 - Google refuses sign-in inside an embedded window, so in the window
   "Connect Google Drive" opens in the default browser; the loopback
   callback is the same.

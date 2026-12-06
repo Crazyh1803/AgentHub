@@ -277,3 +277,14 @@ def test_gemini_joins_its_settings_into_one():
     assert args[:args.index("--settings")] == agent.run_args[:args.index("--settings")]
     assert gemini.merge_settings(["-p", "x"]) == ["-p", "x"]
 
+
+
+def test_codex_briefs_say_not_to_start_a_browser():
+    from app.adapters.codex import NO_BROWSER_RULE
+    from app.packer import OUTPUT_RULES
+
+    adapters = load_adapters()
+    rules = adapters["codex"].output_rules
+    assert rules.startswith(OUTPUT_RULES) and rules.endswith(NO_BROWSER_RULE)
+    assert "browser" in rules.splitlines()[-1]
+    assert adapters["claude_code"].output_rules is None      # the others keep the shared rules
