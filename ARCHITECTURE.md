@@ -782,7 +782,7 @@ The health check looks for Java. Each run checks for its own wrapper.
   including its size and the signing alias for an AAB. If the artifact
   is missing, the log says so and keeps Gradle's exit code. When Gradle
   ran no task (`N actionable tasks: N up-to-date`), the log adds that
-  nothing changed and the file (with its date) is already current.
+  nothing changed and no new file was made, with the listed file's date.
 - An AAB is only reported as signed after the tool finds a JAR signature
   block (`META-INF/*.RSA|EC|DSA`) in it; an unsigned bundle fails the run
   (a POSIX `gradlew` drops the dotted `ORG_GRADLE_PROJECT_` names). A

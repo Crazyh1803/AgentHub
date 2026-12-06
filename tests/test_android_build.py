@@ -516,10 +516,14 @@ def test_a_failed_aab_restores_the_code_even_with_an_unusual_name(project, runne
 def test_a_build_with_nothing_to_do_says_the_file_is_already_current(project, runner, summary, said):
     outputs = project / "android/app/build/outputs/apk/debug"
     outputs.mkdir(parents=True)
-    (outputs / "app-debug.apk").write_bytes(b"x")
+    apk = outputs / "app-debug.apk"
+    apk.write_bytes(b"x")
+    made = datetime(2026, 12, 6, 20, 19).timestamp()        # local time
+    os.utime(apk, (made, made))
     runner.return_value = _result(stdout=f"BUILD SUCCESSFUL in 9s\n{summary}\n")
 
     result = AndroidBuild().run("", project)
 
     assert result.exit_code == 0
     assert ("Nothing changed since the last build" in result.stdout) is said
+    assert ("app-debug.apk is dated 2026-12-06 20:19." in result.stdout) is said

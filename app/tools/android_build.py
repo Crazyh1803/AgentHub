@@ -386,8 +386,8 @@ def _artifact_note(artifact: Path | None, expected: Path, project: Path) -> str:
 
 def _unchanged_note(stdout: str, artifact: Path | None) -> str:
     """Gradle ran no task ("33 actionable tasks: 33 up-to-date"): nothing the
-    build reads changed, so it kept the file it already had. Said, so an old
-    file date doesn't look like a failed build."""
+    build reads changed and it wrote no file. Said, so an old file date
+    doesn't look like a failed build."""
     match = re.search(r"^(\d+) actionable tasks?: (\d+) up-to-date\s*$", stdout, re.M)
     if artifact is None or match is None or match[1] != match[2]:
         return ""
@@ -395,8 +395,8 @@ def _unchanged_note(stdout: str, artifact: Path | None) -> str:
         made = datetime.fromtimestamp(artifact.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
     except OSError:
         return ""
-    return (f"Nothing changed since the last build, so Gradle kept the file it made on {made}: "
-            "it is already current.")
+    return (f"Nothing changed since the last build: Gradle found every task up to date and made "
+            f"no new file. {artifact.name} is dated {made}.")
 
 
 def _is_signed(bundle: Path) -> bool:
