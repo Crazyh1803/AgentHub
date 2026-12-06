@@ -32,17 +32,25 @@ py -3.12 -m venv .venv
 
 ## Start and stop
 
-Double-click `run.bat`. A command window opens, the server starts, and the hub
-opens in your browser at http://127.0.0.1:8000/.
+Double-click `run.bat`. The hub opens in its own window. Close the window to
+stop it. If a run is in progress it asks first.
 
-To stop, close the Agent Hub tab in the browser. A few seconds later the server
-stops and the command window closes by itself. If a run is in progress the hub
-waits for it to finish first. You can also just close the command window.
+For a desktop shortcut, right-click `make-shortcut.ps1` and choose
+**Run with PowerShell** once.
+
+If an Agent Hub is already running, starting another one says which one
+(when it started, from which branch) and offers to stop it first, so you
+never end up on an old copy by mistake.
+
+`run-browser.bat` starts the hub in your browser instead, at
+http://127.0.0.1:8000/. Close its tab to stop it; if the browser doesn't
+report the close, close the command window.
 
 After changing the hub's code or `config/settings.yaml`, stop and start it
-again; a running hub does not pick up changes.
+again; a running hub does not pick up changes. The window's server messages
+are in `data/hub.log`.
 
-To use another port, set `HUB_PORT` before starting `run.bat`.
+To use another port, set `HUB_PORT` before starting `run.bat` or `run-browser.bat`.
 
 ## Using it
 

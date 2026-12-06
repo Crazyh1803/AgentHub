@@ -31,6 +31,9 @@
       {% endfor %}
     </select>
   </label>
+  {% if desktop %}
+  <p class="muted">The hub stops when you close its window.</p>
+  {% else %}
   <label class="inline">
     <input type="checkbox" name="on" value="1" {% if close_with_browser_saved %}checked{% endif %}
            hx-post="/settings/close-with-browser" hx-trigger="change" hx-target="#close-status"
@@ -38,6 +41,7 @@
     Stop the hub when its last browser tab closes
   </label>
   <p id="close-status" aria-live="polite">{% if close_with_browser_saved != close_with_browser %}<span class="muted">Saved. It takes effect when the hub starts again.</span>{% endif %}</p>
+  {% endif %}
   <p class="muted">Folders and the rest are in <code>config/settings.yaml</code>; restart the hub after editing it.</p>
 </section>
 {% elif tab == "agents" %}

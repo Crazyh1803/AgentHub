@@ -16,6 +16,7 @@ The router sends work either to an agent with a packed brief, or straight to a t
 - Backend: Python 3.12, FastAPI, SQLite (via `sqlite3` or SQLModel), runs on `localhost`
 - Frontend: plain HTML, CSS and a small amount of JS (htmx or Alpine.js). No React, no build step in v0.1
 - Agents run as subprocesses; the hub never imports their code
+- *(added, Dan 2026-12-06)* pywebview: the desktop window around the same pages
 - Target OS: Windows 11 first, Linux second
 
 ## The five concepts
@@ -37,8 +38,11 @@ agent-hub/
   CLAUDE.md          # (added) rules for agents working on the hub itself
   Agent Hub — v0.1 Spec.md   # (added) the spec this file was copied from
   BUILD_PLAN.md      # (added) the v0.1 steps; "next step" = first unchecked one
-  run.bat            # (added) double-click launcher: venv, uvicorn, browser;
+  run.bat            # (changed, 2026-12-06) double-click launcher: the hub in its
+                     #   own window (pythonw -m app.desktop), no console
+  run-browser.bat    # (added) the earlier launcher: venv, uvicorn, browser tab;
                      #   its window closes when the server stops without an error
+  make-shortcut.ps1  # (added) an "Agent Hub" desktop shortcut to the window
   requirements.txt   # (added) Python dependencies
   pytest.ini         # (added) test settings
   data/              # (added) hub.db lives here; git-ignored, created on startup
@@ -51,6 +55,8 @@ agent-hub/
     packer.py        # builds the brief for a task
     runs.py          # (added) tasks and runs: records them, executes one run around git
     autoclose.py     # (added) stops the server when the last hub page is closed
+    desktop.py       # (added) the hub in a pywebview window; checks the port first
+    instance.py      # (added) who this hub is (/hub/instance) and stopping it (/hub/quit)
     router.py        # reads routing.yaml, picks the agent for a task
     limits.py        # (added, v0.4) agents resting after an "out of usage" reply; in memory
     state.py         # (added, v0.4) STATE.md: the template and the hub's Recent runs section
@@ -1646,6 +1652,34 @@ close the window `run.bat` opened.
   restarted while a page was open), the server keeps running; close the
   window by hand.
 - Turn it off with `close_with_browser: false` in `config/settings.yaml`.
+
+## Desktop window *(added, Dan 2026-12-06)*
+
+Closing the browser often lost the "page closed" beacon, so the server kept
+running unseen, and the next `run.bat` opened that old server instead of the
+new code. The hub now runs in its own window.
+
+- `app/desktop.py` (`run.bat`, or `pythonw -m app.desktop`) runs uvicorn in
+  a thread and the pages in a pywebview window (WebView2 on Windows). The
+  server lives in the window's process: closing the window ends both, and
+  the process always exits (`os._exit`) once the window is gone.
+- It sets `AGENT_HUB_DESKTOP=1` before `app.main` loads, which turns off the
+  tab-close watcher above; the Settings page then says the window stops it.
+- Before starting it checks `HUB_HOST`:`HUB_PORT`. Free: start. A hub that
+  answers `GET /hub/instance` (pid, start time, branch and commit, window or
+  tab, busy): offered to be stopped with `POST /hub/quit`, never while a run
+  is in progress. Anything else (such as a hub from before this change):
+  explained in a message, never opened.
+- `POST /hub/quit` needs the header `X-Agent-Hub-Quit: 1`, which a page from
+  another site can't send, and is refused (409) during a run.
+- Closing the window during a run asks first ("No" is the default): the run
+  will show as failed at the next start, and its agent subprocess is not
+  stopped.
+- Cookies and `localStorage` (sidebar, tabs) persist in `data/webview/`.
+  Under pythonw the server's messages go to `data/hub.log` (rewritten each
+  start). Links with `target="_blank"` open in the default browser.
+- `run-browser.bat` still starts the browser version; deleting
+  `app/desktop.py` leaves only that.
 
 ## Decisions
 

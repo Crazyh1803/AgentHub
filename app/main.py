@@ -30,7 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
-from app import install as installer_cli, inventory, proposals, research
+from app import install as installer_cli, instance, inventory, proposals, research
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
@@ -83,6 +83,8 @@ PLAN_THREAD_RUNS = 2    # an agent step of a plan sees the plan's last two runs
 THREAD_RUNS = 3     # how many earlier runs a follow-up's brief includes
 
 settings = load_settings()
+if instance.is_desktop():     # closing its window stops the hub (app/desktop.py)
+    settings = dataclasses.replace(settings, close_with_browser=False)
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 templates.env.filters["asset_tree"] = asset_tree
 
@@ -1361,6 +1363,23 @@ def window_closed() -> Response:
     return Response(status_code=204)
 
 
+@app.get("/hub/instance")
+def hub_instance() -> dict:
+    """Who this hub is, for a second start to find (app/desktop.py)."""
+    return instance.info(busy=_run_in_progress())
+
+
+@app.post("/hub/quit")
+def hub_quit(request: Request) -> Response:
+    """Stop this hub, for a newer start; never during a run."""
+    if request.headers.get(instance.QUIT_HEADER) != "1":
+        return Response(status_code=403)
+    if _run_in_progress():
+        return Response(status_code=409)
+    threading.Timer(0.3, instance.request_quit).start()    # answer first, then stop
+    return Response(status_code=202)
+
+
 def _themes() -> list[str]:
     return sorted(path.stem for path in THEMES_DIR.glob("*.css"))
 
@@ -1384,6 +1403,7 @@ def _page(request: Request, template: str, context: dict) -> HTMLResponse:
     context["asset_version"] = ASSET_VERSION
     context["themes"] = _themes()
     context["close_with_browser"] = settings.close_with_browser
+    context["desktop"] = instance.is_desktop()
     context["health"] = health
     context["tool_health"] = tool_health
     context["quality_positions"] = quality.POSITIONS

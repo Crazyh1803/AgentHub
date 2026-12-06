@@ -1,0 +1,196 @@
+"""Agent Hub in its own window (pywebview) instead of a browser tab.
+
+The server runs inside this process, so closing the window stops the hub:
+there is no "tab closed" message to get lost. Before it starts, it asks
+whatever answers on the port who it is (app/instance.py). Another hub is
+offered to be stopped, so a second start never opens an old copy by mistake.
+
+Start it with run.bat, or `pythonw -m app.desktop` (`python -m app.desktop`
+keeps the server's messages in the console). Deleting this module leaves
+the browser hub (run-browser.bat) as it was.
+"""
+
+import json
+import os
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+
+from app import instance
+
+HOST = os.environ.get("HUB_HOST", "127.0.0.1")
+PORT = int(os.environ.get("HUB_PORT", "8000"))
+TITLE = "Agent Hub"
+
+OTHER = "other"     # something answers on the port, but not a hub that says who it is
+
+
+# --- the port: is a hub already there? --------------------------------------
+
+def port_in_use(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def probe(host: str, port: int) -> dict | str | None:
+    """None if the port is free, a hub's instance info, or OTHER."""
+    if not port_in_use(host, port):
+        return None
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}/hub/instance", timeout=3) as answer:
+            found = json.loads(answer.read().decode("utf-8"))
+    except (OSError, ValueError):       # HTTPError and URLError are OSErrors
+        return OTHER
+    return found if isinstance(found, dict) and found.get("app") == instance.APP_NAME else OTHER
+
+
+def ask_quit(host: str, port: int) -> int:
+    """Ask the hub on the port to stop: 202 yes, 409 a run is in progress."""
+    request = urllib.request.Request(f"http://{host}:{port}/hub/quit", method="POST",
+                                     headers={instance.QUIT_HEADER: "1"})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as answer:
+            return answer.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+    except OSError:
+        return 0
+
+
+def wait_until_free(host: str, port: int, timeout_s: float = 15) -> bool:
+    end = time.monotonic() + timeout_s
+    while time.monotonic() < end:
+        if not port_in_use(host, port):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def describe(found: dict) -> str:
+    where = "in its own window" if found.get("mode") == "desktop" else "in a browser tab"
+    started = str(found.get("started", "")).replace("T", " ")[:16]
+    code = f", from {found['code']}" if found.get("code") else ""
+    return f"started {started}{code}, {where}"
+
+
+def make_room(host: str, port: int, ask: Callable[[str], bool], tell: Callable[[str], None],
+              probe=probe, ask_quit=ask_quit, wait_until_free=wait_until_free) -> bool:
+    """Make sure the port is free for this hub; True to go on starting."""
+    found = probe(host, port)
+    if found is None:
+        return True
+    url = f"http://{host}:{port}/"
+    if found == OTHER:
+        tell(f"Something is already using port {port}. It is probably an Agent Hub "
+             "from before the desktop window, still running unseen.\n\n"
+             f"Open {url} in a browser to use it, or end it in Task Manager "
+             "(python.exe), then start Agent Hub again. To use another port, "
+             "set HUB_PORT.")
+        return False
+    busy_text = (f"An Agent Hub is already running ({describe(found)}) and a run is in "
+                 f"progress. Wait for it to finish ({url}), then start Agent Hub again.")
+    if found.get("busy"):
+        tell(busy_text)
+        return False
+    if not ask(f"An Agent Hub is already running ({describe(found)}).\n\n"
+               "Stop it and start this one?"):
+        return False
+    status = ask_quit(host, port)
+    if status == 409:
+        tell(busy_text)
+        return False
+    if status != 202 or not wait_until_free(host, port):
+        tell(f"The Agent Hub already running did not stop. End it in Task Manager "
+             f"(python.exe, process {found.get('pid', '?')}), then start again.")
+        return False
+    return True
+
+
+# --- dialogs ----------------------------------------------------------------
+
+MB_OK, MB_YESNO, MB_ICONWARNING, MB_ICONQUESTION, MB_DEFBUTTON2, IDYES = 0, 4, 0x30, 0x20, 0x100, 6
+
+
+def _message_box(text: str, flags: int) -> int:
+    if sys.platform == "win32":
+        import ctypes
+        return ctypes.windll.user32.MessageBoxW(None, text, TITLE, flags)
+    print(text, file=sys.stderr)
+    return 0
+
+
+def tell(text: str) -> None:
+    _message_box(text, MB_OK | MB_ICONWARNING)
+
+
+def ask(text: str, default_no: bool = False) -> bool:
+    flags = MB_YESNO | MB_ICONQUESTION | (MB_DEFBUTTON2 if default_no else 0)
+    return _message_box(text, flags) == IDYES
+
+
+def confirm_close(busy: Callable[[], bool], ask=ask) -> bool:
+    """The window's closing handler: False keeps it open."""
+    if not busy():
+        return True
+    return ask("A run is in progress. Closing stops the hub: the run will show "
+               "as failed, and its agent may keep working until it finishes.\n\n"
+               "Close anyway?", default_no=True)
+
+
+# --- the window -------------------------------------------------------------
+
+def _log_to_file(folder) -> None:
+    """pythonw has no console: keep the server's messages in data/hub.log."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    log = open(folder / "hub.log", "w", encoding="utf-8", buffering=1)  # noqa: SIM115 (the process's lifetime)
+    sys.stdout = sys.stdout or log
+    sys.stderr = sys.stderr or log
+
+
+def main() -> int:
+    os.environ[instance.DESKTOP_ENV] = "1"     # before app.main loads: no tab-close watcher
+    from app.settings import load_settings
+    data = load_settings().db_path.parent
+    _log_to_file(data)
+    if not make_room(HOST, PORT, ask, tell):
+        return 1
+
+    import uvicorn
+    import webview
+    from app import main as hub
+
+    server = uvicorn.Server(uvicorn.Config(hub.app, host=HOST, port=PORT,
+                                               timeout_graceful_shutdown=2))   # the window was its client
+    thread = threading.Thread(target=server.run, name="hub-server", daemon=True)
+    thread.start()
+    while not server.started and thread.is_alive():
+        time.sleep(0.1)
+    if not server.started:
+        tell(f"Agent Hub could not start. Its messages are in {data / 'hub.log'}.")
+        return 1
+
+    window = webview.create_window(TITLE, f"http://{HOST}:{PORT}/", width=1360, height=900,
+                                   min_size=(800, 560))
+    window.events.closing += lambda: confirm_close(hub._run_in_progress)
+    instance.set_quit(window.destroy)      # a newer start asked this hub to stop
+    webview.start(private_mode=False, storage_path=str(data / "webview"))  # keeps localStorage
+
+    server.should_exit = True
+    thread.join(timeout=5)
+    return 0
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout and sys.stdout.flush()
+    sys.stderr and sys.stderr.flush()
+    os._exit(code)      # the window is closed: nothing may keep the hub alive unseen

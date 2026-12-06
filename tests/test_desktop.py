@@ -1,0 +1,124 @@
+"""The desktop window's start-up decisions (no window is opened here)."""
+
+import json
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from app import desktop
+
+HUB = {"app": "agent-hub", "pid": 42, "started": "2026-12-06T10:42:00",
+       "mode": "browser", "code": "main (abc1234)", "busy": False}
+
+
+class Dialogs:
+    def __init__(self, answer=True):
+        self.answer = answer
+        self.asked, self.told = [], []
+
+    def ask(self, text):
+        self.asked.append(text)
+        return self.answer
+
+    def tell(self, text):
+        self.told.append(text)
+
+
+def make_room(found, dialogs, quit_status=202, freed=True, quits=None):
+    quits = [] if quits is None else quits
+
+    def ask_quit(host, port):
+        quits.append(port)
+        return quit_status
+
+    return desktop.make_room("127.0.0.1", 8000, dialogs.ask, dialogs.tell,
+                             probe=lambda h, p: found, ask_quit=ask_quit,
+                             wait_until_free=lambda h, p: freed)
+
+
+def test_a_free_port_starts_without_asking():
+    dialogs = Dialogs()
+    assert make_room(None, dialogs)
+    assert dialogs.asked == [] and dialogs.told == []
+
+
+def test_another_hub_is_stopped_when_dan_says_yes():
+    dialogs, quits = Dialogs(answer=True), []
+    assert make_room(HUB, dialogs, quits=quits)
+    assert "main (abc1234)" in dialogs.asked[0] and "in a browser tab" in dialogs.asked[0]
+    assert quits == [8000]
+
+
+def test_saying_no_leaves_the_other_hub_alone():
+    dialogs, quits = Dialogs(answer=False), []
+    assert not make_room(HUB, dialogs, quits=quits)
+    assert quits == []
+
+
+def test_a_busy_hub_is_never_stopped():
+    dialogs, quits = Dialogs(), []
+    assert not make_room(HUB | {"busy": True}, dialogs, quits=quits)
+    assert quits == [] and "run is in progress" in dialogs.told[0]
+
+
+def test_a_run_that_started_meanwhile_is_explained():
+    dialogs = Dialogs()
+    assert not make_room(HUB, dialogs, quit_status=409)
+    assert "run is in progress" in dialogs.told[0]
+
+
+def test_a_hub_that_does_not_stop_is_explained():
+    dialogs = Dialogs()
+    assert not make_room(HUB, dialogs, freed=False)
+    assert "process 42" in dialogs.told[0]
+
+
+def test_something_else_on_the_port_is_explained_not_opened():
+    dialogs = Dialogs()
+    assert not make_room(desktop.OTHER, dialogs)
+    assert dialogs.asked == [] and "port 8000" in dialogs.told[0]
+
+
+def test_closing_asks_only_during_a_run():
+    asked = []
+
+    def ask(text, default_no=False):
+        asked.append(default_no)
+        return False
+
+    assert desktop.confirm_close(lambda: False, ask=ask)
+    assert not desktop.confirm_close(lambda: True, ask=ask)
+    assert asked == [True]      # "No" is the default: Enter keeps the window
+
+
+def _serve(body: bytes, status: int = 200):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_probe_tells_a_hub_from_anything_else():
+    hub = _serve(json.dumps(HUB).encode())
+    old = _serve(b"not found", status=404)     # a hub from before /hub/instance
+    try:
+        assert desktop.probe("127.0.0.1", hub.server_port) == HUB
+        assert desktop.probe("127.0.0.1", old.server_port) == desktop.OTHER
+    finally:
+        hub.shutdown()
+        old.shutdown()
+
+
+def test_probe_finds_a_free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]       # bound, not listening: nothing answers
+        assert desktop.probe("127.0.0.1", port) is None
