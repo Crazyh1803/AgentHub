@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,6 +26,7 @@ BUILDS = {
 SIGNING_FILE = "config/android_signing.local.yaml"
 SIGNING_PREFIX = "ORG_GRADLE_PROJECT_android.injected.signing."
 KEYTOOL_PASSWORD = "AGENT_HUB_KEYTOOL_STOREPASS"
+SIGNATURE_BLOCKS = (".RSA", ".EC", ".DSA")
 
 
 class AndroidBuild(Tool):
@@ -41,7 +43,14 @@ class AndroidBuild(Tool):
             for key in ("java_home", "android_home")
             if isinstance(value := entry.get(key), str) and value.strip()
         }
-        self.signing_file = ROOT / Path(entry.get("signing_file") or SIGNING_FILE).expanduser()
+        # A configured JDK that isn't there is ignored, so available() and
+        # run() agree: both fall back to the inherited JAVA_HOME or PATH.
+        java = Path(self.sdk_env.get("JAVA_HOME", "")) / "bin" / _exe("java")
+        if "JAVA_HOME" in self.sdk_env and not java.is_file():
+            del self.sdk_env["JAVA_HOME"]
+        chosen = entry.get("signing_file")
+        chosen = chosen.strip() if isinstance(chosen, str) and chosen.strip() else SIGNING_FILE
+        self.signing_file = ROOT / Path(chosen).expanduser()
 
     def available(self) -> bool:
         return self._find_java_program("java") is not None
@@ -49,7 +58,7 @@ class AndroidBuild(Tool):
     def command_line(self, text: str, workdir: Path) -> str:
         kind, wrapper, args = _build(parse_params(text), workdir)
         if kind == "aab":
-            self._read_signing(workdir.name)
+            self._read_signing(workdir.resolve().name)
         return subprocess.list2cmdline([str(wrapper), *args])
 
     def run(self, text: str, workdir: Path) -> RunResult:
@@ -59,7 +68,7 @@ class AndroidBuild(Tool):
         try:
             kind, wrapper, args = _build(parse_params(text), workdir)
             if kind == "aab":
-                signing = self._read_signing(workdir.name)
+                signing = self._read_signing(workdir.resolve().name)
                 if not signing["key.alias"]:
                     signing["key.alias"] = self._discover_alias(signing, wrapper.parent)
                 env.update({SIGNING_PREFIX + key: value for key, value in signing.items()})
@@ -73,16 +82,24 @@ class AndroidBuild(Tool):
         )
         result.command = subprocess.list2cmdline([str(wrapper), *args])
         if result.exit_code == 0:
-            notes = [_artifact_note(kind, wrapper.parent, workdir.resolve())]
-            if signing:
-                notes.append(f"Signed with alias {signing['key.alias']}")
+            artifact = _artifact(kind, wrapper.parent)
+            notes = [_artifact_note(kind, artifact, wrapper.parent, workdir.resolve())]
+            if signing and artifact is not None:
+                # Gradle can finish without signing (e.g. a POSIX gradlew drops
+                # the dotted ORG_GRADLE_PROJECT_ names): check the bundle itself.
+                if _is_signed(artifact):
+                    notes.append(f"Signed with alias {signing['key.alias']}")
+                else:
+                    result.exit_code = 1
+                    result.stderr = "\n".join(filter(None, [
+                        result.stderr.rstrip(), "The bundle is not signed: Gradle did not get the signing settings."]))
             result.stdout = "\n".join(filter(None, [result.stdout.rstrip(), *notes]))
         result.stdout = _redact(result.stdout, signing)
         result.stderr = _redact(result.stderr, signing)
         return result
 
     def _find_java_program(self, name: str) -> str | None:
-        filename = f"{name}.exe" if os.name == "nt" else name
+        filename = _exe(name)
         for home in (self.sdk_env.get("JAVA_HOME"), os.environ.get("JAVA_HOME")):
             if home and (found := shutil.which(str(Path(home) / "bin" / filename))):
                 return found
@@ -104,7 +121,10 @@ class AndroidBuild(Tool):
         defaults = _mapping(config.get("default"), error)
         projects = _mapping(config.get("projects"), error)
         overrides = _mapping(projects.get(project), error)
-        settings = {**defaults, **{key: value for key, value in overrides.items() if value}}
+        # A project's setting counts unless it is missing or blank; a
+        # non-string (store_password: 0) is kept so _signing_value refuses it.
+        settings = {**defaults, **{key: value for key, value in overrides.items()
+                                   if value is not None and not (isinstance(value, str) and not value.strip())}}
 
         keystore = _signing_value(settings, "keystore", path).strip()
         if not keystore:
@@ -195,20 +215,41 @@ def _private_key_aliases(keytool: str, file: str, password: str, folder: Path) -
     return re.findall(r"^(.+), [A-Za-z]{3} \d{1,2}, \d{4}, PrivateKeyEntry(?:,|$)", result.stdout, re.M)
 
 
-def _artifact_note(kind: str, folder: Path, project: Path) -> str:
-    pattern = BUILDS[kind][1]
+def _artifact(kind: str, folder: Path) -> Path | None:
+    """The newest APK or AAB the build wrote, or None."""
     outputs = folder / "app" / "build" / "outputs"
     try:
-        artifact = max(
-            (path for path in outputs.glob(pattern) if path.is_file()),
+        return max(
+            (path for path in outputs.glob(BUILDS[kind][1]) if path.is_file()),
             key=lambda path: path.stat().st_mtime_ns, default=None,
         )
-        if artifact is not None:
-            size = artifact.stat().st_size / 1_000_000
-            return f"Built: {artifact.relative_to(project).as_posix()} ({size:.2f} MB)"
     except OSError:
-        pass
-    return f"No build artifact found in {(outputs / pattern).relative_to(project).as_posix()}"
+        return None
+
+
+def _artifact_note(kind: str, artifact: Path | None, folder: Path, project: Path) -> str:
+    if artifact is not None:
+        try:
+            size = artifact.stat().st_size / 1_000_000
+            return f"Built: {artifact.resolve().relative_to(project).as_posix()} ({size:.2f} MB)"
+        except OSError:
+            pass
+    pattern = folder / "app" / "build" / "outputs" / BUILDS[kind][1]
+    return f"No build artifact found in {pattern.relative_to(project).as_posix()}"
+
+
+def _is_signed(bundle: Path) -> bool:
+    """True if the AAB holds a JAR signature block (META-INF/*.RSA, .EC or .DSA)."""
+    try:
+        with zipfile.ZipFile(bundle) as archive:
+            return any(name.upper().startswith("META-INF/") and name.upper().endswith(SIGNATURE_BLOCKS)
+                       for name in archive.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
+def _exe(name: str) -> str:
+    return f"{name}.exe" if os.name == "nt" else name
 
 
 def _redact(text: str, signing: dict[str, str]) -> str:

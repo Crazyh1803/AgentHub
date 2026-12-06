@@ -1,5 +1,7 @@
 import os
 import subprocess
+import zipfile
+from pathlib import Path
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
@@ -48,6 +50,24 @@ def _configure_signing(tmp_path, monkeypatch, **overrides):
     return path, keystore, settings
 
 
+def _bundle(path, signed=True):
+    """A fake AAB: a zip, with a JAR signature block when signed."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("base/manifest/AndroidManifest.xml", "x")
+        if signed:
+            archive.writestr("META-INF/KEY0.RSA", "x")
+    return path
+
+
+def _java(home):
+    """A fake JDK: home/bin/java(.exe)."""
+    java = home / "bin" / ("java.exe" if os.name == "nt" else "java")
+    java.parent.mkdir(parents=True, exist_ok=True)
+    java.touch()
+    return java
+
+
 def test_debug_runs_in_gradle_folder_and_reports_newest_apk(project, runner, tmp_path):
     gradle = project / "android"
     outputs = gradle / "app/build/outputs/apk/debug"
@@ -58,6 +78,7 @@ def test_debug_runs_in_gradle_folder_and_reports_newest_apk(project, runner, tmp
     newest.write_bytes(b"x" * 1_000_000)
     (outputs / "directory.apk").mkdir()
     java, sdk = tmp_path / "Java Home", tmp_path / "Android SDK"
+    _java(java)
     tool = AndroidBuild()
     tool.configure({"java_home": str(java), "android_home": str(sdk)})
 
@@ -83,8 +104,7 @@ def test_aab_uses_project_overrides_and_keeps_passwords_out_of_output(project, r
     }), encoding="utf-8")
     gradle = project / "mobile" / "native"
     outputs = gradle / "app/build/outputs/bundle/release"
-    outputs.mkdir(parents=True)
-    (outputs / "app.aab").touch()
+    _bundle(outputs / "app.aab")
     (gradle / WRAPPER).touch()
     runner.return_value = _result(stdout="Gradle printed store secret-key", stderr="store secret")
     tool = AndroidBuild()
@@ -178,6 +198,7 @@ def test_alias_discovery_uses_keytool_with_a_password_in_its_env(
     tool.configure({"signing_file": str(path)})
     keytool = tmp_path / "jdk" / "bin" / ("keytool.exe" if os.name == "nt" else "keytool")
     tool._find_java_program = Mock(return_value=str(keytool))
+    _bundle(project / "android/app/build/outputs/bundle/release/app-release.aab")
 
     result = tool.run("kind=aab", project)
 
@@ -206,6 +227,7 @@ def test_available_checks_configured_java_then_inherited_java_and_path(monkeypat
     java = "java.exe" if os.name == "nt" else "java"
     configured_java = str(configured / "bin" / java)
     inherited_java = str(inherited / "bin" / java)
+    _java(configured)
     monkeypatch.setenv("JAVA_HOME", str(inherited))
     found = {configured_java, inherited_java, "java"}
     which = Mock(side_effect=lambda executable: executable if executable in found else None)
@@ -218,3 +240,63 @@ def test_available_checks_configured_java_then_inherited_java_and_path(monkeypat
         assert which.call_args.args == (expected,)
         found.remove(expected)
     assert not tool.available()
+
+
+def test_an_unsigned_bundle_fails_instead_of_reporting_signed(project, runner, tmp_path, monkeypatch):
+    path, _, defaults = _configure_signing(tmp_path, monkeypatch)
+    path.write_text(yaml.safe_dump({"default": defaults}), encoding="utf-8")
+    _bundle(project / "android/app/build/outputs/bundle/release/app-release.aab", signed=False)
+    tool = AndroidBuild()
+    tool.configure({"signing_file": str(path)})
+
+    result = tool.run("kind=aab", project)
+
+    assert result.exit_code != 0
+    assert "not signed" in result.stderr
+    assert "Signed with alias" not in result.stdout
+
+
+def test_a_missing_configured_jdk_is_not_passed_to_gradle(project, runner, tmp_path):
+    tool = AndroidBuild()
+    tool.configure({"java_home": str(tmp_path / "no such jdk"), "signing_file": "  "})
+
+    tool.run("", project)
+
+    assert runner.call_args.kwargs["env"] is None
+    assert tool.signing_file == android_build.ROOT / android_build.SIGNING_FILE
+
+
+def test_a_relative_workdir_still_finds_the_project_entry(project, runner, tmp_path, monkeypatch):
+    path, _, defaults = _configure_signing(tmp_path, monkeypatch)
+    path.write_text(yaml.safe_dump({
+        "default": defaults, "projects": {project.name: {"alias": "mine"}},
+    }), encoding="utf-8")
+    tool = AndroidBuild()
+    tool.configure({"signing_file": str(path)})
+    monkeypatch.chdir(project)
+
+    tool.run("kind=aab", Path("."))
+
+    assert runner.call_args.kwargs["env"][PREFIX + "key.alias"] == "mine"
+
+
+def test_blank_overrides_keep_the_default_and_non_strings_are_refused(project, runner, tmp_path, monkeypatch):
+    path, keystore, defaults = _configure_signing(tmp_path, monkeypatch)
+    path.write_text(yaml.safe_dump({
+        "default": defaults, "projects": {project.name: {"keystore": "   ", "alias": " "}},
+    }), encoding="utf-8")
+    tool = AndroidBuild()
+    tool.configure({"signing_file": str(path)})
+
+    tool.run("kind=aab", project)
+    assert runner.call_args.kwargs["env"][PREFIX + "store.file"] == str(keystore)
+    assert runner.call_args.kwargs["env"][PREFIX + "key.alias"] == defaults["alias"]
+
+    path.write_text(yaml.safe_dump({
+        "default": defaults, "projects": {project.name: {"store_password": 0}},
+    }), encoding="utf-8")
+    runner.reset_mock()
+    result = tool.run("kind=aab", project)
+    assert result.exit_code == EXIT_BAD_INPUT
+    assert "quoted string" in result.stderr
+    runner.assert_not_called()
