@@ -155,8 +155,17 @@ def _git(*args: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+_interrupted = threading.Event()
+
+
 def _interrupt() -> None:
-    """Stop uvicorn as Ctrl+C would (the browser hub)."""
+    """Stop uvicorn as Ctrl+C would (the browser hub). Only once: auto-close
+    and /hub/quit may both decide to stop, and a second Ctrl+C makes uvicorn
+    skip its clean shutdown."""
+    with _claim:
+        if _interrupted.is_set():
+            return
+        _interrupted.set()
     signal.raise_signal(signal.SIGINT)
 
 

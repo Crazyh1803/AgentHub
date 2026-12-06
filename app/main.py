@@ -164,10 +164,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=toolfinder.warm, daemon=True).start()   # nvidia-smi, off the request path
     threading.Thread(target=_scan_loop, daemon=True).start()         # Tools & disk (G7)
     if settings.close_with_browser:
-        autoclose.watch(presence, _run_in_progress,     # the same stop gate as /hub/quit
-                        begin=lambda: instance.claim("autoclose"),
-                        cancel=lambda: instance.release("autoclose"),
-                        settle=lambda: idle_after_starts(timeout_s=10))
+        watch_browser()
     yield
 
 
@@ -1705,6 +1702,16 @@ def idle_after_starts(timeout_s: float) -> bool:
     that may be starting one has finished and nothing is running. Also used
     by the desktop window before it closes."""
     return instance.wait_for_posts(timeout_s) and not _run_in_progress()
+
+
+def watch_browser(interval_s: float = 1.0):
+    """Browser mode: stop once the last hub page is closed, through the same
+    gate as /hub/quit, so a run let in just before it keeps the hub up."""
+    return autoclose.watch(presence, _run_in_progress, stop=instance.request_quit,
+                           interval_s=interval_s,
+                           begin=lambda: instance.claim("autoclose"),
+                           cancel=lambda: instance.release("autoclose"),
+                           settle=lambda: idle_after_starts(timeout_s=10))
 
 
 def _themes() -> list[str]:

@@ -121,6 +121,16 @@ def test_the_watcher_leaves_the_stop_to_one_already_under_way():
     presence.opened()
     presence.closed()
     stopped = threading.Event()
-    watch(presence, lambda: False, stop=stopped.set, interval_s=0.01,
-          begin=lambda: False)
-    assert not stopped.wait(0.1)
+    refused = threading.Event()
+
+    def begin():                    # another stop holds the gate, then gives up
+        if refused.is_set():
+            return True
+        refused.set()
+        return False
+
+    thread = watch(presence, lambda: False, stop=stopped.set, interval_s=0.01, begin=begin)
+    assert refused.wait(2)
+    assert stopped.wait(2)          # it stopped only on its own later attempt
+    thread.join(2)
+    assert not thread.is_alive()

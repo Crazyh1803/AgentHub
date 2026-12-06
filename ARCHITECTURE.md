@@ -1943,6 +1943,8 @@ close the window `run.bat` opened.
   new work), waits for POSTs in flight and looks again
   (`idle_after_starts`). If a run, plan or Git action got in just before
   the claim, it releases the claim and keeps watching.
+  The browser hub sends its Ctrl+C only once (`instance._interrupt`), so
+  auto-close and `/hub/quit` deciding together still shut down cleanly.
 - The server then exits with code 0 and `run.bat` ends, which closes its
   window. After an error exit `run.bat` pauses so the message can be read.
 - If the browser never reports the close (it crashed, or the hub was

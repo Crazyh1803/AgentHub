@@ -2,11 +2,12 @@
 
 import os
 import threading
+import time
 from contextlib import closing
 
 import pytest
 
-from app import instance, main
+from app import autoclose, instance, main
 from app.db import connect
 
 QUIT = "http://127.0.0.1/hub/quit"          # a loopback Host, as the launcher sends
@@ -180,3 +181,49 @@ def test_runs_stay_blocked_until_every_claim_is_released():
     finally:
         instance._claims.clear()
         instance.quitting.clear()
+
+
+def test_auto_close_waits_for_a_post_in_flight_and_keeps_the_hub_up(client, monkeypatch):
+    """The real wiring: a POST already past its busy check when the last page
+    closes registers its work while auto-close holds the gate; no stop."""
+    presence = autoclose.Presence(grace_s=0)
+    presence.opened()
+    presence.closed()
+    monkeypatch.setattr(main, "presence", presence)
+    monkeypatch.setattr(main, "_claimed", set())
+    stopped = threading.Event()
+    monkeypatch.setattr(instance, "_quit", stopped.set)
+    with instance._posts:
+        instance._in_flight[0] += 1             # the POST, in flight
+    try:
+        thread = main.watch_browser(interval_s=0.01)
+        assert _wait_until(instance.quitting.is_set)    # auto-close holds the gate...
+        main._claimed.add(7)                    # ...and the POST claims its project
+    finally:
+        with instance._posts:
+            instance._in_flight[0] -= 1
+            instance._posts.notify_all()
+    assert _wait_until(lambda: not instance.quitting.is_set())   # the gate reopens
+    assert not stopped.wait(0.2)                # the hub keeps running
+    main._claimed.discard(7)                    # the Git action ends: now it stops
+    assert stopped.wait(2)
+    thread.join(2)
+    instance.release("autoclose")
+
+
+def _wait_until(check, timeout_s: float = 2.0) -> bool:
+    end = time.monotonic() + timeout_s
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def test_the_browser_hub_sends_ctrl_c_only_once(monkeypatch):
+    sent = []
+    monkeypatch.setattr(instance, "_interrupted", threading.Event())
+    monkeypatch.setattr(instance.signal, "raise_signal", sent.append)
+    instance._interrupt()
+    instance._interrupt()
+    assert len(sent) == 1
