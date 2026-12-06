@@ -1698,6 +1698,13 @@ new code. The hub now runs in its own window.
   outer job allows no breakaway) and the browser the window opens links
   in (a `webbrowser` opener through `rundll32 url.dll`). Elsewhere than
   Windows this is a no-op.
+- Not covered: Codex with `[windows] sandbox = "elevated"` (its config)
+  runs its commands as separate sandbox users through its own service, so
+  they are not in the hub's job. Closing ends `codex.exe`, but a command it
+  already started may finish on its own. Seen 2026-12-06: an agent's
+  headless Edge crashed in that sandbox (access denied) and showed an
+  "Application Error" box; the same happened on 2026-11-27, before the
+  window.
 - Google refuses sign-in inside an embedded window, so in the window
   "Connect Google Drive" opens in the default browser; the loopback
   callback is the same.

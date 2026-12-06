@@ -34,7 +34,8 @@ py -3.12 -m venv .venv
 
 Double-click `run.bat`. The hub opens in its own window. Close the window to
 stop it. If a run is in progress it asks first; closing anyway stops the run's
-agent too (what it changed so far stays in the project folder).
+agent too (what it changed so far stays in the project folder). A command
+Codex already started in its own sandbox may still finish.
 
 For a desktop shortcut, right-click `make-shortcut.ps1` and choose
 **Run with PowerShell** once.
