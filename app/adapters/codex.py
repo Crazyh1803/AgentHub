@@ -23,4 +23,5 @@ class Codex(Adapter):
     stdin_args = ["-"]
     # Exits non-zero when nobody is logged in (then every run would fail).
     check_args = ["login", "status"]
+    extra_rule = NO_BROWSER_RULE
     output_rules = "\n".join([OUTPUT_RULES, NO_BROWSER_RULE])

@@ -121,6 +121,14 @@ def test_brief_preview_shows_the_packed_brief(client):
     assert "of 24000 characters" in response.text
 
 
+def test_a_codex_brief_says_not_to_start_a_browser(client, monkeypatch):
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    response = client.post("/projects/1/brief",
+                           data={"title": "Check it", "description": "Look.", "agent": "codex"})
+    assert "start a browser yourself" in response.text.replace("&#39;", "'")
+
+
 def test_brief_preview_needs_a_title(client):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     response = client.post("/projects/1/brief", data={"title": " ", "agent": "codex"})

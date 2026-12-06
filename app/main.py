@@ -829,6 +829,8 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
             description, dict(project), _plan_workers(project_type),
             config.rules_for(project["type"]), config.max_steps,
             [asset["path"] for asset in list_assets(conn, project_id)][:60], list(config.capabilities))
+        if adapters[route.agent].extra_rule:        # the planner's prompt skips the output rules
+            brief = "\n\n".join([brief, adapters[route.agent].extra_rule])
         first_line = description.strip().splitlines()[0][:60]
         task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
                               config.task_type, AUTO)

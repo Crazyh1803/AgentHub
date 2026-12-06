@@ -51,6 +51,9 @@ class Adapter:
     model: str | None = None        # None: the CLI's own default model
     # The brief's "Output rules"; None: the packer's (edit files, report).
     output_rules: str | None = None
+    # One more rule this agent always gets, also in prompts the packer doesn't
+    # build (the planner's). Codex: don't start a browser (Dan, 2026-12-06).
+    extra_rule: str | None = None
 
     def command_args(self) -> list[str]:
         """Everything after the executable for a run."""

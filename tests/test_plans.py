@@ -1342,3 +1342,10 @@ def test_a_needs_step_in_words_becomes_the_prompt_of_its_tool():
 
 def test_a_param_name_with_digits_is_not_taken_for_words():
     assert main._with_params("workflow=w", "width2=832") == "workflow=w\nwidth2=832"
+
+
+def test_the_planner_prompt_carries_the_agents_extra_rule(hub, monkeypatch):
+    planner_agent = main.adapters["claude_code"]
+    monkeypatch.setattr(planner_agent, "extra_rule", "- Don't start a browser yourself.", raising=False)
+    make_plan(hub)
+    assert Planner.last_brief.rstrip().endswith("- Don't start a browser yourself.")

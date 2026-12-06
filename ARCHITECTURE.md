@@ -1704,7 +1704,7 @@ new code. The hub now runs in its own window.
   already started may finish on its own. Seen 2026-12-06: an agent's
   headless Edge crashed in that sandbox (access denied) and showed an
   "Application Error" box; the same happened on 2026-11-27, before the
-  window. Codex briefs now end with one more output rule
+  window. Codex briefs and planner prompts now end with one more rule
   (`codex.NO_BROWSER_RULE`, Dan 2026-12-06): don't start a browser; check
   pages with the project's tests and say what needs a real browser.
 - Google refuses sign-in inside an embedded window, so in the window
@@ -1885,6 +1885,10 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   output_rules=)`); Ollama's ask for the content itself (a file as its path
   plus a fenced block). The run's report is that answer; no files change, so
   nothing is committed.
+- *(added, Dan 2026-12-06)* An adapter may also set `extra_rule`: one more
+  rule it always gets, also in the planner's prompt (which has no "Output
+  rules"; main.py appends it). Codex's: don't start a browser
+  (`codex.NO_BROWSER_RULE`), which its `output_rules` end with too.
 - Its stderr is a spinner drawn with terminal control codes; the adapter
   strips them, leaving only real messages.
 - Routing: no default or fallback sends work to it; you pick it on the task.
