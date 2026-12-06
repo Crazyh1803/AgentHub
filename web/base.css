@@ -791,7 +791,7 @@ label.inline {
 .play-menu {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;   /* an open menu never moves the other button */
   gap: 0.75rem;
 }
 
