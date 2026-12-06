@@ -782,6 +782,22 @@ The health check looks for Java. Each run checks for its own wrapper.
 - `signing_problem(workdir)` says why a signed AAB can't be built yet
   (empty when it can), for the Play menu.
 - Started from the Play menu (see "Play"), or as any tool task.
+- **Flutter apps** *(added, Dan 2026-12-06)*: a project with `pubspec.yaml`
+  (holding a `flutter:` section) and `android/` builds with `flutter build
+  apk --debug` or `flutter build appbundle --release` from the project
+  folder (outputs under `build/app/outputs/`). `flutter` is the entry's
+  `flutter:` path, else on PATH; `dir=` is refused. Signing uses the same
+  injected env vars (flutter runs gradlew.bat), which win over the app's own
+  `key.properties`. Flutter needs Windows Developer Mode for plugin
+  symlinks; when its output says so, the run's stderr explains how to turn
+  it on.
+- **versionCode** *(added, Dan 2026-12-06)*: with `app/android_version.py`
+  loaded, `kind=aab` adds 1 to versionCode (after every input check, just
+  before building) and keeps it only if a signed bundle came out; a failed
+  build, an unsigned bundle or no bundle writes the old code back. The run
+  output names the version (`Version 1.0 (code 1 -> 2) in <file>`), and the
+  hub's after-run commit records the file. An AAB with no version to bump
+  is refused. A debug APK only reports the version.
 
 #### Android version
 
@@ -1425,6 +1441,15 @@ task (busy rule, `can_drive`, health), and htmx goes to the run page
 missing (no signing file, keystore, password), the AAB item shows it
 instead of a button. The route only starts keys the menu offers without a
 problem.
+
+**Android version line** *(added, Dan 2026-12-06)*. While the menu offers
+Android builds and `app/android_version.py` finds a version, the menu ends
+with `_android_version.html`: "Android version <name> (code <n>), in
+<file>" and a Set version form (versionCode, versionName). POST
+`/projects/<id>/android-version` writes both into the app's own file (e.g.
+to match the Play Console's latest upload) and returns the line again; it
+is refused while a task runs, since a build may be bumping the code. The
+hub's snapshot commit before the next run records the change.
 
 ## Agent tools (MCP) *(added, v0.3 step 9)*
 

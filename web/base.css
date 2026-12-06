@@ -810,6 +810,14 @@ label.inline {
   display: none;
 }
 
+.play-menu .version-form form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
 .play-menu ul {
   margin: 0.5rem 0 0;
   padding: 0.5rem 0.75rem;

@@ -27,6 +27,9 @@ def project(tmp_path):
     folder = tmp_path / "Android project"
     (folder / "android").mkdir(parents=True)
     (folder / "android" / WRAPPER).touch()
+    (folder / "android/app").mkdir()
+    (folder / "android/app/build.gradle").write_text(          # a version for AABs to bump
+        "android {\n  defaultConfig {\n    versionCode 1\n    versionName '1.0'\n  }\n}\n", encoding="utf-8")
     return folder
 
 
@@ -98,7 +101,8 @@ def test_debug_runs_in_gradle_folder_and_reports_newest_apk(project, runner, tmp
                                    tool.run_timeout_s, env={"JAVA_HOME": str(java), "ANDROID_HOME": str(sdk)})
     assert result.exit_code == 0
     assert result.command == command
-    assert result.stdout.splitlines()[-1] == "Built: android/app/build/outputs/apk/debug/new.apk (1.00 MB)"
+    assert "Built: android/app/build/outputs/apk/debug/new.apk (1.00 MB)" in result.stdout.splitlines()
+    assert result.stdout.splitlines()[-1] == "Version 1.0 (code 1) in android/app/build.gradle"
 
 
 def test_aab_uses_project_overrides_and_keeps_passwords_out_of_output(project, runner, tmp_path, monkeypatch):
@@ -133,7 +137,8 @@ def test_aab_uses_project_overrides_and_keeps_passwords_out_of_output(project, r
     assert result.exit_code == 0
     assert result.command == preview == subprocess.list2cmdline([str(gradle / WRAPPER), *args])
     assert "Built: mobile/native/app/build/outputs/bundle/release/app.aab (0.00 MB)" in result.stdout
-    assert result.stdout.endswith("Signed with alias project-release")
+    assert "Signed with alias project-release" in result.stdout.splitlines()
+    assert result.stdout.endswith("Version 1.0 (code 1 -> 2) in android/app/build.gradle")
     for output in (result.stdout, result.stderr, result.command, preview, " ".join(args)):
         assert "store secret" not in output
 
@@ -333,3 +338,123 @@ def test_blank_overrides_keep_the_default_and_non_strings_are_refused(project, r
     assert result.exit_code == EXIT_BAD_INPUT
     assert "quoted string" in result.stderr
     runner.assert_not_called()
+
+
+# Round 2: Flutter apps and the versionCode bump (app/android_version.py is
+# replaced by a fake here; it has its own tests).
+
+class FakeVersions:
+    """Stands in for app.android_version: a code and name in memory."""
+    class VersionError(ValueError):
+        pass
+
+    def __init__(self, code=11, name="1.0.5", missing=False):
+        self.code, self.name, self.missing, self.writes = code, name, missing, []
+
+    def _now(self):
+        from app.android_version import Version
+        return Version(self.code, self.name, "flutter", "pubspec.yaml")
+
+    def read(self, folder):
+        return None if self.missing else self._now()
+
+    def bump(self, folder):
+        if self.missing:
+            raise self.VersionError("No Android version found")
+        old = self._now()
+        self.code += 1
+        return old, self._now()
+
+    def write(self, folder, code, name):
+        self.writes.append((code, name))
+        self.code, self.name = code, name
+        return self._now()
+
+
+@pytest.fixture
+def versions(monkeypatch):
+    fake = FakeVersions()
+    monkeypatch.setattr(android_build, "android_version", fake)
+    return fake
+
+
+def _flutter(project):
+    (project / "pubspec.yaml").write_text("name: app\nversion: 1.0.5+11\nflutter:\n  uses-material-design: true\n",
+                                          encoding="utf-8")
+
+
+def _signed_tool(tmp_path, monkeypatch):
+    path, _, defaults = _configure_signing(tmp_path, monkeypatch)
+    path.write_text(yaml.safe_dump({"default": defaults}), encoding="utf-8")
+    tool = AndroidBuild()
+    tool.configure({"signing_file": str(path)})
+    return tool
+
+
+def test_a_flutter_app_builds_with_flutter_from_the_project_folder(project, runner, versions, monkeypatch):
+    _flutter(project)
+    monkeypatch.setattr(android_build.shutil, "which",
+                        lambda name: "C:/flutter/bin/flutter.bat" if name == "flutter" else None)
+    apk = project / "build/app/outputs/flutter-apk/app-debug.apk"
+    apk.parent.mkdir(parents=True)
+    apk.write_bytes(b"x")
+
+    result = AndroidBuild().run("kind=debug", project)
+
+    _, program, args, cwd, _ = runner.call_args.args
+    assert (program, args, cwd) == ("C:/flutter/bin/flutter.bat", ["build", "apk", "--debug"], project.resolve())
+    assert "Built: build/app/outputs/flutter-apk/app-debug.apk" in result.stdout
+    assert "Version 1.0.5 (code 11) in pubspec.yaml" in result.stdout
+    assert versions.code == 11                       # a debug APK never bumps
+
+
+def test_flutter_missing_or_a_gradle_dir_is_refused(project, runner, monkeypatch):
+    _flutter(project)
+    monkeypatch.setattr(android_build.shutil, "which", lambda name: None)
+    assert "Flutter was not found" in AndroidBuild().run("", project).stderr
+    assert "dir= is for Gradle apps" in AndroidBuild().run("dir=mobile", project).stderr
+    runner.assert_not_called()
+
+
+def test_a_signed_aab_adds_one_to_the_version_and_keeps_it(project, runner, versions, tmp_path, monkeypatch):
+    tool = _signed_tool(tmp_path, monkeypatch)
+    _bundle(project / "android/app/build/outputs/bundle/release/app-release.aab")
+
+    result = tool.run("kind=aab", project)
+
+    assert result.exit_code == 0
+    assert versions.code == 12 and versions.writes == []
+    assert "Version 1.0.5 (code 11 -> 12) in pubspec.yaml" in result.stdout
+
+
+@pytest.mark.parametrize("outcome", ["gradle fails", "unsigned", "no bundle"])
+def test_a_failed_aab_puts_the_version_back(project, runner, versions, tmp_path, monkeypatch, outcome):
+    tool = _signed_tool(tmp_path, monkeypatch)
+    bundle = project / "android/app/build/outputs/bundle/release/app-release.aab"
+    if outcome == "gradle fails":
+        runner.return_value = _result(exit_code=1, stderr="BUILD FAILED")
+    elif outcome == "unsigned":
+        _bundle(bundle, signed=False)
+
+    result = tool.run("kind=aab", project)
+
+    assert result.exit_code != 0
+    assert versions.writes == [(11, "1.0.5")] and versions.code == 11
+    assert "versionCode put back to 11" in result.stdout + result.stderr
+
+
+def test_an_aab_without_a_version_is_refused_before_building(project, runner, versions, tmp_path, monkeypatch):
+    tool = _signed_tool(tmp_path, monkeypatch)
+    versions.missing = True
+
+    result = tool.run("kind=aab", project)
+
+    assert result.exit_code == EXIT_BAD_INPUT
+    assert "Can't add 1 to versionCode" in result.stderr
+    runner.assert_not_called()
+
+
+def test_flutter_without_developer_mode_says_how_to_fix_it(project, runner):
+    runner.return_value = _result(exit_code=1, stdout="Building with plugins requires symlink support.")
+    result = AndroidBuild().run("", project)
+    assert "Developer Mode" in result.stderr

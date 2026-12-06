@@ -6,8 +6,9 @@ The hub looks in the project folder for:
 - `project.godot`: run in Godot, or open in the Godot editor
 - exported builds: the `export_path`s in `export_presets.cfg` that exist,
   plus any `.exe` or `index.html` under `build/`
-- `android/gradlew.bat` (`gradlew` off Windows): Build debug APK and Build
-  signed AAB, which the hub runs as an `android_build` tool task, not here
+- `android/gradlew.bat` (`gradlew` off Windows), or a Flutter app: Build
+  debug APK and Build signed AAB, which the hub runs as an `android_build`
+  tool task, not here
 
 A program is started detached: the hub never waits for it or reads its
 output. Godot's path is `godot.executable` in config/capabilities.yaml
@@ -80,8 +81,15 @@ def choices(folder: Path, project_id: int, godot: str | None,
 
 
 def has_android(folder: Path) -> bool:
-    """True if the folder holds an Android Gradle project with its wrapper."""
-    return (folder / ANDROID_DIR / ("gradlew.bat" if os.name == "nt" else "gradlew")).is_file()
+    """True if the folder holds an Android Gradle project with its wrapper,
+    or a Flutter app (pubspec.yaml with a flutter: section, and android/)."""
+    if (folder / ANDROID_DIR / ("gradlew.bat" if os.name == "nt" else "gradlew")).is_file():
+        return True
+    try:
+        pubspec = (folder / "pubspec.yaml").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    return (folder / ANDROID_DIR).is_dir() and re.search(r"^flutter:", pubspec, re.M) is not None
 
 
 def build_task(key: str) -> dict | None:

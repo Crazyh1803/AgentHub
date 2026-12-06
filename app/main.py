@@ -31,6 +31,10 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, inventory, proposals, research
+try:                    # optional (Android version line in the Play menu)
+    from app import android_version
+except ImportError:     # pragma: no cover
+    android_version = None
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
@@ -318,6 +322,7 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             **_plans_context(project),
             "has_printer": _has_printer(project),
             "play_choices": _play_choices(project),
+            "android_version": _android_version(project),
         }
         if project["type"] == IDEAS_TYPE:
             context |= _ideas_context(conn, project)
@@ -623,6 +628,38 @@ def _play_choices(project) -> list:
     problem = signing_problem(folder) if android and launch.has_android(folder) else ""
     return launch.choices(folder, project["id"], launch.godot_program(CAPABILITIES_FILE),
                           android_tool=android, aab_problem=problem)
+
+
+def _android_version(project):
+    """The app's version for the Play menu, while it offers Android builds."""
+    if android_version is None or not any(c.key.startswith("android:") for c in _play_choices(project)):
+        return None
+    return android_version.read(Path(project["path"]))
+
+
+@app.post("/projects/{project_id}/android-version", response_class=HTMLResponse)
+def set_android_version(request: Request, project_id: int, code: str = Form(""),
+                        name: str = Form("")) -> HTMLResponse:
+    """Set versionCode and versionName in the app's own file (pubspec.yaml or
+    android/app/build.gradle), e.g. to match the Play Console. The snapshot
+    commit before the next run records it."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        busy = _busy(conn, project_id)
+    version = _android_version(project)
+    error = ""
+    if version is None:
+        error = "This project has no Android version to set."
+    elif busy:
+        error = "Wait for the running task to finish: a build may be changing the version."
+    else:
+        try:
+            version = android_version.write(Path(project["path"]), int(code.strip()), name.strip())
+        except ValueError as exc:      # int() or VersionError
+            error = str(exc) if isinstance(exc, android_version.VersionError) else "versionCode must be a whole number."
+    context = {"project": project, "android_version": version, "version_error": error,
+               "version_saved": not error}
+    return templates.TemplateResponse(request, "_android_version.html", context)
 
 
 @app.post("/projects/{project_id}/launch", response_class=HTMLResponse)

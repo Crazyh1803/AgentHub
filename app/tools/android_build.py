@@ -1,8 +1,11 @@
-"""Build Android with the project's Gradle wrapper.
+"""Build Android with the project's Gradle wrapper, or with Flutter for a
+Flutter app (pubspec.yaml at the top).
 
 Use kind=debug for an APK (the default) or kind=aab for a signed release
 bundle. Use dir= to choose the Gradle folder inside the project (default
-android). Release signing is set up in config/android_signing.local.yaml.
+android; Gradle apps only). Release signing is set up in
+config/android_signing.local.yaml. A signed AAB first adds 1 to the app's
+versionCode (app/android_version.py) and puts it back if the build fails.
 """
 
 import os
@@ -10,6 +13,7 @@ import re
 import shutil
 import subprocess
 import zipfile
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,9 +23,18 @@ from app.adapters.base import RunResult, make_result, run_command
 from app.settings import ROOT
 from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, parse_params
 
-BUILDS = {
+try:                    # optional: without it, builds just don't touch the version
+    from app import android_version
+except ImportError:     # pragma: no cover
+    android_version = None
+
+BUILDS = {             # kind: (Gradle task, output under app/build/outputs/)
     "debug": ("assembleDebug", "apk/debug/*.apk"),
     "aab": ("bundleRelease", "bundle/release/*.aab"),
+}
+FLUTTER_BUILDS = {     # kind: (flutter arguments, output under build/app/outputs/)
+    "debug": (["build", "apk", "--debug"], "flutter-apk/app-debug.apk"),
+    "aab": (["build", "appbundle", "--release"], "bundle/release/*.aab"),
 }
 SIGNING_FILE = "config/android_signing.local.yaml"
 SIGNING_PREFIX = "ORG_GRADLE_PROJECT_android.injected.signing."
@@ -32,6 +45,9 @@ SIGNING_WORKS = os.name == "nt"
 NO_KEYTOOL = ("No keytool found: set java_home to a JDK in config/capabilities.yaml "
               "or set alias in the signing file")
 SIGNATURE_BLOCKS = (".RSA", ".EC", ".DSA")
+SYMLINK_HINT_TEXT = "requires symlink support"      # what flutter prints
+SYMLINK_HINT = ("Flutter needs Windows Developer Mode to build apps with plugins: "
+                "Settings > System > For developers > Developer Mode, then build again.")
 
 
 class AndroidBuild(Tool):
@@ -41,6 +57,7 @@ class AndroidBuild(Tool):
     def __init__(self):
         self.sdk_env: dict[str, str] = {}
         self.signing_file = ROOT / SIGNING_FILE
+        self.flutter = "flutter"        # the entry's flutter: path, else on PATH
 
     def configure(self, entry: dict) -> None:
         self.sdk_env = {
@@ -58,6 +75,9 @@ class AndroidBuild(Tool):
         chosen = entry.get("signing_file")
         chosen = chosen.strip() if isinstance(chosen, str) and chosen.strip() else SIGNING_FILE
         self.signing_file = ROOT / Path(chosen).expanduser()
+        flutter = entry.get("flutter")
+        if isinstance(flutter, str) and flutter.strip():
+            self.flutter = str(Path(flutter.strip()).expanduser())
 
     def available(self) -> bool:
         return self._find_java_program("java") is not None
@@ -74,34 +94,35 @@ class AndroidBuild(Tool):
         return ""
 
     def command_line(self, text: str, workdir: Path) -> str:
-        kind, wrapper, args = _build(parse_params(text), workdir)
-        if kind == "aab":
+        build = self._plan(parse_params(text), workdir)
+        if build.kind == "aab":
             self._read_signing(workdir.resolve().name)
-        return subprocess.list2cmdline([str(wrapper), *args])
+        return subprocess.list2cmdline([build.program, *build.args])
 
     def run(self, text: str, workdir: Path) -> RunResult:
         started = datetime.now(timezone.utc)
         env = self.sdk_env.copy()
         signing = {}
         try:
-            kind, wrapper, args = _build(parse_params(text), workdir)
-            if kind == "aab":
+            build = self._plan(parse_params(text), workdir)
+            if build.kind == "aab":
                 signing = self._read_signing(workdir.resolve().name)
                 if not signing["key.alias"]:
-                    signing["key.alias"] = self._discover_alias(signing, wrapper.parent)
+                    signing["key.alias"] = self._discover_alias(signing, build.cwd)
                 env.update({SIGNING_PREFIX + key: value for key, value in signing.items()})
+            versions = _versions(build.kind, workdir)       # bumps for an AAB: last, after every check
         except ParamError as exc:
             result = make_result(self.name, started, EXIT_BAD_INPUT, "", _redact(str(exc), signing))
             result.command = f"{self.executable} (not run: bad input)"
             return result
 
         result = run_command(
-            self.name, str(wrapper), args, wrapper.parent, self.run_timeout_s, env=env or None,
+            self.name, build.program, build.args, build.cwd, self.run_timeout_s, env=env or None,
         )
-        result.command = subprocess.list2cmdline([str(wrapper), *args])
+        result.command = subprocess.list2cmdline([build.program, *build.args])
         if result.exit_code == 0:
-            artifact = _artifact(kind, wrapper.parent)
-            notes = [_artifact_note(kind, artifact, wrapper.parent, workdir.resolve())]
+            artifact = _newest(build.outputs, build.pattern)
+            notes = [_artifact_note(artifact, build.outputs / build.pattern, workdir.resolve())]
             if signing and artifact is not None:
                 # Gradle can finish without signing (e.g. a POSIX gradlew drops
                 # the dotted ORG_GRADLE_PROJECT_ names): check the bundle itself.
@@ -111,10 +132,49 @@ class AndroidBuild(Tool):
                     result.exit_code = 1
                     result.stderr = "\n".join(filter(None, [
                         result.stderr.rstrip(), "The bundle is not signed: Gradle did not get the signing settings."]))
+            if signing and artifact is None:
+                result.exit_code = 1        # nothing to upload: don't keep the new versionCode
+            notes.append(_version_note(versions, kept=result.exit_code == 0))
             result.stdout = "\n".join(filter(None, [result.stdout.rstrip(), *notes]))
+        if result.exit_code != 0 and SYMLINK_HINT_TEXT in result.stdout + result.stderr:
+            result.stderr = "\n".join(filter(None, [result.stderr.rstrip(), SYMLINK_HINT]))
+        bumped = bool(versions) and versions[0] != versions[1]
+        if result.exit_code != 0 and bumped and "put back" not in result.stdout:
+            result.stderr = "\n".join(filter(None, [result.stderr.rstrip(), _version_note(versions, kept=False)]))
+        if versions and result.exit_code != 0:
+            try:
+                _put_back(workdir, versions)
+            except (OSError, ValueError) as exc:     # VersionError is a ValueError
+                result.stderr = "\n".join(filter(None, [
+                    result.stderr.rstrip(), f"Could not put versionCode back: {exc}. Set it on the project page."]))
         result.stdout = _redact(result.stdout, signing)
         result.stderr = _redact(result.stderr, signing)
         return result
+
+    def _plan(self, params: dict[str, str], workdir: Path) -> "Build":
+        """What to run: Flutter for a Flutter app, else the Gradle wrapper."""
+        if is_flutter(workdir):
+            return self._flutter_plan(params, workdir)
+        kind, wrapper, args = _build(params, workdir)
+        outputs = wrapper.parent / "app" / "build" / "outputs"
+        return Build(kind, str(wrapper), args, wrapper.parent, outputs, BUILDS[kind][1])
+
+    def _flutter_plan(self, params: dict[str, str], workdir: Path) -> "Build":
+        unknown = params.keys() - {"kind", "dir"}
+        if unknown:
+            raise ParamError(f"Unknown parameter {', '.join(sorted(unknown))}: use kind")
+        kind = params.get("kind", "debug")
+        if kind not in FLUTTER_BUILDS:
+            raise ParamError("kind must be debug or aab")
+        if params.get("dir", "android").strip("/\\") != "android":
+            raise ParamError("dir= is for Gradle apps; a Flutter app builds from the project folder")
+        program = shutil.which(self.flutter)
+        if program is None:
+            raise ParamError(f"Flutter was not found ({self.flutter}): set flutter: in the tool's "
+                             "capabilities.yaml entry or put flutter on PATH")
+        project = workdir.resolve()
+        args, pattern = FLUTTER_BUILDS[kind]
+        return Build(kind, program, list(args), project, project / "build" / "app" / "outputs", pattern)
 
     def _find_java_program(self, name: str) -> str | None:
         filename = _exe(name)
@@ -236,19 +296,69 @@ def _private_key_aliases(keytool: str, file: str, password: str, folder: Path) -
     return re.findall(r"^(.+), [A-Za-z]{3} \d{1,2}, \d{4}, PrivateKeyEntry(?:,|$)", result.stdout, re.M)
 
 
-def _artifact(kind: str, folder: Path) -> Path | None:
+@dataclass(frozen=True)
+class Build:
+    kind: str           # debug or aab
+    program: str        # full path: the Gradle wrapper or flutter
+    args: list[str]
+    cwd: Path
+    outputs: Path       # where the build writes its APK or AAB
+    pattern: str        # glob under outputs
+
+
+def is_flutter(folder: Path) -> bool:
+    """True for a Flutter app: pubspec.yaml with a flutter: section, and android/."""
+    try:
+        pubspec = (folder / "pubspec.yaml").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    return (folder / "android").is_dir() and re.search(r"^flutter:", pubspec, re.M) is not None
+
+
+def _versions(kind: str, workdir: Path) -> tuple | None:
+    """(old, new) after adding 1 to versionCode for an AAB; (version, version)
+    for a debug APK; None when the version module is gone or (debug) there
+    is no version. An AAB with no version to bump is refused."""
+    if android_version is None:
+        return None
+    if kind == "aab":
+        try:
+            return android_version.bump(workdir)
+        except android_version.VersionError as exc:
+            raise ParamError(f"Can't add 1 to versionCode: {exc}") from None
+    current = android_version.read(workdir)
+    return (current, current) if current is not None else None
+
+
+def _version_note(versions: tuple | None, kept: bool) -> str:
+    if not versions:
+        return ""
+    old, new = versions
+    if old == new:
+        return f"Version {new.name} (code {new.code}) in {new.file}"
+    if kept:
+        return f"Version {new.name} (code {old.code} -> {new.code}) in {new.file}"
+    return f"versionCode put back to {old.code} in {old.file}: the build did not make a signed bundle"
+
+
+def _put_back(workdir: Path, versions: tuple) -> None:
+    old, new = versions
+    if old != new and android_version is not None:
+        android_version.write(workdir, old.code, old.name)
+
+
+def _newest(outputs: Path, pattern: str) -> Path | None:
     """The newest APK or AAB the build wrote, or None."""
-    outputs = folder / "app" / "build" / "outputs"
     try:
         return max(
-            (path for path in outputs.glob(BUILDS[kind][1]) if path.is_file()),
+            (path for path in outputs.glob(pattern) if path.is_file()),
             key=lambda path: path.stat().st_mtime_ns, default=None,
         )
     except OSError:
         return None
 
 
-def _artifact_note(kind: str, artifact: Path | None, folder: Path, project: Path) -> str:
+def _artifact_note(artifact: Path | None, expected: Path, project: Path) -> str:
     if artifact is not None:
         try:
             size = artifact.stat().st_size / 1_000_000
@@ -259,8 +369,11 @@ def _artifact_note(kind: str, artifact: Path | None, folder: Path, project: Path
             return f"Built: {shown} ({size:.2f} MB)"
         except OSError:
             pass
-    pattern = folder / "app" / "build" / "outputs" / BUILDS[kind][1]
-    return f"No build artifact found in {pattern.relative_to(project).as_posix()}"
+    try:
+        shown = expected.relative_to(project).as_posix()
+    except ValueError:
+        shown = expected.as_posix()
+    return f"No build artifact found in {shown}"
 
 
 def _is_signed(bundle: Path) -> bool:

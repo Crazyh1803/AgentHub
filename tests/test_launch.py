@@ -177,3 +177,37 @@ def test_the_real_tool_reports_signing_problems_for_the_menu(tmp_path, monkeypat
                                       encoding="utf-8")
     tool.configure({"signing_file": "ok.yaml"})
     assert tool.signing_problem(tmp_path) == ""
+
+
+def test_a_flutter_app_counts_as_android(tmp_path):
+    (tmp_path / "android").mkdir()
+    (tmp_path / "pubspec.yaml").write_text("name: app\nflutter:\n", encoding="utf-8")
+    assert launch.has_android(tmp_path)
+    (tmp_path / "pubspec.yaml").write_text("name: a_dart_package\n", encoding="utf-8")
+    assert not launch.has_android(tmp_path)
+
+
+def test_the_version_line_and_set_form(client, settings, monkeypatch, tmp_path):
+    from app import android_version
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("android_build:\n  can_drive: [hub]\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroid()})
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    folder = settings.projects_root / "Seesaw"
+    _android(folder)
+    gradle = folder / "android/app/build.gradle"
+    gradle.parent.mkdir(parents=True)
+    gradle.write_text("android {\n    defaultConfig {\n        versionCode 1\n        versionName '1.0'\n    }\n}\n",
+                      encoding="utf-8")
+
+    page = client.get("/projects/1").text
+    assert "Android version 1.0 (code 1)" in page and "Set version" in page
+
+    response = client.post("/projects/1/android-version", data={"code": "41", "name": "2.3"})
+    assert "Saved." in response.text and "Android version 2.3 (code 41)" in response.text
+    assert android_version.read(folder).code == 41
+
+    bad = client.post("/projects/1/android-version", data={"code": "abc", "name": "2.3"})
+    assert "whole number" in bad.text
+    assert android_version.read(folder).code == 41
