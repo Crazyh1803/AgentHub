@@ -233,3 +233,46 @@ def test_the_log_is_appended_not_wiped(tmp_path, monkeypatch):
     log = desktop.sys.stdout
     log.close()
     assert "the running hub's messages" in (tmp_path / "hub.log").read_text(encoding="utf-8")
+
+
+def test_a_slow_body_after_the_headers_is_cut_off_too():
+    import time as clock
+    cut = threading.Event()
+
+    class SlowBody(BaseHTTPRequestHandler):
+        def do_GET(self):
+            try:
+                self.send_response(200)
+                self.send_header("Connection", "close")     # body runs until the server closes
+                self.end_headers()
+                for _ in range(20):
+                    clock.sleep(0.3)
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+            except OSError:
+                cut.set()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), SlowBody)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        started = clock.monotonic()
+        assert desktop.probe("127.0.0.1", server.server_port) == desktop.OTHER
+        assert clock.monotonic() - started < 4.5
+        assert cut.wait(3)
+    finally:
+        server.shutdown()
+
+
+def test_an_unexpected_start_error_is_shown(monkeypatch):
+    told = []
+
+    def broken():
+        raise ValueError("config/settings.yaml: bad indentation")
+
+    monkeypatch.setattr(desktop, "main", broken)
+    monkeypatch.setattr(desktop, "tell", told.append)
+    assert desktop.run() == 1
+    assert "settings.yaml" in told[0]

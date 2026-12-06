@@ -58,6 +58,7 @@ def delayed(monkeypatch):
 
     monkeypatch.setattr(main.threading, "Timer", Timer)
     yield held
+    instance._claims.clear()
     instance.quitting.clear()
 
 
@@ -158,3 +159,15 @@ def test_a_second_hub_cannot_take_the_same_database(tmp_path):
         held.close()
     instance.lock_database(db)          # free again once the first hub is gone
     instance._held.pop().close()
+
+
+def test_runs_stay_blocked_until_every_claim_is_released():
+    try:
+        assert instance.begin_quit() and instance.claim("window")
+        instance.cancel_quit()                  # the newer start's stop gave up...
+        assert instance.quitting.is_set()       # ...but the window is still deciding
+        instance.release("window")
+        assert not instance.quitting.is_set()
+    finally:
+        instance._claims.clear()
+        instance.quitting.clear()

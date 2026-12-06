@@ -1681,7 +1681,9 @@ new code. The hub now runs in its own window.
   new run; `instance.CountPosts` counts POSTs in flight, and the stop waits
   for them (up to 10 s) and looks once more. If a run slipped in, the hub
   stays up and the new start says it did not stop. A second quit while one
-  is under way just answers 202: the first owns the flag (`begin_quit`).
+  is under way just answers 202. The window's close and a newer start's
+  quit each hold their own claim (`instance.claim`); new runs stay blocked
+  until every claim is released.
 - Closing the window claims the stop the same way (no new runs), waits up
   to 3 s for run starts in flight (`idle_after_starts`), and asks first if
   the hub is still working ("No" is the default, and lets runs start

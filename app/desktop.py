@@ -47,11 +47,13 @@ def _call(host: str, port: int, method: str, path: str, headers: dict | None = N
     """One request to exactly this address (no redirects), with a bounded
     answer and one deadline for all of it (connecting, headers, body)."""
     done: list = []
+    sockets: list = []
     conn = http.client.HTTPConnection(host, port, timeout=timeout_s)
 
     def call() -> None:
         try:
             conn.request(method, path, headers=headers or {})
+            sockets.append(conn.sock)       # the answer may take it over from conn
             answer = conn.getresponse()
             body = answer.read(MAX_ANSWER + 1)
             done.append((answer.status, body) if len(body) <= MAX_ANSWER else None)
@@ -64,7 +66,8 @@ def _call(host: str, port: int, method: str, path: str, headers: dict | None = N
     worker.start()
     worker.join(timeout_s)
     if not done:
-        _cut(conn)              # the worker's next read fails, and it ends
+        _cut(sockets[0] if sockets else conn.sock)      # the worker's next read fails
+        conn.close()
         worker.join(1)
         raise TimeoutError("no answer in time")
     if done[0] is None:
@@ -74,14 +77,12 @@ def _call(host: str, port: int, method: str, path: str, headers: dict | None = N
     return done[0]
 
 
-def _cut(conn: http.client.HTTPConnection) -> None:
-    sock = conn.sock
+def _cut(sock) -> None:
     if sock is not None:
         try:
             sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
-    conn.close()
 
 
 def probe(host: str, port: int) -> dict | str | None:
@@ -212,11 +213,12 @@ def ask(text: str, default_no: bool = False) -> bool:
     return _message_box(text, flags) == IDYES
 
 
-def confirm_close(idle: Callable[[], bool], ask=ask, begin=instance.begin_quit,
-                  cancel=instance.cancel_quit) -> bool:
+def confirm_close(idle: Callable[[], bool], ask=ask,
+                  begin=lambda: instance.claim("window"),
+                  cancel=lambda: instance.release("window")) -> bool:
     """The window's closing handler: False keeps it open. No new run may
     start while it decides; `idle` waits for starts already in flight."""
-    owned = begin()             # False: a newer start's stop is still deciding
+    owned = begin()             # its own claim: a newer start's stop can't release it
     try:
         if idle():
             return True
@@ -301,8 +303,17 @@ def main() -> int:
     return 0
 
 
+def run() -> int:
+    """main(), with anything unexpected shown: pythonw has no console."""
+    try:
+        return main()
+    except Exception as exc:        # noqa: BLE001
+        tell(f"Agent Hub could not start ({type(exc).__name__}): {exc}")
+        return 1
+
+
 if __name__ == "__main__":
-    code = main()
+    code = run()
     sys.stdout and sys.stdout.flush()
     sys.stderr and sys.stderr.flush()
     os._exit(code)      # the window is closed: nothing may keep the hub alive unseen

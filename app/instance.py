@@ -56,20 +56,34 @@ _in_flight = [0]
 
 
 _claim = threading.Lock()
+_claims: set[str] = set()       # who is deciding to stop: "remote" (/hub/quit), "window"
 
 
-def begin_quit() -> bool:
-    """Claim the stop: sets `quitting`; False if a stop is already under way,
-    which then owns the flag until it stops the hub or calls cancel_quit()."""
+def claim(owner: str) -> bool:
+    """Block new runs while `owner` decides to stop; False if it already
+    holds a claim. `quitting` stays set until every claim is released."""
     with _claim:
-        if quitting.is_set():
+        if owner in _claims:
             return False
+        _claims.add(owner)
         quitting.set()
         return True
 
 
+def release(owner: str) -> None:
+    with _claim:
+        _claims.discard(owner)
+        if not _claims:
+            quitting.clear()
+
+
+def begin_quit() -> bool:
+    """A newer start's stop; False if one is already under way (it decides)."""
+    return claim("remote")
+
+
 def cancel_quit() -> None:
-    quitting.clear()
+    release("remote")
 
 
 class DatabaseInUse(RuntimeError):
