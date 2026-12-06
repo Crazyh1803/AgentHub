@@ -7,6 +7,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from app import desktop
 
+CRLF = bytes([13, 10])
+
 HUB = {"app": "agent-hub", "pid": 42, "started": "2026-12-06T10:42:00",
        "mode": "browser", "code": "main (abc1234)", "busy": False}
 
@@ -108,10 +110,39 @@ def test_closing_while_working_asks_with_no_as_the_default():
     assert asked == [True] and claim.cancelled     # kept open: runs may start again
 
 
-def test_closing_while_a_newer_start_stops_the_hub_just_closes():
-    claim = Claim(free=False)
-    assert desktop.confirm_close(lambda: False, ask=lambda *a, **k: False,
-                                 begin=claim.begin, cancel=claim.cancel)
+def test_closing_during_a_newer_starts_pending_stop_still_asks_if_working():
+    claim, asked = Claim(free=False), []
+
+    def ask(text, default_no=False):
+        asked.append(True)
+        return False
+
+    assert not desktop.confirm_close(lambda: False, ask=ask, begin=claim.begin, cancel=claim.cancel)
+    assert asked == [True] and not claim.cancelled      # that stop still owns the flag
+
+
+def test_a_slow_answer_is_cut_off_at_the_deadline():
+    import time as clock
+
+    class Slow(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.wfile.write(b"HTTP/1.1 200 OK" + CRLF)
+            for _ in range(20):             # headers, a trickle at a time
+                clock.sleep(0.3)
+                self.wfile.write(b"X-Slow: 1" + CRLF)
+                self.wfile.flush()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        started = clock.monotonic()
+        assert desktop.probe("127.0.0.1", server.server_port) == desktop.OTHER
+        assert clock.monotonic() - started < 4.5
+    finally:
+        server.shutdown()
 
 
 def _serve(body: bytes, status: int = 200, headers: dict | None = None):

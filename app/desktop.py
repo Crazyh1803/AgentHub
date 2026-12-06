@@ -22,7 +22,7 @@ from collections.abc import Callable
 from app import instance
 
 HOST = "127.0.0.1"      # never another interface: the hub has no login
-PORT = int(os.environ.get("HUB_PORT", "8000"))
+PORT_TEXT = os.environ.get("HUB_PORT", "8000")
 TITLE = "Agent Hub"
 
 OTHER = "other"     # something answers on the port, but not a hub that says who it is
@@ -44,21 +44,31 @@ MAX_ANSWER = 64 * 1024
 def _call(host: str, port: int, method: str, path: str, headers: dict | None = None,
           timeout_s: float = 5) -> tuple[int, bytes]:
     """One request to exactly this address (no redirects), with a bounded
-    answer and an overall deadline."""
-    end = time.monotonic() + timeout_s
-    conn = http.client.HTTPConnection(host, port, timeout=timeout_s)
-    try:
-        conn.request(method, path, headers=headers or {})
-        answer = conn.getresponse()
-        body = b""
-        while len(body) < MAX_ANSWER and time.monotonic() < end:
-            chunk = answer.read1(MAX_ANSWER - len(body))
-            if not chunk:
-                return answer.status, body
-            body += chunk
-        raise TimeoutError("answer too long or too slow")
-    finally:
-        conn.close()
+    answer and one deadline for all of it (connecting, headers, body)."""
+    done: list = []
+
+    def call() -> None:
+        conn = http.client.HTTPConnection(host, port, timeout=timeout_s)
+        try:
+            conn.request(method, path, headers=headers or {})
+            answer = conn.getresponse()
+            body = answer.read(MAX_ANSWER + 1)
+            done.append((answer.status, body) if len(body) <= MAX_ANSWER else None)
+        except Exception as exc:        # noqa: BLE001 (reported to the caller)
+            done.append(exc)
+        finally:
+            conn.close()
+
+    worker = threading.Thread(target=call, daemon=True)
+    worker.start()
+    worker.join(timeout_s)
+    if not done:
+        raise TimeoutError("no answer in time")
+    if done[0] is None:
+        raise ValueError("answer too long")
+    if isinstance(done[0], Exception):
+        raise done[0]
+    return done[0]
 
 
 def probe(host: str, port: int) -> dict | str | None:
@@ -192,15 +202,15 @@ def confirm_close(idle: Callable[[], bool], ask=ask, begin=instance.begin_quit,
                   cancel=instance.cancel_quit) -> bool:
     """The window's closing handler: False keeps it open. No new run may
     start while it decides; `idle` waits for starts already in flight."""
-    if not begin():
-        return True             # a newer start is already stopping this hub
+    owned = begin()             # False: a newer start's stop is still deciding
     if idle():
         return True
     if ask("Agent Hub is still working (a run or another action). Closing stops "
            "it: a run will show as failed, and its agent may keep working until "
            "it finishes.\n\nClose anyway?", default_no=True):
         return True
-    cancel()
+    if owned:
+        cancel()
     return False
 
 
@@ -218,6 +228,10 @@ def _log_to_file(folder) -> None:
 
 def main() -> int:
     os.environ[instance.DESKTOP_ENV] = "1"     # before app.main loads: no tab-close watcher
+    if not PORT_TEXT.isdigit() or not 1 <= int(PORT_TEXT) <= 65535:
+        tell(f"HUB_PORT is {PORT_TEXT!r}; it must be a number from 1 to 65535.")
+        return 1
+    port = int(PORT_TEXT)
     from app.settings import load_settings
     data = load_settings().db_path.parent
     try:
@@ -227,18 +241,18 @@ def main() -> int:
              "    .venv\\Scripts\\python -m pip install -r requirements.txt\n\n"
              "or start the hub in a browser with run-browser.bat.")
         return 1
-    if not make_room(HOST, PORT, ask, tell):
+    if not make_room(HOST, port, ask, tell):
         return 1
-    sock = reserve_within(HOST, PORT)
+    sock = reserve_within(HOST, port)
     if sock is None:
-        tell(f"Port {PORT} was taken while Agent Hub was starting (another start?). Try again.")
+        tell(f"Port {port} was taken while Agent Hub was starting (another start?). Try again.")
         return 1
     _log_to_file(data)      # only now: a start that gave way must not wipe the running hub's log
 
     import uvicorn
     from app import main as hub
 
-    server = uvicorn.Server(uvicorn.Config(hub.app, host=HOST, port=PORT,
+    server = uvicorn.Server(uvicorn.Config(hub.app, host=HOST, port=port,
                                                timeout_graceful_shutdown=2))   # the window was its client
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]},
                               name="hub-server", daemon=True)
@@ -246,10 +260,11 @@ def main() -> int:
     while not server.started and thread.is_alive():
         time.sleep(0.1)
     if not server.started:
-        tell(f"Agent Hub could not start. Its messages are in {data / 'hub.log'}.")
+        tell(f"Agent Hub could not start (is another hub using its database?). "
+             f"Its messages are in {data / 'hub.log'}.")
         return 1
 
-    window = webview.create_window(TITLE, f"http://{HOST}:{PORT}/", width=1360, height=900,
+    window = webview.create_window(TITLE, f"http://{HOST}:{port}/", width=1360, height=900,
                                    min_size=(800, 560))
     window.events.closing += lambda: confirm_close(lambda: hub.idle_after_starts(timeout_s=3))
     instance.set_quit(window.destroy)      # a newer start asked this hub to stop

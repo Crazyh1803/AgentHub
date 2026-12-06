@@ -134,3 +134,27 @@ def test_a_plan_does_not_start_once_a_quit_is_accepted(client, delayed):
     client.post(QUIT, headers=MINE)
     project = {"id": 1, "path": "."}
     assert main._start_plan(None, project, 1, {"steps": []}) == "Agent Hub is stopping."
+
+
+def test_a_failed_stop_lets_runs_start_again(client, monkeypatch, delayed):
+    client.post(QUIT, headers=MINE)
+
+    def broken():
+        raise RuntimeError("database locked")
+
+    monkeypatch.setattr(main, "_run_in_progress", broken)
+    delayed[0]()
+    assert not instance.quitting.is_set()
+
+
+def test_a_second_hub_cannot_take_the_same_database(tmp_path):
+    db = tmp_path / "hub.db"
+    instance.lock_database(db)
+    held = instance._held.pop()
+    try:
+        with pytest.raises(instance.DatabaseInUse):
+            instance.lock_database(db)
+    finally:
+        held.close()
+    instance.lock_database(db)          # free again once the first hub is gone
+    instance._held.pop().close()

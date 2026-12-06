@@ -72,6 +72,33 @@ def cancel_quit() -> None:
     quitting.clear()
 
 
+class DatabaseInUse(RuntimeError):
+    pass
+
+
+_held = []      # the lock files this process holds, open until it exits
+
+
+def lock_database(db_path) -> None:
+    """Take the database's lock for this process's lifetime, before startup
+    marks unfinished runs failed: a second hub on the same database (another
+    port, or the browser launcher while the window runs) stops here instead
+    of failing the first hub's runs. The OS frees it when the process ends."""
+    lock = open(f"{db_path}.lock", "a+b")       # noqa: SIM115 (held for the process)
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        raise DatabaseInUse(f"Another Agent Hub is using {db_path}. Close it first.") from None
+    _held.append(lock)
+
+
 def wait_for_posts(timeout_s: float) -> bool:
     """True once no POST request is in flight; False after the timeout."""
     with _posts:

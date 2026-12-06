@@ -1669,7 +1669,7 @@ new code. The hub now runs in its own window.
   it checks the port. Free: bind it at once (so two starts can't both pass;
   retried for 10 s, as Windows can hold a port briefly after its hub stops),
   then start. The check calls exactly that address (no redirects) with a
-  bounded answer and deadline; anything odd counts as "not a hub". A hub that
+  bounded answer and one deadline for all of it; anything odd counts as "not a hub". A hub that
   answers `GET /hub/instance` (pid, start time, branch and commit, window or
   tab, busy): offered to be stopped with `POST /hub/quit`, never while a run
   is in progress. Anything else (such as a hub from before this change):
@@ -1690,6 +1690,14 @@ new code. The hub now runs in its own window.
 - Google refuses sign-in inside an embedded window, so in the window
   "Connect Google Drive" opens in the default browser; the loopback
   callback is the same.
+- **One hub per database** (both launchers): startup takes an exclusive
+  lock on `<db_path>.lock` (`instance.lock_database`) before it marks
+  unfinished runs failed, and holds it until the process ends. A second hub
+  on the same database, on any port, stops there with "Another Agent Hub is
+  using ..." instead of failing the first hub's runs.
+- A pending stop that fails (an error while checking) releases the flag, so
+  runs can start again. A `HUB_PORT` that isn't 1-65535 is explained in a
+  message.
 - Cookies and `localStorage` (sidebar, tabs) persist in `data/webview/`.
   Under pythonw the server's messages go to `data/hub.log` (rewritten each
   start, once the port is this hub's). Links with `target="_blank"` open in the default browser.

@@ -147,6 +147,7 @@ def current_usage(force: bool = False) -> dict:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_folders(settings)
+    instance.lock_database(settings.db_path)     # before failing "unfinished" runs
     with closing(connect(settings.db_path)) as conn:
         init_db(conn)
         fail_unfinished_runs(conn)
@@ -1381,20 +1382,29 @@ def hub_quit(request: Request) -> Response:
         return Response(status_code=403)        # no header, or meant for another hub
     if not instance.begin_quit():       # from now on _busy() refuses new runs
         return Response(status_code=202)    # already stopping: that stop decides
-    if _run_in_progress():
+    try:
+        busy = _run_in_progress()
+        if not busy:
+            threading.Timer(0.3, _quit_if_idle).start()    # answer first, then stop
+    except BaseException:
+        instance.cancel_quit()
+        raise
+    if busy:
         instance.cancel_quit()
         return Response(status_code=409)
-    threading.Timer(0.3, _quit_if_idle).start()    # answer first, then stop
     return Response(status_code=202)
 
 
 def _quit_if_idle() -> None:
     """Stop, unless a run was let in just before the quit was accepted: wait
     until every request that may be starting one has finished, then look."""
-    if not idle_after_starts(timeout_s=10):
-        instance.cancel_quit()
-        return
-    instance.request_quit()
+    try:
+        if idle_after_starts(timeout_s=10):
+            instance.request_quit()
+            return
+    except Exception as exc:        # noqa: BLE001 (a timer thread: report, don't stay half-stopped)
+        print(f"Agent Hub: could not stop: {exc}", file=sys.stderr)
+    instance.cancel_quit()
 
 
 def idle_after_starts(timeout_s: float) -> bool:
