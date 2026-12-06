@@ -8,6 +8,7 @@ the auto-close; the hub then runs until its window is closed by hand.
 """
 
 import signal
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -50,16 +51,32 @@ def watch(
     busy: Callable[[], bool],
     stop: Callable[[], None] = stop_server,
     interval_s: float = 1.0,
+    begin: Callable[[], bool] = lambda: True,
+    cancel: Callable[[], None] = lambda: None,
+    settle: Callable[[], bool] | None = None,
 ) -> threading.Thread:
     """Start a background thread that stops the server when the window is gone
-    and no run is in progress."""
+    and no run is in progress.
+
+    A run may start just after `busy()` says no, so the stop goes through a
+    gate: `begin()` makes the hub refuse new work (False: someone else is
+    already deciding to stop), `settle()` waits for work starting in flight
+    and says whether the hub is still idle, and `cancel()` lets work start
+    again when it is not. Without them the watcher only checks `busy()`."""
+    settled = settle or (lambda: not busy())
 
     def loop() -> None:
         while True:
             time.sleep(interval_s)
-            if presence.window_is_gone() and not busy():
-                stop()
-                return
+            if not presence.window_is_gone() or busy() or not begin():
+                continue
+            try:
+                if settled() and presence.window_is_gone():
+                    stop()
+                    return
+            except Exception as exc:        # noqa: BLE001 (a watcher thread: report, keep watching)
+                print(f"Agent Hub: auto-close could not check for work: {exc}", file=sys.stderr)
+            cancel()
 
     thread = threading.Thread(target=loop, name="autoclose", daemon=True)
     thread.start()

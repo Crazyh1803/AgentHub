@@ -164,7 +164,10 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=toolfinder.warm, daemon=True).start()   # nvidia-smi, off the request path
     threading.Thread(target=_scan_loop, daemon=True).start()         # Tools & disk (G7)
     if settings.close_with_browser:
-        autoclose.watch(presence, _run_in_progress)
+        autoclose.watch(presence, _run_in_progress,     # the same stop gate as /hub/quit
+                        begin=lambda: instance.claim("autoclose"),
+                        cancel=lambda: instance.release("autoclose"),
+                        settle=lambda: idle_after_starts(timeout_s=10))
     yield
 
 

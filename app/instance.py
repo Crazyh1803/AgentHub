@@ -56,7 +56,7 @@ _in_flight = [0]
 
 
 _claim = threading.Lock()
-_claims: set[str] = set()       # who is deciding to stop: "remote" (/hub/quit), "window"
+_claims: set[str] = set()       # who is deciding to stop: "remote" (/hub/quit), "window", "autoclose"
 
 
 def claim(owner: str) -> bool:
