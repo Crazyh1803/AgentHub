@@ -6,6 +6,7 @@
   {% if created %}
   <p class="panel created" role="status">
     Added <a href="/projects/{{ created.id }}">{{ created.name }}</a>. It is in the sidebar now.
+    {% if created.github %}<br><span {% if not created.github.ok %}class="error"{% endif %}>{{ created.github.message }}</span>{% endif %}
   </p>
   {% endif %}
 
@@ -18,7 +19,7 @@
     {% if error %}
     <p class="error" role="alert">{{ error }}</p>
     {% endif %}
-    <form hx-post="/projects" hx-target="#projects" hx-swap="outerHTML">
+    <form hx-post="/projects" hx-target="#projects" hx-swap="outerHTML" data-working hx-disabled-elt="find button[type=submit]">
       <label>
         Name
         <input type="text" name="name" value="{{ form.name }}" required maxlength="63">
@@ -35,6 +36,7 @@
         Goal <span class="muted">(optional, one line)</span>
         <input type="text" name="goal" value="{{ form.goal }}">
       </label>
+      {% with f = form %}{% include "_github_choice.html" %}{% endwith %}
       <button type="submit">Create project</button>
     </form>
   </dialog>
@@ -54,7 +56,7 @@
     {% if import_error %}
     <p class="error" role="alert">{{ import_error }}</p>
     {% endif %}
-    <form hx-post="/projects/import" hx-target="#projects" hx-swap="outerHTML">
+    <form hx-post="/projects/import" hx-target="#projects" hx-swap="outerHTML" data-working hx-disabled-elt="find button[type=submit]">
       <label>
         Folder <span class="muted">(full path; "Copy as path" in Explorer works)</span>
         <input type="text" name="folder" value="{{ import_form.folder }}" required
@@ -76,6 +78,7 @@
         Goal <span class="muted">(optional, one line; used only if there is no project.yaml yet)</span>
         <input type="text" name="goal" value="{{ import_form.goal }}">
       </label>
+      {% with f = import_form %}{% include "_github_choice.html" %}{% endwith %}
       <button type="submit">Add folder</button>
     </form>
   </dialog>

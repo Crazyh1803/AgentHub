@@ -1,0 +1,15 @@
+# Copy to android_signing.local.yaml and fill in the credentials there.
+# Use an absolute keystore path or one relative to the hub repo.
+default:
+  keystore: ""
+  alias: ""              # empty discovers the alias when there is exactly one private key
+  store_password: ""
+  key_password: ""       # empty uses store_password
+
+projects:
+  # Use the project folder name. Non-empty settings override default.
+  ExampleProject:
+    keystore: ""
+    alias: ""
+    store_password: ""
+    key_password: ""

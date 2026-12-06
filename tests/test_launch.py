@@ -1,5 +1,10 @@
 """v0.4 L2: the project's Play menu. Nothing real is started."""
+import os
+from contextlib import closing
+
 from app import launch, main
+from app.db import connect
+from conftest import FakeTool
 
 
 def keys(found):
@@ -78,3 +83,156 @@ def test_the_launch_route_starts_only_what_the_menu_offers(client, settings, mon
     for key in ("build:../../evil.exe", "browser", "nonsense"):
         assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": key}).text
     assert len(started) == 1
+
+
+# Android builds: menu choices that start an android_build tool task.
+
+WRAPPER = "gradlew.bat" if os.name == "nt" else "gradlew"
+
+
+def _android(folder):
+    (folder / "android").mkdir(parents=True, exist_ok=True)
+    (folder / "android" / WRAPPER).write_text("", encoding="utf-8")
+
+
+def test_an_android_project_offers_both_builds_only_with_the_tool(tmp_path):
+    _android(tmp_path)
+    assert launch.choices(tmp_path, 1, None) == []            # tool not loaded
+    found = launch.choices(tmp_path, 1, None, android_tool=True, aab_problem="No signing file")
+    assert keys(found) == [("android:debug", False), ("android:aab", True)]
+    assert found[1].problem == "No signing file"
+    assert launch.choices(tmp_path.parent, 1, None, android_tool=True) == []   # no wrapper
+
+
+def test_an_android_choice_becomes_a_tool_task(tmp_path):
+    task = launch.build_task("android:aab")
+    assert (task["agent"], task["title"], task["type"]) == ("android_build", "Build signed AAB", "other")
+    assert task["description"] == "kind=aab\ndir=android"
+    assert launch.build_task("android:debug")["description"] == "kind=debug\ndir=android"
+    assert launch.build_task("godot") is None
+    assert launch.command(tmp_path, "android:debug", "godot.exe") is None    # never started directly
+
+
+class FakeAndroid(FakeTool):
+    """Stands in for android_build: records the parameters, signs nothing."""
+    name = "android_build"
+    problem = ""
+
+    def signing_problem(self, workdir):
+        return self.problem
+
+
+def test_the_launch_route_starts_an_android_build_run(client, settings, monkeypatch, tmp_path):
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("android_build:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    android = FakeAndroid()
+    android.problem = "No Android signing file"
+    monkeypatch.setattr(main, "tools", {"android_build": android})
+    monkeypatch.setattr(main, "tool_health", {"android_build": True})
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    _android(settings.projects_root / "Seesaw")
+
+    page = client.get("/projects/1").text
+    assert "Build debug APK" in page
+    assert "Build signed AAB: No Android signing file" in page
+    refused = client.post("/projects/1/launch", data={"key": "android:aab"})
+    assert "can&#39;t be started now" in refused.text
+
+    response = client.post("/projects/1/launch", data={"key": "android:debug"})
+    assert response.headers["HX-Redirect"] == "/runs/1"
+    with closing(connect(settings.db_path)) as conn:
+        run = conn.execute("SELECT agent, command FROM runs").fetchone()
+        task = conn.execute("SELECT title, description FROM tasks").fetchone()
+    assert run["agent"] == "android_build"
+    assert "kind=debug" in run["command"]
+    assert (task["title"], task["description"]) == ("Build debug APK", "kind=debug\ndir=android")
+
+    android.problem = ""                     # signing set up: the AAB item is a button
+    response = client.post("/projects/1/launch", data={"key": "android:aab"})
+    assert response.headers["HX-Redirect"] == "/runs/2"
+    with closing(connect(settings.db_path)) as conn:
+        run = conn.execute("SELECT agent, command FROM runs WHERE id = 2").fetchone()
+    assert run["agent"] == "android_build"
+    assert "kind=aab" in run["command"]
+
+
+def test_a_recipe_named_android_build_offers_no_builds(client, settings, monkeypatch):
+    monkeypatch.setattr(main, "tools", {"android_build": FakeTool()})   # no signing_problem()
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    _android(settings.projects_root / "Seesaw")
+    assert "Build debug APK" not in client.get("/projects/1").text
+    assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": "android:debug"}).text
+
+
+def test_the_real_tool_reports_signing_problems_for_the_menu(tmp_path, monkeypatch):
+    from app.tools import android_build
+    monkeypatch.setattr(android_build, "ROOT", tmp_path)
+    monkeypatch.setattr(android_build, "SIGNING_WORKS", True)
+    tool = android_build.AndroidBuild()
+    tool.configure({"signing_file": "missing.yaml"})
+    assert "No Android signing file" in tool.signing_problem(tmp_path)
+    (tmp_path / "key.jks").write_text("x", encoding="utf-8")
+    (tmp_path / "ok.yaml").write_text('default:\n  keystore: key.jks\n  store_password: "pw"\n  alias: up\n',
+                                      encoding="utf-8")
+    tool.configure({"signing_file": "ok.yaml"})
+    assert tool.signing_problem(tmp_path) == ""
+
+
+def test_a_flutter_app_counts_as_android(tmp_path):
+    (tmp_path / "android").mkdir()
+    (tmp_path / "pubspec.yaml").write_text("name: app\nflutter:\n", encoding="utf-8")
+    assert launch.has_android(tmp_path)
+    (tmp_path / "pubspec.yaml").write_text("name: a_dart_package\n", encoding="utf-8")
+    assert not launch.has_android(tmp_path)
+
+
+def test_the_version_line_and_set_form(client, settings, monkeypatch, tmp_path):
+    from app import android_version
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("android_build:\n  can_drive: [hub]\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroid()})
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    folder = settings.projects_root / "Seesaw"
+    _android(folder)
+    gradle = folder / "android/app/build.gradle"
+    gradle.parent.mkdir(parents=True)
+    gradle.write_text("android {\n    defaultConfig {\n        versionCode 1\n        versionName '1.0'\n    }\n}\n",
+                      encoding="utf-8")
+
+    page = client.get("/projects/1").text
+    assert "Android version 1.0 (code 1)" in page and "Set version" in page
+
+    response = client.post("/projects/1/android-version", data={"code": "41", "name": "2.3"})
+    assert "Saved." in response.text and "Android version 2.3 (code 41)" in response.text
+    assert android_version.read(folder).code == 41
+
+    bad = client.post("/projects/1/android-version", data={"code": "abc", "name": "2.3"})
+    assert "whole number" in bad.text
+    assert android_version.read(folder).code == 41
+
+
+def test_set_version_is_refused_while_busy_or_without_a_version(client, settings, monkeypatch, tmp_path):
+    from app import android_version
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("android_build:\n  can_drive: [hub]\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroid()})
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    folder = settings.projects_root / "Seesaw"
+    _android(folder)
+
+    assert "no Android version" in client.post("/projects/1/android-version", data={"code": "2", "name": "1"}).text
+
+    gradle = folder / "android/app/build.gradle"
+    gradle.parent.mkdir(parents=True)
+    gradle.write_text("versionCode 1\nversionName '1.0'\n", encoding="utf-8")
+    monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
+    assert "Wait for the running task" in client.post("/projects/1/android-version",
+                                                     data={"code": "2", "name": "1.1"}).text
+    monkeypatch.setattr(main, "_busy", lambda conn, project_id: False)
+    for name in ("1\\0", "1\x00", "${evil}"):
+        refused = client.post("/projects/1/android-version", data={"code": "2", "name": name}).text
+        assert "may only use letters, digits" in refused
+    assert android_version.read(folder).code == 1

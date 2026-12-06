@@ -15,6 +15,9 @@
         {% endif %}
       </li>
       {% endfor %}
+      {% if android_version %}
+      <li id="android-version">{% include "_android_version.html" %}</li>
+      {% endif %}
     </ul>
   </details>
   <span id="play-status" aria-live="polite"></span>

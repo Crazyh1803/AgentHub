@@ -1,0 +1,6 @@
+# GitHub for the Git panel (GH3, Dan 2026-12-04).
+# The hub uses the GitHub CLI: sign in once in a terminal with `gh auth login`,
+# then `gh auth setup-git` so git can push. No token is kept here or anywhere
+# by the hub.
+visibility: private   # new repos: private or public (the panel can change it per repo)
+owner: ""             # empty: your own account; or an organization's name

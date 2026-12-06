@@ -156,3 +156,39 @@ def test_an_older_database_gets_the_pinned_column(tmp_path):
     row = conn.execute("SELECT name, pinned FROM projects").fetchone()
     conn.close()
     assert tuple(row) == ("kept", 0)
+
+
+def test_every_project_has_its_own_uid(tmp_path):
+    """GH1: a permanent identity, since SQLite may reuse a removed id."""
+    from contextlib import closing
+    from app.db import connect, init_db
+    db = tmp_path / "hub.db"
+    with closing(connect(db)) as conn:
+        init_db(conn)
+        for name in ("a", "b"):
+            conn.execute("INSERT INTO projects (name, type, path, created_at) VALUES (?, 'game', ?, 'now')",
+                         (name, str(tmp_path / name)))
+        conn.commit()
+        uids = [row[0] for row in conn.execute("SELECT uid FROM projects ORDER BY id")]
+        assert all(len(uid) == 32 for uid in uids) and uids[0] != uids[1]
+        conn.execute("DELETE FROM projects WHERE name = 'b'")
+        conn.execute("INSERT INTO projects (name, type, path, created_at) VALUES ('b', 'game', ?, 'now')",
+                     (str(tmp_path / "b"),))
+        again = conn.execute("SELECT id, uid FROM projects WHERE name = 'b'").fetchone()
+        assert again["id"] == 2 and again["uid"] != uids[1]      # same id, new identity
+
+
+def test_projects_from_before_the_uid_column_get_one(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from app.db import connect, init_db
+    db = tmp_path / "old.db"
+    old = sqlite3.connect(db)
+    old.execute("CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, type TEXT NOT NULL, "
+                "status TEXT NOT NULL DEFAULT 'active', path TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)")
+    old.execute("INSERT INTO projects (name, type, path, created_at) VALUES ('kept', 'game', 'x', 'now')")
+    old.commit()
+    old.close()
+    with closing(connect(db)) as conn:
+        init_db(conn)
+        assert len(conn.execute("SELECT uid FROM projects").fetchone()[0]) == 32

@@ -69,6 +69,10 @@
   <form method="post" action="/settings/gdrive/disconnect"><button type="submit" class="quiet">Disconnect</button></form>
   {% endif %}
 </section>
+<section id="github" class="panel" hx-get="/settings/github" hx-trigger="load" hx-swap="outerHTML">
+  <h2>GitHub</h2>
+  <p class="muted">Checking the GitHub CLI...</p>
+</section>
 {% elif tab == "tools" %}
 <section class="panel">
   <h2>Tools &amp; disk</h2>

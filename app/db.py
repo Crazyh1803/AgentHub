@@ -75,6 +75,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     """Create any missing tables. Safe to run on every startup."""
     conn.executescript(SCHEMA)
     _add_missing_columns(conn)
+    _give_projects_uids(conn)
     conn.commit()
 
 
@@ -85,7 +86,22 @@ ADDED_COLUMNS = [
     ("tasks", "follows_run_id", "INTEGER REFERENCES runs(id) ON DELETE SET NULL"),
     ("projects", "pinned", "INTEGER NOT NULL DEFAULT 0"),
     ("runs", "command", "TEXT"),
+    # A project's permanent identity (GH1): SQLite may give a removed
+    # project's id to a new one, a uid is never reused.
+    ("projects", "uid", "TEXT"),
 ]
+
+
+def _give_projects_uids(conn: sqlite3.Connection) -> None:
+    """Projects made before the uid column get one, and no two may share one."""
+    conn.execute("UPDATE projects SET uid = lower(hex(randomblob(16))) WHERE uid IS NULL")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS projects_uid ON projects(uid)")
+    # Any insert that leaves it out still gets one.
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS projects_uid_fill AFTER INSERT ON projects "
+        "WHEN NEW.uid IS NULL BEGIN "
+        "UPDATE projects SET uid = lower(hex(randomblob(16))) WHERE id = NEW.id; END"
+    )
 
 
 def _add_missing_columns(conn: sqlite3.Connection) -> None:

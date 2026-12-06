@@ -20,3 +20,10 @@ projects:
       - ffprobe
       - ak-comfy
       - ak-qwen
+  Mediocrity:
+    commands:                               # the game's tests and its Android build
+      - node
+      - gradlew.bat                         # each way an agent may call the wrapper
+      - ./gradlew.bat
+      - android/gradlew.bat
+      - ./android/gradlew.bat

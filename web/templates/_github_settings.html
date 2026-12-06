@@ -1,0 +1,13 @@
+{# Settings > Agents and tools: is the GitHub CLI there and signed in (GH3). Loaded after the page: gh asks GitHub. #}
+<section id="github" class="panel">
+  <h2>GitHub</h2>
+  <p class="muted">For each project's Git panel: make a GitHub repo, push and pull. The hub uses the GitHub CLI (<code>gh</code>) and never sees or keeps a token. New repos are {{ "public" if github_config.public else "private" }} by default{% if github_config.owner %}, under <strong>{{ github_config.owner }}</strong>{% endif %} (<code>config/github.yaml</code>).</p>
+  {% if not gh.found %}
+  <p>The GitHub CLI isn't installed. Install it from cli.github.com, then sign in (below) and come back.</p>
+  {% elif not gh.signed_in %}
+  <p>Not signed in{% if gh.detail %} <span class="muted">({{ gh.detail }})</span>{% endif %}. In a terminal, run <code>gh auth login</code>, then <code>gh auth setup-git</code> so git can push with it.</p>
+  {% else %}
+  <p>Signed in{% if gh.account %} as <strong>{{ gh.account }}</strong>{% endif %}. If a push asks for a password, run <code>gh auth setup-git</code> once in a terminal.</p>
+  {% endif %}
+  <button type="button" class="quiet" hx-get="/settings/github" hx-target="#github" hx-swap="outerHTML">Recheck</button>
+</section>

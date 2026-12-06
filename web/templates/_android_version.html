@@ -1,0 +1,19 @@
+{# The Android app's version in the Play menu: what the next signed AAB starts from.
+   Each Build signed AAB adds 1 to versionCode first. #}
+{% if version_error %}<span class="error" role="alert">{{ version_error }}</span>{% endif %}
+{% if android_version %}
+<span class="muted">Android version {{ android_version.name }} (code {{ android_version.code }}),
+  in {{ android_version.file }}. A signed AAB adds 1 to the code.</span>
+{% if version_saved %}<span class="muted" role="status">Saved.</span>{% endif %}
+<details class="version-form">
+  <summary class="quiet">Set version</summary>
+  <form hx-post="/projects/{{ project.id }}/android-version" hx-target="#android-version" hx-swap="innerHTML">
+    <label>versionCode <input name="code" type="number" min="1" max="2100000000" required
+      value="{{ android_version.code }}"></label>
+    <label>versionName <input name="name" type="text" maxlength="100" required
+      value="{{ android_version.name }}"></label>
+    <button type="submit">Save</button>
+    <span class="muted">Match the Play Console's latest upload; the next AAB uses code + 1.</span>
+  </form>
+</details>
+{% endif %}

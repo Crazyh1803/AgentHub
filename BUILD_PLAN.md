@@ -822,3 +822,45 @@ are not offered in the add-project forms.
       - Open (Dan): Drive folder name; whether the panel also offers a
         **Save as draft** button (a Metricool draft, for checking there
         before Schedule)
+
+## Git and GitHub (decided by Dan, 2026-12-04; steps GH1-GH6)
+
+Dan, 2026-12-04: the hub creates repos, pushes, pulls and does branches,
+locally and on GitHub, from a Git tab on each project and at creation.
+New GitHub repos are private by default with a Public option; branch
+actions are create, switch, merge into main, delete and pull requests; the
+GitHub repo is offered both at New project / Import (checkbox, default
+off) and from the Git tab. Built after G6 was merged to main. GitHub goes
+through the `gh` CLI: Dan signs in once with `gh auth login`, the hub
+never stores a token. Conflicts stop the action and list the files; the
+hub never forces and never auto-resolves.
+
+- [x] GH1. Local branches: Git tab with branch, uncommitted changes,
+      New branch, Switch (Save changes and switch), Delete merged; locked
+      while the project is busy. `app/gitops.py`, `_git.html`.
+      Tests: `tests/test_gitops.py`, `tests/test_git_panel.py`
+- [x] GH2. Merge into main: `merge --no-ff`; a conflict aborts the merge
+      and lists the files. `gitops.merge_into_default()`, Merge button in
+      `_git.html`. Before it (Dan, 2026-12-04): a permanent `uid` per
+      project. Tests: `tests/test_gitops.py`, `tests/test_git_panel.py`,
+      `tests/test_db.py`
+- [x] GH3. GitHub link: Settings shows gh found / signed in; Create GitHub
+      repo (private default) or Link existing URL; Push (`-u` the first
+      time), Pull (`--ff-only`, then a separate Merge remote changes).
+      Secret guard: refuse while `.env`, `client_secret*.json`, `*.pem`,
+      `*.key` or `id_rsa*` are tracked
+- [x] GH4. "Also create a GitHub repo" checkbox in New project and Import;
+      a GitHub failure keeps the local project
+- [x] GH5. Pull requests (`gh pr create`, list with links); delete the
+      remote branch after merge, with a confirm
+- [x] GH6. Real check on a throwaway private repo: create, branch, run a
+      task on the branch, push, PR, merge, pull, delete branch
+      Done 2026-12-04 in Dan's hub (project "GH6 Check", private repo
+      Crazyh1803/GH6-Check): created with the New project box (private,
+      main pushed, upstream set); branch feature/gh6-note from the panel;
+      Ollama run 279 committed on it, and while it ran the panel was
+      locked and a direct Push was refused; Push (upstream set); Open pull
+      request made #1 with "Run 279" in its body; merged with `gh pr
+      merge`; Switch to main, Pull fast-forwarded to the merge commit;
+      Delete branch on GitHub removed it there, local branch kept. Found:
+      Open pull request takes about 10 s with no sign it is working.

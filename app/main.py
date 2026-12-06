@@ -30,8 +30,12 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, ideas, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
+from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research
+try:                    # optional (Android version line in the Play menu)
+    from app import android_version
+except ImportError:     # pragma: no cover
+    android_version = None
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
@@ -192,10 +196,16 @@ def new_project(
     name: str = Form(""),
     type: str = Form(""),
     goal: str = Form(""),
+    make_github: str = Form("", alias="github"),
+    public: str = Form(""),
 ) -> HTMLResponse:
-    """Create a project, then return the projects section for htmx to swap in."""
+    """Create a project, then return the projects section for htmx to swap in.
+    With `github` ticked (GH4), also make its GitHub repo; if that fails the
+    project stays and the message says so."""
+    _github_needs_htmx(request, make_github)
     types = load_types(TYPES_DIR)
-    form = {"name": name, "type": type, "goal": goal}
+    form = {"name": name, "type": type, "goal": goal, "github": bool(make_github),
+            "public": bool(public)}
     error = created = None
     with closing(connect(settings.db_path)) as conn:
         try:
@@ -208,7 +218,10 @@ def new_project(
             created = {"id": project_id, "name": name.strip()}
         except ProjectError as exc:
             error = str(exc)
-        context = _projects_context(conn, form=form, error=error) | {"created": created}
+        context = _projects_context(conn, form=form, error=error)
+    if created and make_github:
+        created["github"] = _github_for_new_project(project_id, bool(public))
+    context["created"] = created
     return _projects_fragment(request, context)
 
 
@@ -219,10 +232,15 @@ def add_existing_folder(
     type: str = Form(""),
     name: str = Form(""),
     goal: str = Form(""),
+    make_github: str = Form("", alias="github"),
+    public: str = Form(""),
 ) -> HTMLResponse:
-    """Add a folder that already exists, then return the projects section."""
+    """Add a folder that already exists, then return the projects section.
+    With `github` ticked (GH4), also make its GitHub repo, as new_project()."""
+    _github_needs_htmx(request, make_github)
     types = load_types(TYPES_DIR)
-    import_form = {"folder": folder, "type": type, "name": name, "goal": goal}
+    import_form = {"folder": folder, "type": type, "name": name, "goal": goal,
+                   "github": bool(make_github), "public": bool(public)}
     import_error = created = None
     with closing(connect(settings.db_path)) as conn:
         try:
@@ -235,9 +253,41 @@ def add_existing_folder(
             created = {"id": project_id, "name": get_project(conn, project_id)["name"]}
         except ProjectError as exc:
             import_error = str(exc)
-        context = _projects_context(conn) | {
-            "import_form": import_form, "import_error": import_error, "created": created}
+        context = _projects_context(conn) | {"import_form": import_form, "import_error": import_error}
+    if created and make_github:
+        created["github"] = _github_for_new_project(project_id, bool(public))
+    context["created"] = created
     return _projects_fragment(request, context)
+
+
+def _github_needs_htmx(request: Request, make_github: str) -> None:
+    """Publishing to GitHub comes only from the hub's own forms (htmx), never
+    a cross-site form post, the same rule as the Git panel's actions."""
+    if make_github and not _htmx(request):
+        raise HTTPException(status_code=403, detail="Use the hub's own form to create a GitHub repo.")
+
+
+def _github_for_new_project(project_id: int, public: bool) -> dict:
+    """GH4: make the GitHub repo of a project just added, named after its
+    folder, claimed like any git action. A failure leaves the project as it
+    is; the Git panel's Create GitHub repo button is there to try again."""
+    retry = " The project is added; try again from its Git panel (Create GitHub repo)."
+    with _admission, closing(connect(settings.db_path)) as conn:
+        project = get_project(conn, project_id)
+        if project is None or _busy(conn, project_id):
+            return {"ok": False, "message": "No GitHub repo was made: the project is busy." + retry}
+        _claimed.add(project_id)
+    try:
+        folder = Path(project["path"])
+        page = github.create_repo(folder, github.suggested_name(folder), public=public)
+        return {"ok": True, "message": f"Made the GitHub repo {page} and pushed to it.", "url": page}
+    except github.RepoMade as exc:      # made on GitHub; creating it again won't help
+        return {"ok": False, "message": f"The project is added. {exc}"}
+    except gitops.GitError as exc:
+        return {"ok": False, "message": f"No GitHub repo was made: {exc}{retry}"}
+    finally:
+        with _admission:
+            _claimed.discard(project_id)
 
 
 @app.get("/projects/{project_id}", response_class=HTMLResponse)
@@ -277,8 +327,8 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             **_pipeline_context(project),
             **_plans_context(project),
             "has_printer": _has_printer(project),
-            "play_choices": launch.choices(Path(project["path"]), project_id,
-                                           launch.godot_program(CAPABILITIES_FILE)),
+            "play_choices": (choices := _play_choices(project)),
+            "android_version": _android_version(project, choices),
         }
         if project["type"] == IDEAS_TYPE:
             context |= _ideas_context(conn, project)
@@ -517,8 +567,12 @@ def schedule_post(request: Request, background: BackgroundTasks, project_id: int
         return templates.TemplateResponse(request, "_publish_row.html", context)
     posts = social_schedule.pending(
         social_post.metricool_posts(package, {f: f for f in social_post.files(package)}), row["scheduled"])
-    publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
-    with closing(connect(settings.db_path)) as conn:
+    with _admission, closing(connect(settings.db_path)) as conn:
+        _still_there(conn, project)
+        if _busy(conn, project_id):
+            context = {"project": project, "post": row, "post_error": BUSY_ERROR}
+            return templates.TemplateResponse(request, "_publish_row.html", context)
+        publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
         task_id = create_task(conn, project_id, f"Schedule {name} in Metricool",
                               f"Schedule post {name}: {', '.join(row['to_send'])}.", "other", config.agent)
         run_id = start_run(conn, task_id, config.agent, config.model)
@@ -570,14 +624,71 @@ def _project_goal(project) -> str:
         return ""
 
 
+def _play_choices(project) -> list:
+    """The project's Play menu (app/launch.py). The Android builds are
+    offered only while the android_build tool is loaded."""
+    folder = Path(project["path"])
+    # The Python tool, not a recipe that happens to share its name.
+    signing_problem = getattr(tools.get("android_build"), "signing_problem", None)
+    android = callable(signing_problem)
+    problem = signing_problem(folder) if android and launch.has_android(folder) else ""
+    return launch.choices(folder, project["id"], launch.godot_program(CAPABILITIES_FILE),
+                          android_tool=android, aab_problem=problem)
+
+
+def _android_version(project, choices: list | None = None):
+    """The app's version for the Play menu, while it offers Android builds
+    (choices: the menu, when the caller already has it)."""
+    choices = _play_choices(project) if choices is None else choices
+    if android_version is None or not any(c.key.startswith("android:") for c in choices):
+        return None
+    try:
+        return android_version.read(Path(project["path"]))
+    except android_version.VersionError:      # the file can't be read: no line, no form
+        return None
+
+
+@app.post("/projects/{project_id}/android-version", response_class=HTMLResponse)
+def set_android_version(request: Request, project_id: int, code: str = Form(""),
+                        name: str = Form("")) -> HTMLResponse:
+    """Set versionCode and versionName in the app's own file (pubspec.yaml or
+    android/app/build.gradle), e.g. to match the Play Console. The snapshot
+    commit before the next run records it."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        busy = _busy(conn, project_id)
+    version = _android_version(project)
+    error = ""
+    if version is None:
+        error = "This project has no Android version to set."
+    elif busy:
+        error = "Wait for the running task to finish: a build may be changing the version."
+    else:
+        try:
+            version = android_version.write(Path(project["path"]), int(code.strip()), name.strip())
+        except ValueError as exc:      # int() or VersionError
+            error = str(exc) if isinstance(exc, android_version.VersionError) else "versionCode must be a whole number."
+    context = {"project": project, "android_version": version, "version_error": error,
+               "version_saved": not error}
+    return templates.TemplateResponse(request, "_android_version.html", context)
+
+
 @app.post("/projects/{project_id}/launch", response_class=HTMLResponse)
-def launch_game(project_id: int, key: str = Form("")) -> HTMLResponse:
+def launch_game(background: BackgroundTasks, project_id: int, key: str = Form("")) -> Response:
     """Start what the Play menu offers (v0.4 L2): Godot, its editor, or a
-    build, detached. Only a choice the menu offers for this folder runs."""
+    build, detached; an Android build is a tool task, and the page goes to
+    its run. Only a choice the menu offers for this folder, without a
+    problem, runs."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
     folder = Path(project["path"])
-    offered = {c.key: c for c in launch.choices(folder, project_id, launch.godot_program(CAPABILITIES_FILE))}
+    offered = {c.key: c for c in _play_choices(project) if not c.problem}
+    task = launch.build_task(key) if key in offered else None
+    if task is not None:
+        run_id, plan = _start_task(background, project, task)
+        if run_id is None:
+            return HTMLResponse(f'<span class="error" role="alert">{escape(plan["error"])}</span>')
+        return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
     args = launch.command(folder, key, launch.godot_program(CAPABILITIES_FILE)) if key in offered else None
     if args is None:
         return HTMLResponse('<span class="error" role="alert">That can&#39;t be started now.</span>')
@@ -739,7 +850,7 @@ def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int |
     with closing(connect(settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
         if not plan["error"] and _busy(conn, project_id):
-            plan["error"] = "This project already has a run in progress. Wait for it to finish."
+            plan["error"] = BUSY_ERROR
         if plan["error"]:
             return None, plan
         route = plan["route"]
@@ -750,8 +861,12 @@ def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int |
         # A tool gets the task's parameters (with the quality setting's), not a packed brief.
         text = plan["brief"].text if plan["brief"] is not None else plan["params"]
         follows = plan["followed"]["id"] if plan["followed"] is not None else None
-        task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
-        run_id = start_run(conn, task_id, route.agent, plan["model"])
+        with _admission:
+            _still_there(conn, project)
+            if _busy(conn, project_id):
+                return None, plan | {"error": BUSY_ERROR}
+            task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
+            run_id = start_run(conn, task_id, route.agent, plan["model"])
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     # A copy, so the settings for this run never leak into another.
     adapter = copy.copy(runner)
@@ -788,7 +903,12 @@ async def run_pipeline(request: Request, background: BackgroundTasks, project_id
             return templates.TemplateResponse(request, "_pipeline.html", context)
         # Every step's tool, resolved now: a Recheck may reload recipes meanwhile.
         runners = {tool: _tool_for_run(tool) for tool, _ in steps}
-        first_run_id = pipeline.start(conn, project_id, title, steps)
+        with _admission:
+            _still_there(conn, project)
+            if _busy(conn, project_id):
+                context = {"project": project, **context, "pipeline_error": BUSY_ERROR}
+                return templates.TemplateResponse(request, "_pipeline.html", context)
+            first_run_id = pipeline.start(conn, project_id, title, steps)
     folder = Path(project["path"])
     background.add_task(
         pipeline.finish, settings.db_path, project_id, folder, title, steps, first_run_id,
@@ -832,9 +952,15 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
         if adapters[route.agent].extra_rule:        # the planner's prompt skips the output rules
             brief = "\n\n".join([brief, adapters[route.agent].extra_rule])
         first_line = description.strip().splitlines()[0][:60]
-        task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
-                              config.task_type, AUTO)
-        run_id = start_run(conn, task_id, route.agent, model)
+        with _admission:
+            _still_there(conn, project)
+            if _busy(conn, project_id):
+                context = {"project": project, **_plans_context(project), "plan_error": BUSY_ERROR,
+                           "plan_description": description}
+                return templates.TemplateResponse(request, "_plan_form.html", context)
+            task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
+                                  config.task_type, AUTO)
+            run_id = start_run(conn, task_id, route.agent, model)
     adapter = copy.copy(adapters[route.agent])
     adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
     adapter.model = model
@@ -1186,18 +1312,175 @@ def remove_project(request: Request, project_id: int, delete_folder: str = Form(
         error = None
         if is_standing(load_types(TYPES_DIR).get(project["type"])):
             error = f"{project['name']} is a standing project; the hub keeps it."
-        elif _busy(conn, project_id):
-            error = "This project has a run in progress. Wait for it to finish."
         else:
-            try:
-                delete_project(conn, project_id, settings.projects_root, bool(delete_folder))
-            except ProjectError as exc:
-                error = str(exc)
+            with _admission:        # check and claim together, as for the Git panel
+                # Still the project this request read: never a new one that
+                # took its id meanwhile (its folder would go with this confirm).
+                _still_there(conn, project)
+                busy = _busy(conn, project_id)
+                if not busy:
+                    _claimed.add(project_id)
+            if busy:
+                error = "This project has a run in progress. Wait for it to finish."
+            else:
+                try:
+                    delete_project(conn, project_id, settings.projects_root, bool(delete_folder))
+                except ProjectError as exc:
+                    error = str(exc)
+                finally:
+                    with _admission:
+                        _claimed.discard(project_id)
     if error:
         return templates.TemplateResponse(
             request, "_delete.html", {"project": project, "error": error}
         )
     return Response(headers={"HX-Redirect": "/"})
+
+
+# --- Git panel (GH1, Dan 2026-12-04) --------------------------------------------
+
+@app.get("/projects/{project_id}/git", response_class=HTMLResponse)
+def git_panel(request: Request, project_id: int) -> HTMLResponse:
+    return _git_action(request, project_id, None, None)
+
+
+@app.post("/projects/{project_id}/git/branch", response_class=HTMLResponse)
+def git_new_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
+    return _git_action(request, project_id, lambda folder: gitops.create_branch(folder, name),
+                       f"Created and switched to {name.strip()}.")
+
+
+@app.post("/projects/{project_id}/git/switch", response_class=HTMLResponse)
+def git_switch(request: Request, project_id: int, name: str = Form(""),
+               save: str = Form(""), from_branch: str = Form("", alias="from")) -> HTMLResponse:
+    """With `save`, `from` is the branch the confirm named: the save only
+    happens on that one."""
+    return _git_action(request, project_id,
+                       lambda folder: gitops.switch_branch(folder, name, save_first=bool(save),
+                                                           expected_from=from_branch or None),
+                       f"Switched to {name}.")
+
+
+@app.post("/projects/{project_id}/git/delete", response_class=HTMLResponse)
+def git_delete_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
+    return _git_action(request, project_id, lambda folder: gitops.delete_branch(folder, name),
+                       f"Deleted {name}.")
+
+
+@app.post("/projects/{project_id}/git/merge", response_class=HTMLResponse)
+def git_merge(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
+    """GH2: merge a branch into the default one; a conflict is undone and listed."""
+    return _git_action(request, project_id, lambda folder: gitops.merge_into_default(folder, name),
+                       f"Merged {name} into the default branch, which is checked out now.")
+
+
+@app.post("/projects/{project_id}/git/push", response_class=HTMLResponse)
+def git_push(request: Request, project_id: int) -> HTMLResponse:
+    """GH3: push the checked-out branch to GitHub (only ever a fast-forward)."""
+    return _git_action(request, project_id, github.push, None)
+
+
+@app.post("/projects/{project_id}/git/pull", response_class=HTMLResponse)
+def git_pull(request: Request, project_id: int) -> HTMLResponse:
+    """GH3: a fast-forward pull; if both sides moved, the panel offers a merge."""
+    return _git_action(request, project_id, github.pull, None)
+
+
+@app.post("/projects/{project_id}/git/merge-remote", response_class=HTMLResponse)
+def git_merge_remote(request: Request, project_id: int) -> HTMLResponse:
+    return _git_action(request, project_id, github.merge_remote, None)
+
+
+@app.post("/projects/{project_id}/git/github/create", response_class=HTMLResponse)
+def github_create(request: Request, project_id: int, name: str = Form(""),
+                  public: str = Form("")) -> HTMLResponse:
+    """GH3: make a GitHub repo (private unless Public is ticked), link it, push."""
+    return _git_action(request, project_id,
+                       lambda folder: "Made the GitHub repo " + github.create_repo(
+                           folder, name, public=bool(public)) + " and pushed this branch.", None)
+
+
+@app.post("/projects/{project_id}/git/github/link", response_class=HTMLResponse)
+def github_link(request: Request, project_id: int, url: str = Form("")) -> HTMLResponse:
+    return _git_action(request, project_id, lambda folder: github.link(folder, url),
+                       "Linked. Push to send this branch to it.")
+
+
+@app.get("/settings/github", response_class=HTMLResponse)
+def github_settings(request: Request) -> HTMLResponse:
+    """The GitHub line of Settings; loaded after the page, since gh asks GitHub."""
+    return templates.TemplateResponse(request, "_github_settings.html",
+                                      {"gh": github.cli_status(), "github_config": github.config()})
+
+
+@app.get("/projects/{project_id}/git/prs", response_class=HTMLResponse)
+def git_pulls(request: Request, project_id: int) -> HTMLResponse:
+    """GH5: the Pull requests part of the Git panel; asks GitHub, so it is
+    loaded on its own, after the panel."""
+    return _git_action(request, project_id, None, None, view="pulls")
+
+
+@app.post("/projects/{project_id}/git/prs/open", response_class=HTMLResponse)
+def git_open_pull(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
+    return _git_action(request, project_id,
+                       lambda folder: f"Opened a pull request: {pulls.open_pr(folder, name)}",
+                       None, view="pulls")
+
+
+@app.post("/projects/{project_id}/git/prs/delete-branch", response_class=HTMLResponse)
+def git_delete_remote_branch(request: Request, project_id: int, name: str = Form(""),
+                             number: int = Form(0), oid: str = Form("")) -> HTMLResponse:
+    """GH5: delete a branch on GitHub whose pull request was merged, as the
+    list showed it (pull request number and commit)."""
+    return _git_action(request, project_id,
+                       lambda folder: pulls.delete_remote_branch(folder, name, number, oid),
+                       f"Deleted {name} on GitHub. Your local branch is untouched.", view="pulls")
+
+
+def _git_action(request: Request, project_id: int, action, notice: str | None,
+                view: str = "git") -> HTMLResponse:
+    """Do `action(folder)` unless the project is busy, show `notice` (or,
+    with no `notice`, the message `action` returns), then draw the panel.
+    Runs commit to the checked-out branch, so the branch never moves while
+    one is in progress. Actions come only from the
+    panel's own htmx buttons, never a cross-site form."""
+    if action is not None and not _htmx(request):
+        raise HTTPException(status_code=403, detail="Use the Git panel's buttons.")
+    # Read, check and claim in one step under the lock; while claimed,
+    # _busy() is true, so no run starts and the project isn't removed.
+    with _admission, closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        context = {"project": project, "error": None, "notice": None, "git": None, "conflicts": [],
+                   "remote": None,
+                   "busy": _busy(conn, project_id)}
+        claimed = action is not None and not context["busy"]
+        if claimed:
+            _claimed.add(project_id)
+    folder = Path(project["path"])
+    if action is not None and not claimed:
+        context["error"] = "A run, plan, pipeline or git action is in progress. Wait for it to finish."
+    elif claimed:
+        try:
+            result = action(folder)
+            context["notice"] = notice if notice is not None else result
+        except gitops.GitError as exc:
+            context["error"] = str(exc)
+            context["conflicts"] = getattr(exc, "files", [])     # a merge conflict (GH2)
+        finally:
+            with _admission:
+                _claimed.discard(project_id)
+    try:
+        context["git"] = gitops.status(folder)
+        if view == "pulls":     # GH5: the Pull requests section alone
+            context["pulls"] = pulls.list_prs(folder)
+            return templates.TemplateResponse(request, "_pulls.html", context)
+        context["remote"] = github.remote_state(folder)
+        context["repo_name"] = github.suggested_name(folder)
+        context["github_public"] = github.config()["public"]
+    except gitops.GitError as exc:
+        context["error"] = context["error"] or f"Could not read git for this folder: {exc}"
+    return templates.TemplateResponse(request, "_pulls.html" if view == "pulls" else "_git.html",
+                                      context)
 
 
 @app.get("/sidebar", response_class=HTMLResponse)
@@ -1427,11 +1710,21 @@ def _run_in_progress() -> bool:
         return any_run_in_progress(conn)
 
 
+# Starting a run, plan or pipeline, and claiming a project for a Git panel
+# action, happen under this lock: each checks _busy() and starts (or claims)
+# before the next may check (GH1). Held only for that quick step, never
+# through a run or a git command, so async routes never wait long on it.
+_admission = threading.Lock()
+_claimed: set[int] = set()         # project ids held by a Git panel action or a removal
+BUSY_ERROR = "This project already has a run in progress. Wait for it to finish."
+
+
 def _busy(conn, project_id: int) -> bool:
-    """A run in progress, or a pipeline or plan between two of its steps;
-    always, once the hub has agreed to stop (/hub/quit)."""
+    """A run in progress, a pipeline or plan between two of its steps, or a
+    Git panel action (it may be moving the branch) or a removal; always,
+    once the hub has agreed to stop (/hub/quit)."""
     return (instance.quitting.is_set() or project_is_busy(conn, project_id) or pipeline.is_active(project_id)
-            or plans.is_active(project_id))
+            or plans.is_active(project_id) or project_id in _claimed)
 
 
 def _page(request: Request, template: str, context: dict) -> HTMLResponse:
@@ -1463,6 +1756,16 @@ def _projects_fragment(request: Request, context: dict) -> HTMLResponse:
     return response
 
 
+def _still_there(conn, project) -> None:
+    """At run admission: the project read earlier still exists and is the
+    same one: same uid (SQLite may give a removed project's id to a new one;
+    a uid is never reused) and folder. Otherwise 404, never a run in the
+    wrong place."""
+    now = get_project(conn, project["id"])
+    if now is None or now["uid"] is None or (now["uid"], now["path"]) != (project["uid"], project["path"]):
+        raise HTTPException(status_code=404, detail="Project not found")
+
+
 def _project_or_404(conn, project_id: int):
     project = get_project(conn, project_id)
     if project is None:
@@ -1479,6 +1782,7 @@ def _projects_context(conn, form: dict | None = None, error: str | None = None) 
         "error": error,
         "import_form": {},
         "import_error": None,
+        "github_public": github.config()["public"],     # GH4: the Public box's default
     }
 
 
@@ -2051,9 +2355,10 @@ def _start_research(background: BackgroundTasks, project, capability: str) -> tu
     catalog = toolfinder.load_catalog()
     text = research.brief(capability, toolfinder.machine(finder.comfyui_models), finder.min_free_gb,
                           rules.licences, catalog)
-    with closing(connect(settings.db_path)) as conn:
+    with _admission, closing(connect(settings.db_path)) as conn:
+        _still_there(conn, project)
         if _busy(conn, project["id"]):
-            return None, "This project already has a run in progress. Wait for it to finish."
+            return None, BUSY_ERROR
         task_id = create_task(conn, project["id"], f"Look for a free tool: {capability}",
                               f"G4 research for {capability}", "other", research.AGENT, None)
         run_id = start_run(conn, task_id, research.AGENT, model)
@@ -2229,11 +2534,14 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
         return "A step here installs a tool by itself: start it from the plan page."
     if instance.quitting.is_set():
         return "Agent Hub is stopping."
-    with closing(connect(settings.db_path)) as conn:
-        if project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"]):
-            return "This project already has a run in progress. Wait for it to finish."
-    if not plans.claim(project["id"]):
-        return "This project is already running a plan."
+    with _admission:
+        with closing(connect(settings.db_path)) as conn:
+            _still_there(conn, project)
+            if (project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"])
+                    or project["id"] in _claimed):
+                return BUSY_ERROR
+        if not plans.claim(project["id"]):
+            return "This project is already running a plan."
     plan["status"] = plans.RUNNING
     if single is not None:
         plan["single"] = single
