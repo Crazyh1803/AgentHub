@@ -783,6 +783,14 @@ The health check looks for Java. Each run checks for its own wrapper.
   (empty when it can), for the Play menu.
 - Started from the Play menu (see "Play"), or as any tool task.
 
+#### Android version
+
+`app/android_version.py` reads and writes the Android version in the project's
+`pubspec.yaml` or `android/app/build.gradle` (including `build.gradle.kts`).
+A matching top-level Flutter version takes precedence over Gradle's literal
+`versionCode` and `versionName`. Writes replace only the matched value text,
+preserving all other bytes, including quote style and line endings.
+
 ### Blender *(v0.3 step 7)*
 
 `app/tools/blender.py`, with `app/tools/scripts/blender_hub.py` running
