@@ -12,6 +12,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from app.procs import NO_WINDOW
+
 # A missing login must fail with a message, never wait for a password.
 _ENV = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
 # git ends records with this. Split and strip on it alone: str.split() and
@@ -659,6 +661,7 @@ def _run(folder: Path, *args: str, env: dict | None = None, stdin: str | None = 
         result = subprocess.run(
             [git, *args], cwd=folder, capture_output=True, text=True, encoding="utf-8", input=stdin,
             errors="replace", shell=False, env={**os.environ, **_ENV, **(env or {})}, timeout=timeout,
+            creationflags=NO_WINDOW,
         )
     except subprocess.TimeoutExpired:
         raise GitError(f"git {args[0]} took over {timeout} seconds and was stopped.")

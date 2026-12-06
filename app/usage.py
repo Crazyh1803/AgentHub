@@ -28,6 +28,8 @@ from pathlib import Path
 
 import yaml
 
+from app.procs import NO_WINDOW
+
 WINDOWS = {"5h": timedelta(hours=5), "week": timedelta(days=7)}
 MONTH = timedelta(days=30)
 HOUR = timedelta(hours=1)
@@ -303,7 +305,7 @@ def _ask_agy(command: str) -> list[dict]:
         done = subprocess.run(
             [exe, "-p", "/usage", "--output-format", "stream-json"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, timeout=AGY_TIMEOUT_S, shell=False,
+            stdin=subprocess.DEVNULL, timeout=AGY_TIMEOUT_S, shell=False, creationflags=NO_WINDOW
         )
     except (OSError, subprocess.TimeoutExpired):
         return []

@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.procs import NO_WINDOW
+
 EXIT_TIMED_OUT = 124
 EXIT_NOT_FOUND = 127
 
@@ -83,7 +85,7 @@ def check_command(executable: str, args: list[str], timeout_s: float) -> bool:
         return False
     try:
         result = subprocess.run(
-            [exe, *args], capture_output=True, timeout=timeout_s, shell=False,
+            [exe, *args], capture_output=True, timeout=timeout_s, shell=False, creationflags=NO_WINDOW
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -115,6 +117,7 @@ def run_command(
             errors="replace",
             timeout=timeout_s,
             shell=False,
+            creationflags=NO_WINDOW,
             **options,
         )
     except subprocess.TimeoutExpired as exc:

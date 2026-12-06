@@ -57,6 +57,7 @@ agent-hub/
     autoclose.py     # (added) stops the server when the last hub page is closed
     desktop.py       # (added) the hub in a pywebview window; checks the port first
     instance.py      # (added) who this hub is (/hub/instance) and stopping it (/hub/quit)
+    procs.py         # (added) NO_WINDOW: console programs start without a window
     router.py        # reads routing.yaml, picks the agent for a task
     limits.py        # (added, v0.4) agents resting after an "out of usage" reply; in memory
     state.py         # (added, v0.4) STATE.md: the template and the hub's Recent runs section
@@ -2022,6 +2023,11 @@ new code. The hub now runs in its own window.
   start that gives way never wipes the running hub's), moved to
   `hub.log.1` past 2 MB. Links with `target="_blank"` open in the default
   browser.
+- pythonw has no console, so on Windows each console program the hub
+  starts (git, gh, agents, ollama, the usage checks) would open a window.
+  Every `subprocess` call passes `creationflags=NO_WINDOW` (`app/procs.py`);
+  `tests/test_procs.py` checks it. Only `app/launch.py` (games, editors)
+  shows its windows.
 - `run-browser.bat` still starts the browser version. It refuses to start
   if anything answers on the port, and opens the browser only when its own
   start answers (`HUB_LAUNCH_ID`, echoed as `launch` by `/hub/instance`).

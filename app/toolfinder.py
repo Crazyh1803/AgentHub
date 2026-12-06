@@ -26,6 +26,7 @@ from typing import Callable
 import yaml
 
 from app.settings import ROOT
+from app.procs import NO_WINDOW
 
 CATALOG_FILE = ROOT / "config" / "tool_catalog.yaml"
 ACCEPTED_FILE = ROOT / "config" / "tool_catalog_accepted.yaml"
@@ -393,7 +394,7 @@ def _read_vram_gb() -> float | None:
         return None
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=10, check=True).stdout
+                             capture_output=True, text=True, timeout=10, check=True, creationflags=NO_WINDOW).stdout
         sizes = [float(line) for line in out.split() if line.replace(".", "", 1).isdigit()]
     except (OSError, subprocess.SubprocessError, ValueError):
         return None

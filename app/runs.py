@@ -17,6 +17,7 @@ from app.db import connect
 from app.heavy_lock import run_with_lock
 from app.packer import fenced
 from app.settings import ROOT
+from app.procs import NO_WINDOW
 
 EXIT_HUB_ERROR = 125    # the hub itself failed (git, files), not the agent
 DIFF_ATTRIBUTES = ROOT / "config" / "gitattributes"    # file types whose text never goes in a diff
@@ -268,7 +269,7 @@ def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, 
 def _git(git: str, folder: Path, *args: str) -> str:
     result = subprocess.run(
         [git, *args], cwd=folder, capture_output=True, text=True,
-        encoding="utf-8", errors="replace", shell=False,
+        encoding="utf-8", errors="replace", shell=False, creationflags=NO_WINDOW
     )
     if result.returncode != 0:
         command = next(arg for arg in args if not arg.startswith("-") and "=" not in arg)

@@ -7,6 +7,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.procs import NO_WINDOW
+
 # File extension -> asset type. Anything not listed is "other".
 TYPES_BY_EXTENSION = {
     "image": "png jpg jpeg gif webp svg bmp tga psd",
@@ -50,7 +52,7 @@ def _git_files(folder: Path) -> list[Path] | None:
         return None
     result = subprocess.run(
         [git, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=folder, capture_output=True, shell=False,
+        cwd=folder, capture_output=True, shell=False, creationflags=NO_WINDOW
     )
     if result.returncode != 0:
         return None

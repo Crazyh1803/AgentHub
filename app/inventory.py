@@ -33,6 +33,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
+from app.procs import NO_WINDOW
+
 KEEP, UNUSED, SUPERSEDED, ORPHAN, UNKNOWN = "keep", "unused", "superseded", "orphan", "unknown use"
 CLEANABLE = (UNUSED, SUPERSEDED, ORPHAN)
 MODEL_SUFFIXES = {".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".sft", ".onnx"}
@@ -277,7 +279,7 @@ def ollama_list(timeout: float = 15) -> list[tuple[str, int]]:
     """`ollama list` as (name, bytes); none if Ollama isn't there."""
     try:
         out = subprocess.run(["ollama", "list"], capture_output=True, text=True, timeout=timeout,
-                             check=False).stdout
+                             check=False, creationflags=NO_WINDOW).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     return parse_ollama_list(out)

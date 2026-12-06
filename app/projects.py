@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from app import state
+from app.procs import NO_WINDOW
 
 # Every project gets these, whatever its type defines.
 ALWAYS_FOLDERS = ("notes", "assets", "runs")
@@ -220,7 +221,8 @@ def import_project(
     if git is None:
         raise ProjectError("git was not found on PATH; it is needed to add a project.")
     top = subprocess.run(
-        [git, "rev-parse", "--show-toplevel"], cwd=folder, capture_output=True, text=True, shell=False
+        [git, "rev-parse", "--show-toplevel"], cwd=folder, capture_output=True, text=True, shell=False,
+        creationflags=NO_WINDOW,
     )
     has_repo = top.returncode == 0
     if has_repo and Path(top.stdout.strip()).resolve() != folder:
@@ -273,7 +275,7 @@ def import_project(
         if has_repo and added:      # unstage what was added, best effort
             subprocess.run(
                 [git, "reset", "-q", "--", *[p.relative_to(folder).as_posix() for p in added]],
-                cwd=folder, capture_output=True, shell=False,
+                cwd=folder, capture_output=True, shell=False, creationflags=NO_WINDOW
             )
         for path in reversed(added):
             if path.is_dir():
@@ -312,7 +314,8 @@ def delete_project(
 def _git_knows_user(git: str, cwd: Path) -> bool:
     """True if git has a name and email to commit with."""
     for ident in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
-        result = subprocess.run([git, "var", ident], cwd=cwd, capture_output=True, shell=False)
+        result = subprocess.run([git, "var", ident], cwd=cwd, capture_output=True, shell=False,
+                                creationflags=NO_WINDOW)
         if result.returncode != 0:
             return False
     return True
@@ -352,7 +355,7 @@ def _keep_empty_folders(folder: Path) -> None:
 
 def _git(git: str, folder: Path, *args: str) -> None:
     result = subprocess.run(
-        [git, *args], cwd=folder, capture_output=True, text=True, shell=False
+        [git, *args], cwd=folder, capture_output=True, text=True, shell=False, creationflags=NO_WINDOW
     )
     if result.returncode != 0:
         raise ProjectError(

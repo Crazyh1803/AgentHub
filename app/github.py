@@ -19,6 +19,7 @@ import yaml
 from app import gitops
 from app.gitops import GitError
 from app.settings import ROOT
+from app.procs import NO_WINDOW
 
 CONFIG_FILE = ROOT / "config" / "github.yaml"
 NETWORK_TIMEOUT_S = 120
@@ -379,7 +380,7 @@ def _gh(args: list[str], cwd: Path | None, check: bool = True) -> subprocess.Com
     try:
         result = subprocess.run([gh, *args], cwd=cwd, capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", env=env, shell=False,
-                                timeout=NETWORK_TIMEOUT_S)
+                                timeout=NETWORK_TIMEOUT_S, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired as exc:
         stopped = f"gh {args[0]} took over {NETWORK_TIMEOUT_S} seconds and was stopped."
         if check:
