@@ -327,8 +327,7 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             **_pipeline_context(project),
             **_plans_context(project),
             "has_printer": _has_printer(project),
-            "play_choices": (choices := _play_choices(project)),
-            "android_version": _android_version(project, choices),
+            **_menus_context(project),
         }
         if project["type"] == IDEAS_TYPE:
             context |= _ideas_context(conn, project)
@@ -622,6 +621,14 @@ def _project_goal(project) -> str:
         return str((data or {}).get("goal") or "")
     except (OSError, yaml.YAMLError):
         return ""
+
+
+def _menus_context(project) -> dict:
+    """The Play menu, the Build menu (Android builds) and the app's version."""
+    choices = _play_choices(project)
+    return {"play_choices": [c for c in choices if not launch.is_build(c.key)],
+            "build_choices": [c for c in choices if launch.is_build(c.key)],
+            "android_version": _android_version(project, choices)}
 
 
 def _play_choices(project) -> list:

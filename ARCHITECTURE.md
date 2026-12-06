@@ -147,7 +147,7 @@ agent-hub/
       _github_choice.html # (added, GH4) "Also create a GitHub repo" + Public, in New project and Add an existing folder
       _health.html   # adapter and tool availability + Recheck button (Settings > Agents and tools since L3)
       settings.html  # (added, v0.4 L3) Settings: General, Agents and tools, This project
-      _play_menu.html # (added, v0.4 L2) the project's Play menu
+      _play_menu.html # (added, v0.4 L2) the project's Play and Build menus
       _task.html     # task form, brief preview and Send button; htmx swaps it
       _pipeline.html # (added, v0.3) the type's pipeline: steps, parameters, Run button
       _plans.html    # (added, v0.4) the project's plans (the Plans tab since L4)
@@ -1457,7 +1457,9 @@ task (busy rule, `can_drive`, health), and htmx goes to the run page
 (`HX-Redirect`). While the tool's `signing_problem()` names something
 missing (no signing file, keystore, password), the AAB item shows it
 instead of a button. The route only starts keys the menu offers without a
-problem.
+problem. *(Dan 2026-12-06)* They sit in their own **Build** menu next to Play
+(`launch.is_build()`, `_menus_context()`), with the version line; Play is
+hidden when a folder offers only builds.
 
 **Android version line** *(added, Dan 2026-12-06)*. While the menu offers
 Android builds and `app/android_version.py` finds a version, the menu ends

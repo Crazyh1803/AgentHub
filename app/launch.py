@@ -92,6 +92,11 @@ def has_android(folder: Path) -> bool:
     return (folder / ANDROID_DIR).is_dir() and re.search(r"^flutter:", pubspec, re.M) is not None
 
 
+def is_build(key: str) -> bool:
+    """An Android build: shown in the Build menu, not the Play menu."""
+    return key.startswith("android:")
+
+
 def build_task(key: str) -> dict | None:
     """The task an Android menu choice starts, as the task form's fields;
     None for any other key."""

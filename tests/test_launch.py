@@ -135,6 +135,7 @@ def test_the_launch_route_starts_an_android_build_run(client, settings, monkeypa
 
     page = client.get("/projects/1").text
     assert "Build debug APK" in page
+    assert "Build</summary>" in page and "Play</summary>" not in page   # their own menu
     assert "Build signed AAB: No Android signing file" in page
     refused = client.post("/projects/1/launch", data={"key": "android:aab"})
     assert "can&#39;t be started now" in refused.text
