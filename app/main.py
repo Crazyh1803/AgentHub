@@ -656,18 +656,23 @@ def set_android_version(request: Request, project_id: int, code: str = Form(""),
     commit before the next run records it."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+    # Read, check and write under the lock, so neither a build nor another
+    # save touches the file in between. A quick file edit, never a build.
+    with _admission, closing(connect(settings.db_path)) as conn:
+        _still_there(conn, project)
         busy = _busy(conn, project_id)
-    version = _android_version(project)
-    error = ""
-    if version is None:
-        error = "This project has no Android version to set."
-    elif busy:
-        error = "Wait for the running task to finish: a build may be changing the version."
-    else:
-        try:
-            version = android_version.write(Path(project["path"]), int(code.strip()), name.strip())
-        except ValueError as exc:      # int() or VersionError
-            error = str(exc) if isinstance(exc, android_version.VersionError) else "versionCode must be a whole number."
+        version = _android_version(project)
+        error = ""
+        if version is None:
+            error = "This project has no Android version to set."
+        elif busy:
+            error = "Wait for the running task to finish: a build may be changing the version."
+        else:
+            try:
+                version = android_version.write(Path(project["path"]), int(code.strip()), name.strip())
+            except ValueError as exc:      # int() or VersionError
+                error = (str(exc) if isinstance(exc, android_version.VersionError)
+                         else "versionCode must be a whole number.")
     context = {"project": project, "android_version": version, "version_error": error,
                "version_saved": not error}
     return templates.TemplateResponse(request, "_android_version.html", context)
@@ -1704,7 +1709,8 @@ def _themes() -> list[str]:
 
 
 def _run_in_progress() -> bool:
-    if pipeline.any_active() or plans.any_active():
+    """A run, plan or pipeline, or a Git panel action or removal (_claimed)."""
+    if _claimed or pipeline.any_active() or plans.any_active():
         return True
     with closing(connect(settings.db_path)) as conn:
         return any_run_in_progress(conn)
@@ -2532,9 +2538,9 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
                 and (single is None or s["number"] == single)]
     if installs and not htmx:
         return "A step here installs a tool by itself: start it from the plan page."
-    if instance.quitting.is_set():
-        return "Agent Hub is stopping."
     with _admission:
+        if instance.quitting.is_set():      # under the lock, like _busy()
+            return "Agent Hub is stopping."
         with closing(connect(settings.db_path)) as conn:
             _still_there(conn, project)
             if (project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"])

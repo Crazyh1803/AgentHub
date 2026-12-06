@@ -21,6 +21,15 @@ def test_the_hub_says_who_it_is(client, monkeypatch):
     assert found["mode"] == "browser" and found["busy"] is False
 
 
+def test_a_git_action_or_removal_counts_as_busy(client, monkeypatch):
+    """A git push or a project removal holds a claim, not a run: the hub
+    still says it's busy, so a quit or an auto-close waits for it."""
+    monkeypatch.setattr(main, "_claimed", {7})
+    assert client.get("/hub/instance").json()["busy"] is True
+    assert client.post(QUIT, headers=MINE).status_code == 409
+    assert not instance.quitting.is_set()
+
+
 def test_the_desktop_mode_is_reported_and_the_settings_page_says_the_window_stops_it(client, monkeypatch):
     monkeypatch.setenv(instance.DESKTOP_ENV, "1")
     assert client.get("/hub/instance").json()["mode"] == "desktop"
