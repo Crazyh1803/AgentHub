@@ -89,6 +89,18 @@ creality_print:                 # v0.3: the slicer the hub runs itself (app/tool
   filament: Generic PLA @Creality K1 SE 0.4 nozzle
   good_for: [slice]
 
+android_build:                  # builds with the project's own Gradle wrapper
+  route: cli
+  command: gradlew
+  auth: none
+  cost: free
+  run_timeout_minutes: 20
+  can_drive: [hub]
+  java_home:                    # empty: inherit JAVA_HOME or use Java on PATH
+  android_home:                 # empty: inherit ANDROID_HOME
+  signing_file: config/android_signing.local.yaml   # relative to the hub repo
+  good_for: [build_android]
+
 blender:                        # v0.3: a tool the hub runs itself (app/tools/blender.py)
   route: cli
   command: blender --background

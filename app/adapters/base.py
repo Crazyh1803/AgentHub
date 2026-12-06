@@ -4,6 +4,7 @@ A provider is one subclass in its own file that sets `name`, `executable` and
 `run_args`. The brief always goes to the CLI on stdin, never as an argument.
 """
 
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -88,15 +89,17 @@ def check_command(executable: str, args: list[str], timeout_s: float) -> bool:
 
 def run_command(
     name: str, executable: str, args: list[str], workdir: Path, timeout_s: float,
-    stdin: str | None = None,
+    stdin: str | None = None, *, env: dict[str, str] | None = None,
 ) -> RunResult:
     """Run `executable *args` in workdir and wait. Never raises for a missing
     executable or a timeout: exit code 127 or 124 with the reason in stderr.
+    When supplied, env overrides the inherited environment for this child.
     Shared by agent adapters and hub tools (app/tools/)."""
     started = datetime.now(timezone.utc)
     exe = shutil.which(executable)
     if exe is None:
         return make_result(name, started, EXIT_NOT_FOUND, "", f"{executable} was not found on PATH")
+    options = {} if env is None else {"env": {**os.environ, **env}}
     try:
         done = subprocess.run(
             [exe, *args],
@@ -109,6 +112,7 @@ def run_command(
             errors="replace",
             timeout=timeout_s,
             shell=False,
+            **options,
         )
     except subprocess.TimeoutExpired as exc:
         # Keep whatever the CLI wrote before it was stopped: often the only
