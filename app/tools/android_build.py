@@ -57,6 +57,15 @@ class AndroidBuild(Tool):
     def available(self) -> bool:
         return self._find_java_program("java") is not None
 
+    def signing_problem(self, workdir: Path) -> str:
+        """Why a signed AAB can't be built for this project yet ("" if it can),
+        for the Play menu. Reads the signing file; never shows a password."""
+        try:
+            self._read_signing(workdir.resolve().name)
+        except ParamError as exc:
+            return str(exc)
+        return ""
+
     def command_line(self, text: str, workdir: Path) -> str:
         kind, wrapper, args = _build(parse_params(text), workdir)
         if kind == "aab":

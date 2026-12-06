@@ -317,8 +317,7 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             **_pipeline_context(project),
             **_plans_context(project),
             "has_printer": _has_printer(project),
-            "play_choices": launch.choices(Path(project["path"]), project_id,
-                                           launch.godot_program(CAPABILITIES_FILE)),
+            "play_choices": _play_choices(project),
         }
         if project["type"] == IDEAS_TYPE:
             context |= _ideas_context(conn, project)
@@ -614,14 +613,34 @@ def _project_goal(project) -> str:
         return ""
 
 
+def _play_choices(project) -> list:
+    """The project's Play menu (app/launch.py). The Android builds are
+    offered only while the android_build tool is loaded."""
+    folder = Path(project["path"])
+    android = tools.get("android_build")
+    problem = ""
+    if android is not None and launch.has_android(folder):
+        problem = android.signing_problem(folder)
+    return launch.choices(folder, project["id"], launch.godot_program(CAPABILITIES_FILE),
+                          android_tool=android is not None, aab_problem=problem)
+
+
 @app.post("/projects/{project_id}/launch", response_class=HTMLResponse)
-def launch_game(project_id: int, key: str = Form("")) -> HTMLResponse:
+def launch_game(background: BackgroundTasks, project_id: int, key: str = Form("")) -> Response:
     """Start what the Play menu offers (v0.4 L2): Godot, its editor, or a
-    build, detached. Only a choice the menu offers for this folder runs."""
+    build, detached; an Android build is a tool task, and the page goes to
+    its run. Only a choice the menu offers for this folder, without a
+    problem, runs."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
     folder = Path(project["path"])
-    offered = {c.key: c for c in launch.choices(folder, project_id, launch.godot_program(CAPABILITIES_FILE))}
+    offered = {c.key: c for c in _play_choices(project) if not c.problem}
+    task = launch.build_task(key) if key in offered else None
+    if task is not None:
+        run_id, plan = _start_task(background, project, task)
+        if run_id is None:
+            return HTMLResponse(f'<span class="error" role="alert">{escape(plan["error"])}</span>')
+        return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
     args = launch.command(folder, key, launch.godot_program(CAPABILITIES_FILE)) if key in offered else None
     if args is None:
         return HTMLResponse('<span class="error" role="alert">That can&#39;t be started now.</span>')

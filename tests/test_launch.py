@@ -1,5 +1,10 @@
 """v0.4 L2: the project's Play menu. Nothing real is started."""
+import os
+from contextlib import closing
+
 from app import launch, main
+from app.db import connect
+from conftest import FakeTool
 
 
 def keys(found):
@@ -78,3 +83,79 @@ def test_the_launch_route_starts_only_what_the_menu_offers(client, settings, mon
     for key in ("build:../../evil.exe", "browser", "nonsense"):
         assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": key}).text
     assert len(started) == 1
+
+
+# Android builds: menu choices that start an android_build tool task.
+
+WRAPPER = "gradlew.bat" if os.name == "nt" else "gradlew"
+
+
+def _android(folder):
+    (folder / "android").mkdir(parents=True, exist_ok=True)
+    (folder / "android" / WRAPPER).write_text("", encoding="utf-8")
+
+
+def test_an_android_project_offers_both_builds_only_with_the_tool(tmp_path):
+    _android(tmp_path)
+    assert launch.choices(tmp_path, 1, None) == []            # tool not loaded
+    found = launch.choices(tmp_path, 1, None, android_tool=True, aab_problem="No signing file")
+    assert keys(found) == [("android:debug", False), ("android:aab", True)]
+    assert found[1].problem == "No signing file"
+    assert launch.choices(tmp_path.parent, 1, None, android_tool=True) == []   # no wrapper
+
+
+def test_an_android_choice_becomes_a_tool_task(tmp_path):
+    task = launch.build_task("android:aab")
+    assert (task["agent"], task["title"], task["type"]) == ("android_build", "Build signed AAB", "other")
+    assert task["description"] == "kind=aab\ndir=android"
+    assert launch.build_task("android:debug")["description"] == "kind=debug\ndir=android"
+    assert launch.build_task("godot") is None
+    assert launch.command(tmp_path, "android:debug", "godot.exe") is None    # never started directly
+
+
+class FakeAndroid(FakeTool):
+    """Stands in for android_build: records the parameters, signs nothing."""
+    name = "android_build"
+    problem = ""
+
+    def signing_problem(self, workdir):
+        return self.problem
+
+
+def test_the_launch_route_starts_an_android_build_run(client, settings, monkeypatch, tmp_path):
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("android_build:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    android = FakeAndroid()
+    android.problem = "No Android signing file"
+    monkeypatch.setattr(main, "tools", {"android_build": android})
+    monkeypatch.setattr(main, "tool_health", {"android_build": True})
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    _android(settings.projects_root / "Seesaw")
+
+    page = client.get("/projects/1").text
+    assert "Build debug APK" in page
+    assert "Build signed AAB: No Android signing file" in page
+    refused = client.post("/projects/1/launch", data={"key": "android:aab"})
+    assert "can&#39;t be started now" in refused.text
+
+    response = client.post("/projects/1/launch", data={"key": "android:debug"})
+    assert response.headers["HX-Redirect"] == "/runs/1"
+    with closing(connect(settings.db_path)) as conn:
+        run = conn.execute("SELECT agent, command FROM runs").fetchone()
+        task = conn.execute("SELECT title, description FROM tasks").fetchone()
+    assert run["agent"] == "android_build"
+    assert "kind=debug" in run["command"]
+    assert (task["title"], task["description"]) == ("Build debug APK", "kind=debug\ndir=android")
+
+
+def test_the_real_tool_reports_signing_problems_for_the_menu(tmp_path, monkeypatch):
+    from app.tools import android_build
+    monkeypatch.setattr(android_build, "ROOT", tmp_path)
+    tool = android_build.AndroidBuild()
+    tool.configure({"signing_file": "missing.yaml"})
+    assert "No Android signing file" in tool.signing_problem(tmp_path)
+    (tmp_path / "key.jks").write_text("x", encoding="utf-8")
+    (tmp_path / "ok.yaml").write_text('default:\n  keystore: key.jks\n  store_password: "pw"\n', encoding="utf-8")
+    tool.configure({"signing_file": "ok.yaml"})
+    assert tool.signing_problem(tmp_path) == ""

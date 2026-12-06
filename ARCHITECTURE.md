@@ -774,6 +774,14 @@ The health check looks for Java. Each run checks for its own wrapper.
   run reports the newest APK or AAB in the app module's build outputs,
   including its size and the signing alias for an AAB. If the artifact
   is missing, the log says so and keeps Gradle's exit code.
+- An AAB is only reported as signed after the tool finds a JAR signature
+  block (`META-INF/*.RSA|EC|DSA`) in it; an unsigned bundle fails the run
+  (a POSIX `gradlew` drops the dotted `ORG_GRADLE_PROJECT_` names). A
+  configured `java_home` without `bin/java`, or `android_home` that isn't a
+  folder, is ignored and the inherited environment is used.
+- `signing_problem(workdir)` says why a signed AAB can't be built yet
+  (empty when it can), for the Play menu.
+- Started from the Play menu (see "Play"), or as any tool task.
 
 ### Blender *(v0.3 step 7)*
 
@@ -1396,6 +1404,19 @@ that folder, detached (`DETACHED_PROCESS` on Windows), never waiting or
 keeping output. Godot's path is `godot.executable` in
 `config/capabilities.yaml` (empty: `godot` on PATH); while it can't be
 found the menu shows why instead of the two Godot items.
+
+**Android builds** *(added, Dan 2026-12-06)*. A folder with
+`android/gradlew.bat` (`gradlew` off Windows) also gets **Build debug APK**
+and **Build signed AAB**, while the `android_build` tool is loaded
+(`_play_choices()` in `app/main.py`; delete the tool and they go). They are
+not started detached: `launch.build_task()` turns the key into a task form
+(agent `android_build`, description `kind=debug|aab` and `dir=android`,
+type `other`), the route sends it through `_start_task()` like any tool
+task (busy rule, `can_drive`, health), and htmx goes to the run page
+(`HX-Redirect`). While the tool's `signing_problem()` names something
+missing (no signing file, keystore, password), the AAB item shows it
+instead of a button. The route only starts keys the menu offers without a
+problem.
 
 ## Agent tools (MCP) *(added, v0.3 step 9)*
 

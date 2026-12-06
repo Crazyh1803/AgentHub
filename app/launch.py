@@ -6,11 +6,14 @@ The hub looks in the project folder for:
 - `project.godot`: run in Godot, or open in the Godot editor
 - exported builds: the `export_path`s in `export_presets.cfg` that exist,
   plus any `.exe` or `index.html` under `build/`
+- `android/gradlew.bat` (`gradlew` off Windows): Build debug APK and Build
+  signed AAB, which the hub runs as an `android_build` tool task, not here
 
 A program is started detached: the hub never waits for it or reads its
 output. Godot's path is `godot.executable` in config/capabilities.yaml
 (empty: `godot` on PATH). Only files inside the project folder are run.
 """
+import os
 import re
 import shutil
 import subprocess
@@ -22,6 +25,11 @@ import yaml
 
 BUILD_DIR = "build"
 MAX_BUILDS = 10
+ANDROID_DIR = "android"
+ANDROID_BUILDS = {      # menu key: (the tool's kind=, label)
+    "android:debug": ("debug", "Build debug APK"),
+    "android:aab": ("aab", "Build signed AAB"),
+}
 EXPORT_PATH = re.compile(r'^export_path="([^"]+)"', re.MULTILINE)
 
 
@@ -47,8 +55,11 @@ def godot_program(capabilities_file: Path) -> str | None:
     return shutil.which("godot")
 
 
-def choices(folder: Path, project_id: int, godot: str | None) -> list[Choice]:
-    """What the Play menu offers for this folder, in menu order."""
+def choices(folder: Path, project_id: int, godot: str | None,
+            android_tool: bool = False, aab_problem: str = "") -> list[Choice]:
+    """What the Play menu offers for this folder, in menu order. The Android
+    builds need the android_build tool; aab_problem says why signing can't
+    work yet (empty: it can)."""
     found = []
     if (folder / "index.html").is_file():
         found.append(Choice("browser", "In the browser", url=f"/projects/{project_id}/play/"))
@@ -62,7 +73,25 @@ def choices(folder: Path, project_id: int, godot: str | None) -> list[Choice]:
             found.append(Choice(f"build:{rel}", f"Web build: {rel}", url=f"/projects/{project_id}/play/{rel}"))
         else:
             found.append(Choice(f"build:{rel}", f"Build: {rel}"))
+    if android_tool and has_android(folder):
+        found.append(Choice("android:debug", ANDROID_BUILDS["android:debug"][1]))
+        found.append(Choice("android:aab", ANDROID_BUILDS["android:aab"][1], problem=aab_problem))
     return found
+
+
+def has_android(folder: Path) -> bool:
+    """True if the folder holds an Android Gradle project with its wrapper."""
+    return (folder / ANDROID_DIR / ("gradlew.bat" if os.name == "nt" else "gradlew")).is_file()
+
+
+def build_task(key: str) -> dict | None:
+    """The task an Android menu choice starts, as the task form's fields;
+    None for any other key."""
+    if key not in ANDROID_BUILDS:
+        return None
+    kind, label = ANDROID_BUILDS[key]
+    return {"title": label, "description": f"kind={kind}\ndir={ANDROID_DIR}", "type": "other",
+            "agent": "android_build", "model": "", "follows": "", "quality": ""}
 
 
 def builds(folder: Path) -> list[str]:
