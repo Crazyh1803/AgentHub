@@ -1687,8 +1687,17 @@ new code. The hub now runs in its own window.
 - Closing the window claims the stop the same way (no new runs), waits up
   to 3 s for run starts in flight (`idle_after_starts`), and asks first if
   the hub is still working ("No" is the default, and lets runs start
-  again): a run will show as failed at the next start, and its agent
-  subprocess is not stopped.
+  again): a run will show as failed at the next start.
+- **What the hub started ends with it** (Dan, 2026-12-06, desktop window
+  only): `desktop.end_children_with_hub()` puts the process in a Windows
+  job with kill-on-close, so agents, tools, git and their children end
+  when the hub does (window closed, crash or Task Manager), and no agent
+  keeps writing to a project the restarted hub thinks is free. Programs
+  meant to outlive it break away (`CREATE_BREAKAWAY_FROM_JOB`): Play-menu
+  launches (`launch.start`, which falls back to a plain start where an
+  outer job allows no breakaway) and the browser the window opens links
+  in (a `webbrowser` opener through `rundll32 url.dll`). Elsewhere than
+  Windows this is a no-op.
 - Google refuses sign-in inside an embedded window, so in the window
   "Connect Google Drive" opens in the default browser; the loopback
   callback is the same.

@@ -106,8 +106,11 @@ def start(args: list[str], cwd: Path) -> None:
     """Start a program and let it go: no waiting, no output kept."""
     options = {"cwd": cwd, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
                "stderr": subprocess.DEVNULL, "close_fds": True}
-    if sys.platform == "win32":
-        options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-    else:
-        options["start_new_session"] = True
-    subprocess.Popen(args, **options)
+    if sys.platform != "win32":
+        subprocess.Popen(args, start_new_session=True, **options)
+        return
+    detached = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    try:    # outside the desktop window's job (app/desktop.py): a game outlives the hub
+        subprocess.Popen(args, creationflags=detached | subprocess.CREATE_BREAKAWAY_FROM_JOB, **options)
+    except PermissionError:     # a job that allows no breakaway (the hub in a browser tab, under one)
+        subprocess.Popen(args, creationflags=detached, **options)

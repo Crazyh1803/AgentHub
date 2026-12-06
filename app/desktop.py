@@ -225,12 +225,85 @@ def confirm_close(idle: Callable[[], bool], ask=ask,
     except Exception:           # noqa: BLE001 (can't tell: ask, as if it were working)
         pass
     if ask("Agent Hub is still working (a run or another action). Closing stops "
-           "it: a run will show as failed, and its agent may keep working until "
-           "it finishes.\n\nClose anyway?", default_no=True):
+           "it and its agent: the run will show as failed, and what the agent "
+           "changed so far stays in the project folder.\n\nClose anyway?", default_no=True):
         return True
     if owned:
         cancel()
     return False
+
+
+# --- what the hub started ends with it (Dan, 2026-12-06) ---------------------
+
+JOB_LIMIT_BREAKAWAY_OK = 0x0800
+JOB_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+JOB_EXTENDED_LIMIT_INFORMATION = 9
+_job = []       # the job's handle, open for the process's lifetime
+
+
+def end_children_with_hub() -> bool:
+    """Put this process in a Windows job that ends every process it starts
+    (agents, tools, git, and theirs) when it ends: closing the window, a
+    crash or Task Manager. Programs meant to outlive the hub (Play-menu
+    launches, the browser) start with CREATE_BREAKAWAY_FROM_JOB. False if
+    it couldn't (not Windows, or the job was refused)."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    class Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", ctypes.c_uint64 * 6),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        return False
+    info = Extended()
+    info.BasicLimitInformation.LimitFlags = JOB_LIMIT_KILL_ON_JOB_CLOSE | JOB_LIMIT_BREAKAWAY_OK
+    if not (kernel32.SetInformationJobObject(job, JOB_EXTENDED_LIMIT_INFORMATION,
+                                             ctypes.byref(info), ctypes.sizeof(info))
+            and kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess())):
+        kernel32.CloseHandle(job)
+        return False
+    _job.append(job)
+    return True
+
+
+def open_outside_job(url: str) -> bool:
+    """webbrowser's opener for the window's links: a browser the hub starts
+    must not end when the hub does."""
+    import subprocess
+    flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_BREAKAWAY_FROM_JOB
+    args = ["rundll32", "url.dll,FileProtocolHandler", url]    # no shell: & and % stay as they are
+    try:
+        subprocess.Popen(args, creationflags=flags, close_fds=True)
+    except OSError:         # an outer job that allows no breakaway: open it anyway
+        subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW, close_fds=True)
+    return True
+
+
+def _browser_outside_job() -> None:
+    import webbrowser
+
+    class Outside(webbrowser.BaseBrowser):
+        def open(self, url, new=0, autoraise=True):
+            return open_outside_job(url)
+
+    webbrowser.register("agent-hub", None, Outside("agent-hub"), preferred=True)
 
 
 # --- the window -------------------------------------------------------------
@@ -276,6 +349,11 @@ def main() -> int:
         tell(f"Port {port} was taken while Agent Hub was starting (another start?). Try again.")
         return 1
     _log_to_file(data)      # only now: a start that gave way must not wipe the running hub's log
+    if end_children_with_hub():         # before anything is started
+        _browser_outside_job()
+    else:
+        print("Agent Hub: could not tie agent processes to the hub; they may outlive it.",
+              file=sys.stderr)
 
     import uvicorn
     from app import main as hub
