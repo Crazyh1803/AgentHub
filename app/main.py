@@ -617,12 +617,12 @@ def _play_choices(project) -> list:
     """The project's Play menu (app/launch.py). The Android builds are
     offered only while the android_build tool is loaded."""
     folder = Path(project["path"])
-    android = tools.get("android_build")
-    problem = ""
-    if android is not None and launch.has_android(folder):
-        problem = android.signing_problem(folder)
+    # The Python tool, not a recipe that happens to share its name.
+    signing_problem = getattr(tools.get("android_build"), "signing_problem", None)
+    android = callable(signing_problem)
+    problem = signing_problem(folder) if android and launch.has_android(folder) else ""
     return launch.choices(folder, project["id"], launch.godot_program(CAPABILITIES_FILE),
-                          android_tool=android is not None, aab_problem=problem)
+                          android_tool=android, aab_problem=problem)
 
 
 @app.post("/projects/{project_id}/launch", response_class=HTMLResponse)

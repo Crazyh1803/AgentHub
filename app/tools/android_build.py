@@ -26,6 +26,9 @@ BUILDS = {
 SIGNING_FILE = "config/android_signing.local.yaml"
 SIGNING_PREFIX = "ORG_GRADLE_PROJECT_android.injected.signing."
 KEYTOOL_PASSWORD = "AGENT_HUB_KEYTOOL_STOREPASS"
+# gradlew.bat keeps the dotted ORG_GRADLE_PROJECT_ names; a POSIX gradlew
+# (sh) drops them, so the bundle would come out unsigned.
+SIGNING_WORKS = os.name == "nt"
 SIGNATURE_BLOCKS = (".RSA", ".EC", ".DSA")
 
 
@@ -117,6 +120,8 @@ class AndroidBuild(Tool):
         return shutil.which(name)
 
     def _read_signing(self, project: str) -> dict[str, str]:
+        if not SIGNING_WORKS:
+            raise ParamError("Signed AABs are built on Windows only: a POSIX gradlew drops the signing settings")
         path = self.signing_file
         try:
             config = yaml.safe_load(path.read_text(encoding="utf-8"))

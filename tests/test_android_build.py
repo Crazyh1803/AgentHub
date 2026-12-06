@@ -257,6 +257,19 @@ def test_an_unsigned_bundle_fails_instead_of_reporting_signed(project, runner, t
     assert "Signed with alias" not in result.stdout
 
 
+def test_signed_bundles_are_refused_where_gradlew_drops_the_settings(project, runner, tmp_path, monkeypatch):
+    path, _, defaults = _configure_signing(tmp_path, monkeypatch)
+    path.write_text(yaml.safe_dump({"default": defaults}), encoding="utf-8")
+    monkeypatch.setattr(android_build, "SIGNING_WORKS", False)
+    tool = AndroidBuild()
+    tool.configure({"signing_file": str(path)})
+
+    assert "Windows only" in tool.signing_problem(project)
+    result = tool.run("kind=aab", project)
+    assert result.exit_code == EXIT_BAD_INPUT
+    runner.assert_not_called()
+
+
 def test_a_missing_configured_jdk_is_not_passed_to_gradle(project, runner, tmp_path):
     tool = AndroidBuild()
     tool.configure({"java_home": str(tmp_path / "no such jdk"), "android_home": str(tmp_path / "no sdk"),

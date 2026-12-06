@@ -148,6 +148,22 @@ def test_the_launch_route_starts_an_android_build_run(client, settings, monkeypa
     assert "kind=debug" in run["command"]
     assert (task["title"], task["description"]) == ("Build debug APK", "kind=debug\ndir=android")
 
+    android.problem = ""                     # signing set up: the AAB item is a button
+    response = client.post("/projects/1/launch", data={"key": "android:aab"})
+    assert response.headers["HX-Redirect"] == "/runs/2"
+    with closing(connect(settings.db_path)) as conn:
+        run = conn.execute("SELECT agent, command FROM runs WHERE id = 2").fetchone()
+    assert run["agent"] == "android_build"
+    assert "kind=aab" in run["command"]
+
+
+def test_a_recipe_named_android_build_offers_no_builds(client, settings, monkeypatch):
+    monkeypatch.setattr(main, "tools", {"android_build": FakeTool()})   # no signing_problem()
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    _android(settings.projects_root / "Seesaw")
+    assert "Build debug APK" not in client.get("/projects/1").text
+    assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": "android:debug"}).text
+
 
 def test_the_real_tool_reports_signing_problems_for_the_menu(tmp_path, monkeypatch):
     from app.tools import android_build
