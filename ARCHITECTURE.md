@@ -780,7 +780,9 @@ The health check looks for Java. Each run checks for its own wrapper.
   Captured Gradle output is scrubbed before the hub records it. A successful
   run reports the newest APK or AAB in the app module's build outputs,
   including its size and the signing alias for an AAB. If the artifact
-  is missing, the log says so and keeps Gradle's exit code.
+  is missing, the log says so and keeps Gradle's exit code. When Gradle
+  ran no task (`N actionable tasks: N up-to-date`), the log adds that
+  nothing changed and the file (with its date) is already current.
 - An AAB is only reported as signed after the tool finds a JAR signature
   block (`META-INF/*.RSA|EC|DSA`) in it; an unsigned bundle fails the run
   (a POSIX `gradlew` drops the dotted `ORG_GRADLE_PROJECT_` names). A

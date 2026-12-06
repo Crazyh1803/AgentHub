@@ -122,7 +122,8 @@ class AndroidBuild(Tool):
         result.command = subprocess.list2cmdline([build.program, *build.args])
         if result.exit_code == 0:
             artifact = _newest(build.outputs, build.pattern)
-            notes = [_artifact_note(artifact, build.outputs / build.pattern, workdir.resolve())]
+            notes = [_artifact_note(artifact, build.outputs / build.pattern, workdir.resolve()),
+                     _unchanged_note(result.stdout, artifact)]
             if signing and artifact is not None:
                 # Gradle can finish without signing (e.g. a POSIX gradlew drops
                 # the dotted ORG_GRADLE_PROJECT_ names): check the bundle itself.
@@ -381,6 +382,21 @@ def _artifact_note(artifact: Path | None, expected: Path, project: Path) -> str:
     except ValueError:
         shown = expected.as_posix()
     return f"No build artifact found in {shown}"
+
+
+def _unchanged_note(stdout: str, artifact: Path | None) -> str:
+    """Gradle ran no task ("33 actionable tasks: 33 up-to-date"): nothing the
+    build reads changed, so it kept the file it already had. Said, so an old
+    file date doesn't look like a failed build."""
+    match = re.search(r"^(\d+) actionable tasks?: (\d+) up-to-date\s*$", stdout, re.M)
+    if artifact is None or match is None or match[1] != match[2]:
+        return ""
+    try:
+        made = datetime.fromtimestamp(artifact.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+    except OSError:
+        return ""
+    return (f"Nothing changed since the last build, so Gradle kept the file it made on {made}: "
+            "it is already current.")
 
 
 def _is_signed(bundle: Path) -> bool:

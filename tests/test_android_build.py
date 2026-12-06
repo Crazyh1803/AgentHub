@@ -507,3 +507,19 @@ def test_a_failed_aab_restores_the_code_even_with_an_unusual_name(project, runne
     assert gradle_file.read_text(encoding="utf-8") == 'versionCode 7\nversionName "1.0+hotfix"\n'
     assert "versionCode put back to 7" in result.stderr
     assert android_version.read(project).code == 7
+
+
+@pytest.mark.parametrize("summary, said", [
+    ("33 actionable tasks: 33 up-to-date", True),
+    ("33 actionable tasks: 1 executed, 32 up-to-date", False),
+])
+def test_a_build_with_nothing_to_do_says_the_file_is_already_current(project, runner, summary, said):
+    outputs = project / "android/app/build/outputs/apk/debug"
+    outputs.mkdir(parents=True)
+    (outputs / "app-debug.apk").write_bytes(b"x")
+    runner.return_value = _result(stdout=f"BUILD SUCCESSFUL in 9s\n{summary}\n")
+
+    result = AndroidBuild().run("", project)
+
+    assert result.exit_code == 0
+    assert ("Nothing changed since the last build" in result.stdout) is said
