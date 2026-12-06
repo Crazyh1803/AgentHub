@@ -168,10 +168,12 @@ def test_a_recipe_named_android_build_offers_no_builds(client, settings, monkeyp
 def test_the_real_tool_reports_signing_problems_for_the_menu(tmp_path, monkeypatch):
     from app.tools import android_build
     monkeypatch.setattr(android_build, "ROOT", tmp_path)
+    monkeypatch.setattr(android_build, "SIGNING_WORKS", True)
     tool = android_build.AndroidBuild()
     tool.configure({"signing_file": "missing.yaml"})
     assert "No Android signing file" in tool.signing_problem(tmp_path)
     (tmp_path / "key.jks").write_text("x", encoding="utf-8")
-    (tmp_path / "ok.yaml").write_text('default:\n  keystore: key.jks\n  store_password: "pw"\n', encoding="utf-8")
+    (tmp_path / "ok.yaml").write_text('default:\n  keystore: key.jks\n  store_password: "pw"\n  alias: up\n',
+                                      encoding="utf-8")
     tool.configure({"signing_file": "ok.yaml"})
     assert tool.signing_problem(tmp_path) == ""

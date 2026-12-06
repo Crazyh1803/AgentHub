@@ -29,6 +29,8 @@ KEYTOOL_PASSWORD = "AGENT_HUB_KEYTOOL_STOREPASS"
 # gradlew.bat keeps the dotted ORG_GRADLE_PROJECT_ names; a POSIX gradlew
 # (sh) drops them, so the bundle would come out unsigned.
 SIGNING_WORKS = os.name == "nt"
+NO_KEYTOOL = ("No keytool found: set java_home to a JDK in config/capabilities.yaml "
+              "or set alias in the signing file")
 SIGNATURE_BLOCKS = (".RSA", ".EC", ".DSA")
 
 
@@ -64,9 +66,11 @@ class AndroidBuild(Tool):
         """Why a signed AAB can't be built for this project yet ("" if it can),
         for the Play menu. Reads the signing file; never shows a password."""
         try:
-            self._read_signing(workdir.resolve().name)
+            signing = self._read_signing(workdir.resolve().name)
         except ParamError as exc:
             return str(exc)
+        if not signing["key.alias"] and self._find_java_program("keytool") is None:
+            return NO_KEYTOOL
         return ""
 
     def command_line(self, text: str, workdir: Path) -> str:
@@ -129,7 +133,7 @@ class AndroidBuild(Tool):
             raise ParamError(
                 f"No Android signing file at {path}: copy config/android_signing.example.yaml and fill it in"
             ) from None
-        except (OSError, UnicodeError, yaml.YAMLError):
+        except (OSError, UnicodeError, ValueError, yaml.YAMLError):   # ValueError: e.g. a bad date
             raise ParamError(f"Could not read Android signing settings in {path}: check the file and its YAML") from None
 
         error = f"Check the default and projects mappings in {path}"
@@ -168,10 +172,7 @@ class AndroidBuild(Tool):
     def _discover_alias(self, signing: dict[str, str], folder: Path) -> str:
         keytool = self._find_java_program("keytool")
         if keytool is None:
-            raise ParamError(
-                "No keytool found: set java_home to a JDK in config/capabilities.yaml "
-                "or set alias in the signing file"
-            )
+            raise ParamError(NO_KEYTOOL)
         aliases = _private_key_aliases(keytool, signing["store.file"], signing["store.password"], folder)
         if len(aliases) != 1:
             found = ", ".join(aliases) or "none"

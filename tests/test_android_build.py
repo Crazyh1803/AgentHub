@@ -16,6 +16,12 @@ WRAPPER = "gradlew.bat" if os.name == "nt" else "gradlew"
 PREFIX = "ORG_GRADLE_PROJECT_android.injected.signing."
 
 
+@pytest.fixture(autouse=True)
+def signing_works(monkeypatch):
+    """Signing behaviour is tested on every OS; one test turns it off."""
+    monkeypatch.setattr(android_build, "SIGNING_WORKS", True)
+
+
 @pytest.fixture
 def project(tmp_path):
     folder = tmp_path / "Android project"
@@ -268,6 +274,18 @@ def test_signed_bundles_are_refused_where_gradlew_drops_the_settings(project, ru
     result = tool.run("kind=aab", project)
     assert result.exit_code == EXIT_BAD_INPUT
     runner.assert_not_called()
+
+
+def test_the_menu_hears_about_a_bad_signing_file_or_a_missing_keytool(project, tmp_path, monkeypatch):
+    path, _, defaults = _configure_signing(tmp_path, monkeypatch)
+    path.write_text("default:\n  store_password: 2026-02-30\n", encoding="utf-8")   # not a date
+    tool = AndroidBuild()
+    tool.configure({"signing_file": str(path)})
+    assert "Could not read Android signing settings" in tool.signing_problem(project)
+
+    path.write_text(yaml.safe_dump({"default": {**defaults, "alias": ""}}), encoding="utf-8")
+    tool._find_java_program = Mock(return_value=None)
+    assert "No keytool found" in tool.signing_problem(project)
 
 
 def test_a_missing_configured_jdk_is_not_passed_to_gradle(project, runner, tmp_path):
