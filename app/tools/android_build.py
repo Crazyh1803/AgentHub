@@ -48,6 +48,8 @@ class AndroidBuild(Tool):
         java = Path(self.sdk_env.get("JAVA_HOME", "")) / "bin" / _exe("java")
         if "JAVA_HOME" in self.sdk_env and not java.is_file():
             del self.sdk_env["JAVA_HOME"]
+        if "ANDROID_HOME" in self.sdk_env and not Path(self.sdk_env["ANDROID_HOME"]).is_dir():
+            del self.sdk_env["ANDROID_HOME"]
         chosen = entry.get("signing_file")
         chosen = chosen.strip() if isinstance(chosen, str) and chosen.strip() else SIGNING_FILE
         self.signing_file = ROOT / Path(chosen).expanduser()
@@ -129,8 +131,12 @@ class AndroidBuild(Tool):
         keystore = _signing_value(settings, "keystore", path).strip()
         if not keystore:
             raise ParamError(f"No Android keystore set: set keystore in {path}")
-        file = ROOT / Path(keystore).expanduser()
-        if not file.is_file():
+        try:        # an unready drive or a bad path raises rather than saying False
+            file = (ROOT / Path(keystore).expanduser()).resolve()
+            found = file.is_file()
+        except (OSError, RuntimeError, ValueError):
+            found = False
+        if not found:
             raise ParamError(
                 f"Android keystore file is missing: check keystore in {path} "
                 "and make sure its drive is mounted (for example, Google Drive G:)"
@@ -139,7 +145,7 @@ class AndroidBuild(Tool):
         if not store_password:
             raise ParamError(f"No Android store password: set store_password in {path}")
         return {
-            "store.file": str(file.resolve()),
+            "store.file": str(file),
             "store.password": store_password,
             "key.alias": _signing_value(settings, "alias", path).strip(),
             "key.password": _signing_value(settings, "key_password", path) or store_password,
@@ -231,7 +237,11 @@ def _artifact_note(kind: str, artifact: Path | None, folder: Path, project: Path
     if artifact is not None:
         try:
             size = artifact.stat().st_size / 1_000_000
-            return f"Built: {artifact.resolve().relative_to(project).as_posix()} ({size:.2f} MB)"
+            try:
+                shown = artifact.resolve().relative_to(project).as_posix()
+            except ValueError:          # app/build links outside the project
+                shown = artifact.as_posix()
+            return f"Built: {shown} ({size:.2f} MB)"
         except OSError:
             pass
     pattern = folder / "app" / "build" / "outputs" / BUILDS[kind][1]

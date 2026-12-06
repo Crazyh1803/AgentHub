@@ -79,6 +79,7 @@ def test_debug_runs_in_gradle_folder_and_reports_newest_apk(project, runner, tmp
     (outputs / "directory.apk").mkdir()
     java, sdk = tmp_path / "Java Home", tmp_path / "Android SDK"
     _java(java)
+    sdk.mkdir()
     tool = AndroidBuild()
     tool.configure({"java_home": str(java), "android_home": str(sdk)})
 
@@ -258,7 +259,8 @@ def test_an_unsigned_bundle_fails_instead_of_reporting_signed(project, runner, t
 
 def test_a_missing_configured_jdk_is_not_passed_to_gradle(project, runner, tmp_path):
     tool = AndroidBuild()
-    tool.configure({"java_home": str(tmp_path / "no such jdk"), "signing_file": "  "})
+    tool.configure({"java_home": str(tmp_path / "no such jdk"), "android_home": str(tmp_path / "no sdk"),
+                    "signing_file": "  "})
 
     tool.run("", project)
 
