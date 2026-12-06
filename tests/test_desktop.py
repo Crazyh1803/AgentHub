@@ -27,8 +27,8 @@ class Dialogs:
 def make_room(found, dialogs, quit_status=202, freed=True, quits=None):
     quits = [] if quits is None else quits
 
-    def ask_quit(host, port):
-        quits.append(port)
+    def ask_quit(host, port, pid):
+        quits.append((port, pid))
         return quit_status
 
     return desktop.make_room("127.0.0.1", 8000, dialogs.ask, dialogs.tell,
@@ -46,7 +46,7 @@ def test_another_hub_is_stopped_when_dan_says_yes():
     dialogs, quits = Dialogs(answer=True), []
     assert make_room(HUB, dialogs, quits=quits)
     assert "main (abc1234)" in dialogs.asked[0] and "in a browser tab" in dialogs.asked[0]
-    assert quits == [8000]
+    assert quits == [(8000, 42)]       # only the hub that was shown
 
 
 def test_saying_no_leaves_the_other_hub_alone():

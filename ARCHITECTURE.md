@@ -1672,16 +1672,19 @@ new code. The hub now runs in its own window.
   tab, busy): offered to be stopped with `POST /hub/quit`, never while a run
   is in progress. Anything else (such as a hub from before this change):
   explained in a message, never opened.
-- `POST /hub/quit` needs the header `X-Agent-Hub-Quit: 1`, which a page from
-  another site can't send, and is refused (409) during a run.
-  Once accepted, `_busy()` refuses every new run; if one slipped in just
-  before, the hub stays up and the new start says it did not stop.
+- `POST /hub/quit` needs a loopback `Host` (no DNS rebinding) and the header
+  `X-Agent-Hub-Quit: <pid>`, the pid the asker was shown (a page from another
+  site can't send it, and it never stops a different hub). It is refused
+  (409) during a run. Once accepted, `_busy()` and `_start_plan` refuse every
+  new run; `instance.CountPosts` counts POSTs in flight, and the stop waits
+  for them (up to 10 s) and looks once more. If a run slipped in, the hub
+  stays up and the new start says it did not stop.
 - Closing the window during a run asks first ("No" is the default): the run
   will show as failed at the next start, and its agent subprocess is not
   stopped.
 - Cookies and `localStorage` (sidebar, tabs) persist in `data/webview/`.
   Under pythonw the server's messages go to `data/hub.log` (rewritten each
-  start). Links with `target="_blank"` open in the default browser.
+  start, once the port is this hub's). Links with `target="_blank"` open in the default browser.
 - `run-browser.bat` still starts the browser version; deleting
   `app/desktop.py` leaves only that.
 

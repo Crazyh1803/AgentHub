@@ -21,11 +21,44 @@ from app.settings import ROOT
 APP_NAME = "agent-hub"
 DESKTOP_ENV = "AGENT_HUB_DESKTOP"     # "1" while the hub runs in its own window
 # A web page from another site can't send a custom header without the hub's
-# consent (CORS preflight), so it can't stop the hub.
+# consent (CORS preflight), so it can't stop the hub. Its value is the pid
+# the asker was shown, so it never stops a different hub.
 QUIT_HEADER = "X-Agent-Hub-Quit"
 
 STARTED = datetime.now().isoformat(timespec="seconds")
 quitting = threading.Event()    # set once a quit is accepted: no new runs start
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}    # the only Host a quit is taken from
+
+
+class CountPosts:
+    """ASGI middleware: counts the POST requests in flight (every run, plan
+    and pipeline starts in one), so a quit can wait until a request that got
+    past the busy check before the quit has registered its run."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "POST":
+            return await self.app(scope, receive, send)
+        with _posts:
+            _in_flight[0] += 1
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            with _posts:
+                _in_flight[0] -= 1
+                _posts.notify_all()
+
+
+_posts = threading.Condition()
+_in_flight = [0]
+
+
+def wait_for_posts(timeout_s: float) -> bool:
+    """True once no POST request is in flight; False after the timeout."""
+    with _posts:
+        return _posts.wait_for(lambda: _in_flight[0] == 0, timeout=timeout_s)
 
 
 def is_desktop() -> bool:

@@ -5,6 +5,7 @@ import inspect
 from html import escape
 import dataclasses
 import json
+import os
 import re
 import sys
 import threading
@@ -163,6 +164,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
+app.add_middleware(instance.CountPosts)     # a quit waits for run starts in flight
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 app.mount("/themes", StaticFiles(directory=THEMES_DIR), name="themes")
 
@@ -1373,8 +1375,10 @@ def hub_instance() -> dict:
 @app.post("/hub/quit")
 def hub_quit(request: Request) -> Response:
     """Stop this hub, for a newer start; never during a run."""
-    if request.headers.get(instance.QUIT_HEADER) != "1":
+    if request.url.hostname not in instance.LOOPBACK:      # DNS rebinding
         return Response(status_code=403)
+    if request.headers.get(instance.QUIT_HEADER) != str(os.getpid()):
+        return Response(status_code=403)        # no header, or meant for another hub
     instance.quitting.set()      # from now on _busy() refuses new runs
     if _run_in_progress():
         instance.quitting.clear()
@@ -1384,8 +1388,9 @@ def hub_quit(request: Request) -> Response:
 
 
 def _quit_if_idle() -> None:
-    """Stop, unless a run was let in just before the quit was accepted."""
-    if _run_in_progress():
+    """Stop, unless a run was let in just before the quit was accepted: wait
+    until every request that may be starting one has finished, then look."""
+    if not instance.wait_for_posts(timeout_s=10) or _run_in_progress():
         instance.quitting.clear()
         return
     instance.request_quit()
@@ -2202,6 +2207,8 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
                 and (single is None or s["number"] == single)]
     if installs and not htmx:
         return "A step here installs a tool by itself: start it from the plan page."
+    if instance.quitting.is_set():
+        return "Agent Hub is stopping."
     with closing(connect(settings.db_path)) as conn:
         if project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"]):
             return "This project already has a run in progress. Wait for it to finish."

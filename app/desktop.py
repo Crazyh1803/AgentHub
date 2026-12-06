@@ -51,10 +51,11 @@ def probe(host: str, port: int) -> dict | str | None:
     return found if isinstance(found, dict) and found.get("app") == instance.APP_NAME else OTHER
 
 
-def ask_quit(host: str, port: int) -> int:
-    """Ask the hub on the port to stop: 202 yes, 409 a run is in progress."""
+def ask_quit(host: str, port: int, pid) -> int:
+    """Ask the hub on the port, the one with this pid, to stop: 202 yes,
+    409 a run is in progress, 403 not that hub (any more)."""
     request = urllib.request.Request(f"http://{host}:{port}/hub/quit", method="POST",
-                                     headers={instance.QUIT_HEADER: "1"})
+                                     headers={instance.QUIT_HEADER: str(pid)})
     try:
         with urllib.request.urlopen(request, timeout=5) as answer:
             return answer.status
@@ -116,7 +117,7 @@ def make_room(host: str, port: int, ask: Callable[[str], bool], tell: Callable[[
     if not ask(f"An Agent Hub is already running ({describe(found)}).\n\n"
                "Stop it and start this one?"):
         return False
-    status = ask_quit(host, port)
+    status = ask_quit(host, port, found.get("pid"))
     if status == 409:
         tell(busy_text)
         return False
@@ -185,7 +186,6 @@ def main() -> int:
     os.environ[instance.DESKTOP_ENV] = "1"     # before app.main loads: no tab-close watcher
     from app.settings import load_settings
     data = load_settings().db_path.parent
-    _log_to_file(data)
     try:
         import webview
     except ImportError:
@@ -199,6 +199,7 @@ def main() -> int:
     if sock is None:
         tell(f"Port {PORT} was taken while Agent Hub was starting (another start?). Try again.")
         return 1
+    _log_to_file(data)      # only now: a start that gave way must not wipe the running hub's log
 
     import uvicorn
     from app import main as hub
