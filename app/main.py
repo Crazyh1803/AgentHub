@@ -321,8 +321,8 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             **_pipeline_context(project),
             **_plans_context(project),
             "has_printer": _has_printer(project),
-            "play_choices": _play_choices(project),
-            "android_version": _android_version(project),
+            "play_choices": (choices := _play_choices(project)),
+            "android_version": _android_version(project, choices),
         }
         if project["type"] == IDEAS_TYPE:
             context |= _ideas_context(conn, project)
@@ -630,9 +630,11 @@ def _play_choices(project) -> list:
                           android_tool=android, aab_problem=problem)
 
 
-def _android_version(project):
-    """The app's version for the Play menu, while it offers Android builds."""
-    if android_version is None or not any(c.key.startswith("android:") for c in _play_choices(project)):
+def _android_version(project, choices: list | None = None):
+    """The app's version for the Play menu, while it offers Android builds
+    (choices: the menu, when the caller already has it)."""
+    choices = _play_choices(project) if choices is None else choices
+    if android_version is None or not any(c.key.startswith("android:") for c in choices):
         return None
     try:
         return android_version.read(Path(project["path"]))

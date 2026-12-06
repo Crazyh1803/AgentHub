@@ -13,6 +13,10 @@ _FLUTTER_VERSION = re.compile(
     r"""\+(?P<code>[0-9]+)(?P=quote)[ \t]*(?:\#[^\r\n]*)?\r?$""",
     re.MULTILINE,
 )
+_FLUTTER_SECTION = re.compile(r"^﻿?flutter:", re.MULTILINE)
+# A name Dan sets: safe as a YAML plain scalar and inside Groovy/Kotlin
+# double quotes (no $ interpolation, quotes, # or backslashes).
+_SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()\-]*")
 _GRADLE_FIELD = re.compile(
     r"^\ufeff?[ \t]*(?P<key>versionCode|versionName)\b(?P<value>[^\r\n]*)",
     re.MULTILINE,
@@ -56,8 +60,10 @@ def _read_text(folder: Path, file: str) -> str:
 
 def _find(folder: Path, gradle_dir: str = "android") -> _Match | None:
     file = "pubspec.yaml"
-    text = _read_text(folder, file)
-    flutter = _FLUTTER_VERSION.search(text)
+    # pubspec.yaml counts only for a Flutter app (a flutter: section) built
+    # from the default folder; a Gradle app elsewhere uses its own file.
+    text = _read_text(folder, file) if gradle_dir.strip("/\\") in ("", "android") else ""
+    flutter = _FLUTTER_VERSION.search(text) if _FLUTTER_SECTION.search(text) else None
     if flutter and flutter["name"].strip():
         version = Version(int(flutter["code"]), flutter["name"], "flutter", file)
         return _Match(version, text, flutter.span("code"), flutter.span("name"))
@@ -116,10 +122,10 @@ def write(folder: Path, code: int, name: str, gradle_dir: str = "android") -> Ve
     _validate_code(code)
     if not isinstance(name, str) or not name.strip() or len(name) > 100:
         raise VersionError("Version name must contain 1 to 100 characters and cannot be blank.")
-    if any(char in name for char in "'\"+\n\r#\\"):
-        raise VersionError("Version name cannot contain quotes, plus signs, line breaks, # or backslashes.")
-    if any(ord(char) < 32 or ord(char) == 127 for char in name):
-        raise VersionError("Version name cannot contain control characters.")
+    if not _SAFE_NAME.fullmatch(name.strip()):
+        raise VersionError("Version name may only use letters, digits, spaces and . - _ ( ), "
+                           "starting with a letter or digit (e.g. 1.2.0 or 2.0-beta).")
+    name = name.strip()
     match = _require_match(folder, gradle_dir)
     if match.version.kind == "flutter" and match.text[match.name_span[0] - 1] not in "'\"":
         name = name.lstrip(" \t")

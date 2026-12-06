@@ -810,9 +810,12 @@ A matching top-level Flutter version takes precedence over Gradle's literal
 `versionCode` and `versionName`. Writes replace only the matched value text,
 preserving all other bytes, including quote style and line endings.
 Every function takes `gradle_dir` (default `android`) for a Gradle app built
-from another folder. `write()` refuses names with quotes, `+`, `#`,
-backslashes, line breaks or control characters; `restore_code()` writes
-only the code, for undoing a bump.
+from another folder; `pubspec.yaml` counts only with a top-level `flutter:`
+section and the default folder. `write()` trims the name and accepts only
+letters, digits, spaces and `. - _ ( )`, starting with a letter or digit,
+so it is safe as a YAML plain scalar and inside Groovy/Kotlin double quotes
+(no `$` interpolation); `restore_code()` writes only the code (0 allowed),
+for undoing a bump.
 
 ### Blender *(v0.3 step 7)*
 

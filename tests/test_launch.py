@@ -232,6 +232,7 @@ def test_set_version_is_refused_while_busy_or_without_a_version(client, settings
     assert "Wait for the running task" in client.post("/projects/1/android-version",
                                                      data={"code": "2", "name": "1.1"}).text
     monkeypatch.setattr(main, "_busy", lambda conn, project_id: False)
-    assert "backslashes" in client.post("/projects/1/android-version", data={"code": "2", "name": "1\\0"}).text
-    assert "control characters" in client.post("/projects/1/android-version", data={"code": "2", "name": "1\x00"}).text
+    for name in ("1\\0", "1\x00", "${evil}"):
+        refused = client.post("/projects/1/android-version", data={"code": "2", "name": name}).text
+        assert "may only use letters, digits" in refused
     assert android_version.read(folder).code == 1
