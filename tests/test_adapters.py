@@ -3,8 +3,10 @@ import json
 neither claude nor codex installed and spend no quota."""
 
 import sys
+from types import SimpleNamespace
 
 from app.adapters import check_health, load_adapters, run_timeout_s
+from app.adapters import base
 from app.adapters.base import EXIT_NOT_FOUND, EXIT_TIMED_OUT, Adapter
 
 ECHO = (
@@ -64,6 +66,30 @@ def test_run_reports_a_missing_cli_instead_of_raising(tmp_path):
     result = Missing().run("hello", tmp_path)
     assert result.exit_code == EXIT_NOT_FOUND
     assert "not found" in result.stderr
+
+
+def test_run_command_only_passes_env_when_supplied(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setenv("HUB_INHERITED", "inherited")
+    monkeypatch.setenv("HUB_OVERRIDE", "parent")
+    monkeypatch.delenv("HUB_CHILD_ONLY", raising=False)
+    monkeypatch.setattr(base.subprocess, "run", fake_run)
+
+    base.run_command("fake", sys.executable, [], tmp_path, 1, env=None)
+    base.run_command("fake", sys.executable, [], tmp_path, 1,
+                     env={"HUB_OVERRIDE": "child", "HUB_CHILD_ONLY": "new"})
+
+    assert "env" not in calls[0]
+    assert calls[1]["env"]["HUB_INHERITED"] == "inherited"
+    assert calls[1]["env"]["HUB_OVERRIDE"] == "child"
+    assert calls[1]["env"]["HUB_CHILD_ONLY"] == "new"
+    assert base.os.environ["HUB_OVERRIDE"] == "parent"
+    assert "HUB_CHILD_ONLY" not in base.os.environ
 
 
 def test_run_stops_at_the_timeout(tmp_path):

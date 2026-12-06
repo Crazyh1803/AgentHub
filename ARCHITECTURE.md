@@ -563,7 +563,9 @@ same git snapshot and run commit, same `runs/<id>.md`. No sixth concept.
   `app/adapters/__init__.py` does for agents. Deleting the folder and its
   imports in `main.py` removes tools without touching agents. Process
   launching is shared: `run_command()` and `check_command()` in
-  `app/adapters/base.py`, used by `Adapter` and `Tool` alike.
+  `app/adapters/base.py`, used by `Adapter` and `Tool` alike. An optional
+  `run_command(env=...)` adds or overrides variables in the child's
+  inherited environment.
 - **Interface:** the same shape as an adapter, `available()` and
   `run(text, workdir) -> RunResult`, so `execute_run()` takes either. A tool
   sets `name` and `executable` and builds its arguments in
@@ -748,6 +750,30 @@ scratch files in `%TEMP%\crealityprint_model`, as the GUI does.
   first, down to the first system preset, and passes the merged copy from
   `%TEMP%\agent-hub\creality_print\`. The merged copy keeps the system
   preset's own `inherits`, which the CLI does resolve.
+
+### Android build
+
+`app/tools/android_build.py` runs the project's `gradlew.bat` on Windows
+or `gradlew` elsewhere, with the Gradle folder as its working directory.
+`dir=android` is the default and the folder must resolve inside the project.
+`kind=debug` runs `assembleDebug` for an APK and `kind=aab` runs
+`bundleRelease` for a signed AAB. Both use `--console plain --no-daemon`.
+The health check looks for Java. Each run checks for its own wrapper.
+
+- Set `java_home` and `android_home` in the tool's `capabilities.yaml`
+  entry to override the Java and Android SDK environment variables.
+- Copy `config/android_signing.example.yaml` to the git-ignored
+  `config/android_signing.local.yaml` and fill in the keystore and passwords.
+  The `signing_file` capability can point to another file relative to the
+  hub repo. Each release run reads the file again and applies non-empty
+  overrides for the project folder name. An empty key password uses the
+  store password. With an empty alias, keytool looks for a single private
+  key entry.
+- Gradle and keytool receive signing passwords in their child environments.
+  Captured Gradle output is scrubbed before the hub records it. A successful
+  run reports the newest APK or AAB in the app module's build outputs,
+  including its size and the signing alias for an AAB. If the artifact
+  is missing, the log says so and keeps Gradle's exit code.
 
 ### Blender *(v0.3 step 7)*
 
