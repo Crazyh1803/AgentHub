@@ -276,3 +276,19 @@ def test_an_unexpected_start_error_is_shown(monkeypatch):
     monkeypatch.setattr(desktop, "tell", told.append)
     assert desktop.run() == 1
     assert "settings.yaml" in told[0]
+
+
+def test_the_close_question_says_whether_agents_will_stop(monkeypatch):
+    texts = []
+
+    def ask(text, default_no=False):
+        texts.append(text)
+        return False
+
+    claim = Claim()
+    monkeypatch.setattr(desktop, "_job", [])
+    desktop.confirm_close(lambda: False, ask=ask, begin=claim.begin, cancel=claim.cancel)
+    monkeypatch.setattr(desktop, "_job", ["handle"])
+    desktop.confirm_close(lambda: False, ask=ask, begin=claim.begin, cancel=claim.cancel)
+    assert "may keep working" in texts[0]
+    assert "stays in the project folder" in texts[1]

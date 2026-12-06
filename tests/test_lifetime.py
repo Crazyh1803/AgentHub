@@ -14,14 +14,14 @@ windows = pytest.mark.skipif(sys.platform != "win32", reason="Windows job object
 # A stand-in hub: joins the job, starts a long-running "agent" and a program
 # started the way Play-menu launches are, prints both pids, then exits.
 HUB = """
-import subprocess, sys
-from app import desktop
+import pathlib, subprocess, sys
+from app import desktop, launch
 assert desktop.end_children_with_hub()
-sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
-agent = subprocess.Popen(sleeper)
-game = subprocess.Popen(sleeper, creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB
-                        | subprocess.DETACHED_PROCESS)
-print(agent.pid, game.pid, flush=True)
+agent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+folder = pathlib.Path(sys.argv[1])
+launch.start([sys.executable, "-c", "import os, pathlib, time; "
+              "pathlib.Path('game.pid').write_text(str(os.getpid())); time.sleep(60)"], folder)
+print(agent.pid, flush=True)
 """
 
 
@@ -32,18 +32,24 @@ def _alive(pid: int) -> bool:
 
 
 @windows
-def test_an_agent_ends_with_the_hub_and_a_game_does_not():
-    done = subprocess.run([sys.executable, "-c", HUB], cwd=ROOT, capture_output=True,
-                          text=True, timeout=60)
+def test_an_agent_ends_with_the_hub_and_a_game_does_not(tmp_path):
+    done = subprocess.run([sys.executable, "-c", HUB, str(tmp_path)], cwd=ROOT,
+                          capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
-    agent, game = (int(pid) for pid in done.stdout.split())
+    agent = int(done.stdout.split()[0])
+    marker = tmp_path / "game.pid"      # the Play-menu launch says who it is
+    for _ in range(40):
+        if marker.is_file() and marker.read_text():
+            break
+        time.sleep(0.25)
+    game = int(marker.read_text())
     try:
         for _ in range(40):
             if not _alive(agent):
                 break
             time.sleep(0.25)
         assert not _alive(agent)        # the hub ended: so did its agent
-        assert _alive(game)             # a launch broke away
+        assert _alive(game)             # launch.start broke away from the job
     finally:
         subprocess.run(["taskkill", "/PID", str(game), "/F"], capture_output=True)
 

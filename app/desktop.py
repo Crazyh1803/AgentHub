@@ -224,9 +224,12 @@ def confirm_close(idle: Callable[[], bool], ask=ask,
             return True
     except Exception:           # noqa: BLE001 (can't tell: ask, as if it were working)
         pass
+    agent = ("and its agent: the run will show as failed, and what the agent changed "
+             "so far stays in the project folder" if _job else
+             "but Windows wouldn't let it stop its agents: a run's agent may keep "
+             "working in the project folder until it finishes")
     if ask("Agent Hub is still working (a run or another action). Closing stops "
-           "it and its agent: the run will show as failed, and what the agent "
-           "changed so far stays in the project folder.\n\nClose anyway?", default_no=True):
+           f"it {agent}.\n\nClose anyway?", default_no=True):
         return True
     if owned:
         cancel()
@@ -288,12 +291,20 @@ def open_outside_job(url: str) -> bool:
     must not end when the hub does."""
     import subprocess
     flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_BREAKAWAY_FROM_JOB
-    args = ["rundll32", "url.dll,FileProtocolHandler", url]    # no shell: & and % stay as they are
+    args = [_system32("rundll32.exe"), "url.dll,FileProtocolHandler", url]  # no shell: & and % stay
     try:
         subprocess.Popen(args, creationflags=flags, close_fds=True)
     except OSError:         # an outer job that allows no breakaway: open it anyway
         subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW, close_fds=True)
     return True
+
+
+def _system32(name: str) -> str:
+    """A Windows program by its full path, never one in the working folder."""
+    import ctypes
+    folder = ctypes.create_unicode_buffer(260)
+    ctypes.windll.kernel32.GetSystemDirectoryW(folder, 260)
+    return os.path.join(folder.value, name)
 
 
 def _browser_outside_job() -> None:
