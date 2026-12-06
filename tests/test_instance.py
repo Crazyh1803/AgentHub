@@ -195,20 +195,38 @@ def test_auto_close_waits_for_a_post_in_flight_and_keeps_the_hub_up(client, monk
     monkeypatch.setattr(instance, "_quit", stopped.set)
     with instance._posts:
         instance._in_flight[0] += 1             # the POST, in flight
+    thread = main.watch_browser(interval_s=0.01)
     try:
-        thread = main.watch_browser(interval_s=0.01)
-        assert _wait_until(instance.quitting.is_set)    # auto-close holds the gate...
-        main._claimed.add(7)                    # ...and the POST claims its project
+        try:
+            assert _wait_until(instance.quitting.is_set)    # auto-close holds the gate...
+            main._claimed.add(7)                # ...and the POST claims its project
+        finally:
+            with instance._posts:
+                instance._in_flight[0] -= 1
+                instance._posts.notify_all()
+        assert _wait_until(lambda: not instance.quitting.is_set())   # the gate reopens
+        assert not stopped.wait(0.2)            # the hub keeps running
+        main._claimed.discard(7)                # the Git action ends: now it stops
+        assert stopped.wait(2)
+        thread.join(2)
     finally:
-        with instance._posts:
-            instance._in_flight[0] -= 1
-            instance._posts.notify_all()
-    assert _wait_until(lambda: not instance.quitting.is_set())   # the gate reopens
-    assert not stopped.wait(0.2)                # the hub keeps running
-    main._claimed.discard(7)                    # the Git action ends: now it stops
-    assert stopped.wait(2)
-    thread.join(2)
-    instance.release("autoclose")
+        presence.opened()       # a failed test leaves no watcher that could stop pytest
+        instance.release("autoclose")
+
+
+def test_a_ctrl_c_that_was_not_sent_can_be_sent_again(monkeypatch):
+    monkeypatch.setattr(instance, "_interrupted", threading.Event())
+
+    def fail(sig):
+        raise OSError("no signal")
+
+    monkeypatch.setattr(instance.signal, "raise_signal", fail)
+    with pytest.raises(OSError):
+        instance._interrupt()
+    sent = []
+    monkeypatch.setattr(instance.signal, "raise_signal", sent.append)
+    instance._interrupt()
+    assert len(sent) == 1
 
 
 def _wait_until(check, timeout_s: float = 2.0) -> bool:

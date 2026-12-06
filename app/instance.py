@@ -166,7 +166,11 @@ def _interrupt() -> None:
         if _interrupted.is_set():
             return
         _interrupted.set()
-    signal.raise_signal(signal.SIGINT)
+    try:
+        signal.raise_signal(signal.SIGINT)
+    except BaseException:
+        _interrupted.clear()        # not sent: a later stop may try again
+        raise
 
 
 _quit: Callable[[], None] = _interrupt
