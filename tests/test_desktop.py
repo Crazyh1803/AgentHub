@@ -124,8 +124,16 @@ def test_closing_during_a_newer_starts_pending_stop_still_asks_if_working():
 def test_a_slow_answer_is_cut_off_at_the_deadline():
     import time as clock
 
+    cut = threading.Event()
+
     class Slow(BaseHTTPRequestHandler):
         def do_GET(self):
+            try:
+                self.trickle()
+            except OSError:
+                cut.set()               # the launcher hung up
+
+        def trickle(self):
             self.wfile.write(b"HTTP/1.1 200 OK" + CRLF)
             for _ in range(20):             # headers, a trickle at a time
                 clock.sleep(0.3)
@@ -141,6 +149,7 @@ def test_a_slow_answer_is_cut_off_at_the_deadline():
         started = clock.monotonic()
         assert desktop.probe("127.0.0.1", server.server_port) == desktop.OTHER
         assert clock.monotonic() - started < 4.5
+        assert cut.wait(3)              # and the connection was closed, not left open
     finally:
         server.shutdown()
 
@@ -200,3 +209,27 @@ def test_reserve_within_waits_for_the_port_to_come_free():
     second = desktop.reserve_within("127.0.0.1", port, timeout_s=5)
     assert second is not None
     second.close()
+
+
+def test_a_failing_idle_check_asks_instead_of_closing():
+    claim, asked = Claim(), []
+
+    def broken():
+        raise RuntimeError("database is locked")
+
+    def ask(text, default_no=False):
+        asked.append(True)
+        return False
+
+    assert not desktop.confirm_close(broken, ask=ask, begin=claim.begin, cancel=claim.cancel)
+    assert asked == [True] and claim.cancelled
+
+
+def test_the_log_is_appended_not_wiped(tmp_path, monkeypatch):
+    (tmp_path / "hub.log").write_text("the running hub's messages", encoding="utf-8")
+    monkeypatch.setattr(desktop.sys, "stdout", None)
+    monkeypatch.setattr(desktop.sys, "stderr", None)
+    desktop._log_to_file(tmp_path)
+    log = desktop.sys.stdout
+    log.close()
+    assert "the running hub's messages" in (tmp_path / "hub.log").read_text(encoding="utf-8")

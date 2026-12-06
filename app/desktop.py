@@ -25,6 +25,7 @@ HOST = "127.0.0.1"      # never another interface: the hub has no login
 PORT_TEXT = os.environ.get("HUB_PORT", "8000")
 TITLE = "Agent Hub"
 
+LOG_MAX = 2 * 1024 * 1024
 OTHER = "other"     # something answers on the port, but not a hub that says who it is
 
 
@@ -46,9 +47,9 @@ def _call(host: str, port: int, method: str, path: str, headers: dict | None = N
     """One request to exactly this address (no redirects), with a bounded
     answer and one deadline for all of it (connecting, headers, body)."""
     done: list = []
+    conn = http.client.HTTPConnection(host, port, timeout=timeout_s)
 
     def call() -> None:
-        conn = http.client.HTTPConnection(host, port, timeout=timeout_s)
         try:
             conn.request(method, path, headers=headers or {})
             answer = conn.getresponse()
@@ -63,12 +64,24 @@ def _call(host: str, port: int, method: str, path: str, headers: dict | None = N
     worker.start()
     worker.join(timeout_s)
     if not done:
+        _cut(conn)              # the worker's next read fails, and it ends
+        worker.join(1)
         raise TimeoutError("no answer in time")
     if done[0] is None:
         raise ValueError("answer too long")
     if isinstance(done[0], Exception):
         raise done[0]
     return done[0]
+
+
+def _cut(conn: http.client.HTTPConnection) -> None:
+    sock = conn.sock
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+    conn.close()
 
 
 def probe(host: str, port: int) -> dict | str | None:
@@ -143,8 +156,9 @@ def make_room(host: str, port: int, ask: Callable[[str], bool], tell: Callable[[
         tell(f"Something is already using port {port}. It is probably an Agent Hub "
              "from before the desktop window, still running unseen.\n\n"
              f"Open {url} in a browser to use it, or end it in Task Manager "
-             "(python.exe), then start Agent Hub again. To use another port, "
-             "set HUB_PORT.")
+             "(python.exe), then start Agent Hub again. Don't start a second hub "
+             "on another port meanwhile: an older hub doesn't lock its database, "
+             "and the new one would mark its runs failed.")
         return False
     busy_text = (f"An Agent Hub is already running ({describe(found)}) and a run is in "
                  f"progress. Wait for it to finish ({url}), then start Agent Hub again.")
@@ -203,8 +217,11 @@ def confirm_close(idle: Callable[[], bool], ask=ask, begin=instance.begin_quit,
     """The window's closing handler: False keeps it open. No new run may
     start while it decides; `idle` waits for starts already in flight."""
     owned = begin()             # False: a newer start's stop is still deciding
-    if idle():
-        return True
+    try:
+        if idle():
+            return True
+    except Exception:           # noqa: BLE001 (can't tell: ask, as if it were working)
+        pass
     if ask("Agent Hub is still working (a run or another action). Closing stops "
            "it: a run will show as failed, and its agent may keep working until "
            "it finishes.\n\nClose anyway?", default_no=True):
@@ -221,7 +238,16 @@ def _log_to_file(folder) -> None:
     if sys.stdout is not None and sys.stderr is not None:
         return
     folder.mkdir(parents=True, exist_ok=True)
-    log = open(folder / "hub.log", "w", encoding="utf-8", buffering=1)  # noqa: SIM115 (the process's lifetime)
+    path = folder / "hub.log"
+    try:        # appended, never wiped: a start that gives way must not erase the running hub's
+        if path.stat().st_size > LOG_MAX:
+            path.replace(folder / "hub.log.1")      # fails while another hub has it open: fine
+    except OSError:
+        pass
+    log = open(path, "a", encoding="utf-8", buffering=1)  # noqa: SIM115 (the process's lifetime)
+    print(file=log)
+    print(f"--- Agent Hub desktop, process {os.getpid()}, "
+          f"{time.strftime('%Y-%m-%d %H:%M:%S')}", file=log)
     sys.stdout = sys.stdout or log
     sys.stderr = sys.stderr or log
 

@@ -1699,9 +1699,14 @@ new code. The hub now runs in its own window.
   runs can start again. A `HUB_PORT` that isn't 1-65535 is explained in a
   message.
 - Cookies and `localStorage` (sidebar, tabs) persist in `data/webview/`.
-  Under pythonw the server's messages go to `data/hub.log` (rewritten each
-  start, once the port is this hub's). Links with `target="_blank"` open in the default browser.
-- `run-browser.bat` still starts the browser version; deleting
+  Under pythonw the server's messages go to `data/hub.log`, appended (a
+  start that gives way never wipes the running hub's), moved to
+  `hub.log.1` past 2 MB. Links with `target="_blank"` open in the default
+  browser.
+- `run-browser.bat` still starts the browser version. It refuses to start
+  if anything answers on the port, and opens the browser only when its own
+  start answers (`HUB_LAUNCH_ID`, echoed as `launch` by `/hub/instance`).
+  Deleting
   `app/desktop.py` leaves only that.
 
 ## Decisions

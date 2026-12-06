@@ -117,6 +117,7 @@ def info(busy: bool) -> dict:
         "mode": "desktop" if is_desktop() else "browser",
         "code": code_version(),
         "busy": busy,
+        "launch": os.environ.get("HUB_LAUNCH_ID", ""),     # run-browser.bat's token
     }
 
 
