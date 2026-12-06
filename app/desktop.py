@@ -303,7 +303,9 @@ def _system32(name: str) -> str:
     """A Windows program by its full path, never one in the working folder."""
     import ctypes
     folder = ctypes.create_unicode_buffer(260)
-    ctypes.windll.kernel32.GetSystemDirectoryW(folder, 260)
+    length = ctypes.windll.kernel32.GetSystemDirectoryW(folder, 260)
+    if not 0 < length < 260:
+        raise OSError("Windows did not say where its system folder is")
     return os.path.join(folder.value, name)
 
 

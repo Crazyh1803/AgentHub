@@ -66,3 +66,16 @@ def test_a_launch_still_starts_where_no_breakaway_is_allowed(monkeypatch, tmp_pa
     monkeypatch.setattr(launch.subprocess, "Popen", popen)
     launch.start(["game.exe"], tmp_path)
     assert len(calls) == 2 and not calls[1] & subprocess.CREATE_BREAKAWAY_FROM_JOB
+
+
+@windows
+def test_no_system_folder_means_no_bare_rundll32(monkeypatch):
+    import ctypes
+    from app import desktop
+
+    started = []
+    monkeypatch.setattr(ctypes.windll.kernel32, "GetSystemDirectoryW", lambda buffer, size: 0)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: started.append(a))
+    with pytest.raises(OSError):
+        desktop.open_outside_job("https://example.com/")
+    assert started == []
