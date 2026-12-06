@@ -794,7 +794,10 @@ The health check looks for Java. Each run checks for its own wrapper.
 - **versionCode** *(added, Dan 2026-12-06)*: with `app/android_version.py`
   loaded, `kind=aab` adds 1 to versionCode (after every input check, just
   before building) and keeps it only if a signed bundle came out; a failed
-  build, an unsigned bundle or no bundle writes the old code back. The run
+  build, an unsigned bundle or no bundle writes the old code back (only the
+  code, with `restore_code()`, so an unusual name never blocks it; if that
+  fails the run says so). A Gradle app's version is read from the `dir=`
+  folder's `app/build.gradle(.kts)`, the one being built. The run
   output names the version (`Version 1.0 (code 1 -> 2) in <file>`), and the
   hub's after-run commit records the file. An AAB with no version to bump
   is refused. A debug APK only reports the version.
@@ -806,6 +809,10 @@ The health check looks for Java. Each run checks for its own wrapper.
 A matching top-level Flutter version takes precedence over Gradle's literal
 `versionCode` and `versionName`. Writes replace only the matched value text,
 preserving all other bytes, including quote style and line endings.
+Every function takes `gradle_dir` (default `android`) for a Gradle app built
+from another folder. `write()` refuses names with quotes, `+`, `#`,
+backslashes, line breaks or control characters; `restore_code()` writes
+only the code, for undoing a bump.
 
 ### Blender *(v0.3 step 7)*
 

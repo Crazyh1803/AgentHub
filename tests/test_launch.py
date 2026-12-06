@@ -211,3 +211,27 @@ def test_the_version_line_and_set_form(client, settings, monkeypatch, tmp_path):
     bad = client.post("/projects/1/android-version", data={"code": "abc", "name": "2.3"})
     assert "whole number" in bad.text
     assert android_version.read(folder).code == 41
+
+
+def test_set_version_is_refused_while_busy_or_without_a_version(client, settings, monkeypatch, tmp_path):
+    from app import android_version
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("android_build:\n  can_drive: [hub]\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroid()})
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    folder = settings.projects_root / "Seesaw"
+    _android(folder)
+
+    assert "no Android version" in client.post("/projects/1/android-version", data={"code": "2", "name": "1"}).text
+
+    gradle = folder / "android/app/build.gradle"
+    gradle.parent.mkdir(parents=True)
+    gradle.write_text("versionCode 1\nversionName '1.0'\n", encoding="utf-8")
+    monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
+    assert "Wait for the running task" in client.post("/projects/1/android-version",
+                                                     data={"code": "2", "name": "1.1"}).text
+    monkeypatch.setattr(main, "_busy", lambda conn, project_id: False)
+    assert "backslashes" in client.post("/projects/1/android-version", data={"code": "2", "name": "1\\0"}).text
+    assert "control characters" in client.post("/projects/1/android-version", data={"code": "2", "name": "1\x00"}).text
+    assert android_version.read(folder).code == 1

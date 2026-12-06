@@ -634,7 +634,10 @@ def _android_version(project):
     """The app's version for the Play menu, while it offers Android builds."""
     if android_version is None or not any(c.key.startswith("android:") for c in _play_choices(project)):
         return None
-    return android_version.read(Path(project["path"]))
+    try:
+        return android_version.read(Path(project["path"]))
+    except android_version.VersionError:      # the file can't be read: no line, no form
+        return None
 
 
 @app.post("/projects/{project_id}/android-version", response_class=HTMLResponse)

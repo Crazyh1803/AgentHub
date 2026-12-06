@@ -1,3 +1,7 @@
+"""An Android app's version (versionName and versionCode) in its own files:
+`pubspec.yaml` for a Flutter app, else `<gradle_dir>/app/build.gradle(.kts)`.
+Edits replace only the value text."""
+
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -50,7 +54,7 @@ def _read_text(folder: Path, file: str) -> str:
         raise VersionError(f"Could not read the Android version from {file}: {exc}") from exc
 
 
-def _find(folder: Path) -> _Match | None:
+def _find(folder: Path, gradle_dir: str = "android") -> _Match | None:
     file = "pubspec.yaml"
     text = _read_text(folder, file)
     flutter = _FLUTTER_VERSION.search(text)
@@ -58,7 +62,8 @@ def _find(folder: Path) -> _Match | None:
         version = Version(int(flutter["code"]), flutter["name"], "flutter", file)
         return _Match(version, text, flutter.span("code"), flutter.span("name"))
 
-    for file in ("android/app/build.gradle", "android/app/build.gradle.kts"):
+    base = gradle_dir.replace("\\", "/").strip("/") or "android"
+    for file in (f"{base}/app/build.gradle", f"{base}/app/build.gradle.kts"):
         text = _read_text(folder, file)
         fields = {}
         for field in _GRADLE_FIELD.finditer(text):
@@ -75,13 +80,13 @@ def _find(folder: Path) -> _Match | None:
     return None
 
 
-def read(folder: Path) -> Version | None:
-    match = _find(folder)
+def read(folder: Path, gradle_dir: str = "android") -> Version | None:
+    match = _find(folder, gradle_dir)
     return match.version if match else None
 
 
-def _require_match(folder: Path) -> _Match:
-    match = _find(folder)
+def _require_match(folder: Path, gradle_dir: str = "android") -> _Match:
+    match = _find(folder, gradle_dir)
     if match is None:
         raise VersionError(f"No Android version found in {folder}.")
     return match
@@ -107,20 +112,30 @@ def _save(folder: Path, match: _Match, code: int, name: str | None = None) -> Ve
     return replace(match.version, code=code, name=match.version.name if name is None else name)
 
 
-def write(folder: Path, code: int, name: str) -> Version:
+def write(folder: Path, code: int, name: str, gradle_dir: str = "android") -> Version:
     _validate_code(code)
     if not isinstance(name, str) or not name.strip() or len(name) > 100:
         raise VersionError("Version name must contain 1 to 100 characters and cannot be blank.")
-    if any(char in name for char in "'\"+\n\r#"):
-        raise VersionError("Version name cannot contain quotes, plus signs, line breaks, or #.")
-    match = _require_match(folder)
+    if any(char in name for char in "'\"+\n\r#\\"):
+        raise VersionError("Version name cannot contain quotes, plus signs, line breaks, # or backslashes.")
+    if any(ord(char) < 32 or ord(char) == 127 for char in name):
+        raise VersionError("Version name cannot contain control characters.")
+    match = _require_match(folder, gradle_dir)
     if match.version.kind == "flutter" and match.text[match.name_span[0] - 1] not in "'\"":
         name = name.lstrip(" \t")
     return _save(folder, match, code, name)
 
 
-def bump(folder: Path) -> tuple[Version, Version]:
-    match = _require_match(folder)
+def bump(folder: Path, gradle_dir: str = "android") -> tuple[Version, Version]:
+    match = _require_match(folder, gradle_dir)
     code = match.version.code + 1
     _validate_code(code)
     return match.version, _save(folder, match, code)
+
+
+def restore_code(folder: Path, code: int, gradle_dir: str = "android") -> Version:
+    """Put versionCode back after a failed build: only the code is written
+    and the name is left alone (it may be one write() would refuse)."""
+    if isinstance(code, bool) or not isinstance(code, int) or not 0 <= code <= _MAX_CODE:
+        raise VersionError("Version code must be a whole number from 0 to 2,100,000,000.")
+    return _save(folder, _require_match(folder, gradle_dir), code)

@@ -117,6 +117,7 @@ def test_aab_uses_project_overrides_and_keeps_passwords_out_of_output(project, r
     outputs = gradle / "app/build/outputs/bundle/release"
     _bundle(outputs / "app.aab")
     (gradle / WRAPPER).touch()
+    (gradle / "app/build.gradle").write_text("versionCode 1\nversionName '1.0'\n", encoding="utf-8")
     runner.return_value = _result(stdout="Gradle printed store secret-key", stderr="store secret")
     tool = AndroidBuild()
     tool.configure({"signing_file": "private/signing.yaml"})
@@ -138,7 +139,7 @@ def test_aab_uses_project_overrides_and_keeps_passwords_out_of_output(project, r
     assert result.command == preview == subprocess.list2cmdline([str(gradle / WRAPPER), *args])
     assert "Built: mobile/native/app/build/outputs/bundle/release/app.aab (0.00 MB)" in result.stdout
     assert "Signed with alias project-release" in result.stdout.splitlines()
-    assert result.stdout.endswith("Version 1.0 (code 1 -> 2) in android/app/build.gradle")
+    assert result.stdout.endswith("Version 1.0 (code 1 -> 2) in mobile/native/app/build.gradle")
     for output in (result.stdout, result.stderr, result.command, preview, " ".join(args)):
         assert "store secret" not in output
 
@@ -355,19 +356,19 @@ class FakeVersions:
         from app.android_version import Version
         return Version(self.code, self.name, "flutter", "pubspec.yaml")
 
-    def read(self, folder):
+    def read(self, folder, gradle_dir="android"):
         return None if self.missing else self._now()
 
-    def bump(self, folder):
+    def bump(self, folder, gradle_dir="android"):
         if self.missing:
             raise self.VersionError("No Android version found")
         old = self._now()
         self.code += 1
         return old, self._now()
 
-    def write(self, folder, code, name):
-        self.writes.append((code, name))
-        self.code, self.name = code, name
+    def restore_code(self, folder, code, gradle_dir="android"):
+        self.writes.append((code, self.name))
+        self.code = code
         return self._now()
 
 
@@ -458,3 +459,51 @@ def test_flutter_without_developer_mode_says_how_to_fix_it(project, runner):
     runner.return_value = _result(exit_code=1, stdout="Building with plugins requires symlink support.")
     result = AndroidBuild().run("", project)
     assert "Developer Mode" in result.stderr
+
+
+def test_a_flutter_aab_is_signed_and_bumps_pubspec(project, runner, tmp_path, monkeypatch):
+    from app import android_version
+    _flutter(project)
+    monkeypatch.setattr(android_build.shutil, "which",
+                        lambda name: "C:/flutter/bin/flutter.bat" if name == "flutter" else None)
+    tool = _signed_tool(tmp_path, monkeypatch)
+    _bundle(project / "build/app/outputs/bundle/release/app-release.aab")
+
+    result = tool.run("kind=aab", project)
+
+    _, program, args, cwd, _ = runner.call_args.args
+    assert args == ["build", "appbundle", "--release"] and cwd == project.resolve()
+    assert runner.call_args.kwargs["env"][PREFIX + "key.alias"] == "release"
+    assert result.exit_code == 0
+    assert "Version 1.0.5 (code 11 -> 12) in pubspec.yaml" in result.stdout
+    assert android_version.read(project).code == 12
+
+
+def test_an_aab_from_another_gradle_folder_bumps_that_folder(project, runner, tmp_path, monkeypatch):
+    from app import android_version
+    tool = _signed_tool(tmp_path, monkeypatch)
+    gradle = project / "mobile"
+    (gradle / "app").mkdir(parents=True)
+    (gradle / WRAPPER).touch()
+    (gradle / "app/build.gradle").write_text("versionCode 30\nversionName '3.0'\n", encoding="utf-8")
+    _bundle(gradle / "app/build/outputs/bundle/release/app-release.aab")
+
+    result = tool.run("kind=aab\ndir=mobile", project)
+
+    assert "Version 3.0 (code 30 -> 31) in mobile/app/build.gradle" in result.stdout
+    assert android_version.read(project, "mobile").code == 31
+    assert android_version.read(project).code == 1          # android/ untouched
+
+
+def test_a_failed_aab_restores_the_code_even_with_an_unusual_name(project, runner, tmp_path, monkeypatch):
+    from app import android_version
+    tool = _signed_tool(tmp_path, monkeypatch)
+    gradle_file = project / "android/app/build.gradle"
+    gradle_file.write_text('versionCode 7\nversionName "1.0+hotfix"\n', encoding="utf-8")
+    runner.return_value = _result(exit_code=1, stderr="BUILD FAILED")
+
+    result = tool.run("kind=aab", project)
+
+    assert gradle_file.read_text(encoding="utf-8") == 'versionCode 7\nversionName "1.0+hotfix"\n'
+    assert "versionCode put back to 7" in result.stderr
+    assert android_version.read(project).code == 7

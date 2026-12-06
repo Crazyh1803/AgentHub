@@ -76,8 +76,8 @@ class AndroidBuild(Tool):
         chosen = chosen.strip() if isinstance(chosen, str) and chosen.strip() else SIGNING_FILE
         self.signing_file = ROOT / Path(chosen).expanduser()
         flutter = entry.get("flutter")
-        if isinstance(flutter, str) and flutter.strip():
-            self.flutter = str(Path(flutter.strip()).expanduser())
+        self.flutter = (str(Path(flutter.strip()).expanduser())
+                        if isinstance(flutter, str) and flutter.strip() else "flutter")
 
     def available(self) -> bool:
         return self._find_java_program("java") is not None
@@ -110,7 +110,7 @@ class AndroidBuild(Tool):
                 if not signing["key.alias"]:
                     signing["key.alias"] = self._discover_alias(signing, build.cwd)
                 env.update({SIGNING_PREFIX + key: value for key, value in signing.items()})
-            versions = _versions(build.kind, workdir)       # bumps for an AAB: last, after every check
+            versions = _versions(build.kind, workdir, build.gradle_dir)   # bumps for an AAB: last, after every check
         except ParamError as exc:
             result = make_result(self.name, started, EXIT_BAD_INPUT, "", _redact(str(exc), signing))
             result.command = f"{self.executable} (not run: bad input)"
@@ -134,19 +134,21 @@ class AndroidBuild(Tool):
                         result.stderr.rstrip(), "The bundle is not signed: Gradle did not get the signing settings."]))
             if signing and artifact is None:
                 result.exit_code = 1        # nothing to upload: don't keep the new versionCode
-            notes.append(_version_note(versions, kept=result.exit_code == 0))
+            if result.exit_code == 0:
+                notes.append(_version_note(versions))
             result.stdout = "\n".join(filter(None, [result.stdout.rstrip(), *notes]))
         if result.exit_code != 0 and SYMLINK_HINT_TEXT in result.stdout + result.stderr:
             result.stderr = "\n".join(filter(None, [result.stderr.rstrip(), SYMLINK_HINT]))
-        bumped = bool(versions) and versions[0] != versions[1]
-        if result.exit_code != 0 and bumped and "put back" not in result.stdout:
-            result.stderr = "\n".join(filter(None, [result.stderr.rstrip(), _version_note(versions, kept=False)]))
-        if versions and result.exit_code != 0:
+        if result.exit_code != 0 and versions and versions[0] != versions[1]:
+            # Put the code back first, then say what actually happened.
+            old = versions[0]
             try:
-                _put_back(workdir, versions)
+                _put_back(workdir, versions, build.gradle_dir)
+                note = f"versionCode put back to {old.code} in {old.file}: the build did not make a signed bundle"
             except (OSError, ValueError) as exc:     # VersionError is a ValueError
-                result.stderr = "\n".join(filter(None, [
-                    result.stderr.rstrip(), f"Could not put versionCode back: {exc}. Set it on the project page."]))
+                note = (f"Could not put versionCode back to {old.code} in {old.file}: {exc}. "
+                        "Set it with Set version in the Play menu.")
+            result.stderr = "\n".join(filter(None, [result.stderr.rstrip(), note]))
         result.stdout = _redact(result.stdout, signing)
         result.stderr = _redact(result.stderr, signing)
         return result
@@ -157,7 +159,8 @@ class AndroidBuild(Tool):
             return self._flutter_plan(params, workdir)
         kind, wrapper, args = _build(params, workdir)
         outputs = wrapper.parent / "app" / "build" / "outputs"
-        return Build(kind, str(wrapper), args, wrapper.parent, outputs, BUILDS[kind][1])
+        gradle_dir = wrapper.parent.relative_to(workdir.resolve()).as_posix()
+        return Build(kind, str(wrapper), args, wrapper.parent, outputs, BUILDS[kind][1], gradle_dir)
 
     def _flutter_plan(self, params: dict[str, str], workdir: Path) -> "Build":
         unknown = params.keys() - {"kind", "dir"}
@@ -304,6 +307,7 @@ class Build:
     cwd: Path
     outputs: Path       # where the build writes its APK or AAB
     pattern: str        # glob under outputs
+    gradle_dir: str = "android"     # where the Gradle app's version file is (Flutter: pubspec.yaml)
 
 
 def is_flutter(folder: Path) -> bool:
@@ -315,7 +319,7 @@ def is_flutter(folder: Path) -> bool:
     return (folder / "android").is_dir() and re.search(r"^flutter:", pubspec, re.M) is not None
 
 
-def _versions(kind: str, workdir: Path) -> tuple | None:
+def _versions(kind: str, workdir: Path, gradle_dir: str) -> tuple | None:
     """(old, new) after adding 1 to versionCode for an AAB; (version, version)
     for a debug APK; None when the version module is gone or (debug) there
     is no version. An AAB with no version to bump is refused."""
@@ -323,28 +327,31 @@ def _versions(kind: str, workdir: Path) -> tuple | None:
         return None
     if kind == "aab":
         try:
-            return android_version.bump(workdir)
+            return android_version.bump(workdir, gradle_dir)
         except android_version.VersionError as exc:
             raise ParamError(f"Can't add 1 to versionCode: {exc}") from None
-    current = android_version.read(workdir)
+    try:
+        current = android_version.read(workdir, gradle_dir)
+    except android_version.VersionError:
+        return None             # a debug APK only reports the version
     return (current, current) if current is not None else None
 
 
-def _version_note(versions: tuple | None, kept: bool) -> str:
+def _version_note(versions: tuple | None) -> str:
+    """The version line of a successful build."""
     if not versions:
         return ""
     old, new = versions
     if old == new:
         return f"Version {new.name} (code {new.code}) in {new.file}"
-    if kept:
-        return f"Version {new.name} (code {old.code} -> {new.code}) in {new.file}"
-    return f"versionCode put back to {old.code} in {old.file}: the build did not make a signed bundle"
+    return f"Version {new.name} (code {old.code} -> {new.code}) in {new.file}"
 
 
-def _put_back(workdir: Path, versions: tuple) -> None:
+def _put_back(workdir: Path, versions: tuple, gradle_dir: str) -> None:
+    """Write the old versionCode back (only the code: the name stays)."""
     old, new = versions
     if old != new and android_version is not None:
-        android_version.write(workdir, old.code, old.name)
+        android_version.restore_code(workdir, old.code, gradle_dir)
 
 
 def _newest(outputs: Path, pattern: str) -> Path | None:
