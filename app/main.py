@@ -152,6 +152,7 @@ async def lifespan(app: FastAPI):
         # Ideas and Sketchbook always exist (Dan, 2026-12-02).
         for problem in ensure_standing(conn, settings.projects_root, load_types(TYPES_DIR)):
             print(f"Agent Hub: could not create a standing project: {problem}", file=sys.stderr)
+    instance.code_version()      # the checkout this hub started from
     health.update(check_health(adapters))
     tool_health.update(check_tools(tools))
     threading.Thread(target=toolfinder.warm, daemon=True).start()   # nvidia-smi, off the request path
@@ -1374,10 +1375,20 @@ def hub_quit(request: Request) -> Response:
     """Stop this hub, for a newer start; never during a run."""
     if request.headers.get(instance.QUIT_HEADER) != "1":
         return Response(status_code=403)
+    instance.quitting.set()      # from now on _busy() refuses new runs
     if _run_in_progress():
+        instance.quitting.clear()
         return Response(status_code=409)
-    threading.Timer(0.3, instance.request_quit).start()    # answer first, then stop
+    threading.Timer(0.3, _quit_if_idle).start()    # answer first, then stop
     return Response(status_code=202)
+
+
+def _quit_if_idle() -> None:
+    """Stop, unless a run was let in just before the quit was accepted."""
+    if _run_in_progress():
+        instance.quitting.clear()
+        return
+    instance.request_quit()
 
 
 def _themes() -> list[str]:
@@ -1392,8 +1403,9 @@ def _run_in_progress() -> bool:
 
 
 def _busy(conn, project_id: int) -> bool:
-    """A run in progress, or a pipeline or plan between two of its steps."""
-    return (project_is_busy(conn, project_id) or pipeline.is_active(project_id)
+    """A run in progress, or a pipeline or plan between two of its steps;
+    always, once the hub has agreed to stop (/hub/quit)."""
+    return (instance.quitting.is_set() or project_is_busy(conn, project_id) or pipeline.is_active(project_id)
             or plans.is_active(project_id))
 
 

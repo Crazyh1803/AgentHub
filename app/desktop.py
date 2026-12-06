@@ -22,7 +22,7 @@ from collections.abc import Callable
 
 from app import instance
 
-HOST = os.environ.get("HUB_HOST", "127.0.0.1")
+HOST = "127.0.0.1"      # never another interface: the hub has no login
 PORT = int(os.environ.get("HUB_PORT", "8000"))
 TITLE = "Agent Hub"
 
@@ -71,6 +71,20 @@ def wait_until_free(host: str, port: int, timeout_s: float = 15) -> bool:
             return True
         time.sleep(0.25)
     return False
+
+
+def reserve(host: str, port: int) -> socket.socket | None:
+    """Bind the port before the hub starts (and recovers unfinished runs), so
+    two starts at once can't both get past the check; None if it's taken."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if sys.platform == "win32":
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    try:
+        sock.bind((host, port))
+    except OSError:
+        sock.close()
+        return None
+    return sock
 
 
 def describe(found: dict) -> str:
@@ -122,8 +136,19 @@ def _message_box(text: str, flags: int) -> int:
     if sys.platform == "win32":
         import ctypes
         return ctypes.windll.user32.MessageBoxW(None, text, TITLE, flags)
-    print(text, file=sys.stderr)
-    return 0
+    try:                                # elsewhere: Tk's dialogs, when there are any
+        from tkinter import Tk, messagebox
+        root = Tk()
+        root.withdraw()
+        if flags & MB_YESNO:
+            answer = messagebox.askyesno(TITLE, text, default="no" if flags & MB_DEFBUTTON2 else "yes")
+        else:
+            answer = messagebox.showwarning(TITLE, text)
+        root.destroy()
+        return IDYES if answer is True else 0
+    except Exception:                   # noqa: BLE001 (no display, no Tk)
+        print(text, file=sys.stderr)
+        return 0
 
 
 def tell(text: str) -> None:
@@ -161,16 +186,27 @@ def main() -> int:
     from app.settings import load_settings
     data = load_settings().db_path.parent
     _log_to_file(data)
+    try:
+        import webview
+    except ImportError:
+        tell("The desktop window needs pywebview. Install it once with:\n\n"
+             "    .venv\\Scripts\\python -m pip install -r requirements.txt\n\n"
+             "or start the hub in a browser with run-browser.bat.")
+        return 1
     if not make_room(HOST, PORT, ask, tell):
+        return 1
+    sock = reserve(HOST, PORT)
+    if sock is None:
+        tell(f"Port {PORT} was taken while Agent Hub was starting (another start?). Try again.")
         return 1
 
     import uvicorn
-    import webview
     from app import main as hub
 
     server = uvicorn.Server(uvicorn.Config(hub.app, host=HOST, port=PORT,
                                                timeout_graceful_shutdown=2))   # the window was its client
-    thread = threading.Thread(target=server.run, name="hub-server", daemon=True)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]},
+                              name="hub-server", daemon=True)
     thread.start()
     while not server.started and thread.is_alive():
         time.sleep(0.1)

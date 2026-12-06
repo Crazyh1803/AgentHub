@@ -1665,13 +1665,17 @@ new code. The hub now runs in its own window.
   the process always exits (`os._exit`) once the window is gone.
 - It sets `AGENT_HUB_DESKTOP=1` before `app.main` loads, which turns off the
   tab-close watcher above; the Settings page then says the window stops it.
-- Before starting it checks `HUB_HOST`:`HUB_PORT`. Free: start. A hub that
+- It listens on 127.0.0.1 only (`HUB_PORT` picks the port). Before starting
+  it checks the port. Free: bind it at once (so two starts can't both pass),
+  then start. A hub that
   answers `GET /hub/instance` (pid, start time, branch and commit, window or
   tab, busy): offered to be stopped with `POST /hub/quit`, never while a run
   is in progress. Anything else (such as a hub from before this change):
   explained in a message, never opened.
 - `POST /hub/quit` needs the header `X-Agent-Hub-Quit: 1`, which a page from
   another site can't send, and is refused (409) during a run.
+  Once accepted, `_busy()` refuses every new run; if one slipped in just
+  before, the hub stays up and the new start says it did not stop.
 - Closing the window during a run asks first ("No" is the default): the run
   will show as failed at the next start, and its agent subprocess is not
   stopped.

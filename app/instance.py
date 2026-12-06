@@ -11,6 +11,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from datetime import datetime
 from functools import lru_cache
@@ -24,6 +25,7 @@ DESKTOP_ENV = "AGENT_HUB_DESKTOP"     # "1" while the hub runs in its own window
 QUIT_HEADER = "X-Agent-Hub-Quit"
 
 STARTED = datetime.now().isoformat(timespec="seconds")
+quitting = threading.Event()    # set once a quit is accepted: no new runs start
 
 
 def is_desktop() -> bool:
@@ -43,7 +45,9 @@ def info(busy: bool) -> dict:
 
 @lru_cache(maxsize=1)
 def code_version() -> str:
-    """The checkout's branch and commit, e.g. "main (37283e6)"; "" if git can't say."""
+    """The checkout's branch and commit, e.g. "main (37283e6)"; "" if git can't say.
+    Read once, at startup (main.py's lifespan), so a later checkout doesn't
+    change what an older hub reports."""
     branch = _git("rev-parse", "--abbrev-ref", "HEAD")
     commit = _git("rev-parse", "--short", "HEAD")
     return f"{branch} ({commit})" if branch and commit else ""

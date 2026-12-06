@@ -122,3 +122,12 @@ def test_probe_finds_a_free_port():
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]       # bound, not listening: nothing answers
         assert desktop.probe("127.0.0.1", port) is None
+
+
+def test_reserve_takes_the_port_so_a_second_start_cannot():
+    first = desktop.reserve("127.0.0.1", 0)
+    try:
+        port = first.getsockname()[1]
+        assert desktop.reserve("127.0.0.1", port) is None
+    finally:
+        first.close()
