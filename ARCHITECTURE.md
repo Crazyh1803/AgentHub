@@ -1666,8 +1666,10 @@ new code. The hub now runs in its own window.
 - It sets `AGENT_HUB_DESKTOP=1` before `app.main` loads, which turns off the
   tab-close watcher above; the Settings page then says the window stops it.
 - It listens on 127.0.0.1 only (`HUB_PORT` picks the port). Before starting
-  it checks the port. Free: bind it at once (so two starts can't both pass),
-  then start. A hub that
+  it checks the port. Free: bind it at once (so two starts can't both pass;
+  retried for 10 s, as Windows can hold a port briefly after its hub stops),
+  then start. The check calls exactly that address (no redirects) with a
+  bounded answer and deadline; anything odd counts as "not a hub". A hub that
   answers `GET /hub/instance` (pid, start time, branch and commit, window or
   tab, busy): offered to be stopped with `POST /hub/quit`, never while a run
   is in progress. Anything else (such as a hub from before this change):
@@ -1678,10 +1680,16 @@ new code. The hub now runs in its own window.
   (409) during a run. Once accepted, `_busy()` and `_start_plan` refuse every
   new run; `instance.CountPosts` counts POSTs in flight, and the stop waits
   for them (up to 10 s) and looks once more. If a run slipped in, the hub
-  stays up and the new start says it did not stop.
-- Closing the window during a run asks first ("No" is the default): the run
-  will show as failed at the next start, and its agent subprocess is not
-  stopped.
+  stays up and the new start says it did not stop. A second quit while one
+  is under way just answers 202: the first owns the flag (`begin_quit`).
+- Closing the window claims the stop the same way (no new runs), waits up
+  to 3 s for run starts in flight (`idle_after_starts`), and asks first if
+  the hub is still working ("No" is the default, and lets runs start
+  again): a run will show as failed at the next start, and its agent
+  subprocess is not stopped.
+- Google refuses sign-in inside an embedded window, so in the window
+  "Connect Google Drive" opens in the default browser; the loopback
+  callback is the same.
 - Cookies and `localStorage` (sidebar, tabs) persist in `data/webview/`.
   Under pythonw the server's messages go to `data/hub.log` (rewritten each
   start, once the port is this hub's). Links with `target="_blank"` open in the default browser.

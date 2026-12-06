@@ -58,7 +58,12 @@
   <p>Not set up. Make a Google Cloud OAuth client of type <em>Desktop app</em> with the Drive API turned on, download its JSON and save it as <code>{{ gdrive_client_file }}</code>, then come back here. The README's "Google Drive" section has the steps.</p>
   {% elif gdrive_status == "not connected" %}
   <p>Not connected.</p>
+  {% if desktop %}
+  <p><a class="button" href="/settings/gdrive/connect" target="_blank" rel="noopener">Connect Google Drive</a></p>
+  <p class="muted">Google's sign-in opens in your browser (it isn't allowed inside the hub's window). Come back here and reload when it says it's done.</p>
+  {% else %}
   <p><a class="button" href="/settings/gdrive/connect">Connect Google Drive</a></p>
+  {% endif %}
   {% else %}
   <p>Connected.</p>
   <form method="post" action="/settings/gdrive/disconnect"><button type="submit" class="quiet">Disconnect</button></form>

@@ -10,14 +10,13 @@ keeps the server's messages in the console). Deleting this module leaves
 the browser hub (run-browser.bat) as it was.
 """
 
+import http.client
 import json
 import os
 import socket
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 
 from app import instance
@@ -39,29 +38,47 @@ def port_in_use(host: str, port: int) -> bool:
         return False
 
 
+MAX_ANSWER = 64 * 1024
+
+
+def _call(host: str, port: int, method: str, path: str, headers: dict | None = None,
+          timeout_s: float = 5) -> tuple[int, bytes]:
+    """One request to exactly this address (no redirects), with a bounded
+    answer and an overall deadline."""
+    end = time.monotonic() + timeout_s
+    conn = http.client.HTTPConnection(host, port, timeout=timeout_s)
+    try:
+        conn.request(method, path, headers=headers or {})
+        answer = conn.getresponse()
+        body = b""
+        while len(body) < MAX_ANSWER and time.monotonic() < end:
+            chunk = answer.read1(MAX_ANSWER - len(body))
+            if not chunk:
+                return answer.status, body
+            body += chunk
+        raise TimeoutError("answer too long or too slow")
+    finally:
+        conn.close()
+
+
 def probe(host: str, port: int) -> dict | str | None:
     """None if the port is free, a hub's instance info, or OTHER."""
     if not port_in_use(host, port):
         return None
     try:
-        with urllib.request.urlopen(f"http://{host}:{port}/hub/instance", timeout=3) as answer:
-            found = json.loads(answer.read().decode("utf-8"))
-    except (OSError, ValueError):       # HTTPError and URLError are OSErrors
+        status, body = _call(host, port, "GET", "/hub/instance", timeout_s=3)
+        found = json.loads(body.decode("utf-8")) if status == 200 else None
+    except Exception:                   # noqa: BLE001 (anything odd: not a hub that says who it is)
         return OTHER
     return found if isinstance(found, dict) and found.get("app") == instance.APP_NAME else OTHER
 
 
 def ask_quit(host: str, port: int, pid) -> int:
     """Ask the hub on the port, the one with this pid, to stop: 202 yes,
-    409 a run is in progress, 403 not that hub (any more)."""
-    request = urllib.request.Request(f"http://{host}:{port}/hub/quit", method="POST",
-                                     headers={instance.QUIT_HEADER: str(pid)})
+    409 a run is in progress, 403 not that hub (any more); 0 no answer."""
     try:
-        with urllib.request.urlopen(request, timeout=5) as answer:
-            return answer.status
-    except urllib.error.HTTPError as exc:
-        return exc.code
-    except OSError:
+        return _call(host, port, "POST", "/hub/quit", {instance.QUIT_HEADER: str(pid)})[0]
+    except Exception:                   # noqa: BLE001
         return 0
 
 
@@ -86,6 +103,16 @@ def reserve(host: str, port: int) -> socket.socket | None:
         sock.close()
         return None
     return sock
+
+
+def reserve_within(host: str, port: int, timeout_s: float = 10) -> socket.socket | None:
+    """Windows can hold a port a little after its hub stopped: keep trying."""
+    end = time.monotonic() + timeout_s
+    while True:
+        sock = reserve(host, port)
+        if sock is not None or time.monotonic() >= end:
+            return sock
+        time.sleep(0.25)
 
 
 def describe(found: dict) -> str:
@@ -161,13 +188,20 @@ def ask(text: str, default_no: bool = False) -> bool:
     return _message_box(text, flags) == IDYES
 
 
-def confirm_close(busy: Callable[[], bool], ask=ask) -> bool:
-    """The window's closing handler: False keeps it open."""
-    if not busy():
+def confirm_close(idle: Callable[[], bool], ask=ask, begin=instance.begin_quit,
+                  cancel=instance.cancel_quit) -> bool:
+    """The window's closing handler: False keeps it open. No new run may
+    start while it decides; `idle` waits for starts already in flight."""
+    if not begin():
+        return True             # a newer start is already stopping this hub
+    if idle():
         return True
-    return ask("A run is in progress. Closing stops the hub: the run will show "
-               "as failed, and its agent may keep working until it finishes.\n\n"
-               "Close anyway?", default_no=True)
+    if ask("Agent Hub is still working (a run or another action). Closing stops "
+           "it: a run will show as failed, and its agent may keep working until "
+           "it finishes.\n\nClose anyway?", default_no=True):
+        return True
+    cancel()
+    return False
 
 
 # --- the window -------------------------------------------------------------
@@ -195,7 +229,7 @@ def main() -> int:
         return 1
     if not make_room(HOST, PORT, ask, tell):
         return 1
-    sock = reserve(HOST, PORT)
+    sock = reserve_within(HOST, PORT)
     if sock is None:
         tell(f"Port {PORT} was taken while Agent Hub was starting (another start?). Try again.")
         return 1
@@ -217,7 +251,7 @@ def main() -> int:
 
     window = webview.create_window(TITLE, f"http://{HOST}:{PORT}/", width=1360, height=900,
                                    min_size=(800, 560))
-    window.events.closing += lambda: confirm_close(hub._run_in_progress)
+    window.events.closing += lambda: confirm_close(lambda: hub.idle_after_starts(timeout_s=3))
     instance.set_quit(window.destroy)      # a newer start asked this hub to stop
     webview.start(private_mode=False, storage_path=str(data / "webview"))  # keeps localStorage
 

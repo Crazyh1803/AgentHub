@@ -1379,9 +1379,10 @@ def hub_quit(request: Request) -> Response:
         return Response(status_code=403)
     if request.headers.get(instance.QUIT_HEADER) != str(os.getpid()):
         return Response(status_code=403)        # no header, or meant for another hub
-    instance.quitting.set()      # from now on _busy() refuses new runs
+    if not instance.begin_quit():       # from now on _busy() refuses new runs
+        return Response(status_code=202)    # already stopping: that stop decides
     if _run_in_progress():
-        instance.quitting.clear()
+        instance.cancel_quit()
         return Response(status_code=409)
     threading.Timer(0.3, _quit_if_idle).start()    # answer first, then stop
     return Response(status_code=202)
@@ -1390,10 +1391,17 @@ def hub_quit(request: Request) -> Response:
 def _quit_if_idle() -> None:
     """Stop, unless a run was let in just before the quit was accepted: wait
     until every request that may be starting one has finished, then look."""
-    if not instance.wait_for_posts(timeout_s=10) or _run_in_progress():
-        instance.quitting.clear()
+    if not idle_after_starts(timeout_s=10):
+        instance.cancel_quit()
         return
     instance.request_quit()
+
+
+def idle_after_starts(timeout_s: float) -> bool:
+    """With `instance.quitting` set (no new runs): True once every request
+    that may be starting one has finished and nothing is running. Also used
+    by the desktop window before it closes."""
+    return instance.wait_for_posts(timeout_s) and not _run_in_progress()
 
 
 def _themes() -> list[str]:

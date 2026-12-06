@@ -1,6 +1,7 @@
 """Who is running on the port, and stopping it for a newer start."""
 
 import os
+import threading
 from contextlib import closing
 
 import pytest
@@ -85,16 +86,47 @@ def test_a_run_let_in_just_before_the_quit_keeps_the_hub_up(client, monkeypatch,
     assert stopped == [] and not instance.quitting.is_set()
 
 
-def test_the_quit_waits_for_a_run_start_in_flight(client, monkeypatch, delayed):
-    stopped = []
+def test_a_second_quit_leaves_the_first_in_charge(client, monkeypatch, delayed):
+    monkeypatch.setattr(main, "_run_in_progress", lambda: False)
+    assert client.post(QUIT, headers=MINE).status_code == 202
+    assert client.post(QUIT, headers=MINE).status_code == 202
+    assert len(delayed) == 1 and instance.quitting.is_set()
+
+
+def test_the_count_waits_for_a_real_post_in_flight():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    entered, release = threading.Event(), threading.Event()
+    app = FastAPI()
+    app.add_middleware(instance.CountPosts)
+
+    @app.post("/start")
+    def start():
+        entered.set()
+        release.wait(5)
+        return {}
+
+    test = TestClient(app)
+    sender = threading.Thread(target=lambda: test.post("/start"))
+    sender.start()
+    try:
+        assert entered.wait(5)
+        assert not instance.wait_for_posts(timeout_s=0.3)      # still in flight
+    finally:
+        release.set()
+        sender.join()
+    assert instance.wait_for_posts(timeout_s=2)
+
+
+def test_the_quit_rechecks_after_the_posts_in_flight(client, monkeypatch, delayed):
+    stopped, order = [], []
     monkeypatch.setattr(instance, "_quit", lambda: stopped.append(True))
     client.post(QUIT, headers=MINE)
-    instance._in_flight[0] += 1          # a POST that passed the busy check is still going
-    monkeypatch.setattr(instance, "wait_for_posts", lambda timeout_s: instance._in_flight[0] == 0)
-    try:
-        delayed[0]()
-    finally:
-        instance._in_flight[0] -= 1
+    monkeypatch.setattr(instance, "wait_for_posts", lambda timeout_s: order.append("waited") or True)
+    monkeypatch.setattr(main, "_run_in_progress", lambda: order.append("looked") or True)
+    delayed[0]()
+    assert order == ["waited", "looked"]       # the run its POST registered is seen
     assert stopped == [] and not instance.quitting.is_set()
 
 

@@ -55,6 +55,23 @@ _posts = threading.Condition()
 _in_flight = [0]
 
 
+_claim = threading.Lock()
+
+
+def begin_quit() -> bool:
+    """Claim the stop: sets `quitting`; False if a stop is already under way,
+    which then owns the flag until it stops the hub or calls cancel_quit()."""
+    with _claim:
+        if quitting.is_set():
+            return False
+        quitting.set()
+        return True
+
+
+def cancel_quit() -> None:
+    quitting.clear()
+
+
 def wait_for_posts(timeout_s: float) -> bool:
     """True once no POST request is in flight; False after the timeout."""
     with _posts:

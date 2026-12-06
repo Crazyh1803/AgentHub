@@ -79,22 +79,47 @@ def test_something_else_on_the_port_is_explained_not_opened():
     assert dialogs.asked == [] and "port 8000" in dialogs.told[0]
 
 
-def test_closing_asks_only_during_a_run():
-    asked = []
+class Claim:
+    def __init__(self, free=True):
+        self.free, self.cancelled = free, False
+
+    def begin(self):
+        return self.free
+
+    def cancel(self):
+        self.cancelled = True
+
+
+def test_closing_an_idle_hub_does_not_ask():
+    claim, asked = Claim(), []
+    assert desktop.confirm_close(lambda: True, ask=lambda *a, **k: asked.append(1),
+                                 begin=claim.begin, cancel=claim.cancel)
+    assert asked == []
+
+
+def test_closing_while_working_asks_with_no_as_the_default():
+    claim, asked = Claim(), []
 
     def ask(text, default_no=False):
         asked.append(default_no)
         return False
 
-    assert desktop.confirm_close(lambda: False, ask=ask)
-    assert not desktop.confirm_close(lambda: True, ask=ask)
-    assert asked == [True]      # "No" is the default: Enter keeps the window
+    assert not desktop.confirm_close(lambda: False, ask=ask, begin=claim.begin, cancel=claim.cancel)
+    assert asked == [True] and claim.cancelled     # kept open: runs may start again
 
 
-def _serve(body: bytes, status: int = 200):
+def test_closing_while_a_newer_start_stops_the_hub_just_closes():
+    claim = Claim(free=False)
+    assert desktop.confirm_close(lambda: False, ask=lambda *a, **k: False,
+                                 begin=claim.begin, cancel=claim.cancel)
+
+
+def _serve(body: bytes, status: int = 200, headers: dict | None = None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(status)
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
 
@@ -109,12 +134,16 @@ def _serve(body: bytes, status: int = 200):
 def test_probe_tells_a_hub_from_anything_else():
     hub = _serve(json.dumps(HUB).encode())
     old = _serve(b"not found", status=404)     # a hub from before /hub/instance
+    moved = _serve(b"", status=302, headers={"Location": f"http://127.0.0.1:{hub.server_port}/hub/instance"})
+    huge = _serve(b"x" * (desktop.MAX_ANSWER + 10))
     try:
         assert desktop.probe("127.0.0.1", hub.server_port) == HUB
         assert desktop.probe("127.0.0.1", old.server_port) == desktop.OTHER
+        assert desktop.probe("127.0.0.1", moved.server_port) == desktop.OTHER    # never followed
+        assert desktop.probe("127.0.0.1", huge.server_port) == desktop.OTHER
     finally:
-        hub.shutdown()
-        old.shutdown()
+        for server in (hub, old, moved, huge):
+            server.shutdown()
 
 
 def test_probe_finds_a_free_port():
@@ -131,3 +160,12 @@ def test_reserve_takes_the_port_so_a_second_start_cannot():
         assert desktop.reserve("127.0.0.1", port) is None
     finally:
         first.close()
+
+
+def test_reserve_within_waits_for_the_port_to_come_free():
+    first = desktop.reserve("127.0.0.1", 0)
+    port = first.getsockname()[1]
+    threading.Timer(0.3, first.close).start()
+    second = desktop.reserve_within("127.0.0.1", port, timeout_s=5)
+    assert second is not None
+    second.close()
