@@ -1344,8 +1344,19 @@ def test_a_param_name_with_digits_is_not_taken_for_words():
     assert main._with_params("workflow=w", "width2=832") == "workflow=w\nwidth2=832"
 
 
-def test_the_planner_prompt_carries_the_agents_extra_rule(hub, monkeypatch):
-    planner_agent = main.adapters["claude_code"]
-    monkeypatch.setattr(planner_agent, "extra_rule", "- Don't start a browser yourself.", raising=False)
-    make_plan(hub)
-    assert Planner.last_brief.rstrip().endswith("- Don't start a browser yourself.")
+def test_a_codex_planner_prompt_says_only_not_to_start_a_browser(client, monkeypatch):
+    from app.adapters.codex import NO_BROWSER, Codex
+
+    class CodexPlanner(Codex):         # the real adapter; only the CLI call is stubbed
+        def run(self, brief, workdir):
+            type(self).last_brief = brief
+            now = datetime.now(timezone.utc)
+            return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1,
+                             exit_code=0, stdout=Planner.answer, stderr="")
+
+    monkeypatch.setattr(main, "adapters", {"codex": CodexPlanner()})
+    monkeypatch.setattr(main, "health", {"codex": True})
+    client.post("/projects", data={"name": "Farm", "type": "game"})
+    make_plan(client)
+    assert CodexPlanner.last_brief.rstrip().endswith(NO_BROWSER)
+    assert "say in your report" not in CodexPlanner.last_brief     # it answers with JSON only

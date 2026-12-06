@@ -1888,7 +1888,9 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
 - *(added, Dan 2026-12-06)* An adapter may also set `extra_rule`: one more
   rule it always gets, also in the planner's prompt (which has no "Output
   rules"; main.py appends it). Codex's: don't start a browser
-  (`codex.NO_BROWSER_RULE`), which its `output_rules` end with too.
+  (`codex.NO_BROWSER`). Its `output_rules` end with the longer
+  `NO_BROWSER_RULE` (check with the project's tests, say what needs a real
+  browser), which the planner doesn't get: it answers with JSON only.
 - Its stderr is a spinner drawn with terminal control codes; the adapter
   strips them, leaving only real messages.
 - Routing: no default or fallback sends work to it; you pick it on the task.
