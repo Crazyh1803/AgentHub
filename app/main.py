@@ -343,6 +343,9 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
 # --- Ideas (standing project, Dan 2026-12-02) -----------------------------------
 
 IDEAS_TYPE = "ideas"
+QWEN_DOWN_ERROR = ("Qwen isn't available: Ollama isn't running, or its model isn't installed "
+                   "(README, \"What you need\", says how to create it). Fix that and press Recheck, "
+                   "or use Give to agent (uses tokens).")
 
 
 @app.get("/projects/{project_id}/ideas/{root}/promote", response_class=HTMLResponse)
@@ -1945,6 +1948,9 @@ def _plan_task(conn, project, form: dict) -> dict:
     route = pick_agent(form["agent"], form["type"], project_type, load_routing(ROUTING_FILE),
                        _task_health(form), _quota(), resting=_resting())
     plan["route"] = route
+    if project["type"] == IDEAS_TYPE and form["agent"] == "ollama" and route.agent != "ollama":
+        # Ask Qwen / Reply promise no tokens: never fall through to a paid agent.
+        return plan | {"error": QWEN_DOWN_ERROR}
     if route.agent is None:
         reason = route.reason if "usage limit" in route.reason else "No agent is available"
         return plan | {"error": f"{reason[:1].upper()}{reason[1:]}. Check the CLIs, then press Recheck."}
