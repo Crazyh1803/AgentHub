@@ -124,7 +124,10 @@ def test_ask_qwen_never_falls_through_to_a_paid_agent(client, settings):
     project_id = _ideas_project(settings)          # the fixture's health: no ollama, claude_code up
     response = client.post(f"/projects/{project_id}/tasks", headers={"HX-Request": "true"},
                            data={"type": "docs", "title": "Fishing game", "description": "cozy",
-                                 "agent": "ollama"})
-    assert "Qwen isn&#39;t available" in response.text
+                                 "agent": "ollama", "error_slot": "idea-error-new"})
+    assert response.headers["HX-Retarget"] == "#idea-error-new"     # the form and its draft stay
+    assert response.headers["HX-Reswap"] == "innerHTML"
+    assert response.text.startswith("Qwen isn&#x27;t available")
+    assert "Give to agent" in response.text
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0

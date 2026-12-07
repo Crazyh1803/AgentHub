@@ -840,8 +840,11 @@ def send_task(
     model: str = Form(""),
     follows_run_id: str = Form(""),
     quality: str = Form(""),
+    error_slot: str = Form(""),
 ) -> Response:
-    """Create the task, start its run in the background, go to the run page."""
+    """Create the task, start its run in the background, go to the run page.
+    A form with `error_slot` (the Ideas forms) gets a refusal in that element,
+    so its draft and buttons stay; others get the task form back."""
     form = {
         "title": title, "description": description, "type": type,
         "agent": agent, "model": model, "follows": follows_run_id, "quality": quality,
@@ -851,6 +854,9 @@ def send_task(
     if not getattr(tools.get(agent), "in_plans", True) and request.headers.get("HX-Request") != "true":
         raise HTTPException(status_code=403, detail="Run the installer from the hub's own pages")
     run_id, plan = _start_task(background, project, form)
+    if run_id is None and re.fullmatch(r"[\w-]+", error_slot):
+        return HTMLResponse(escape(plan["error"]),
+                            headers={"HX-Retarget": f"#{error_slot}", "HX-Reswap": "innerHTML"})
     if run_id is None:
         context = {"project": project, **plan, "brief": None, **_task_context(form, project)}
         return templates.TemplateResponse(request, "_task.html", context)
