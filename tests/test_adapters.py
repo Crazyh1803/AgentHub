@@ -194,6 +194,67 @@ def test_ollama_takes_the_model_as_an_argument_and_cleans_its_spinner(monkeypatc
     assert ollama.clean(noise) == "Error: model 'qwen:7b' not found"
 
 
+OLLAMA_LIST = ("NAME                     ID              SIZE      MODIFIED\n"
+               "qwen3.5:9b-16k           56671c2ab938    6.6 GB    3 hours ago\n"
+               "gemma4:latest            6114515d63c1    8.0 GB    3 weeks ago\n")
+
+
+def test_ollama_has_model_reads_the_list_and_the_latest_tag():
+    from app.adapters.ollama import has_model
+
+    assert has_model(OLLAMA_LIST, "qwen3.5:9b-16k")
+    assert has_model(OLLAMA_LIST, "gemma4")                 # no tag means :latest
+    assert not has_model(OLLAMA_LIST, "qwen2.5-coder:14b-16k")
+    assert not has_model(OLLAMA_LIST, "NAME")               # the header is not a model
+
+
+def _fake_ollama_list(monkeypatch, returncode=0, stdout=OLLAMA_LIST):
+    from app.adapters import ollama
+
+    monkeypatch.setattr(ollama.shutil, "which", lambda exe: "ollama")
+    monkeypatch.setattr(ollama.subprocess, "run",
+                        lambda *a, **k: SimpleNamespace(returncode=returncode, stdout=stdout))
+
+
+def test_ollama_is_unavailable_when_its_model_is_not_installed(monkeypatch):
+    from app.adapters import ollama
+
+    _fake_ollama_list(monkeypatch)
+    adapter = ollama.Ollama()
+    adapter.model = "qwen3.5:9b-16k"
+    assert adapter.available()
+    adapter.model = "qwen2.5-coder:14b-16k"
+    assert not adapter.available()
+    adapter.model = None                                    # no model: the server is enough
+    assert adapter.available()
+
+
+def test_ollama_is_unavailable_when_its_server_is_down(monkeypatch):
+    from app.adapters import ollama
+
+    _fake_ollama_list(monkeypatch, returncode=1, stdout="")
+    assert not ollama.Ollama().available()
+
+
+def test_check_health_gives_each_check_the_default_model(tmp_path):
+    seen = {}
+
+    class Sees(Adapter):
+        name = "sees"
+        executable = sys.executable
+
+        def available(self):
+            seen["model"] = self.model
+            return True
+
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("sees:\n  model: m:1\n", encoding="utf-8")
+    shared = Sees()
+    assert check_health({"sees": shared}, caps) == {"sees": True}
+    assert seen["model"] == "m:1"
+    assert shared.model is None                             # the shared adapter is untouched
+
+
 def test_ollama_without_a_model_fails_with_a_clear_message(tmp_path):
     from app.adapters import ollama
 

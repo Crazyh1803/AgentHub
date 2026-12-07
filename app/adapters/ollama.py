@@ -8,10 +8,13 @@ the health check fails and the router passes it over.
 """
 
 import re
+import shutil
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
 from app.adapters.base import Adapter, RunResult
+from app.procs import NO_WINDOW
 
 # Spinner frames and terminal control codes `ollama run` writes to stderr.
 _NOISE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\u2800-\u28ff]")
@@ -38,6 +41,22 @@ class Ollama(Adapter):
         # budget thinking and reply with nothing. Models that don't think ignore it.
         return [*self.run_args, self.model or "", "--nowordwrap", "--hidethinking", "--think=false"]
 
+    def available(self) -> bool:
+        """The server answers `ollama list` and, when a model is set, lists it:
+        a missing default would fail every run (Dan 2026-12-07)."""
+        exe = shutil.which(self.executable)
+        if exe is None:
+            return False
+        try:
+            done = subprocess.run([exe, *self.check_args], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace",
+                                  timeout=self.check_timeout_s, creationflags=NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if done.returncode != 0:
+            return False
+        return not self.model or has_model(done.stdout, self.model)
+
     def run(self, brief: str, workdir: Path) -> RunResult:
         if not self.model:
             return self._result(datetime.now(timezone.utc), EXIT_NO_MODEL, "",
@@ -45,6 +64,14 @@ class Ollama(Adapter):
         result = super().run(brief, workdir)
         result.stderr = clean(result.stderr)
         return result
+
+
+def has_model(listing: str, model: str) -> bool:
+    """True if `ollama list` output names the model; a name without a tag
+    means `:latest`, as Ollama reads it."""
+    wanted = model if ":" in model else f"{model}:latest"
+    names = {line.split()[0] for line in listing.splitlines()[1:] if line.strip()}
+    return wanted in names
 
 
 def clean(text: str) -> str:

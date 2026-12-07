@@ -159,7 +159,7 @@ async def lifespan(app: FastAPI):
         for problem in ensure_standing(conn, settings.projects_root, load_types(TYPES_DIR)):
             print(f"Agent Hub: could not create a standing project: {problem}", file=sys.stderr)
     instance.code_version()      # the checkout this hub started from
-    health.update(check_health(adapters))
+    health.update(check_health(adapters, CAPABILITIES_FILE))
     tool_health.update(check_tools(tools))
     threading.Thread(target=toolfinder.warm, daemon=True).start()   # nvidia-smi, off the request path
     threading.Thread(target=_scan_loop, daemon=True).start()         # Tools & disk (G7)
@@ -1530,7 +1530,7 @@ def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
 def recheck_health(request: Request) -> HTMLResponse:
     """Run the adapter and tool checks again, then return the header list for htmx."""
     global tools, tool_health
-    health.update(check_health(adapters))
+    health.update(check_health(adapters, CAPABILITIES_FILE))
     # recipes.yaml edits apply on Recheck: a whole new registry and health,
     # swapped in together, so a request never sees half of either.
     reloaded = reload_recipes(tools, CAPABILITIES_FILE)

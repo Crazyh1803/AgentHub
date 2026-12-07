@@ -79,7 +79,7 @@ def test_settings_show_adapter_health_and_the_header_counts_agents_down(client):
 def test_recheck_runs_the_checks_again(client, monkeypatch):
     from app import main
 
-    monkeypatch.setattr(main, "check_health", lambda adapters: {"claude_code": False, "codex": True})
+    monkeypatch.setattr(main, "check_health", lambda adapters, *_: {"claude_code": False, "codex": True})
     section = client.post("/health/recheck").text
     assert "claude_code: unavailable" in section
     assert "codex: available" in section
