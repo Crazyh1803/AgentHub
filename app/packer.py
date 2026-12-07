@@ -83,7 +83,7 @@ def build_brief(
     budget: int = DEFAULT_BUDGET_CHARS,
     thread: Sequence[Mapping] = (),
     output_rules: str = OUTPUT_RULES,
-    checklist: Sequence[str] = (),
+    checklist: Sequence[str] | str | None = (),
 ) -> Brief:
     """Pack the brief. `assets` are the project's asset index rows; `thread`
     is the earlier runs a follow-up continues, oldest first (runs.thread_for).
@@ -95,6 +95,7 @@ def build_brief(
     checklist and the output rules are never cut, so a brief can still end
     up over budget.
     """
+    checklist = _checklist(checklist)
     summary = _project_summary(folder)
     project_state = _state(folder)
     state_chars = STATE_CHARS
@@ -156,11 +157,20 @@ def _render(
     parts.append("## Recent decisions\n" +("\n".join(decisions) or "None recorded yet."))
     if files:
         parts.append("## Files named in the task\n" + "\n\n".join(files))
-    items = [str(item).strip() for item in checklist if str(item).strip()]
-    if items:
-        parts.append("## Checklist\n" + CHECKLIST_INTRO + "\n" + "\n".join(f"- {item}" for item in items))
+    if checklist:
+        parts.append("## Checklist\n" + CHECKLIST_INTRO + "\n" + "\n".join(f"- {item}" for item in checklist))
     parts.append("## Output rules\n" + output_rules)
     return "\n\n".join(parts) + "\n"
+
+
+def _checklist(value) -> list[str]:
+    """A type's `checklist:` as non-blank lines. A single string is one item;
+    anything that isn't a string or a list is ignored."""
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [str(item).strip() for item in value if str(item).strip()]
 
 
 def _thread_step(step: Mapping, with_report: bool) -> str:

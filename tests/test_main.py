@@ -131,6 +131,14 @@ def test_a_codex_brief_says_not_to_start_a_browser(client, monkeypatch):
     assert "project's own tests" in text and "needs a look in a real browser" in text
 
 
+def test_a_task_brief_carries_the_project_types_checklist(client):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    response = client.post("/projects/1/brief",
+                           data={"title": "Add jumping", "description": "Space jumps.", "agent": "claude_code"})
+    assert "## Checklist" in response.text
+    assert "- Playable build runs" in response.text      # from types/game.yaml
+
+
 def test_brief_preview_needs_a_title(client):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     response = client.post("/projects/1/brief", data={"title": " ", "agent": "codex"})

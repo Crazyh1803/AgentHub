@@ -1959,7 +1959,7 @@ def _plan_task(conn, project, form: dict) -> dict:
         budget_for(route.agent, CAPABILITIES_FILE),
         thread_for(conn, followed["id"], THREAD_RUNS) if followed is not None else (),
         adapters[route.agent].output_rules or OUTPUT_RULES,
-        project_type.get("checklist") or (),
+        project_type.get("checklist") if route.agent != "ollama" else (),     # Ollama only writes text
     )
     return plan | {"brief": brief, "model": model, "model_notes": notes}
 
@@ -2648,7 +2648,7 @@ def _prepare_step(project, step: dict, plan: dict):
     brief = build_brief(step["title"], text, folder, assets,
                         budget_for(route.agent, CAPABILITIES_FILE), thread,
                         adapters[route.agent].output_rules or OUTPUT_RULES,
-                        load_types(TYPES_DIR).get(project["type"], {}).get("checklist") or ())
+                        load_types(TYPES_DIR).get(project["type"], {}).get("checklist"))
     adapter = copy.copy(adapters[route.agent])
     adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
     adapter.model = model

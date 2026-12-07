@@ -121,6 +121,14 @@ def test_the_type_checklist_goes_in_before_the_output_rules_and_is_never_cut(tmp
 def test_no_checklist_means_no_checklist_section(tmp_path):
     assert "## Checklist" not in build_brief("T", "", tmp_path, []).text
     assert "## Checklist" not in build_brief("T", "", tmp_path, [], checklist=["", " "]).text
+    assert "## Checklist" not in build_brief("T", "", tmp_path, [], checklist=None).text
+    assert "## Checklist" not in build_brief("T", "", tmp_path, [], checklist=7).text
+
+
+def test_a_checklist_written_as_one_string_is_one_item(tmp_path):
+    text = build_brief("T", "", tmp_path, [], checklist="Tests pass").text
+    assert "\n- Tests pass\n" in text
+    assert "\n- T\n" not in text
 
 
 def test_budget_comes_from_capabilities_with_a_default(tmp_path):
