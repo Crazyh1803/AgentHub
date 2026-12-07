@@ -1881,6 +1881,19 @@ def _pick_model(form: dict, route) -> tuple[str | None, list[str], str | None]:
     return default, [note], None
 
 
+def _task_health(form: dict) -> dict[str, bool]:
+    """`health`, except that a model picked on the form is checked itself:
+    ollama's health asks for its default model, and a missing default must
+    not send a task with an installed pick to another agent."""
+    agent, chosen = form["agent"], form.get("model", "").strip()
+    if (not chosen or agent not in adapters or health.get(agent)
+            or not getattr(adapters[agent], "health_checks_model", False)):
+        return health
+    probe = copy.copy(adapters[agent])
+    probe.model = chosen
+    return {**health, agent: probe.available()}
+
+
 def _resting() -> dict[str, str]:
     """Agents resting after an "out of usage" reply (app/limits.py), with
     the local time each may run again, for the router."""
@@ -1929,7 +1942,7 @@ def _plan_task(conn, project, form: dict) -> dict:
         return plan | _plan_tool(form, folder, plan["quality"])
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     route = pick_agent(form["agent"], form["type"], project_type, load_routing(ROUTING_FILE),
-                       health, _quota(), resting=_resting())
+                       _task_health(form), _quota(), resting=_resting())
     plan["route"] = route
     if route.agent is None:
         reason = route.reason if "usage limit" in route.reason else "No agent is available"

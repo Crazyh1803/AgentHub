@@ -1000,3 +1000,19 @@ def test_no_tool_hint_for_a_recipe_the_type_doesnt_list(client, recipe_tool, mon
     recipe_tool.write_text(recipe_tool.read_text(encoding="utf-8").replace("tools: [", "tools: [writer, "),
                            encoding="utf-8")
     assert 'data-nudge-tool="writer"' in client.post("/projects/1/brief", data=data).text
+
+
+def test_a_model_picked_on_the_form_is_checked_when_the_default_is_missing(monkeypatch):
+    class Local:
+        health_checks_model = True
+        model = None
+
+        def available(self):
+            return self.model == "installed:1"
+
+    monkeypatch.setattr(main, "adapters", {"ollama": Local()})
+    monkeypatch.setattr(main, "health", {"ollama": False})   # its default model is missing
+    assert main._task_health({"agent": "ollama", "model": "installed:1"}) == {"ollama": True}
+    assert main._task_health({"agent": "ollama", "model": "missing:1"}) == {"ollama": False}
+    assert main._task_health({"agent": "ollama", "model": ""}) == {"ollama": False}
+    assert main._task_health({"agent": "auto", "model": ""}) == {"ollama": False}

@@ -206,6 +206,8 @@ def test_ollama_has_model_reads_the_list_and_the_latest_tag():
     assert has_model(OLLAMA_LIST, "gemma4")                 # no tag means :latest
     assert not has_model(OLLAMA_LIST, "qwen2.5-coder:14b-16k")
     assert not has_model(OLLAMA_LIST, "NAME")               # the header is not a model
+    registry = "NAME  ID  SIZE  MODIFIED\nregistry.example:5000/team/model:latest  abc  1.0 GB  now\n"
+    assert has_model(registry, "registry.example:5000/team/model")   # a port is not a tag
 
 
 def _fake_ollama_list(monkeypatch, returncode=0, stdout=OLLAMA_LIST):
@@ -225,8 +227,8 @@ def test_ollama_is_unavailable_when_its_model_is_not_installed(monkeypatch):
     assert adapter.available()
     adapter.model = "qwen2.5-coder:14b-16k"
     assert not adapter.available()
-    adapter.model = None                                    # no model: the server is enough
-    assert adapter.available()
+    adapter.model = None                                    # no model: every run would fail
+    assert not adapter.available()
 
 
 def test_ollama_is_unavailable_when_its_server_is_down(monkeypatch):

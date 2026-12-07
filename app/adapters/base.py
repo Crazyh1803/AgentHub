@@ -48,6 +48,9 @@ class Adapter:
     # The health check. A provider sets its CLI's "am I logged in?" command,
     # which fails when signed out; --version would pass even then.
     check_args: list[str] = ["--version"]
+    # True when available() checks `model` too (ollama: is it installed?),
+    # so a model picked on a task is worth its own check.
+    health_checks_model: bool = False
     check_timeout_s: float = 30
     # The hub sets these per agent from capabilities.yaml.
     run_timeout_s: float = 1800

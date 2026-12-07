@@ -33,6 +33,7 @@ class Ollama(Adapter):
     run_args = ["run"]
     # Fails when the Ollama server isn't running.
     check_args = ["list"]
+    health_checks_model = True
     output_rules = TEXT_ONLY_RULES
 
     def command_args(self) -> list[str]:
@@ -42,10 +43,10 @@ class Ollama(Adapter):
         return [*self.run_args, self.model or "", "--nowordwrap", "--hidethinking", "--think=false"]
 
     def available(self) -> bool:
-        """The server answers `ollama list` and, when a model is set, lists it:
-        a missing default would fail every run (Dan 2026-12-07)."""
+        """A model is set, the server answers `ollama list` and lists it: with
+        no model or a missing one every run would fail (Dan 2026-12-07)."""
         exe = shutil.which(self.executable)
-        if exe is None:
+        if exe is None or not self.model:
             return False
         try:
             done = subprocess.run([exe, *self.check_args], capture_output=True, text=True,
@@ -55,7 +56,7 @@ class Ollama(Adapter):
             return False
         if done.returncode != 0:
             return False
-        return not self.model or has_model(done.stdout, self.model)
+        return has_model(done.stdout, self.model)
 
     def run(self, brief: str, workdir: Path) -> RunResult:
         if not self.model:
@@ -68,8 +69,9 @@ class Ollama(Adapter):
 
 def has_model(listing: str, model: str) -> bool:
     """True if `ollama list` output names the model; a name without a tag
-    means `:latest`, as Ollama reads it."""
-    wanted = model if ":" in model else f"{model}:latest"
+    means `:latest`, as Ollama reads it. The tag follows the last `/`, so a
+    registry port (`host:5000/team/model`) is not a tag."""
+    wanted = model if ":" in model.rsplit("/", 1)[-1] else f"{model}:latest"
     names = {line.split()[0] for line in listing.splitlines()[1:] if line.strip()}
     return wanted in names
 
