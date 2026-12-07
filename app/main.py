@@ -1883,10 +1883,11 @@ def _pick_model(form: dict, route) -> tuple[str | None, list[str], str | None]:
 
 def _task_health(form: dict) -> dict[str, bool]:
     """`health`, except that a model picked on the form is checked itself:
-    ollama's health asks for its default model, and a missing default must
-    not send a task with an installed pick to another agent."""
+    ollama's health asks for its default model, so a missing default must not
+    send a task with an installed pick to another agent, nor a healthy default
+    send one with a missing pick to ollama (which would try to download it)."""
     agent, chosen = form["agent"], form.get("model", "").strip()
-    if (not chosen or agent not in adapters or health.get(agent)
+    if (not chosen or agent not in adapters
             or not getattr(adapters[agent], "health_checks_model", False)):
         return health
     probe = copy.copy(adapters[agent])

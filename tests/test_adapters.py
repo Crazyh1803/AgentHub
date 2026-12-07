@@ -234,8 +234,14 @@ def test_ollama_is_unavailable_when_its_model_is_not_installed(monkeypatch):
 def test_ollama_is_unavailable_when_its_server_is_down(monkeypatch):
     from app.adapters import ollama
 
-    _fake_ollama_list(monkeypatch, returncode=1, stdout="")
-    assert not ollama.Ollama().available()
+    calls = []
+    monkeypatch.setattr(ollama.shutil, "which", lambda exe: "ollama")
+    monkeypatch.setattr(ollama.subprocess, "run",
+                        lambda args, **k: calls.append(args) or SimpleNamespace(returncode=1, stdout=OLLAMA_LIST))
+    adapter = ollama.Ollama()
+    adapter.model = "qwen3.5:9b-16k"                        # listed, but the command failed
+    assert not adapter.available()
+    assert calls == [["ollama", "list"]]
 
 
 def test_check_health_gives_each_check_the_default_model(tmp_path):

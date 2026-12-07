@@ -1016,3 +1016,16 @@ def test_a_model_picked_on_the_form_is_checked_when_the_default_is_missing(monke
     assert main._task_health({"agent": "ollama", "model": "missing:1"}) == {"ollama": False}
     assert main._task_health({"agent": "ollama", "model": ""}) == {"ollama": False}
     assert main._task_health({"agent": "auto", "model": ""}) == {"ollama": False}
+
+
+def test_a_missing_model_picked_on_the_form_is_caught_when_the_default_is_fine(monkeypatch):
+    class Local:
+        health_checks_model = True
+        model = None
+
+        def available(self):
+            return self.model == "installed:1"
+
+    monkeypatch.setattr(main, "adapters", {"ollama": Local()})
+    monkeypatch.setattr(main, "health", {"ollama": True})    # its default model is installed
+    assert main._task_health({"agent": "ollama", "model": "missing:1"}) == {"ollama": False}
