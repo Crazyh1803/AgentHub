@@ -2,8 +2,8 @@
 
 Sections, in order (see ARCHITECTURE.md, "Context packer"):
 task, earlier runs in the thread (follow-ups and plan steps), project
-summary, project state (STATE.md), recent decisions, named files, output
-rules.
+summary, project state (STATE.md), recent decisions, named files, the
+project type's checklist, output rules.
 """
 
 import re
@@ -30,6 +30,11 @@ OUTPUT_RULES = """\
   `## Recent runs`; the hub writes that one). Replace stale lines rather than adding,
   and keep the file under 60 lines.
 - Finish with a short report: what you changed, which files, and anything left open."""
+
+CHECKLIST_INTRO = (
+    "This project's type asks for the checks below. Before you report, do the ones that "
+    "apply to this task. In your report, say which you did and what you found, and which "
+    "you couldn't do and why.")
 
 
 @dataclass
@@ -78,6 +83,7 @@ def build_brief(
     budget: int = DEFAULT_BUDGET_CHARS,
     thread: Sequence[Mapping] = (),
     output_rules: str = OUTPUT_RULES,
+    checklist: Sequence[str] | str | None = (),
 ) -> Brief:
     """Pack the brief. `assets` are the project's asset index rows; `thread`
     is the earlier runs a follow-up continues, oldest first (runs.thread_for).
@@ -85,9 +91,11 @@ def build_brief(
     Over budget, cut file contents (largest first, replaced by their index
     entry), then the reports of earlier runs (oldest first, never the latest),
     then STATE.md down to 1,500 characters, then decisions down to 5 lines.
-    The task and the output rules are never cut, so a brief can still end up
-    over budget.
+    `checklist` is the project type's `checklist:` list. The task, the
+    checklist and the output rules are never cut, so a brief can still end
+    up over budget.
     """
+    checklist = _checklist(checklist)
     summary = _project_summary(folder)
     project_state = _state(folder)
     state_chars = STATE_CHARS
@@ -105,7 +113,7 @@ def build_brief(
         ]
         earlier = [_thread_step(step, step["run_id"] in with_report) for step in thread]
         return _render(title, description, earlier, summary, decisions[:decision_lines], files,
-                       output_rules, _cut(project_state, state_chars))
+                       output_rules, _cut(project_state, state_chars), checklist)
 
     cuts = []
     text = render(DECISION_LINES)
@@ -130,7 +138,7 @@ def build_brief(
 
 def _render(
     title: str, description: str, earlier: list[str], summary: dict, decisions: list[str], files: list[str],
-    output_rules: str = OUTPUT_RULES, project_state: str = "",
+    output_rules: str = OUTPUT_RULES, project_state: str = "", checklist: Sequence[str] = (),
 ) -> str:
     parts = [f"# Task: {title.strip()}"]
     if description.strip():
@@ -149,8 +157,20 @@ def _render(
     parts.append("## Recent decisions\n" +("\n".join(decisions) or "None recorded yet."))
     if files:
         parts.append("## Files named in the task\n" + "\n\n".join(files))
+    if checklist:
+        parts.append("## Checklist\n" + CHECKLIST_INTRO + "\n" + "\n".join(f"- {item}" for item in checklist))
     parts.append("## Output rules\n" + output_rules)
     return "\n\n".join(parts) + "\n"
+
+
+def _checklist(value) -> list[str]:
+    """A type's `checklist:` as non-blank lines. A single string is one item;
+    anything that isn't a string or a list is ignored."""
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [str(item).strip() for item in value if item is not None and str(item).strip()]
 
 
 def _thread_step(step: Mapping, with_report: bool) -> str:

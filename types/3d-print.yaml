@@ -13,5 +13,6 @@ pipeline:                      # deterministic, no agent tokens
   - printer:  upload gcode, do not auto-start
 checklist:
   - Parameters exposed at top of .scad
-  - Preview PNG rendered
-  - Test print logged with photo
+  - Rendered each changed .scad with the openscad tool, with no errors
+  - Looked at the preview PNG in stl/ and said whether the shape looks right
+  - Test print logged with photo (Dan prints; say if one is still needed)

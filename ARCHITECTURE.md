@@ -407,6 +407,10 @@ The brief is plain markdown, under a size budget set per agent:
 2. Project summary from `project.yaml` (type, goal, stack, conventions)
 3. First 10 lines of `decisions.md` (the file is newest-first; decision 8)
 4. Contents of files the task names, or the asset index entries for them
+   *(added)* 4b. The project type's `checklist:`, with a line asking the agent
+   to do the checks that apply and say in its report which it did and which it
+   couldn't. Agent tasks and agent plan steps get it; Qwen steps don't (they
+   only write text). Left out when the type has no checklist.
 5. Output rules: what to change, what not to touch, how to report back
 
 The agent can still explore, but it starts already knowing the project.
@@ -425,8 +429,8 @@ The agent can still explore, but it starts already knowing the project.
   Rescan first.
 - "Lines" of `decisions.md` are its non-blank lines.
 - The budget is `brief_budget_chars` in the agent's `capabilities.yaml`
-  entry, default 24000. Cuts follow decision 13. The task and the output
-  rules are never cut, so a very long task can still be over budget; the
+  entry, default 24000. Cuts follow decision 13. The task, the checklist and
+  the output rules are never cut, so a very long task can still be over budget; the
   preview says so.
 - The output rules are one fixed block of text at the top of the module.
 - Preview: the project page has a "Brief preview" panel (title, description,
