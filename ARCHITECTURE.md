@@ -133,6 +133,7 @@ agent-hub/
     tool_catalog.yaml  # (added, 2026-12-03, G2) per capability: free tools to install, paid ones as advice
     github.yaml      # (added, GH3) new GitHub repos: private or public by default, optional owner (org)
     tool_catalog_accepted.yaml  # (added, 2026-12-04, G4) proposals a person accepted; written by the hub, checked: false
+    ollama/          # (added, 2026-12-07) Modelfiles for the local worker's models; README says how to create them
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends

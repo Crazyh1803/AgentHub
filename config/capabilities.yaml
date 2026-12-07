@@ -149,7 +149,7 @@ ollama:                         # v0.2: a local model, free and offline
   cost: free
   brief_budget_chars: 24000     # well inside a 16k-token context, with room to answer
   run_timeout_minutes: 15
-  model: qwen3.5:9b-16k         # required: `ollama list` shows what you have
+  model: qwen3.5:9b-16k         # required; made from config/ollama/qwen3.5-9b-16k.Modelfile (README)
   models: [qwen3.5:9b-16k, qwen2.5-coder:14b-16k, ak-qwen, gemma4:12b]
   good_for: [docs]              # answers only: it cannot edit files
 
