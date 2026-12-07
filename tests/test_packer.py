@@ -107,6 +107,22 @@ def test_the_task_and_output_rules_are_never_cut(tmp_path):
     assert brief.over_budget
 
 
+def test_the_type_checklist_goes_in_before_the_output_rules_and_is_never_cut(tmp_path):
+    folder = make_project(tmp_path)
+    checklist = ["Rendered with openscad", "  ", "Looked at the preview PNG"]
+    brief = build_brief("Title", "d" * 500, folder, [], budget=100, checklist=checklist)
+    text = brief.text
+    assert text.index("## Recent decisions") < text.index("## Checklist") < text.index("## Output rules")
+    assert "- Rendered with openscad\n- Looked at the preview PNG\n\n## Output rules" in text
+    assert "say which you did" in text
+    assert brief.over_budget
+
+
+def test_no_checklist_means_no_checklist_section(tmp_path):
+    assert "## Checklist" not in build_brief("T", "", tmp_path, []).text
+    assert "## Checklist" not in build_brief("T", "", tmp_path, [], checklist=["", " "]).text
+
+
 def test_budget_comes_from_capabilities_with_a_default(tmp_path):
     capabilities = tmp_path / "capabilities.yaml"
     capabilities.write_text("codex:\n  brief_budget_chars: 9000\nclaude_code: {}\n", encoding="utf-8")
