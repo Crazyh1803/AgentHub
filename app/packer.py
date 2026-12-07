@@ -170,7 +170,7 @@ def _checklist(value) -> list[str]:
         value = [value]
     if not isinstance(value, (list, tuple)):
         return []
-    return [str(item).strip() for item in value if str(item).strip()]
+    return [str(item).strip() for item in value if item is not None and str(item).strip()]
 
 
 def _thread_step(step: Mapping, with_report: bool) -> str:
