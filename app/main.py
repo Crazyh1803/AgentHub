@@ -854,7 +854,7 @@ def send_task(
     if not getattr(tools.get(agent), "in_plans", True) and request.headers.get("HX-Request") != "true":
         raise HTTPException(status_code=403, detail="Run the installer from the hub's own pages")
     run_id, plan = _start_task(background, project, form)
-    if run_id is None and re.fullmatch(r"[\w-]+", error_slot):
+    if run_id is None and re.fullmatch(r"idea-error-(new|[0-9]+)", error_slot):
         return HTMLResponse(escape(plan["error"]),
                             headers={"HX-Retarget": f"#{error_slot}", "HX-Reswap": "innerHTML"})
     if run_id is None:
