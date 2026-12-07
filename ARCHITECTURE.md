@@ -1558,7 +1558,8 @@ project the hub keeps. Still five concepts: it is an ordinary project.
   chain, newest first). Both forms post to the ordinary
   `POST /projects/<id>/tasks` as `docs` tasks: **Ask Qwen** / **Reply**
   send `agent=ollama` (free), **Give to agent** sends `auto` (router,
-  tokens). A reply follows the thread's latest run, so the brief carries
+  tokens). If Ollama is unavailable (not running, or its model missing),
+  Ask Qwen / Reply show an error instead of falling through to a paid agent. A reply follows the thread's latest run, so the brief carries
   the thread as any follow-up does. The type's `conventions` tell the
   worker to spitball, not build.
 - **Make this a project:** `GET .../ideas/<root run>/promote` returns

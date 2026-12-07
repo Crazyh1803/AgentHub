@@ -4,6 +4,8 @@
   <p class="muted">Qwen answers on this computer, so spitballing costs no tokens{% if not qwen_up %} (Ollama isn't running right now: start it, or use Give to agent){% endif %}. Give to agent sends it to an agent through the router and uses tokens.</p>
   <form hx-post="/projects/{{ project.id }}/tasks" hx-target="#new-idea" hx-swap="outerHTML">
     <input type="hidden" name="type" value="docs">
+    <input type="hidden" name="error_slot" value="idea-error-new">
+    <p class="error" role="alert" id="idea-error-new"></p>
     <label>
       Title
       <input type="text" name="title" required placeholder="e.g. A cozy fishing game">
@@ -54,6 +56,8 @@
       <input type="hidden" name="type" value="docs">
       <input type="hidden" name="title" value="Follow-up: {{ thread.title }}">
       <input type="hidden" name="follows_run_id" value="{{ last.id }}">
+      <input type="hidden" name="error_slot" value="idea-error-{{ thread.root }}">
+      <p class="error" role="alert" id="idea-error-{{ thread.root }}"></p>
       <label>
         Reply
         <textarea name="description" rows="2" required></textarea>
