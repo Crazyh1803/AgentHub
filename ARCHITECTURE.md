@@ -2185,7 +2185,9 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
 
 *(added)* v0.2 step 4, the local model worker (`app/adapters/ollama.py`):
 
-- `ollama run <model> --nowordwrap --hidethinking`, brief on stdin. The model
+- `ollama run <model> --nowordwrap --hidethinking --think=false`, brief on
+  stdin. Thinking is off: a thinking model can use its whole answer budget
+  thinking and reply with nothing (Dan 2026-12-07). The model
   is a positional argument, so the adapter overrides `command_args()`, and it
   is required: `capabilities.yaml` sets the default (`model`) and the list
   (`models`). With none set, the run fails with exit 2 and says where to set

@@ -34,7 +34,9 @@ class Ollama(Adapter):
 
     def command_args(self) -> list[str]:
         # The model is a positional argument, not a flag, and is required.
-        return [*self.run_args, self.model or "", "--nowordwrap", "--hidethinking"]
+        # --think=false: a thinking model (qwen3.5) can spend its whole answer
+        # budget thinking and reply with nothing. Models that don't think ignore it.
+        return [*self.run_args, self.model or "", "--nowordwrap", "--hidethinking", "--think=false"]
 
     def run(self, brief: str, workdir: Path) -> RunResult:
         if not self.model:

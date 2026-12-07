@@ -189,7 +189,7 @@ def test_ollama_takes_the_model_as_an_argument_and_cleans_its_spinner(monkeypatc
 
     adapter = ollama.Ollama()
     adapter.model = "qwen:7b"
-    assert adapter.command_args() == ["run", "qwen:7b", "--nowordwrap", "--hidethinking"]
+    assert adapter.command_args() == ["run", "qwen:7b", "--nowordwrap", "--hidethinking", "--think=false"]
     noise = "\x1b[?25l\x1b[1G⠋ \x1b[K\x1b[?25h\r\x1b[2K\x1b[1G\nError: model 'qwen:7b' not found\n"
     assert ollama.clean(noise) == "Error: model 'qwen:7b' not found"
 
