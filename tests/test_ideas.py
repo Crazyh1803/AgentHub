@@ -118,3 +118,24 @@ def test_name_and_type_suggestions(tmp_path):
     assert ideas.suggest_name("???", tmp_path) == "New project"
     assert ideas.guess_type("a website for my bakery", TYPES) == "website"
     assert ideas.guess_type("something vague", TYPES) == "utility"
+
+
+def test_ask_qwen_never_falls_through_to_a_paid_agent(client, settings):
+    project_id = _ideas_project(settings)          # the fixture's health: no ollama, claude_code up
+    response = client.post(f"/projects/{project_id}/tasks", headers={"HX-Request": "true"},
+                           data={"type": "docs", "title": "Fishing game", "description": "cozy",
+                                 "agent": "ollama", "error_slot": "idea-error-new"})
+    assert response.headers["HX-Retarget"] == "#idea-error-new"     # the form and its draft stay
+    assert response.headers["HX-Reswap"] == "innerHTML"
+    assert response.text.startswith("Qwen isn&#x27;t available")
+    assert "Give to agent" in response.text
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+
+
+def test_an_odd_error_slot_gets_the_ordinary_form(client, settings):
+    project_id = _ideas_project(settings)
+    response = client.post(f"/projects/{project_id}/tasks", headers={"HX-Request": "true"},
+                           data={"type": "docs", "title": "T", "agent": "ollama", "error_slot": "漢"})
+    assert response.status_code == 200
+    assert "HX-Retarget" not in response.headers

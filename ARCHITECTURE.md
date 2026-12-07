@@ -133,6 +133,7 @@ agent-hub/
     tool_catalog.yaml  # (added, 2026-12-03, G2) per capability: free tools to install, paid ones as advice
     github.yaml      # (added, GH3) new GitHub repos: private or public by default, optional owner (org)
     tool_catalog_accepted.yaml  # (added, 2026-12-04, G4) proposals a person accepted; written by the hub, checked: false
+    ollama/          # (added, 2026-12-07) Modelfiles for the local worker's models; README says how to create them
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
@@ -1553,7 +1554,8 @@ project the hub keeps. Still five concepts: it is an ordinary project.
   chain, newest first). Both forms post to the ordinary
   `POST /projects/<id>/tasks` as `docs` tasks: **Ask Qwen** / **Reply**
   send `agent=ollama` (free), **Give to agent** sends `auto` (router,
-  tokens). A reply follows the thread's latest run, so the brief carries
+  tokens). If Ollama is unavailable (not running, or its model missing),
+  Ask Qwen / Reply show an error instead of falling through to a paid agent. A reply follows the thread's latest run, so the brief carries
   the thread as any follow-up does. The type's `conventions` tell the
   worker to spitball, not build.
 - **Make this a project:** `GET .../ideas/<root run>/promote` returns
@@ -2185,13 +2187,23 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
 
 *(added)* v0.2 step 4, the local model worker (`app/adapters/ollama.py`):
 
-- `ollama run <model> --nowordwrap --hidethinking`, brief on stdin. The model
+- `ollama run <model> --nowordwrap --hidethinking --think=false`, brief on
+  stdin. Thinking is off: a thinking model can use its whole answer budget
+  thinking and reply with nothing (Dan 2026-12-07). The model
   is a positional argument, so the adapter overrides `command_args()`, and it
   is required: `capabilities.yaml` sets the default (`model`) and the list
   (`models`). With none set, the run fails with exit 2 and says where to set
   it.
 - Health check: `ollama list`, which fails while the Ollama server is not
-  running. The hub never starts Ollama.
+  running. The hub never starts Ollama. Since 2026-12-07 a default `model`
+  must be set and the list must name it (`has_model()`; no tag means
+  `:latest`, the tag follows the last `/`), so a missing model takes ollama
+  out of routing instead of failing every run. `check_health(adapters,
+  capabilities_file)` gives each check a copy of the adapter with its default
+  model set. An adapter whose check depends on the model says so
+  (`health_checks_model`); for one, a model picked on a task is checked
+  itself (`main._task_health`), so a missing default doesn't send a task with
+  an installed pick to another agent.
 - `ollama run` can only answer, not edit files. An adapter may set
   `output_rules`, which replace the brief's "Output rules" (`build_brief(...,
   output_rules=)`); Ollama's ask for the content itself (a file as its path

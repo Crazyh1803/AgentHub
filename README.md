@@ -19,7 +19,9 @@ organised is in `ARCHITECTURE.md`.
   - Optional: Ollama (`ollama`), running, for free local tasks. Pick
     `ollama` on a task for docs drafts, comments or summaries; it answers
     in its report but can't edit files. Its models are in
-    `config/capabilities.yaml`.
+    `config/capabilities.yaml`. The default, `qwen3.5:9b-16k`, is made
+    once with `ollama pull qwen3.5:9b`, then
+    `ollama create qwen3.5:9b-16k -f config/ollama/qwen3.5-9b-16k.Modelfile`.
 
 ## Install (once)
 

@@ -3,6 +3,7 @@
 Adding a provider is adding a file here; deleting a file removes it.
 """
 
+import copy
 import importlib
 import pkgutil
 from pathlib import Path
@@ -25,9 +26,16 @@ def load_adapters() -> dict[str, Adapter]:
     return dict(sorted(adapters.items()))
 
 
-def check_health(adapters: dict[str, Adapter]) -> dict[str, bool]:
-    """Run every adapter's available() check."""
-    return {name: adapter.available() for name, adapter in adapters.items()}
+def check_health(adapters: dict[str, Adapter], capabilities_file: Path | None = None) -> dict[str, bool]:
+    """Run every adapter's available() check. With capabilities_file, each
+    check sees the agent's default `model` (ollama: is it installed?)."""
+    health = {}
+    for name, adapter in adapters.items():
+        if capabilities_file is not None:
+            adapter = copy.copy(adapter)
+            adapter.model = run_model(name, capabilities_file)
+        health[name] = adapter.available()
+    return health
 
 
 def _capabilities(agent: str, capabilities_file: Path) -> dict:
