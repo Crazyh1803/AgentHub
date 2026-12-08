@@ -2125,7 +2125,8 @@ the notes are project columns.
   through `launch.start()`: `explorer.exe` (`xdg-open`/`open` elsewhere);
   VS Code's `Code.exe` found next to the `code.cmd` on PATH, so a folder name
   never passes through cmd.exe; Windows Terminal `wt -d`, else (or for a
-  folder with `;`, which wt reads as a command separator) a new PowerShell console. VS Code's button hides when it is not installed. From
+  folder with `;`, which wt reads as a command separator) a new PowerShell console
+  (`launch.start_console()`: `launch.py` is where windows meant to be seen start). VS Code's button hides when it is not installed. From
   the phone these open on the laptop.
 - The board reloads from `GET /workbench` on the `projects-changed` event, so a
   new project appears (in Parked) without a page reload. Recent runs move

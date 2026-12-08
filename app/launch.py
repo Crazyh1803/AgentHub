@@ -144,6 +144,12 @@ def command(folder: Path, key: str, godot: str | None) -> list[str] | None:
     return None
 
 
+def start_console(args: list[str], cwd: Path) -> None:
+    """Start a console program in a new console window of its own (Windows),
+    for a terminal Dan asked for (W4, app/opener.py)."""
+    subprocess.Popen(args, cwd=cwd, creationflags=subprocess.CREATE_NEW_CONSOLE)
+
+
 def start(args: list[str], cwd: Path) -> None:
     """Start a program and let it go: no waiting, no output kept."""
     options = {"cwd": cwd, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,

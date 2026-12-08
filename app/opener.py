@@ -5,7 +5,6 @@ removes the three buttons on the workbench cards.
 """
 
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -71,8 +70,7 @@ def _terminal(folder: Path) -> None:
         if wt and ";" not in str(folder):      # wt reads ";" as "next command", even inside -d
             launch.start([wt, "-d", str(folder)], folder)
             return
-        subprocess.Popen(["powershell.exe", "-NoExit"], cwd=folder,
-                         creationflags=subprocess.CREATE_NEW_CONSOLE)
+        launch.start_console(["powershell.exe", "-NoExit"], folder)
         return
     terminal = shutil.which("x-terminal-emulator") or shutil.which("gnome-terminal")
     if terminal is None:

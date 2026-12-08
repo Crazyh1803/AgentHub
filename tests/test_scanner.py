@@ -178,8 +178,7 @@ def test_terminal_avoids_windows_terminal_for_a_folder_with_a_semicolon(tmp_path
     popened = []
     monkeypatch.setattr(opener.sys, "platform", "win32")
     monkeypatch.setattr(opener.shutil, "which", lambda name: "C:/wt.exe" if name == "wt" else None)
-    monkeypatch.setattr(opener.subprocess, "Popen", lambda args, **kw: popened.append(args))
-    monkeypatch.setattr(opener.subprocess, "CREATE_NEW_CONSOLE", 16, raising=False)
+    monkeypatch.setattr(launch, "start_console", lambda args, cwd: popened.append(args))
     plain, odd = tmp_path / "plain", tmp_path / "a;calc"
     plain.mkdir()
     odd.mkdir()
