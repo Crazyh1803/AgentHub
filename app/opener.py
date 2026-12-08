@@ -68,7 +68,7 @@ def _vscode() -> str | None:
 def _terminal(folder: Path) -> None:
     if sys.platform == "win32":
         wt = shutil.which("wt")
-        if wt:
+        if wt and ";" not in str(folder):      # wt reads ";" as "next command", even inside -d
             launch.start([wt, "-d", str(folder)], folder)
             return
         subprocess.Popen(["powershell.exe", "-NoExit"], cwd=folder,

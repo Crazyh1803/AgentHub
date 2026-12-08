@@ -2113,17 +2113,19 @@ the notes are project columns.
   folders (`SKIP_DIRS`) and stopping at 20,000 entries ("partial"), for the
   newest file time and the kinds of work (`KINDS`: Godot, OpenSCAD, STL,
   Flutter...). A repo gets one `git status --porcelain=v2 --branch` with a 2 s
-  timeout (`GIT_OPTIONAL_LOCKS=0`, no prompt): branch, uncommitted files,
+  timeout (`GIT_OPTIONAL_LOCKS=0`, no prompt, `-c core.fsmonitor=false` so a
+  repo's config never starts a program): branch, uncommitted files,
   commits ahead of upstream. Results stay in memory for 5 minutes; Rescan
-  (`?fresh=1`) looks again. Nothing is stored. A missing folder (moved,
+  (`?fresh=1`, also on a missing folder) looks again; an older scan never
+  replaces a newer one in the cache. Nothing is stored. A missing folder (moved,
   drive unplugged) shows "Folder not found" instead of an error.
 - **Open in** *(W4)*: Files, VS Code and Terminal buttons post to
   `POST /projects/<id>/open` (`target`). `opener.open_folder()` only opens the
   project's own folder (looked up by id; no path comes from the request),
   through `launch.start()`: `explorer.exe` (`xdg-open`/`open` elsewhere);
   VS Code's `Code.exe` found next to the `code.cmd` on PATH, so a folder name
-  never passes through cmd.exe; Windows Terminal `wt -d`, else a new
-  PowerShell console. VS Code's button hides when it is not installed. From
+  never passes through cmd.exe; Windows Terminal `wt -d`, else (or for a
+  folder with `;`, which wt reads as a command separator) a new PowerShell console. VS Code's button hides when it is not installed. From
   the phone these open on the laptop.
 - The board reloads from `GET /workbench` on the `projects-changed` event, so a
   new project appears (in Parked) without a page reload. Recent runs move

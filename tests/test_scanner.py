@@ -170,3 +170,76 @@ def test_open_route_opens_only_the_projects_folder(client, settings, tmp_path, s
 def test_board_cards_load_their_folder_line(client, settings, tmp_path):
     project = add_project(settings, tmp_path)
     assert f'hx-get="/projects/{project}/health" hx-trigger="load"' in client.get("/workbench").text
+
+
+# W4 review fixes.
+
+def test_terminal_avoids_windows_terminal_for_a_folder_with_a_semicolon(tmp_path, started, monkeypatch):
+    popened = []
+    monkeypatch.setattr(opener.sys, "platform", "win32")
+    monkeypatch.setattr(opener.shutil, "which", lambda name: "C:/wt.exe" if name == "wt" else None)
+    monkeypatch.setattr(opener.subprocess, "Popen", lambda args, **kw: popened.append(args))
+    monkeypatch.setattr(opener.subprocess, "CREATE_NEW_CONSOLE", 16, raising=False)
+    plain, odd = tmp_path / "plain", tmp_path / "a;calc"
+    plain.mkdir()
+    odd.mkdir()
+    opener.open_folder(plain, "terminal")
+    opener.open_folder(odd, "terminal")
+    assert started == [(["C:/wt.exe", "-d", str(plain.resolve())], plain.resolve())]
+    assert popened == [["powershell.exe", "-NoExit"]]
+
+
+def test_git_status_never_starts_a_repos_fsmonitor_hook(tmp_path, git_identity):
+    git(tmp_path, "init", "-q", "-b", "main", str(tmp_path / "work"))
+    work = tmp_path / "work"
+    marker = tmp_path / "hook-ran"
+    hook = tmp_path / "hook.py"
+    hook.write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+    import sys
+    git(work, "config", "core.fsmonitor", f'"{sys.executable}" "{hook}"')
+    assert scanner.git_state(work)["error"] is None
+    assert not marker.exists()
+
+
+def test_walk_stops_reading_a_huge_folder_at_the_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(scanner, "MAX_ENTRIES", 3)
+    read = []
+
+    class Entries:
+        def __init__(self):
+            self.n = 0
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+        def __iter__(self):
+            return self
+        def __next__(self):
+            self.n += 1
+            read.append(self.n)
+            if self.n > 1000:
+                raise StopIteration
+            entry = type("E", (), {"name": f"f{self.n}.py", "path": "x",
+                                   "is_dir": lambda s, **k: False, "is_file": lambda s, **k: True,
+                                   "stat": lambda s, **k: type("S", (), {"st_mtime": 1.0})()})()
+            return entry
+    monkeypatch.setattr(scanner.os, "scandir", lambda path: Entries())
+    assert scanner._walk(tmp_path)[2] is True
+    assert len(read) == 4
+
+
+def test_an_older_scan_never_replaces_a_newer_rescan(tmp_path, monkeypatch):
+    monkeypatch.setattr(scanner, "scan", lambda folder: {"from": "rescan"})
+    scanner.health(tmp_path, fresh=True, now=200)
+    monkeypatch.setattr(scanner, "scan", lambda folder: {"from": "older"})
+    assert scanner.health(tmp_path, fresh=True, now=100) == {"from": "older"}   # its own answer
+    assert scanner.health(tmp_path, now=201) == {"from": "rescan"}               # the cache kept the newer
+
+
+def test_a_missing_folder_still_offers_rescan(client, settings, tmp_path):
+    folder = tmp_path / "drive"
+    project = add_project(settings, folder)
+    assert "Rescan" in client.get(f"/projects/{project}/health").text
+    folder.mkdir()
+    assert "Folder not found" in client.get(f"/projects/{project}/health").text      # cached
+    assert "Folder not found" not in client.get(f"/projects/{project}/health?fresh=1").text

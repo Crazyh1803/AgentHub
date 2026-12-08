@@ -1,7 +1,9 @@
 {# A card's folder line (W4), loaded after the board by GET /projects/<id>/health. #}
 <div class="folder-health" id="health-{{ project.id }}">
   {% if not found.exists %}
-  <p class="checkin overdue">Folder not found: <code>{{ project.path }}</code></p>
+  <p><span class="checkin overdue">Folder not found</span> <code>{{ project.path }}</code>
+    · <a href="#" hx-get="/projects/{{ project.id }}/health?fresh=1" hx-target="#health-{{ project.id }}"
+         hx-swap="outerHTML" title="Look for the folder again">Rescan</a></p>
   {% else %}
   <p class="muted">
     Changed {{ changed }}{% if found.partial %}+{% endif %}

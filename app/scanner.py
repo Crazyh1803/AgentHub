@@ -49,8 +49,9 @@ def health(folder: Path, fresh: bool = False, now: float | None = None) -> dict:
     if cached and not fresh and now - cached[0] < CACHE_S:
         return cached[1]
     result = scan(folder)
-    with _lock:
-        _cache[key] = (now, result)
+    with _lock:      # a scan started earlier never replaces one started later
+        if key not in _cache or _cache[key][0] <= now:
+            _cache[key] = (now, result)
     return result
 
 
@@ -70,27 +71,28 @@ def _walk(folder: Path) -> tuple[float, set[str], bool]:
     while stack:
         current, depth = stack.pop()
         try:
-            entries = list(os.scandir(current))
+            entries = os.scandir(current)
         except OSError:
             continue
-        for entry in entries:
-            seen += 1
-            if seen > MAX_ENTRIES:
-                return latest, kinds, True
-            try:
-                if entry.is_dir(follow_symlinks=False):
-                    if entry.name not in SKIP_DIRS and depth + 1 < MAX_DEPTH:
-                        stack.append((Path(entry.path), depth + 1))
+        with entries:       # read one entry at a time: a huge folder stops at the limit
+            for entry in entries:
+                seen += 1
+                if seen > MAX_ENTRIES:
+                    return latest, kinds, True
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name not in SKIP_DIRS and depth + 1 < MAX_DEPTH:
+                            stack.append((Path(entry.path), depth + 1))
+                        continue
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    latest = max(latest, entry.stat(follow_symlinks=False).st_mtime)
+                except OSError:
                     continue
-                if not entry.is_file(follow_symlinks=False):
-                    continue
-                latest = max(latest, entry.stat(follow_symlinks=False).st_mtime)
-            except OSError:
-                continue
-            name = entry.name.lower()
-            label = KINDS.get(name) or KINDS.get(os.path.splitext(name)[1])
-            if label:
-                kinds.add(label)
+                name = entry.name.lower()
+                label = KINDS.get(name) or KINDS.get(os.path.splitext(name)[1])
+                if label:
+                    kinds.add(label)
     return latest, kinds, False
 
 
@@ -104,7 +106,10 @@ def git_state(folder: Path) -> dict:
         return state | {"error": "git not found"}
     try:
         result = subprocess.run(
-            [git, "status", "--porcelain=v2", "--branch", "--untracked-files=normal"],
+            # A repo's own config must not run a program here (core.fsmonitor
+            # names a hook that git status would start).
+            [git, "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+             "status", "--porcelain=v2", "--branch", "--untracked-files=normal"],
             cwd=folder, capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=GIT_TIMEOUT_S, creationflags=NO_WINDOW,
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"},
