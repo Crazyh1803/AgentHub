@@ -230,6 +230,11 @@ def import_project(
         creationflags=NO_WINDOW,
     )
     has_repo = top.returncode == 0
+    if not has_repo and (folder / ".git").exists():
+        raise ProjectError(
+            f"{folder} has a .git that git can't read (a damaged repo?). Fix or move it first; "
+            "the hub won't start a new repo over it."
+        )
     if has_repo and Path(top.stdout.strip()).resolve() != folder:
         raise ProjectError(
             f"That folder is inside the git repo at {Path(top.stdout.strip())}. "

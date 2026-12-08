@@ -24,7 +24,9 @@ CONFIG_FILE = ROOT / "config" / "workbench.yaml"
 DEFAULT_ROOTS = ("~/Coding", "~/AgentHubProjects")
 SKIP = {"node_modules", "build", "dist", "__pycache__", ".venv", "venv"}
 REPO_LIMIT = 200
-_ROOTS_LINE = re.compile(r"^scan_roots:.*$", re.MULTILINE)
+# The whole `scan_roots:` value: its line, and a block list's "- ..." or
+# indented lines under it.
+_ROOTS_LINE = re.compile(r"^scan_roots:.*(?:\n(?:[ \t]+\S.*|-.*))*", re.MULTILINE)
 _roots_lock = threading.Lock()      # Settings' add and remove: read, change, write as one step
 
 

@@ -2140,12 +2140,14 @@ the notes are project columns.
   bucket, note, cadence, checked, open, pin, delete, adopt), and to every
   `GET /projects/<id>/<page>` but `health` (`ALLOWED_GET`): no Play (a cloned
   repo's HTML on the hub's own address could act on the hub), Git panel or
-  assets, so no route can write there or serve its files by mistake; `_start_task()` and `start_planner()` refuse it too
+  assets, so no route can write there or serve its files by mistake. It
+  matches the request against the app's routes and reads the id with
+  pydantic's int validator, as FastAPI does, so "+5" or "5.0" can't get past; `_start_task()` and `start_planner()` refuse it too
   (the phone calls them directly) and the phone and Send to project don't
   list it. Its page shows only `_watch_only.html`: **Make it a hub project**
   (`POST .../adopt`, `watch.adopt()`, under `_admission` with the project
   claimed) runs `import_project(..., adopt_id=)`: it adds what is missing and
-  updates the same row in place (id, uid and card kept; name rule as for any
+  updates the same row in place (uid re-checked under the lock; id, uid and card kept; name rule as for any
   import), and a folder with no repo gets one whose first commit holds only
   the hub's files, never what was there. On failure the hub's files are
   removed and the row stays watched. Cards say "watched".
@@ -2165,7 +2167,7 @@ the notes are project columns.
   `~/Coding`, `~/AgentHubProjects`), edited in Settings > General
   (`_scan_roots.html`, `POST /settings/scan-roots/add|remove`):
   `discover.change_roots()` reads, changes and saves under a lock;
-  `save_roots()` rewrites only that one line, written beside the file and
+  `save_roots()` rewrites only that value (one line, or a block list's lines), written beside the file and
   swapped in. A root must be an existing absolute folder.
 - The board reloads from `GET /workbench` on the `projects-changed` event, so a
   new project appears (in Parked) without a page reload. Recent runs move

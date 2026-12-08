@@ -177,7 +177,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
-app.add_middleware(watch.Guard, db_path=lambda: settings.db_path)   # W5: watched folders stay untouched
+app.add_middleware(watch.Guard, db_path=lambda: settings.db_path,   # W5: watched folders stay untouched
+                   routes=lambda: app.routes)
 app.add_middleware(instance.CountPosts)     # a quit waits for run starts in flight
 app.add_middleware(same_origin.SameOrigin, hub_url=lambda: hub_url())   # no other sites (PA2)
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
@@ -443,6 +444,7 @@ def adopt_project(request: Request, project_id: int, type: str = Form("")) -> Re
         project = _project_or_404(conn, project_id)
         chosen = types.get(type)
         with _admission:        # one adoption (or removal) of a project at a time
+            _still_there(conn, project)     # the same project (uid), not one that took its id
             claimed = project_id not in _claimed
             if claimed:
                 _claimed.add(project_id)

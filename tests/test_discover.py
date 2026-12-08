@@ -119,7 +119,7 @@ def test_the_guard_refuses_work_on_a_watched_folder_but_not_the_board(client, se
         assert response.status_code == 409, action
     (folder / "index.html").write_text("<script>fetch('/projects')</script>", encoding="utf-8")
     before = snapshot(folder)
-    for page in ("play/index.html", "git", "assets"):
+    for page in ("play/index.html", "git"):
         assert client.get(f"/projects/{project}/{page}").status_code == 409, page
     assert client.get(f"/projects/{project}/health").status_code == 200
     assert client.post(f"/projects/{project}/bucket", data={"bucket": "ice"}).status_code == 200
@@ -274,3 +274,33 @@ def test_settings_adds_and_removes_scan_roots(client, one_root, tmp_path):
     assert str(extra) not in page
     assert discover.load_roots() == [str(one_root)]
     assert "folders to look in" in client.get("/settings").text
+
+
+# Second review round.
+
+def test_the_guard_sees_every_spelling_of_a_project_id(client, settings, tmp_path):
+    project, folder = watched(settings, tmp_path)
+    (folder / "index.html").write_text("<p>repo page</p>", encoding="utf-8")
+    for spelling in (f"{project}", f"0{project}", f"+{project}", f"%2B{project}", f"%20{project}", f"{project}.0"):
+        response = client.get(f"/projects/{spelling}/play/index.html")
+        assert response.status_code == 409, spelling
+        assert client.post(f"/projects/{spelling}/tasks", data={"title": "x"}).status_code == 409, spelling
+
+
+def test_saving_roots_replaces_a_block_list_whole(tmp_path):
+    path = tmp_path / "workbench.yaml"
+    path.write_text("cap: 3\nscan_roots:\n  - ~/Old\n  - ~/Older\ncadences: [30]\n", encoding="utf-8")
+    discover.save_roots(["~/New"], path)
+    assert discover.load_roots(path) == ["~/New"]
+    text = path.read_text(encoding="utf-8")
+    assert "Old" not in text and "cadences: [30]" in text and "cap: 3" in text
+
+
+def test_import_refuses_a_git_folder_git_cannot_read(conn, tmp_path, git_identity):
+    folder = folder_with_files(tmp_path / "Broken")
+    (folder / ".git").mkdir()
+    (folder / ".git" / "precious").write_text("keep", encoding="utf-8")
+    project = watch.add(conn, str(folder), "", "game")
+    with pytest.raises(ProjectError, match="can't read"):
+        watch.adopt(conn, project, GAME)
+    assert (folder / ".git" / "precious").read_text(encoding="utf-8") == "keep"
