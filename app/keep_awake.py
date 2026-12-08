@@ -100,10 +100,10 @@ class KeepAwake:
         """The watcher thread: every Windows call is made here."""
         again_at = None         # a second check soon after a nudge
         while not self._stop.is_set():
+            self._wake.clear()      # before the check: a nudge during it is kept for the wait
             self.check()
             wait = self._interval if again_at is None else max(0.0, again_at - time.monotonic())
             nudged = self._wake.wait(wait)
-            self._wake.clear()
             again_at = time.monotonic() + SETTLE_S if nudged else None
         if self.held:
             self._power.hold(False)

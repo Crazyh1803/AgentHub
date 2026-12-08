@@ -170,12 +170,16 @@ async def lifespan(app: FastAPI):
     if settings.close_with_browser:
         watch_browser()
     stop_awake = keep_awake.start(settings.keep_awake, _hub_working)     # PA7
-    stop_phone = phone_bot.start(lambda: hub_url(), hub=phone_hub())   # only with config/telegram.local.yaml (PA4-5)
-    yield
-    if stop_phone:
-        stop_phone()
-    if stop_awake:
-        stop_awake()
+    try:
+        stop_phone = phone_bot.start(lambda: hub_url(), hub=phone_hub())   # only with config/telegram.local.yaml (PA4-5)
+        try:
+            yield
+        finally:
+            if stop_phone:
+                stop_phone()
+    finally:            # never left holding sleep off
+        if stop_awake:
+            stop_awake()
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
