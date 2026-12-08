@@ -115,3 +115,11 @@ def no_phone_bot(monkeypatch, tmp_path_factory):
     from app.phone import bot
     monkeypatch.setattr(bot, "LOCAL_FILE", tmp_path_factory.mktemp("phone") / "missing.yaml")
     monkeypatch.setattr(events, "_listeners", [])
+
+
+@pytest.fixture(autouse=True)
+def no_keep_awake(monkeypatch):
+    """The hub's lifespan never asks the test machine to stay awake (PA7);
+    tests/test_keep_awake.py calls app.keep_awake itself."""
+    from types import SimpleNamespace
+    monkeypatch.setattr(main, "keep_awake", SimpleNamespace(start=lambda *args, **kwargs: None))

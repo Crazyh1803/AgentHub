@@ -99,6 +99,11 @@ its window open. With `run-browser.bat`, untick **Settings > General > Stop
 the hub when its last browser tab closes** and restart the hub, or closing
 the last tab (on the laptop or the phone) stops it.
 
+While a run, plan or pipeline is going and the laptop is plugged in, the
+hub keeps it from going to sleep, so work started from the phone finishes.
+On battery it sleeps as usual, and the screen still turns off. Set
+`phone: keep_awake: off` in `config/settings.yaml` to turn this off.
+
 The hub refuses any form post sent by another website (`app/same_origin.py`),
 from the phone and from the laptop alike. To turn phone access off again:
 `tailscale serve reset`.
@@ -270,7 +275,7 @@ installed and logged in (`claude auth status`, `codex login status`).
 
 | File | What it holds |
 | --- | --- |
-| `config/settings.yaml` | Projects folder, database path, theme, close-with-browser switch, phone address (`hub_url`) |
+| `config/settings.yaml` | Projects folder, database path, theme, close-with-browser switch, phone address (`hub_url`), keep-awake (`phone: keep_awake`) |
 | `config/routing.yaml` | Default agent per task type, and the fallback order |
 | `config/capabilities.yaml` | Per agent: brief size budget (`brief_budget_chars`) and time limit for a run (`run_timeout_minutes`, default 30). Per tool: program path, presets, addresses, and who may run it (`can_drive`) |
 | `types/*.yaml` | Project types: folders to create and default agents |

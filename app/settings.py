@@ -18,6 +18,7 @@ class Settings:
     default_theme: str
     close_with_browser: bool = True
     hub_url: str = ""               # the hub's address from the phone (PA2); empty: none
+    keep_awake: str = "plugged_in"  # phone.keep_awake (PA7): plugged_in or off
 
 
 def load_settings(path: Path = SETTINGS_FILE, root: Path = ROOT) -> Settings:
@@ -29,7 +30,18 @@ def load_settings(path: Path = SETTINGS_FILE, root: Path = ROOT) -> Settings:
         default_theme=raw["default_theme"],
         close_with_browser=bool(raw.get("close_with_browser", True)),
         hub_url=str(raw.get("hub_url") or ""),
+        keep_awake=_keep_awake((raw.get("phone") or {}).get("keep_awake")),
     )
+
+
+def _keep_awake(value) -> str:
+    """phone.keep_awake: plugged_in (also when missing) or off. YAML reads a
+    bare `off` as false, so false means off too."""
+    if value is None:
+        return "plugged_in"
+    if value is False:
+        return "off"
+    return str(value).strip()
 
 
 def save_theme(theme: str, path: Path = SETTINGS_FILE) -> None:
