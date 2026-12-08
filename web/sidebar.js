@@ -16,6 +16,9 @@
   // Not remembered: each page starts with the content, not the list.
   window.toggleMenu = function () {
     var open = document.documentElement.classList.toggle("menu-open");
+    // A collapsed strip (a wide-screen choice) would hide the list: show it
+    // in full here, without changing the saved choice.
+    if (open) document.documentElement.classList.remove("sidebar-collapsed");
     var button = document.querySelector(".menu-button");
     if (button) button.setAttribute("aria-expanded", open ? "true" : "false");
   };

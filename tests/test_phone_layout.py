@@ -20,3 +20,10 @@ def test_the_phone_css_has_no_raw_colours(client):
     css = client.get("/static/base.css").text
     phone = css[css.index("/* Phones (PA3)"):]
     assert "#" not in phone.replace("#usage", "") and "rgb" not in phone
+
+
+def test_a_phone_never_starts_with_the_collapsed_strip(client):
+    page = client.get("/").text
+    assert 'matchMedia("(min-width: 701px)").matches' in page
+    js = client.get("/static/sidebar.js").text
+    assert 'if (open) document.documentElement.classList.remove("sidebar-collapsed")' in js

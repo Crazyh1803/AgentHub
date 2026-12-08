@@ -54,7 +54,7 @@ def clean_hub_url(text: str) -> tuple[str, str | None]:
     if not text:
         return "", None
     bad = "", "Give the address only, like https://laptop.example.ts.net"
-    if any(c.isspace() or c in '"\'#\\' for c in text):
+    if any(c.isspace() or not c.isprintable() or c in '"\'#\\?' for c in text):
         return bad
     try:
         parts = urlsplit(text)

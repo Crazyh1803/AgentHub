@@ -43,7 +43,7 @@
   <p id="close-status" aria-live="polite">{% if close_with_browser_saved != close_with_browser %}<span class="muted">Saved. It takes effect when the hub starts again.</span>{% endif %}</p>
   {% endif %}
   <form class="inline" hx-post="/settings/hub-url" hx-target="#hub-url-status">
-    <label>Phone address <span class="muted">(the hub's Tailscale address, used for links in phone messages; empty: no links)</span>
+    <label>Phone address <span class="muted">(the hub's Tailscale address, for links in phone messages. Empty: no links, and the hub refuses that address, so the phone can't open it)</span>
       <input type="url" name="url" value="{{ hub_url_saved }}" placeholder="https://laptop.example.ts.net">
     </label>
     <button type="submit">Save</button>

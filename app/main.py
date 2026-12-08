@@ -1699,7 +1699,7 @@ def set_hub_url(url: str = Form("")) -> HTMLResponse:
     save_hub_url(url, SETTINGS_FILE)
     settings = dataclasses.replace(settings, hub_url=url)
     return HTMLResponse('<span class="muted">Saved.</span>' if url
-                        else '<span class="muted">Cleared: phone messages get no links.</span>')
+                        else '<span class="muted">Cleared: phone messages get no links, and the phone can no longer open the hub.</span>')
 
 
 def hub_url() -> str:
