@@ -1891,7 +1891,10 @@ through the same functions as the web forms, never through its own copy:
   approved plan.
 - `background` is anything with FastAPI's `add_task(fn, *args)`, so the
   bot can pass its own scheduler. Busy checks, routing and quota are the
-  same as from the web.
+  same as from the web. If `add_task` raises, `_schedule()` ends the recorded
+  run as failed (`runs.fail_run()`), so the project is not left busy.
+- Both raise FastAPI's 404 `HTTPException` when the project was deleted or
+  moved after it was chosen, as the web routes do.
 
 ## Themes
 

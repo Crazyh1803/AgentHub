@@ -63,6 +63,7 @@ from app.runs import (
     create_task,
     execute_run,
     followed_by,
+    fail_run,
     fail_unfinished_runs,
     get_run,
     list_runs,
@@ -910,10 +911,23 @@ def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int |
             mcp_config.refresh(Path(project["path"]))
             adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, Path(project["path"]))]
         _grant_access(adapter, route.agent, project)
-    background.add_task(
-        _run_and_rescan, run_id, project_id, adapter, text, Path(project["path"]), note
-    )
+    error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, adapter, text,
+                      Path(project["path"]), note)
+    if error:
+        return None, plan | {"error": error}
     return run_id, plan
+
+
+def _schedule(background, run_id: int, fn, *args) -> str | None:
+    """Hand a recorded run's job to `background`. If that fails, end the run
+    as failed (so the project is not left busy) and say why."""
+    try:
+        background.add_task(fn, *args)
+    except Exception as exc:
+        with closing(connect(settings.db_path)) as conn:
+            fail_run(conn, run_id, f"the run could not be started ({exc})")
+        return f"The run could not be started: {exc}"
+    return None
 
 
 @app.post("/projects/{project_id}/pipeline", response_class=HTMLResponse)
@@ -1011,8 +1025,9 @@ def start_planner(background, project, description: str) -> tuple[int | None, st
     planner_run = plans.AfterRun(adapter, lambda result, workdir: plans.save_new_plan(
         result, workdir, run_id, description, planned_by, _plan_checker(project)))
     note = "; ".join(["writes a plan", route.reason, *route.skipped])
-    background.add_task(_run_and_rescan, run_id, project_id, planner_run, brief, folder, note)
-    return run_id, None
+    error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, planner_run, brief,
+                      folder, note)
+    return (None, error) if error else (run_id, None)
 
 
 @app.get("/projects/{project_id}/plans/{plan_id}", response_class=HTMLResponse)

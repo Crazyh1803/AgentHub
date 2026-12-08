@@ -76,3 +76,27 @@ def test_a_planner_needs_a_description_and_a_free_project(project, settings):
         start_run(conn, create_task(conn, 1, "Slow one", "", "code", "auto"), "claude_code")
     run_id, error = main.start_planner(Later(), project, "A farming game")
     assert run_id is None and "already has a run in progress" in error
+
+
+class Refuses:
+    """A scheduler that cannot take the job."""
+
+    def add_task(self, fn, *args):
+        raise RuntimeError("no threads left")
+
+
+def test_a_task_the_scheduler_refuses_fails_and_frees_the_project(project, settings):
+    run_id, plan = main._start_task(Refuses(), project, main.task_form("Say hello", type="docs"))
+    assert run_id is None and "no threads left" in plan["error"]
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, 1)
+    assert run["finished_at"] is not None and "no threads left" in run["stderr"]
+    run_id, plan = main._start_task(Later(), project, main.task_form("Again", type="docs"))
+    assert run_id == 2 and not plan["error"]
+
+
+def test_a_planner_the_scheduler_refuses_fails_and_frees_the_project(project, settings):
+    run_id, error = main.start_planner(Refuses(), project, "A farming game")
+    assert run_id is None and "no threads left" in error
+    run_id, error = main.start_planner(Later(), project, "A farming game")
+    assert run_id == 2 and error is None

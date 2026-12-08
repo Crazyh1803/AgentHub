@@ -146,6 +146,16 @@ def any_run_in_progress(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT 1 FROM runs WHERE finished_at IS NULL LIMIT 1").fetchone() is not None
 
 
+def fail_run(conn: sqlite3.Connection, run_id: int, reason: str) -> None:
+    """End a run that never started (its job could not be scheduled), so the
+    project is not left busy."""
+    conn.execute("UPDATE runs SET finished_at = ?, exit_code = ?, stderr = ? WHERE id = ?",
+                 (_now(), EXIT_HUB_ERROR, f"Hub error: {reason}", run_id))
+    conn.execute("UPDATE tasks SET status = 'failed' WHERE id = (SELECT task_id FROM runs WHERE id = ?)",
+                 (run_id,))
+    conn.commit()
+
+
 def fail_unfinished_runs(conn: sqlite3.Connection) -> int:
     """At startup: a run with no end time was cut off when the hub stopped."""
     cursor = conn.execute(

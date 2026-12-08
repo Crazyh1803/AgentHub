@@ -78,8 +78,11 @@ phone, run `tailscale serve --bg <port>`, and paste the `ts.net` address into
 Settings. The hub itself does not change how it listens.
 Two guards first (review 2026-12-08):
 - **Tailnet access policy.** `tailscale serve` reaches every device in the
-  tailnet by default. The README setup adds a grant so only Dan's own tagged
-  devices reach the hub's port, and the real check includes a denied device.
+  tailnet by default, and a new grant does not cancel broader ones. The README
+  setup replaces the default allow-all policy, and removes or narrows every
+  rule that covers the hub's Serve port, so only Dan's own tagged devices
+  reach it. Serve is turned on only after a device outside the grant is
+  shown to be denied.
 - **Same-origin POSTs.** The hub has no CSRF check today (only `/hub/quit`
   checks the Host). Add middleware that refuses a state-changing request whose
   `Origin` (or, without it, `Sec-Fetch-Site: cross-site`) is not the hub's own
@@ -129,12 +132,12 @@ Real check: run a small task and get the message.
 - The PA1 functions raise FastAPI's 404 `HTTPException` when the project was
   deleted or moved after it was chosen (same as the web). The bot catches it
   and replies "that project is gone".
-- The bot's scheduler runs the job on a thread. If starting it fails, the run
-  is marked failed at once, so the project is not left busy.
+- The bot's scheduler runs the job on a thread. If starting it fails, the PA1
+  functions already mark the run failed (`_schedule()`), so the project is not
+  left busy.
 Tests: the command parser (name matching, overrides, multi-line); Start calls
 the PA1 function and Cancel does nothing; a replayed Start starts nothing; a
-vanished project gives a reply, not a crash; a failing scheduler leaves the
-run failed and the next start works.
+vanished project gives a reply, not a crash.
 
 **PA6. Buttons on plan steps.** A "waiting for approval" message gets Approve
 / Run / Skip / Open. Pressing one calls the same code as the plan page's
