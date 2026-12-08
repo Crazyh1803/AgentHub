@@ -103,13 +103,13 @@ class FakeHub:
             return None, "that project is gone (deleted or moved)."
         return form["agent"] if form["agent"] != "auto" else self.agent, (main.BUSY_ERROR if self.busy else None)
 
-    def start_task(self, project, form):
+    def start_task(self, project, form, agent=None):
         if project.id in self.gone:
             return None, "that project is gone (deleted or moved)."
         self.started.append((project.id, form))
         return 100 + len(self.started), None
 
-    def start_plan(self, project, goal):
+    def start_plan(self, project, goal, agent=None):
         self.plans.append((project.id, goal))
         return 200, None
 
@@ -425,3 +425,25 @@ def test_an_answer_is_retried_after_a_rate_limit(talk, monkeypatch):
     client.edit = limited_once
     press(chat, buttons_of(client)[0])
     assert slept == [4] and len(hub.started) == 1 and client.edits[-1][1].startswith("Started run")
+
+
+def test_a_plan_goal_keeps_type_and_agent_words(talk):
+    client, hub, chat = talk
+    say(chat, "/plan Mediocrity Change type=game to type=app")
+    press(chat, buttons_of(client)[0])
+    assert hub.plans == [(2, "Change type=game to type=app")]
+
+
+def test_start_refuses_when_routing_changes_between_check_and_launch(hub, settings):
+    """The confirmed agent goes into the start itself, so a change after the
+    last check still never runs another agent (review 2026-12-08)."""
+    project = hub.projects()[0]
+    run_id, error = hub.start_task(project, main.task_form("Say hello"), "codex")    # codex is down
+    assert run_id is None and error.startswith(main.ROUTE_CHANGED) and "now claude_code" in error
+    run_id, error = hub.start_plan(project, "a goal", "codex")
+    assert run_id is None and error.startswith(main.ROUTE_CHANGED)
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+    run_id, error = hub.start_task(project, main.task_form("Say hello"), "claude_code")
+    assert error is None
+    wait_for_run(settings, run_id)          # no thread left running into the next test

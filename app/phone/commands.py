@@ -32,9 +32,10 @@ class Hub:
 
     projects()                    every project
     preview_task(project, form)   (agent that would run it, error)
-    start_task(project, form)     (run id, error)
+    start_task(project, form, agent)  (run id, error); refused if routing
+                                  no longer picks `agent`, the one confirmed
     preview_plan(project)         (agent that would write the plan, error)
-    start_plan(project, goal)     (run id of the planner, error)
+    start_plan(project, goal, agent)  (run id of the planner, error); same
     Each refuses a project whose id now names another one (uid, path).
     status()                      lines: runs in progress, busy projects
     recent_runs(pid | None, n)    dicts: id, title, agent, exit_code, project_name
@@ -43,9 +44,9 @@ class Hub:
     """
     projects: Callable[[], list[Project]]
     preview_task: Callable[[Project, dict], tuple[str | None, str | None]]
-    start_task: Callable[[Project, dict], tuple[int | None, str | None]]
+    start_task: Callable[[Project, dict, str | None], tuple[int | None, str | None]]
     preview_plan: Callable[[Project], tuple[str | None, str | None]]
-    start_plan: Callable[[Project, str], tuple[int | None, str | None]]
+    start_plan: Callable[[Project, str, str | None], tuple[int | None, str | None]]
     status: Callable[[], list[str]]
     recent_runs: Callable[[int | None, int], list[dict]]
     run: Callable[[int], dict | None]
@@ -78,7 +79,7 @@ def parse(text: str, reply_to: str | None = None) -> Command | None:
     first, _, rest = text.partition("\n")
     head, _, words = first.partition(" ")
     name = head[1:].split("@", 1)[0].lower()        # /new@AgentBot works too
-    words, overrides = _overrides(words.strip())
+    words, overrides = (words.strip(), {}) if name == "plan" else _overrides(words.strip())   # a goal keeps type=
     known = {"new", "plan", "runs", "status", "help", "start"}
     return Command(name if name in known else "unknown", words, rest.strip(), overrides)
 

@@ -28,7 +28,6 @@ from app.phone.telegram import TelegramError
 TTL_S = 3600
 MAX_PENDING = 50
 RECENT = 5
-MAX_RETRY_WAIT_S = 30
 
 
 @dataclass
@@ -205,7 +204,7 @@ class Chat:
             pending = self._take(token)         # single-use, before anything starts
             if pending is None:
                 return "Already started, cancelled or expired."
-            shown = pending.agent
+            shown = pending.agent        # the start itself refuses another agent too
             _, agent, error = self._preview(pending)
             if not error and agent != shown:    # routing changed since the preview: ask again
                 self._confirm(pending, message_id)
@@ -218,7 +217,7 @@ class Chat:
         base = self._hub_url()
         if pending.kind == "plan":
             goal = "\n".join(part for part in (pending.words, pending.body) if part)
-            run_id, error = self._hub.start_plan(pending.project, goal)
+            run_id, error = self._hub.start_plan(pending.project, goal, pending.agent)
             if error:
                 return f"Not started: {error}"
             link = run_link(base, run_id)
@@ -226,7 +225,7 @@ class Chat:
                 f"Writing the plan (run {run_id}) for {pending.project.name}. "
                 "I'll message you when it's ready to approve.", link) if part)
         form = self._form(pending)
-        run_id, error = self._hub.start_task(pending.project, form)
+        run_id, error = self._hub.start_task(pending.project, form, pending.agent)
         if error:
             return f"Not started: {error}"
         return "\n".join(part for part in (f"Started run {run_id}: {form['title']}",
@@ -276,14 +275,15 @@ class Chat:
 
     @staticmethod
     def _retried(call, *args) -> None:
-        """Once more after a failure, waiting as long as Telegram asks (up to
-        30 s), so an answer after a run started isn't lost to a rate limit."""
+        """Once more after a rate limit, waiting as long as Telegram asks, so
+        an answer after a run started isn't lost. Other failures aren't
+        retried: the first try may have arrived."""
         try:
             call(*args)
         except TelegramError as exc:
-            if exc.permanent:
+            if exc.retry_after is None:
                 raise
-            time.sleep(min(exc.retry_after or 2, MAX_RETRY_WAIT_S))
+            time.sleep(exc.retry_after)
             call(*args)
 
     @staticmethod

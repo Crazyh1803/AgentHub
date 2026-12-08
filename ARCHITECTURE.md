@@ -1967,7 +1967,9 @@ pages (`in_plans` false, the installer) are refused. `app/phone/chat.py`
 holds the conversation: a preview with Start / Cancel, kept under a random
 token for an hour; Start pops it under a lock before anything starts, so
 it works once. Start previews again first and asks again if routing would
-now pick another agent. The bot's `Project` carries the uid and path, and
+now pick another agent, and passes the confirmed agent to `_start_task()` /
+`start_planner()` (`expect_agent`), which refuse before recording a run if
+routing picks another. `/plan` keeps `type=` and `agent=` in its goal. The bot's `Project` carries the uid and path, and
 `phone_hub()` refuses one whose id now names another project. A reply is a
 follow-up only if the run's title still matches the message. `Bot` passes
 only Dan's private chat to it, and a button counts only when both its

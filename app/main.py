@@ -879,18 +879,23 @@ def task_form(title: str, description: str = "", type: str = "code", agent: str 
             "model": model, "follows": follows, "quality": quality}
 
 
-def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int | None, dict]:
+def _start_task(background: BackgroundTasks, project, form: dict,
+                expect_agent: str | None = None) -> tuple[int | None, dict]:
     """Create the task and start its run in the background: (run id, plan),
     or (None, plan) with plan["error"] saying why not. `form` is a full task
     form (see `task_form()`); `background` is anything with FastAPI's
     `add_task(fn, *args)`, so it also works outside a request. Raises
-    HTTPException(404) if the project was deleted or moved meanwhile."""
+    HTTPException(404) if the project was deleted or moved meanwhile.
+    `expect_agent` (the phone's Start): refuse if routing now picks another."""
     project_id = project["id"]
     title, description = form["title"], form["description"]
     with closing(connect(settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
         if not plan["error"] and _busy(conn, project_id):
             plan["error"] = BUSY_ERROR
+        chosen = plan["route"].agent if plan["route"] is not None else form["agent"]
+        if not plan["error"] and expect_agent is not None and chosen != expect_agent:
+            plan["error"] = f"{ROUTE_CHANGED} now {chosen}, not {expect_agent}. Send it again."
         if plan["error"]:
             return None, plan
         route = plan["route"]
@@ -996,7 +1001,11 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
 
-def start_planner(background, project, description: str) -> tuple[int | None, str | None]:
+ROUTE_CHANGED = "Routing changed since you confirmed:"
+
+
+def start_planner(background, project, description: str,
+                  expect_agent: str | None = None) -> tuple[int | None, str | None]:
     """Start a planner run for `description`: (run id, None), or (None, why not).
     Shared by the Plan form and the phone bot (PA1). `background` is anything
     with FastAPI's `add_task(fn, *args)`. Raises HTTPException(404) if the
@@ -1016,6 +1025,8 @@ def start_planner(background, project, description: str) -> tuple[int | None, st
             route = _route_agent_step(project, config.task_type)
             if route.agent is None:
                 error = "No agent is available to write the plan. Check the CLIs, then press Recheck."
+            elif expect_agent is not None and route.agent != expect_agent:
+                error = f"{ROUTE_CHANGED} now {route.agent}, not {expect_agent}. Send it again."
         if error:
             return None, error
         model = config.models.get(route.agent)
@@ -1095,14 +1106,14 @@ def phone_hub() -> PhoneHub:
         agent = plan["route"].agent if plan["route"] is not None else form["agent"]
         return agent, plan["error"]
 
-    def start_task(shown: PhoneProject, form: dict):
+    def start_task(shown: PhoneProject, form: dict, expect_agent: str | None = None):
         found = project(shown)
         if found is None:
             return None, PROJECT_GONE
         if error := installer_only(form):
             return None, error
         try:
-            run_id, plan = _start_task(_Threads(), found, dict(form))
+            run_id, plan = _start_task(_Threads(), found, dict(form), expect_agent)
         except HTTPException:
             return None, PROJECT_GONE
         return run_id, plan["error"]
@@ -1121,12 +1132,12 @@ def phone_hub() -> PhoneHub:
             return None, "No agent is available to write the plan."
         return route.agent, None
 
-    def start_plan(shown: PhoneProject, goal: str):
+    def start_plan(shown: PhoneProject, goal: str, expect_agent: str | None = None):
         found = project(shown)
         if found is None:
             return None, PROJECT_GONE
         try:
-            return start_planner(_Threads(), found, goal)
+            return start_planner(_Threads(), found, goal, expect_agent)
         except HTTPException:
             return None, PROJECT_GONE
 
