@@ -1,0 +1,78 @@
+"""PA1: starting a task or a plan without a web request (for the phone bot)."""
+
+from contextlib import closing
+
+import pytest
+from conftest import FakeAgent
+
+from app import main
+from app.db import connect
+from app.runs import create_task, get_run, start_run
+
+
+class Later:
+    """Stands in for FastAPI's BackgroundTasks: keeps what it was given."""
+
+    def __init__(self):
+        self.tasks = []
+
+    def add_task(self, fn, *args):
+        self.tasks.append((fn, args))
+
+    def run_all(self):
+        for fn, args in self.tasks:
+            fn(*args)
+
+
+@pytest.fixture
+def project(client, settings, monkeypatch):
+    monkeypatch.setattr(main, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    with closing(connect(settings.db_path)) as conn:
+        return main._project_or_404(conn, 1)
+
+
+def test_task_form_has_the_web_forms_defaults():
+    assert main.task_form("Say hello") == {
+        "title": "Say hello", "description": "", "type": "code", "agent": "auto",
+        "model": "", "follows": "", "quality": "",
+    }
+
+
+def test_a_task_starts_from_a_plain_form_outside_a_request(project, settings):
+    later = Later()
+    run_id, plan = main._start_task(later, project, main.task_form("Say hello", type="docs"))
+    assert run_id == 1 and not plan["error"]
+    assert len(later.tasks) == 1                        # nothing ran yet
+    later.run_all()
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    assert run["title"] == "Say hello"
+    assert run["agent"] == "claude_code"                # routed: codex is down in these tests
+    assert run["exit_code"] == 0
+
+
+def test_a_busy_project_refuses_a_plain_form_task(project, settings):
+    with closing(connect(settings.db_path)) as conn:
+        start_run(conn, create_task(conn, 1, "Slow one", "", "code", "auto"), "claude_code")
+    later = Later()
+    run_id, plan = main._start_task(later, project, main.task_form("Another"))
+    assert run_id is None
+    assert plan["error"] == main.BUSY_ERROR
+    assert later.tasks == []
+
+
+def test_a_planner_starts_outside_a_request(project, settings):
+    later = Later()
+    run_id, error = main.start_planner(later, project, "A farming game\nwith crops")
+    assert error is None and len(later.tasks) == 1
+    with closing(connect(settings.db_path)) as conn:
+        assert get_run(conn, run_id)["title"] == "Plan: A farming game"
+
+
+def test_a_planner_needs_a_description_and_a_free_project(project, settings):
+    assert main.start_planner(Later(), project, "  ") == (None, "Describe what to build first.")
+    with closing(connect(settings.db_path)) as conn:
+        start_run(conn, create_task(conn, 1, "Slow one", "", "code", "auto"), "claude_code")
+    run_id, error = main.start_planner(Later(), project, "A farming game")
+    assert run_id is None and "already has a run in progress" in error

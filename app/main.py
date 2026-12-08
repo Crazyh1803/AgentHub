@@ -863,9 +863,19 @@ def send_task(
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
 
+def task_form(title: str, description: str = "", type: str = "code", agent: str = AUTO,
+              model: str = "", follows: str = "", quality: str = "") -> dict:
+    """A task form with the web form's defaults, for callers without one (the
+    phone bot, PA1). Agent `auto` lets routing choose."""
+    return {"title": title, "description": description, "type": type, "agent": agent,
+            "model": model, "follows": follows, "quality": quality}
+
+
 def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int | None, dict]:
     """Create the task and start its run in the background: (run id, plan),
-    or (None, plan) with plan["error"] saying why not."""
+    or (None, plan) with plan["error"] saying why not. `form` is a full task
+    form (see `task_form()`); `background` is anything with FastAPI's
+    `add_task(fn, *args)`, so it also works outside a request."""
     project_id = project["id"]
     title, description = form["title"], form["description"]
     with closing(connect(settings.db_path)) as conn:
@@ -945,6 +955,20 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
     runs/<run id>-plan.json; the run page links to the plan when it is done."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+    run_id, error = start_planner(background, project, description)
+    if error:
+        context = {"project": project, **_plans_context(project), "plan_error": error,
+                   "plan_description": description}
+        return templates.TemplateResponse(request, "_plan_form.html", context)
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+def start_planner(background, project, description: str) -> tuple[int | None, str | None]:
+    """Start a planner run for `description`: (run id, None), or (None, why not).
+    Shared by the Plan form and the phone bot (PA1). `background` is anything
+    with FastAPI's `add_task(fn, *args)`."""
+    project_id = project["id"]
+    with closing(connect(settings.db_path)) as conn:
         folder = Path(project["path"])
         config = planner.load_config()
         error = route = None
@@ -959,9 +983,7 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
             if route.agent is None:
                 error = "No agent is available to write the plan. Check the CLIs, then press Recheck."
         if error:
-            context = {"project": project, **_plans_context(project), "plan_error": error,
-                       "plan_description": description}
-            return templates.TemplateResponse(request, "_plan_form.html", context)
+            return None, error
         model = config.models.get(route.agent)
         if model not in model_choices(route.agent, CAPABILITIES_FILE):
             model = run_model(route.agent, CAPABILITIES_FILE)
@@ -976,9 +998,7 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
         with _admission:
             _still_there(conn, project)
             if _busy(conn, project_id):
-                context = {"project": project, **_plans_context(project), "plan_error": BUSY_ERROR,
-                           "plan_description": description}
-                return templates.TemplateResponse(request, "_plan_form.html", context)
+                return None, BUSY_ERROR
             task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
                                   config.task_type, AUTO)
             run_id = start_run(conn, task_id, route.agent, model)
@@ -990,7 +1010,7 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
         result, workdir, run_id, description, planned_by, _plan_checker(project)))
     note = "; ".join(["writes a plan", route.reason, *route.skipped])
     background.add_task(_run_and_rescan, run_id, project_id, planner_run, brief, folder, note)
-    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+    return run_id, None
 
 
 @app.get("/projects/{project_id}/plans/{plan_id}", response_class=HTMLResponse)

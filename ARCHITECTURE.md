@@ -1877,6 +1877,22 @@ answering with the redrawn panel.
   only guards; it never overwrites. The message names the file and how to untrack it; a secret in
   an earlier commit needs that commit rewritten, which the hub never does.
 
+## Phone access *(added, PA1, Dan 2026-12-07)*
+
+Plan: `.ai/plans/phone-access.md`. The phone bot (later steps) starts work
+through the same functions as the web forms, never through its own copy:
+
+- `_start_task(background, project, form)`: a task and its run. `form` is
+  a full task form; `task_form(title, ...)` fills the web form's defaults
+  (type `code`, agent `auto`).
+- `start_planner(background, project, description)`: a planner run, as the
+  Plan form does (`POST .../plans`). Returns `(run id, None)` or
+  `(None, why not)`. Not to be confused with `_start_plan()`, which runs an
+  approved plan.
+- `background` is anything with FastAPI's `add_task(fn, *args)`, so the
+  bot can pass its own scheduler. Busy checks, routing and quota are the
+  same as from the web.
+
 ## Themes
 
 A theme is one CSS file that sets variables only: `--bg`, `--panel`, `--text`, `--muted`, `--accent`, `--font-ui`, `--font-mono`, `--radius`. The UI uses those variables and nothing else for colour and type. Hackers = black background, neon green/cyan, monospace, scanline overlay; Comfy = warm neutrals, rounded corners, a sans-serif UI font.
