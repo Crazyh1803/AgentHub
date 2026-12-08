@@ -21,9 +21,10 @@ from app.settings import ROOT
 CONFIG_FILE = ROOT / "config" / "workbench.yaml"
 
 # (key stored in projects.status, label). The board shows them in this order.
+# Parked is the Parking lot: it also lists open ideas (W2, main.py).
 BUCKETS = (
     ("workbench", "Workbench"),
-    ("parked", "Parked"),
+    ("parked", "Parking lot"),
     ("ice", "On ice"),
     ("live", "Live"),
 )

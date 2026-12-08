@@ -2,7 +2,7 @@ from contextlib import closing
 
 import pytest
 
-from app import workbench
+from app import main, workbench
 from app.db import connect, init_db
 
 TYPES = {"game": {"name": "game"}, "ideas": {"name": "ideas", "standing": True}}
@@ -157,3 +157,74 @@ def test_saving_a_next_action_updates_the_collapsed_line(client, settings):
     assert f'id="next-line-{project}" hx-swap-oob="true">' in text and "Glue" in text
     workbench_card = client.post(f"/projects/{project}/note", data={"field": "next_action", "text": "Glue"}).text
     assert "next-line" not in workbench_card
+
+
+# W2: the Squirrel bar and the Parking lot's ideas.
+
+def test_capture_saves_a_finished_note_thread_with_no_agent(conn):
+    from app import ideas
+    from app.runs import get_run, list_runs
+    project = add(conn, "Ideas", type="ideas")
+    run_id = ideas.capture(conn, project, "  Lo-fi seesaw wallpaper  ")
+    run = get_run(conn, run_id)
+    assert (run["agent"], run["exit_code"], run["title"], run["description"]) == \
+        ("note", 0, "Lo-fi seesaw wallpaper", "")
+    assert run["finished_at"] is not None
+    assert conn.execute("SELECT status FROM tasks").fetchone()[0] == "done"
+    (thread,) = ideas.threads(list_runs(conn, project))
+    assert thread["root"] == run_id
+
+
+def test_capture_cuts_a_long_first_line_and_keeps_the_whole_text(conn):
+    from app import ideas
+    from app.runs import get_run
+    project = add(conn, "Ideas", type="ideas")
+    text = "word " * 30 + "\nsecond line"
+    run = get_run(conn, ideas.capture(conn, project, text))
+    assert len(run["title"]) <= 81 and run["title"].endswith("…")
+    assert run["description"] == text.strip()
+    with pytest.raises(ValueError):
+        ideas.capture(conn, project, "   ")
+
+
+def test_open_ideas_leaves_out_promoted_ones():
+    from app import ideas
+    threads = [{"root": 1}, {"root": 2}]
+    assert ideas.open_ideas(threads, {1: "Made"}) == [{"root": 2}]
+
+
+def ideas_project(settings):
+    folder = settings.projects_root / "Ideas"
+    folder.mkdir(parents=True)
+    with closing(connect(settings.db_path)) as conn:
+        cursor = conn.execute(
+            "INSERT INTO projects (name, type, path, created_at) VALUES ('Ideas', 'ideas', ?, 'now')",
+            (str(folder),))
+        conn.commit()
+        return cursor.lastrowid
+
+
+def test_squirrel_bar_parks_an_idea_in_the_parking_lot(client, settings):
+    project = ideas_project(settings)
+    board = client.post("/squirrel", data={"text": "Whiplash Shift racer"}).text
+    assert f'href="/projects/{project}#idea-' in board and "Whiplash Shift racer" in board
+    assert "0 projects · 1 ideas" in board
+    assert "autofocus" in board
+    assert "Whiplash Shift racer" in client.get("/").text
+
+
+def test_squirrel_bar_errors_keep_the_text(client, settings):
+    page = client.post("/squirrel", data={"text": "no ideas project"}).text
+    assert "There is no Ideas project" in page and 'value="no ideas project"' in page
+    ideas_project(settings)
+    assert "Type the idea first." in client.post("/squirrel", data={"text": "  "}).text
+
+
+def test_parking_lot_shows_the_newest_ideas_and_links_to_the_rest(client, settings, monkeypatch):
+    monkeypatch.setattr(main, "PARKING_IDEAS", 2)
+    project = ideas_project(settings)
+    for n in range(3):
+        client.post("/squirrel", data={"text": f"Idea {n}"})
+    board = client.get("/workbench").text
+    assert "Idea 2" in board and "Idea 1" in board and "Idea 0" not in board
+    assert f'<a href="/projects/{project}">All 3 ideas</a>' in board

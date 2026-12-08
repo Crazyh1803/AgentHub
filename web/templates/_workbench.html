@@ -4,6 +4,17 @@
     <h2>Workbench <span class="muted">{{ on_workbench }}/{{ cap }}</span></h2>
   </div>
 
+  <form class="squirrel" hx-post="/squirrel" hx-target="#workbench" hx-swap="outerHTML">
+    <label for="squirrel-text">Squirrel <span class="muted">— park a sudden idea and get back to work</span></label>
+    <div class="squirrel-row">
+      <input type="text" id="squirrel-text" name="text" maxlength="4000" required
+             value="{{ squirrel_text or '' }}" placeholder="Got a shiny new idea? Type it and press Enter"
+             {% if squirrel_focus %}autofocus{% endif %}>
+      <button type="submit">Park it</button>
+    </div>
+    {% if squirrel_error %}<p class="error" role="alert">{{ squirrel_error }}</p>{% endif %}
+  </form>
+
   {% if board_error %}<p class="error" role="alert">{{ board_error }}</p>{% endif %}
 
   {% if swap %}
@@ -24,7 +35,9 @@
     {% for column in columns %}
     {% if loop.first %}<div class="bucket bucket-workbench">{% elif loop.index == 2 %}<div class="bucket-side">{% endif %}
       <section class="bucket-col" aria-labelledby="bucket-{{ column.key }}">
-        {% if not loop.first %}<h3 id="bucket-{{ column.key }}">{{ column.label }} <span class="muted">{{ column["items"]|length }}</span></h3>
+        {% if column.key == "parked" %}<h3 id="bucket-parked">{{ column.label }} <span class="muted">{{ column["items"]|length }} projects · {{ ideas_count }} ideas</span></h3>
+        {% include "_parking_ideas.html" %}
+        {% elif not loop.first %}<h3 id="bucket-{{ column.key }}">{{ column.label }} <span class="muted">{{ column["items"]|length }}</span></h3>
         {% else %}<h3 id="bucket-{{ column.key }}" class="visually-hidden">{{ column.label }}</h3>{% endif %}
         {% for item in column["items"] %}
         <article class="card panel">

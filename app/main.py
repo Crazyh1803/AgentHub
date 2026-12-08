@@ -193,17 +193,56 @@ def index(request: Request) -> HTMLResponse:
     return _page(request, "index.html", context)
 
 
-def _workbench_context(conn, swap: dict | None = None, error: str | None = None) -> dict:
+PARKING_IDEAS = 8       # W2: the newest open ideas shown in the Parking lot
+
+
+def _workbench_context(conn, swap: dict | None = None, error: str | None = None,
+                       squirrel_error: str | None = None) -> dict:
     """The board's columns; `swap` is a project waiting to come onto a full
-    Workbench, shown with the Workbench projects it could swap with."""
+    Workbench, shown with the Workbench projects it could swap with. The
+    Parked column (the Parking lot) also lists the Ideas project's open ideas."""
     cap = workbench.load_cap()
     columns = workbench.board(conn, load_types(TYPES_DIR))
+    ideas_project = _ideas_project(conn)
+    open_ideas = []
+    if ideas_project is not None:
+        open_ideas = ideas.open_ideas(ideas.threads(list_runs(conn, ideas_project["id"])),
+                                      ideas.promoted(Path(ideas_project["path"])))
     return {"columns": columns, "cap": cap, "buckets": workbench.BUCKETS,
-            "on_workbench": len(columns[0]["items"]), "swap": swap, "board_error": error}
+            "on_workbench": len(columns[0]["items"]), "swap": swap, "board_error": error,
+            "ideas_project": ideas_project, "parking_ideas": open_ideas[:PARKING_IDEAS],
+            "ideas_count": len(open_ideas), "squirrel_error": squirrel_error}
+
+
+def _ideas_project(conn):
+    return conn.execute("SELECT * FROM projects WHERE type = ? ORDER BY id LIMIT 1",
+                        (IDEAS_TYPE,)).fetchone()
+
+
+@app.post("/squirrel", response_class=HTMLResponse)
+def squirrel(request: Request, text: str = Form("")) -> HTMLResponse:
+    """The Squirrel bar (W2): save a quick idea into the Ideas project with
+    no agent call, then return the board with it in the Parking lot."""
+    with closing(connect(settings.db_path)) as conn:
+        ideas_project = _ideas_project(conn)
+        error = None
+        if ideas_project is None:
+            error = "There is no Ideas project; restart the hub to create it."
+        else:
+            try:
+                ideas.capture(conn, ideas_project["id"], text)
+            except ValueError as exc:
+                error = str(exc)
+        context = _workbench_context(conn, squirrel_error=error)
+    if error:
+        context["squirrel_text"] = text
+    context["squirrel_focus"] = True        # ready for the next idea
+    return templates.TemplateResponse(request, "_workbench.html", context)
 
 
 def _workbench_fragment(request: Request, swap: dict | None = None,
                         error: str | None = None) -> HTMLResponse:
+    """The board alone, for htmx swaps."""
     with closing(connect(settings.db_path)) as conn:
         context = _workbench_context(conn, swap, error)
     return templates.TemplateResponse(request, "_workbench.html", context)

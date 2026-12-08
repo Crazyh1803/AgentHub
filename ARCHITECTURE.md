@@ -141,6 +141,7 @@ agent-hub/
       base.html      # the page shell every page extends
       index.html     # home page: the workbench board (W1), the add-project forms, then recent runs
       _workbench.html, _workbench_notes.html  # (added, W1) the board and a card's notes
+      _parking_ideas.html, _next_line.html    # (added, W2/W1) the Parking lot's ideas, a collapsed card's Next line
       project.html   # one project: title bar, What next? (plan or task), tabs Plans/Run log/Assets (L4)/Git (GH1)
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
@@ -2068,6 +2069,19 @@ the notes are project columns.
   `POST /projects/<id>/note` (`field`, `text`), which returns a fading
   "Saved". Workbench cards show them open, other cards behind Notes. These are
   Dan's words; STATE.md's Next stays the agents' section.
+- **Squirrel bar** *(W2)*: one line at the top of the board. `POST /squirrel`
+  (`text`) calls `ideas.capture()`, which saves the idea in the standing Ideas
+  project as a new thread with no agent call: a `docs` task with status `done`
+  and a finished run whose agent is `note` (exit 0, no output). The title is
+  the first line, cut at a word to 80 characters; the whole text (4000 max) is
+  the description when longer. The board comes back with the box focused for
+  the next one. Reply, Ask Qwen and Make this a project work on a captured
+  idea as on any other; code that looks up a run's agent already checks it is
+  an adapter or tool, so `note` runs are never retried or counted.
+- **Parking lot** *(W2)*: the Parked column. Above its projects it lists the
+  newest open ideas (`ideas.open_ideas()`: threads not promoted, at most
+  `PARKING_IDEAS` = 8), each linking to its thread on the Ideas page, plus
+  "All N ideas" when there are more.
 - The board reloads from `GET /workbench` on the `projects-changed` event, so a
   new project appears (in Parked) without a page reload. Recent runs move
   below the add-project buttons.

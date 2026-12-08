@@ -8,12 +8,46 @@ Deleting it removes the Ideas page's list and the promote button, nothing else.
 
 import json
 import re
+import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 from app.projects import NAME_PATTERN, addable_types
 
 PROMOTED_FILE = Path("notes") / "promoted.json"     # idea root run id -> project name
 FALLBACK_TYPE = "utility"
+NOTE_AGENT = "note"      # W2: a captured idea's run; no agent or tool was asked
+TITLE_LIMIT = 80
+CAPTURE_LIMIT = 4000
+
+
+def capture(conn: sqlite3.Connection, project_id: int, text: str) -> int:
+    """Save a quick idea (the home page's Squirrel bar, W2) as a new thread
+    with no agent call: a done `docs` task and a finished run whose agent is
+    `note`. Reply and Make this a project work on it as on any idea.
+    Returns the run id. The title is the first line, cut at a word."""
+    text = text.strip()[:CAPTURE_LIMIT]
+    if not text:
+        raise ValueError("Type the idea first.")
+    first = " ".join(text.splitlines()[0].split())
+    title = first if len(first) <= TITLE_LIMIT else first[:TITLE_LIMIT].rsplit(" ", 1)[0] + "…"
+    description = text if text != first else ""
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with conn:
+        task = conn.execute(
+            "INSERT INTO tasks (project_id, title, description, type, agent, status, created_at) "
+            "VALUES (?, ?, ?, 'docs', ?, 'done', ?)",
+            (project_id, title, description, NOTE_AGENT, now)).lastrowid
+        run = conn.execute(
+            "INSERT INTO runs (task_id, agent, started_at, finished_at, duration_s, exit_code, stdout) "
+            "VALUES (?, ?, ?, ?, 0, 0, '')",
+            (task, NOTE_AGENT, now, now)).lastrowid
+    return run
+
+
+def open_ideas(threads_: list[dict], promoted_: dict) -> list[dict]:
+    """The threads that have not become projects, newest first."""
+    return [t for t in threads_ if t["root"] not in promoted_]
 
 
 def threads(runs) -> list[dict]:
