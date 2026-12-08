@@ -1554,6 +1554,12 @@ def _git_action(request: Request, project_id: int, action, notice: str | None,
                                       context)
 
 
+@app.get("/manifest.webmanifest")
+def web_manifest() -> FileResponse:
+    """The home-screen manifest (PA3), with the type browsers expect."""
+    return FileResponse(WEB_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+
+
 @app.get("/sidebar", response_class=HTMLResponse)
 def sidebar(request: Request, current: int | None = None) -> HTMLResponse:
     """The projects sidebar alone; every page refreshes it now and then."""

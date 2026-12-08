@@ -1048,3 +1048,111 @@ form.git-new {
   gap: 0.5rem;
   max-width: none;
 }
+
+/* Phones (PA3): one column, content first, the projects list behind the
+   header's menu button, and wide things scroll in their own box instead of
+   the page. Layout only: colours still come from the theme. */
+.menu-button {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  body {
+    padding: 0.75rem;
+  }
+
+  header h1 {
+    font-size: 1.2rem;
+    white-space: nowrap;
+  }
+
+  header.row {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  header .button {
+    padding: 0.3rem 0.5rem;
+    white-space: nowrap;
+  }
+
+  code {
+    overflow-wrap: anywhere;
+  }
+
+  .play-menu details[open] {
+    flex-basis: 100%;     /* an open Play menu gets the whole row */
+  }
+
+  .panel {
+    padding: 1rem;
+  }
+
+  .menu-button {
+    display: inline-block;
+  }
+
+  .layout {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+  }
+
+  .sidebar {
+    display: none;
+    position: static;
+    flex-basis: auto;
+    max-height: none;
+  }
+
+  .menu-open .sidebar {
+    display: block;
+  }
+
+  .sidebar-toggle {
+    display: none;        /* the narrow strip is for wide screens */
+  }
+
+  .content {
+    display: flex;
+    flex-direction: column;
+  }
+
+  #usage,
+  .usage {
+    order: 1;             /* below the page, not above it */
+    margin: 1rem 0 0;
+    overflow-x: auto;
+  }
+
+  .usage-agent {
+    min-width: 0;
+  }
+
+  dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  dd {
+    margin: 0 0 0.5rem;
+  }
+
+  main table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  main pre,
+  main .diff {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  input,
+  select,
+  textarea {
+    min-width: 0;
+    max-width: 100%;
+  }
+}

@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="manifest" href="/manifest.webmanifest">
   <title>{% block title %}Agent Hub{% endblock %}</title>
   <script>try { if (localStorage.getItem("agenthub.sidebar") === "collapsed") document.documentElement.classList.add("sidebar-collapsed"); } catch (e) {}</script>
   <link id="theme" rel="stylesheet" href="/themes/{{ theme }}.css?v={{ asset_version }}">
@@ -18,6 +19,8 @@
 <body>
   <header class="row">
     <h1><a href="/">Agent Hub</a></h1>
+    <button type="button" class="button quiet menu-button" onclick="toggleMenu()"
+            aria-controls="sidebar" aria-expanded="false">&#9776; Projects</button>
     {% set agents_down = health.values()|reject|list|length %}
     <a class="button quiet settings-link" href="/settings{% if current_project_id %}?project={{ current_project_id }}{% endif %}"
        title="Theme, quality, agents and tools{% if current_project_id %}, this project{% endif %}">&#9881; Settings{% if agents_down %} <span class="badge">{{ agents_down }} agent{{ "s" if agents_down > 1 }} down</span>{% endif %}</a>

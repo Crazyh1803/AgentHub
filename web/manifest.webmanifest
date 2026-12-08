@@ -1,0 +1,9 @@
+{
+  "name": "Agent Hub",
+  "short_name": "Agent Hub",
+  "description": "Your Agent Hub, from the phone (over Tailscale).",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "icons": []
+}

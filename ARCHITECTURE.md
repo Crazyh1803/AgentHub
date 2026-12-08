@@ -1915,6 +1915,16 @@ two checks, before any route runs:
   and so is `Sec-Fetch-Site: cross-site` when there is no Origin. A request
   with neither header (the desktop window's quit, scripts, tests) passes.
 
+**Phone layout (PA3).** One `@media (max-width: 700px)` block at the end of
+`web/base.css`, layout only, with no colours. It puts the page in one column
+with the content first and the usage gauges below it. The projects sidebar
+is hidden until the header's **Projects** button (`toggleMenu()` in
+`sidebar.js`, class `menu-open` on `<html>`, not remembered) opens it.
+Detail lists stack, and tables, `pre` and the gauges scroll inside their own
+box. `GET /manifest.webmanifest` serves `web/manifest.webmanifest` as
+`application/manifest+json`, so the hub can go on a phone's home screen. It
+has no icon yet (Android shows a letter); the icon is asset-lane work.
+
 `hub_url` lives in memory (`main.settings`); the Settings route saves the
 file and replaces it, so the check never reads a half-written file. A
 recorded run whose agent setup (`_prepared()`) or scheduling fails is ended

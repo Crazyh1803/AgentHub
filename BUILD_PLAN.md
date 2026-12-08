@@ -878,7 +878,8 @@ open questions: `.ai/plans/phone-access.md`.
       the bot (`_start_task()` in `app/main.py`)
 - [x] PA2. `hub_url` setting, page-link helper, README Tailscale setup with a
       tailnet grant for Dan's devices only, same-origin check on POSTs
-- [ ] PA3. Phone layout for run, plan and project pages; PWA manifest
+- [x] PA3. Phone layout for run, plan and project pages; PWA manifest
+      (icon left for an asset/* branch)
 - [ ] PA4. Bot, outgoing: run finished / failed, approval waiting, with links
 - [ ] PA5. Bot commands: `/status`, `/runs`, `/new`, `/plan`, reply = follow-up
 - [ ] PA6. Approve / Run / Skip buttons on plan steps; stale messages refused

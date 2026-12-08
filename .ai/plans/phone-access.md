@@ -93,7 +93,7 @@ from a non-browser (the test client) still works.
 Real check: open a run page on the phone over Tailscale; a device outside the
 grant cannot.
 
-**PA3. Phone layout.** Make these pages usable at 375 px wide: run detail, plan,
+**PA3. Phone layout. Done 2026-12-08** (checked at 375 px on home, runs, plans, projects with the Play menu open, and Settings; no icon yet, which is asset-lane work). Make these pages usable at 375 px wide: run detail, plan,
 and project (task form, recent runs, Git tab), plus the sidebar collapsing to a
 menu. Add a PWA manifest and icon so the hub can go on the home screen. Use
 CSS variables only, and add no build step.
