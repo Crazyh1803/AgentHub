@@ -1367,7 +1367,8 @@ def test_a_plan_announces_its_draft_and_its_end_but_not_each_step(hub, settings)
     """PA4: the phone hears of the draft (the planner's run) and of the plan's
     end, once; the steps in between stay quiet."""
     heard = []      # the message is built when the event comes, as the notifier does
-    events.subscribe(lambda event, data: heard.append((event, data, notify.message(event, data, ""))))
+    events.subscribe(lambda event, data: event != "run_started"
+                     and heard.append((event, data, notify.message(event, data, ""))))
     plan_id = make_plan(hub)
     hub.post(f"/projects/1/plans/{plan_id}/run")
     assert [event for event, _, _ in heard] == ["run_finished", "plan_settled"]

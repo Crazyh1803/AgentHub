@@ -145,7 +145,7 @@ buttons. A button on a stale message (the plan changed since) answers "plan
 changed, open it" and does nothing.
 Tests: each button with a fake plan, and the stale-message case.
 
-**PA7. Keep-awake while plugged in (Dan, 2026-12-08).** While a run is
+**PA7. Keep-awake while plugged in (Dan, 2026-12-08). Done 2026-12-08** (`app/keep_awake.py`; `tests/test_keep_awake.py`). While a run is
 active or a plan is running *and* the laptop is on AC power
 (`GetSystemPowerStatus().ACLineStatus == 1`), ask Windows not to sleep
 (`SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`). Release it

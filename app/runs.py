@@ -53,6 +53,7 @@ def start_run(conn: sqlite3.Connection, task_id: int, agent: str, model: str | N
     )
     conn.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (task_id,))
     conn.commit()
+    events.emit("run_started", run_id=cursor.lastrowid)
     return cursor.lastrowid
 
 

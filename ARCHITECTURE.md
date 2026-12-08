@@ -2004,6 +2004,20 @@ message's chat and its presser are Dan.
 Deleting `app/phone/`, the phone section of `main.py` (`phone_hub()`, its
 import) and the lifespan line removes the bot.
 
+**Keep awake (PA7).** `app/keep_awake.py`, started from the lifespan with
+`settings.keep_awake` (`phone.keep_awake`: `plugged_in`, the default, or
+`off`; YAML's bare `off` reads as false and counts as off). One watcher
+thread asks Windows not to sleep
+(`SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`) while
+`main._hub_working()` (a run in progress, or a plan or pipeline running) and
+`GetSystemPowerStatus().ACLineStatus == 1`, and lets go otherwise. Windows
+ties the request to the calling thread, so the watcher makes every call. It
+checks every 15 s, at once on `run_started` / `run_finished` /
+`plan_settled`, and again 2 s after (a plan or pipeline lets go of its
+project just after its last event); a failed check lets go, and a call
+Windows refuses (returns 0) is logged and tried again at the next check. Not Windows: `NoPower`, nothing happens. It is not part of
+`app/phone/`: deleting the module and its lifespan line removes it.
+
 ## Themes
 
 A theme is one CSS file that sets variables only: `--bg`, `--panel`, `--text`, `--muted`, `--accent`, `--font-ui`, `--font-mono`, `--radius`. The UI uses those variables and nothing else for colour and type. Hackers = black background, neon green/cyan, monospace, scanline overlay; Comfy = warm neutrals, rounded corners, a sans-serif UI font.

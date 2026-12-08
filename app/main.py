@@ -31,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
-from app import install as installer_cli, instance, inventory, proposals, research, same_origin
+from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, same_origin
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -169,10 +169,17 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=_scan_loop, daemon=True).start()         # Tools & disk (G7)
     if settings.close_with_browser:
         watch_browser()
-    stop_phone = phone_bot.start(lambda: hub_url(), hub=phone_hub())   # only with config/telegram.local.yaml (PA4-5)
-    yield
-    if stop_phone:
-        stop_phone()
+    stop_awake = keep_awake.start(settings.keep_awake, _hub_working)     # PA7
+    try:
+        stop_phone = phone_bot.start(lambda: hub_url(), hub=phone_hub())   # only with config/telegram.local.yaml (PA4-5)
+        try:
+            yield
+        finally:
+            if stop_phone:
+                stop_phone()
+    finally:            # never left holding sleep off
+        if stop_awake:
+            stop_awake()
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
@@ -2012,6 +2019,13 @@ def _run_in_progress() -> bool:
 _admission = threading.Lock()
 _claimed: set[int] = set()         # project ids held by a Git panel action or a removal
 BUSY_ERROR = "This project already has a run in progress. Wait for it to finish."
+
+
+def _hub_working() -> bool:
+    """A run in progress, or a plan or pipeline running (keep-awake, PA7)."""
+    with closing(connect(settings.db_path)) as conn:
+        running = any_run_in_progress(conn)
+    return running or plans.any_active() or pipeline.any_active()
 
 
 def _busy(conn, project_id: int) -> bool:
