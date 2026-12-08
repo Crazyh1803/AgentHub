@@ -9,7 +9,8 @@ import pytest
 import yaml
 from conftest import FakeAgent, FakeTool
 
-from app import limits, main, planner, plans
+from app import events, limits, main, planner, plans
+from app.phone import notify
 from app.adapters.base import RunResult
 from app.db import connect
 from app.runs import get_run
@@ -1360,3 +1361,26 @@ def test_a_codex_planner_prompt_says_only_not_to_start_a_browser(client, monkeyp
     make_plan(client)
     assert CodexPlanner.last_brief.rstrip().endswith(NO_BROWSER)
     assert "say in your report" not in CodexPlanner.last_brief     # it answers with JSON only
+
+
+def test_a_plan_announces_its_draft_and_its_end_but_not_each_step(hub, settings):
+    """PA4: the phone hears of the draft (the planner's run) and of the plan's
+    end, once; the steps in between stay quiet."""
+    heard = []      # the message is built when the event comes, as the notifier does
+    events.subscribe(lambda event, data: heard.append((event, data, notify.message(event, data, ""))))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    assert [event for event, _, _ in heard] == ["run_finished", "plan_settled"]
+    assert heard[0][1]["run"]["id"] == plan_id
+    assert heard[0][2][0] == notify.APPROVAL       # the draft was on disk
+    assert {k: heard[1][1][k] for k in ("plan_id", "status", "project_name")} == {
+        "plan_id": plan_id, "status": "done", "project_name": "Farm"}
+
+
+def test_a_plan_that_needs_attention_says_so(hub, monkeypatch, settings):
+    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+    heard = []
+    events.subscribe(lambda event, data: heard.append((event, data)))
+    hub.post(f"/projects/1/plans/{make_plan(hub)}/run")
+    assert notify.message(*heard[-1], "")[0] == notify.APPROVAL
+    assert heard[-1][1]["status"] == "attention"

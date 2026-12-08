@@ -864,3 +864,24 @@ hub never forces and never auto-resolves.
       merge`; Switch to main, Pull fast-forwarded to the merge commit;
       Delete branch on GitHub removed it there, local branch kept. Found:
       Open pull request takes about 10 s with no sign it is working.
+
+## Phone access (decided by Dan, 2026-12-07; steps PA1-PA8)
+
+Dan, 2026-12-07: use the hub from his Android phone through Tailscale (the
+full hub over `tailscale serve`, still listening on 127.0.0.1 only) and a
+Telegram bot (notifications, `/new`, `/plan`, approve buttons; long polling,
+one allowed chat id, no public URL). Each half works alone; `hub_url` links
+them. WhatsApp, Signal, SMS and a native app were ruled out. Details and
+open questions: `.ai/plans/phone-access.md`.
+
+- [x] PA1. One function to start a task or plan, shared by the web form and
+      the bot (`_start_task()` in `app/main.py`)
+- [x] PA2. `hub_url` setting, page-link helper, README Tailscale setup with a
+      tailnet grant for Dan's devices only, same-origin check on POSTs
+- [x] PA3. Phone layout for run, plan and project pages; PWA manifest
+      (icon left for an asset/* branch)
+- [x] PA4. Bot, outgoing: run finished / failed, approval waiting, with links (real check: Dan creates the bot)
+- [ ] PA5. Bot commands: `/status`, `/runs`, `/new`, `/plan`, reply = follow-up
+- [ ] PA6. Approve / Run / Skip buttons on plan steps; stale messages refused
+- [ ] PA7. Keep the laptop awake while runs are active, only on AC power
+- [ ] PA8. Real check from the phone on mobile data

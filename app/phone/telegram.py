@@ -1,0 +1,102 @@
+"""The Telegram Bot API client (PA4): the few methods the bot needs, with the
+standard library only. The token is part of every URL, so no URL, request
+or raw exception text ever leaves this module: errors are TelegramError with
+the token removed.
+
+Certificates are checked against Windows' list plus certifi's when it is
+installed: Python's view of Windows' list alone can't verify the GoDaddy
+chain Telegram uses (found 2026-12-08)."""
+
+import http.client
+import json
+import ssl
+import urllib.error
+import urllib.request
+
+API = "https://api.telegram.org"
+
+
+def tls_context() -> ssl.SSLContext:
+    """Verified TLS: Windows' certificates, plus certifi's when it is installed."""
+    context = ssl.create_default_context()
+    try:
+        import certifi
+    except ImportError:
+        return context
+    context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
+def _open_verified(request, timeout):
+    return urllib.request.urlopen(request, timeout=timeout, context=tls_context())
+
+
+PERMANENT = (401, 403, 404)      # a wrong or revoked token: retrying won't help
+
+
+class TelegramError(Exception):
+    """A Telegram call failed. The message never holds the token. `status`
+    is the HTTP status if there was one; `retry_after` is Telegram's own
+    wait, in seconds, when it limits the rate."""
+
+    def __init__(self, text: str, status: int | None = None, retry_after: float | None = None):
+        super().__init__(text)
+        self.status, self.retry_after = status, retry_after
+
+    @property
+    def permanent(self) -> bool:
+        return self.status in PERMANENT
+
+
+class Telegram:
+    def __init__(self, token: str, opener=_open_verified):
+        self._token = token
+        self._open = opener
+
+    def call(self, method: str, http_timeout: float = 20, **params) -> object:
+        """POST one Bot API method with JSON params; its `result`."""
+        request = urllib.request.Request(
+            f"{API}/bot{self._token}/{method}",
+            data=json.dumps(params).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with self._open(request, timeout=http_timeout) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            body = self._body(exc)
+            raise TelegramError(self._clean(f"{method}: HTTP {exc.code} {body.get('description', '')}"),
+                                exc.code, self._retry_after(body)) from None
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
+            raise TelegramError(self._clean(f"{method}: {type(exc).__name__} {exc}")) from None
+        if not isinstance(body, dict) or not body.get("ok"):
+            body = body if isinstance(body, dict) else {}
+            raise TelegramError(self._clean(f"{method}: {body.get('description', 'not ok')}"),
+                                body.get("error_code"), self._retry_after(body))
+        return body.get("result")
+
+    def send(self, chat_id: int, text: str) -> None:
+        """A plain-text message; links in it show as links."""
+        self.call("sendMessage", chat_id=chat_id, text=text[:4000], disable_web_page_preview=True)
+
+    def updates(self, offset: int, wait_s: int = 30) -> list[dict]:
+        """New updates after `offset`, waiting up to `wait_s` (long polling)."""
+        return self.call("getUpdates", http_timeout=wait_s + 10, offset=offset, timeout=wait_s,
+                         allowed_updates=["message"]) or []
+
+    def _clean(self, text: str) -> str:
+        return text.replace(self._token, "<token>") if self._token else text
+
+    @staticmethod
+    def _body(exc: urllib.error.HTTPError) -> dict:
+        try:
+            body = json.loads(exc.read().decode("utf-8"))
+        except (OSError, ValueError, http.client.HTTPException):
+            return {}
+        return body if isinstance(body, dict) else {}
+
+    @staticmethod
+    def _retry_after(body: dict) -> float | None:
+        params = body.get("parameters")
+        value = params.get("retry_after") if isinstance(params, dict) else None
+        return float(value) if isinstance(value, (int, float)) else None

@@ -31,7 +31,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
-from app import install as installer_cli, instance, inventory, proposals, research
+from app import install as installer_cli, instance, inventory, proposals, research, same_origin
+from app.phone import bot as phone_bot
 try:                    # optional (Android version line in the Play menu)
     from app import android_version
 except ImportError:     # pragma: no cover
@@ -63,6 +64,7 @@ from app.runs import (
     create_task,
     execute_run,
     followed_by,
+    fail_run,
     fail_unfinished_runs,
     get_run,
     list_runs,
@@ -73,8 +75,8 @@ from app.runs import (
     thread_for,
 )
 from app.usage import read_usage, write_usage
-from app.settings import (ROOT, SETTINGS_FILE, ensure_folders, load_settings,
-                          save_close_with_browser, save_theme)
+from app.settings import (ROOT, SETTINGS_FILE, clean_hub_url, ensure_folders, load_settings,
+                          save_close_with_browser, save_hub_url, save_theme)
 from app.tools import can_drive, check_tools, help_text, load_tools, reload_recipes, timeout_s
 from app.tools.base import ParamError, parse_params
 
@@ -165,11 +167,15 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=_scan_loop, daemon=True).start()         # Tools & disk (G7)
     if settings.close_with_browser:
         watch_browser()
+    stop_phone = phone_bot.start(lambda: hub_url())     # only with config/telegram.local.yaml (PA4)
     yield
+    if stop_phone:
+        stop_phone()
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
 app.add_middleware(instance.CountPosts)     # a quit waits for run starts in flight
+app.add_middleware(same_origin.SameOrigin, hub_url=lambda: hub_url())   # no other sites (PA2)
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 app.mount("/themes", StaticFiles(directory=THEMES_DIR), name="themes")
 
@@ -863,9 +869,20 @@ def send_task(
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
 
+def task_form(title: str, description: str = "", type: str = "code", agent: str = AUTO,
+              model: str = "", follows: str = "", quality: str = "") -> dict:
+    """A task form with the web form's defaults, for callers without one (the
+    phone bot, PA1). Agent `auto` lets routing choose."""
+    return {"title": title, "description": description, "type": type, "agent": agent,
+            "model": model, "follows": follows, "quality": quality}
+
+
 def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int | None, dict]:
     """Create the task and start its run in the background: (run id, plan),
-    or (None, plan) with plan["error"] saying why not."""
+    or (None, plan) with plan["error"] saying why not. `form` is a full task
+    form (see `task_form()`); `background` is anything with FastAPI's
+    `add_task(fn, *args)`, so it also works outside a request. Raises
+    HTTPException(404) if the project was deleted or moved meanwhile."""
     project_id = project["id"]
     title, description = form["title"], form["description"]
     with closing(connect(settings.db_path)) as conn:
@@ -889,20 +906,44 @@ def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int |
             task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
             run_id = start_run(conn, task_id, route.agent, plan["model"])
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
-    # A copy, so the settings for this run never leak into another.
+    try:
+        adapter = _prepared(runner, route.agent, plan["model"], project)
+    except Exception as exc:        # the run is recorded: never leave the project busy
+        with closing(connect(settings.db_path)) as conn:
+            fail_run(conn, run_id, f"the run could not be set up ({exc})")
+        return None, plan | {"error": f"The run could not be set up: {exc}"}
+    error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, adapter, text,
+                      Path(project["path"]), note)
+    if error:
+        return None, plan | {"error": error}
+    return run_id, plan
+
+
+def _prepared(runner, agent: str, model, project):
+    """A copy of the agent or tool, set up for this run (so its settings
+    never leak into another)."""
     adapter = copy.copy(runner)
-    adapter.run_timeout_s = (run_timeout_s(route.agent, CAPABILITIES_FILE) if route.agent in adapters
-                             else timeout_s(route.agent, CAPABILITIES_FILE))
-    if route.agent in adapters:
-        adapter.model = plan["model"]
+    adapter.run_timeout_s = (run_timeout_s(agent, CAPABILITIES_FILE) if agent in adapters
+                             else timeout_s(agent, CAPABILITIES_FILE))
+    if agent in adapters:
+        adapter.model = model
         if _agent_tools_on(Path(project["path"])):
             mcp_config.refresh(Path(project["path"]))
-            adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, Path(project["path"]))]
-        _grant_access(adapter, route.agent, project)
-    background.add_task(
-        _run_and_rescan, run_id, project_id, adapter, text, Path(project["path"]), note
-    )
-    return run_id, plan
+            adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(agent, Path(project["path"]))]
+        _grant_access(adapter, agent, project)
+    return adapter
+
+
+def _schedule(background, run_id: int, fn, *args) -> str | None:
+    """Hand a recorded run's job to `background`. If that fails, end the run
+    as failed (so the project is not left busy) and say why."""
+    try:
+        background.add_task(fn, *args)
+    except Exception as exc:
+        with closing(connect(settings.db_path)) as conn:
+            fail_run(conn, run_id, f"the run could not be started ({exc})")
+        return f"The run could not be started: {exc}"
+    return None
 
 
 @app.post("/projects/{project_id}/pipeline", response_class=HTMLResponse)
@@ -945,6 +986,21 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
     runs/<run id>-plan.json; the run page links to the plan when it is done."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+    run_id, error = start_planner(background, project, description)
+    if error:
+        context = {"project": project, **_plans_context(project), "plan_error": error,
+                   "plan_description": description}
+        return templates.TemplateResponse(request, "_plan_form.html", context)
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+def start_planner(background, project, description: str) -> tuple[int | None, str | None]:
+    """Start a planner run for `description`: (run id, None), or (None, why not).
+    Shared by the Plan form and the phone bot (PA1). `background` is anything
+    with FastAPI's `add_task(fn, *args)`. Raises HTTPException(404) if the
+    project was deleted or moved meanwhile."""
+    project_id = project["id"]
+    with closing(connect(settings.db_path)) as conn:
         folder = Path(project["path"])
         config = planner.load_config()
         error = route = None
@@ -959,9 +1015,7 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
             if route.agent is None:
                 error = "No agent is available to write the plan. Check the CLIs, then press Recheck."
         if error:
-            context = {"project": project, **_plans_context(project), "plan_error": error,
-                       "plan_description": description}
-            return templates.TemplateResponse(request, "_plan_form.html", context)
+            return None, error
         model = config.models.get(route.agent)
         if model not in model_choices(route.agent, CAPABILITIES_FILE):
             model = run_model(route.agent, CAPABILITIES_FILE)
@@ -973,24 +1027,24 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
         if adapters[route.agent].extra_rule:        # the planner's prompt skips the output rules
             brief = "\n\n".join([brief, adapters[route.agent].extra_rule])
         first_line = description.strip().splitlines()[0][:60]
+        # Set up before the run is recorded: a failure here leaves nothing busy.
+        adapter = copy.copy(adapters[route.agent])
+        adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
+        adapter.model = model
         with _admission:
             _still_there(conn, project)
             if _busy(conn, project_id):
-                context = {"project": project, **_plans_context(project), "plan_error": BUSY_ERROR,
-                           "plan_description": description}
-                return templates.TemplateResponse(request, "_plan_form.html", context)
+                return None, BUSY_ERROR
             task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
                                   config.task_type, AUTO)
             run_id = start_run(conn, task_id, route.agent, model)
-    adapter = copy.copy(adapters[route.agent])
-    adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
-    adapter.model = model
     planned_by = {"agent": route.agent, "model": model, "run_id": run_id}
     planner_run = plans.AfterRun(adapter, lambda result, workdir: plans.save_new_plan(
         result, workdir, run_id, description, planned_by, _plan_checker(project)))
     note = "; ".join(["writes a plan", route.reason, *route.skipped])
-    background.add_task(_run_and_rescan, run_id, project_id, planner_run, brief, folder, note)
-    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+    error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, planner_run, brief,
+                      folder, note)
+    return (None, error) if error else (run_id, None)
 
 
 @app.get("/projects/{project_id}/plans/{plan_id}", response_class=HTMLResponse)
@@ -1504,6 +1558,12 @@ def _git_action(request: Request, project_id: int, action, notice: str | None,
                                       context)
 
 
+@app.get("/manifest.webmanifest")
+def web_manifest() -> FileResponse:
+    """The home-screen manifest (PA3), with the type browsers expect."""
+    return FileResponse(WEB_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+
+
 @app.get("/sidebar", response_class=HTMLResponse)
 def sidebar(request: Request, current: int | None = None) -> HTMLResponse:
     """The projects sidebar alone; every page refreshes it now and then."""
@@ -1566,7 +1626,7 @@ def settings_page(request: Request, tab: str = "general", project: int | None = 
         tab = "general"
     context = {"tab": tab, "tabs": tabs, "project": row,
                "current_project_id": row["id"] if row else None,
-               "close_with_browser_saved": _close_with_browser_saved()}
+               "close_with_browser_saved": _close_with_browser_saved(), "hub_url_saved": hub_url()}
     if tab == "agents":
         context |= {"gdrive_status": drive().status(), "gdrive_message": gdrive,
                     "gdrive_client_file": drive().client_file, "gdrive_folder": drive().folder}
@@ -1631,6 +1691,25 @@ def set_close_with_browser(on: str = Form("")) -> HTMLResponse:
     """Save the switch; the server reads it when it starts."""
     save_close_with_browser(on == "1", SETTINGS_FILE)
     return HTMLResponse('<span class="muted">Saved. It takes effect when the hub starts again.</span>')
+
+
+@app.post("/settings/hub-url", response_class=HTMLResponse)
+def set_hub_url(url: str = Form("")) -> HTMLResponse:
+    """Save the phone address (PA2); links use it at once, no restart."""
+    global settings
+    url, error = clean_hub_url(url)
+    if error:
+        return HTMLResponse(f'<span class="error">{escape(error)}</span>')
+    save_hub_url(url, SETTINGS_FILE)
+    settings = dataclasses.replace(settings, hub_url=url)
+    return HTMLResponse('<span class="muted">Saved.</span>' if url
+                        else '<span class="muted">Cleared: phone messages get no links, and the phone can no longer open the hub.</span>')
+
+
+def hub_url() -> str:
+    """The `hub_url` setting: read at start, changed by the Settings page.
+    Kept in memory, so the same-origin check never reads a half-written file."""
+    return settings.hub_url
 
 
 def _close_with_browser_saved() -> bool:

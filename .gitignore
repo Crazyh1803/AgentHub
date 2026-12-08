@@ -5,3 +5,4 @@ __pycache__/
 *.db
 data/
 config/android_signing.local.yaml
+config/telegram.local.yaml

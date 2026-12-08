@@ -1877,6 +1877,87 @@ answering with the redrawn panel.
   only guards; it never overwrites. The message names the file and how to untrack it; a secret in
   an earlier commit needs that commit rewritten, which the hub never does.
 
+## Phone access *(added, PA1, Dan 2026-12-07)*
+
+Plan: `.ai/plans/phone-access.md`. The phone bot (later steps) starts work
+through the same functions as the web forms, never through its own copy:
+
+- `_start_task(background, project, form)`: a task and its run. `form` is
+  a full task form; `task_form(title, ...)` fills the web form's defaults
+  (type `code`, agent `auto`).
+- `start_planner(background, project, description)`: a planner run, as the
+  Plan form does (`POST .../plans`). Returns `(run id, None)` or
+  `(None, why not)`. Not to be confused with `_start_plan()`, which runs an
+  approved plan.
+- `background` is anything with FastAPI's `add_task(fn, *args)`, so the
+  bot can pass its own scheduler. Busy checks, routing and quota are the
+  same as from the web. If `add_task` raises, `_schedule()` ends the recorded
+  run as failed (`runs.fail_run()`), so the project is not left busy.
+- Both raise FastAPI's 404 `HTTPException` when the project was deleted or
+  moved after it was chosen, as the web routes do.
+
+**Reaching the hub (PA2).** The hub still listens on 127.0.0.1 only.
+`tailscale serve` proxies the laptop's tailnet HTTPS address to it (README:
+"From your phone"). `hub_url` in `config/settings.yaml` (Settings > General,
+`POST /settings/hub-url`, checked by `settings.clean_hub_url()`) is that
+address; `main.hub_url()` returns the value in memory, and saving it needs
+no restart. `app/phone/links.py` builds page links from it and returns None
+when it is empty.
+
+**Same-origin check (PA2).** `app/same_origin.py` is ASGI middleware with
+two checks, before any route runs:
+- **Host:** any request whose Host is not a loopback name (any port) or
+  `hub_url`'s host is refused (403), reads included. This blocks DNS
+  rebinding. Tests add `testserver` through `same_origin.EXTRA_HOSTS`
+  (autouse fixture in `conftest.py`).
+- **Origin:** a POST, PUT, PATCH or DELETE is refused unless its `Origin` is
+  exactly `http://<Host>` or `hub_url`'s origin. `Origin: null` is refused,
+  and so is `Sec-Fetch-Site: cross-site` when there is no Origin. A request
+  with neither header (the desktop window's quit, scripts, tests) passes.
+
+**Phone layout (PA3).** One `@media (max-width: 700px)` block at the end of
+`web/base.css`, layout only, with no colours. It puts the page in one column
+with the content first and the usage gauges below it. The projects sidebar
+is hidden until the header's **Projects** button (`toggleMenu()` in
+`sidebar.js`, class `menu-open` on `<html>`, not remembered) opens it.
+Detail lists stack, and tables, `pre` and the gauges scroll inside their own
+box. `GET /manifest.webmanifest` serves `web/manifest.webmanifest` as
+`application/manifest+json`, so the hub can go on a phone's home screen. It
+has no icon yet (Android shows a letter); the icon is asset-lane work.
+
+`hub_url` lives in memory (`main.settings`); the Settings route saves the
+file and replaces it, so the check never reads a half-written file. A
+recorded run whose agent setup (`_prepared()`) or scheduling fails is ended
+as failed.
+
+**Telegram messages (PA4).** `app/events.py` is a list of listeners: core
+code calls `emit()` and nothing happens unless someone listens.
+`execute_run()` emits `run_finished` after saving the run (unless
+`announce=False`), and so does `fail_run()`. A plan's steps run with
+`announce=False` (one step of a draft run alone is announced), and
+`plans.finish()` emits `plan_settled` once when the plan ends `done` or
+`attention`. `app/phone/`:
+- `telegram.py`: the Bot API client, standard-library `urllib`. The token
+  is in every URL, so its errors (`TelegramError`) have it replaced.
+  Certificates: Windows' list plus `certifi`'s (a requirement) when installed;
+  Python's view of the Windows list alone can't verify Telegram's chain.
+- `notify.py`: an event to `(kind, text)`, then a queue and a sender
+  thread (one retry). Text is title, project, agent, exit code, file names
+  and a `hub_url` link: never output, stderr or reports. A finished
+  planner run whose plan file is a draft reads "Plan ready for your
+  approval" with the plan link.
+- `bot.py`: `config/telegram.local.yaml` (git-ignored; copy
+  `telegram.example.yaml`): `token`, `chat_id`, `notify` (kinds `run_done`,
+  `run_failed`, `approval_waiting`). `start()` runs from the lifespan and
+  does nothing without a token. A long-polling thread handles private chats
+  only. Until `chat_id` is set, `/start` replies with the chat's id, once
+  per chat; after that every other chat is ignored and logged. Failed
+  polls wait longer each time (5 s doubling to 5 min, or Telegram's own
+  `retry_after`); a refused token (401/403/404) stops the bot. The lifespan
+  calls the function `start()` returns, which unsubscribes and ends both
+  threads.
+Deleting `app/phone/` and its one line in the lifespan removes the bot.
+
 ## Themes
 
 A theme is one CSS file that sets variables only: `--bg`, `--panel`, `--text`, `--muted`, `--accent`, `--font-ui`, `--font-mono`, `--radius`. The UI uses those variables and nothing else for colour and type. Hackers = black background, neon green/cyan, monospace, scanline overlay; Comfy = warm neutrals, rounded corners, a sans-serif UI font.
