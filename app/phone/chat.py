@@ -1,0 +1,266 @@
+"""The conversation with Dan's chat (PA5): commands, confirmations, buttons.
+
+Anything that spends tokens (/new, /plan, a follow-up reply) is shown first
+with Start / Cancel. Each confirmation is single-use: Start takes it out of
+`_pending` under a lock before the run starts, so a double press or a
+redelivered update never starts it twice. Confirmations expire after an
+hour. A name that matches no project exactly gets buttons for the near
+misses. Replies never hold run output, only titles, status and links.
+"""
+
+import secrets
+import sys
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from app.phone import commands
+from app.phone.commands import Command, Hub, Project
+from app.phone.links import run_link
+
+TTL_S = 3600
+MAX_PENDING = 50
+RECENT = 5
+
+
+@dataclass
+class Pending:
+    kind: str                       # task or plan
+    project: Project | None
+    words: str                      # the title (task) or goal (plan), first line
+    body: str
+    overrides: dict
+    follows: int | None = None
+    created: float = field(default_factory=time.monotonic)
+
+
+class Chat:
+    def __init__(self, client, chat_id: int, hub: Hub, hub_url: Callable[[], str]):
+        self._client, self._chat_id, self._hub, self._hub_url = client, chat_id, hub, hub_url
+        self._pending: dict[str, Pending] = {}
+        self._lock = threading.Lock()
+
+    # --- messages ---------------------------------------------------------
+
+    def on_message(self, msg: dict) -> None:
+        replied = msg.get("reply_to_message") or {}
+        reply_to = replied.get("text") if (replied.get("from") or {}).get("is_bot") else None
+        command = commands.parse(msg.get("text") or "", reply_to)
+        try:
+            self._dispatch(command)
+        except Exception as exc:        # a bug never kills the poller; the chat hears of it
+            print(f"Agent Hub: Telegram: a command failed ({type(exc).__name__}: {exc})", file=sys.stderr)
+            self._say(f"That didn't work: {type(exc).__name__}. The hub's log has more.")
+
+    def _dispatch(self, command: Command | None) -> None:
+        if command is None:
+            self._say("Send /help to see what I can do.")
+        elif command.name in ("start", "help"):
+            self._say("Agent Hub is connected.\n\n" + commands.HELP)
+        elif command.name == "unknown":
+            self._say("I don't know that command.\n\n" + commands.HELP)
+        elif command.name == "status":
+            self._say("\n".join(self._hub.status()) or "Nothing is running.")
+        elif command.name == "runs":
+            self._runs(command.words)
+        elif command.name in ("new", "plan"):
+            self._ask(command)
+        elif command.name == "followup":
+            self._follow_up(command)
+
+    def _runs(self, words: str) -> None:
+        project_id = None
+        if words:
+            project, _, near = commands.match_project(words, self._hub.projects())
+            if project is None:
+                self._say(self._no_project(words, near))
+                return
+            project_id = project.id
+        runs = self._hub.recent_runs(project_id, RECENT)
+        if not runs:
+            self._say("No runs yet.")
+            return
+        lines = []
+        for run in runs:
+            code = run.get("exit_code")
+            state = "running" if code is None else "done" if code == 0 else f"failed ({code})"
+            lines.append(f"Run {run['id']} {state}: {run['title']}\n"
+                         f"  {run.get('project_name', '')}, {run.get('agent', '')}")
+            if link := run_link(self._hub_url(), run["id"]):
+                lines.append(f"  {link}")
+        self._say("\n".join(lines))
+
+    def _ask(self, command: Command) -> None:
+        project, rest, near = commands.match_project(command.words, self._hub.projects())
+        pending = Pending(command.name if command.name == "plan" else "task", project, rest,
+                          command.body, command.overrides)
+        if project is None:
+            if not near:
+                self._say(self._no_project(command.words, near))
+                return
+            token = self._keep(pending)
+            buttons = [[(p.name, f"p:{token}:{p.id}")] for p in near] + [[("Cancel", f"c:{token}")]]
+            first = command.words.split()[0] if command.words.split() else ""
+            self._say(f'No project is called "{first}". Did you mean:', buttons)
+            return
+        self._confirm(pending)
+
+    def _follow_up(self, command: Command) -> None:
+        run = self._hub.run(command.run_id)
+        if run is None:
+            self._say(f"Run {command.run_id} is gone, so I can't follow up on it.")
+            return
+        project = next((p for p in self._hub.projects() if p.id == run["project_id"]), None)
+        if project is None:
+            self._say("That project is gone.")
+            return
+        overrides = {"type": run.get("task_type") or "code"} | command.overrides
+        self._confirm(Pending("task", project, command.words, command.body, overrides,
+                              follows=run["id"]))
+
+    def _confirm(self, pending: Pending, message_id: int | None = None, token: str | None = None) -> None:
+        """Show what would start, with Start / Cancel; or why it can't."""
+        text, error = self._preview(pending)
+        if error:
+            if token:
+                self._drop(token)
+            self._show(f"Can't start that: {error}", message_id)
+            return
+        token = token or self._keep(pending)
+        self._show(text, message_id, [[("Start", f"s:{token}"), ("Cancel", f"c:{token}")]])
+
+    def _preview(self, pending: Pending) -> tuple[str, str | None]:
+        project = pending.project
+        if pending.kind == "plan":
+            goal = "\n".join(part for part in (pending.words, pending.body) if part)
+            if not goal:
+                return "", "say what the plan is for: /plan <project> <goal>"
+            agent, error = self._hub.preview_plan(project.id)
+            short = goal if len(goal) <= 300 else goal[:299] + "…"
+            return (f"Make a plan?\nProject: {project.name}\nGoal: {short}\n"
+                    f"Planner: {agent}"), error
+        form = self._form(pending)
+        if not form["title"]:
+            return "", "give the task a title: /new <project> <title>"
+        agent, error = self._hub.preview_task(project.id, form)
+        lines = ["Start this task?", f"Project: {project.name}", f"Title: {form['title']}",
+                 f"Type: {form['type']}", f"Agent: {agent}"]
+        if pending.follows:
+            lines.append(f"Follows: run {pending.follows}")
+        if form["description"] and form["description"] != form["title"]:
+            text = form["description"]
+            lines.append(f"Description: {text if len(text) <= 300 else text[:299] + '…'}")
+        return "\n".join(lines), error
+
+    def _form(self, pending: Pending) -> dict:
+        title, description = commands.title_and_description(pending.words, pending.body)
+        overrides = pending.overrides
+        return self._hub.task_form(title, description, type=overrides.get("type", "code"),
+                                   agent=overrides.get("agent", "auto"),
+                                   follows=str(pending.follows or ""))
+
+    # --- buttons ----------------------------------------------------------
+
+    def on_button(self, callback: dict) -> None:
+        data = str(callback.get("data") or "")
+        message_id = (callback.get("message") or {}).get("message_id")
+        kind, _, rest = data.partition(":")
+        token, _, extra = rest.partition(":")
+        try:
+            notice = self._press(kind, token, extra, message_id)
+        except Exception as exc:
+            print(f"Agent Hub: Telegram: a button failed ({type(exc).__name__}: {exc})", file=sys.stderr)
+            notice = "That didn't work. The hub's log has more."
+        self._client.answer(callback.get("id", ""), notice)
+
+    def _press(self, kind: str, token: str, extra: str, message_id: int | None) -> str:
+        if kind == "c":
+            self._drop(token)
+            self._show("Cancelled.", message_id)
+            return ""
+        if kind == "p":
+            pending = self._get(token)
+            project = next((p for p in self._hub.projects() if str(p.id) == extra), None)
+            if pending is None or project is None:
+                self._show("That choice has expired. Send the command again.", message_id)
+                return ""
+            pending.project = project
+            self._confirm(pending, message_id, token)
+            return ""
+        if kind == "s":
+            pending = self._take(token)         # single-use, before anything starts
+            if pending is None:
+                return "Already started, cancelled or expired."
+            self._show(self._start(pending), message_id)
+            return ""
+        return ""
+
+    def _start(self, pending: Pending) -> str:
+        base = self._hub_url()
+        if pending.kind == "plan":
+            goal = "\n".join(part for part in (pending.words, pending.body) if part)
+            run_id, error = self._hub.start_plan(pending.project.id, goal)
+            if error:
+                return f"Not started: {error}"
+            link = run_link(base, run_id)
+            return "\n".join(part for part in (
+                f"Writing the plan (run {run_id}) for {pending.project.name}. "
+                "I'll message you when it's ready to approve.", link) if part)
+        form = self._form(pending)
+        run_id, error = self._hub.start_task(pending.project.id, form)
+        if error:
+            return f"Not started: {error}"
+        return "\n".join(part for part in (f"Started run {run_id}: {form['title']}",
+                                           run_link(base, run_id)) if part)
+
+    # --- pending confirmations --------------------------------------------
+
+    def _keep(self, pending: Pending) -> str:
+        token = secrets.token_hex(4)
+        with self._lock:
+            self._expire()
+            while len(self._pending) >= MAX_PENDING:
+                self._pending.pop(next(iter(self._pending)))
+            self._pending[token] = pending
+        return token
+
+    def _get(self, token: str) -> Pending | None:
+        with self._lock:
+            self._expire()
+            return self._pending.get(token)
+
+    def _take(self, token: str) -> Pending | None:
+        with self._lock:
+            self._expire()
+            return self._pending.pop(token, None)
+
+    def _drop(self, token: str) -> None:
+        with self._lock:
+            self._pending.pop(token, None)
+
+    def _expire(self) -> None:
+        now = time.monotonic()
+        for token in [t for t, p in self._pending.items() if now - p.created > TTL_S]:
+            del self._pending[token]
+
+    # --- sending ----------------------------------------------------------
+
+    def _say(self, text: str, buttons=None) -> None:
+        self._client.send(self._chat_id, text, buttons)
+
+    def _show(self, text: str, message_id: int | None, buttons=None) -> None:
+        """Edit the message the buttons were on, or send a new one."""
+        if message_id is None:
+            self._say(text, buttons)
+        else:
+            self._client.edit(self._chat_id, message_id, text, buttons)
+
+    @staticmethod
+    def _no_project(words: str, near: list[Project]) -> str:
+        if not words.split():
+            return "Say which project first, like: /new Sketchbook Draw a cat"
+        first = words.split()[0]
+        if near:
+            return f'No project is called "{first}". Close: {", ".join(p.name for p in near)}.'
+        return f'No project is called "{first}". Send /runs to see recent work.'

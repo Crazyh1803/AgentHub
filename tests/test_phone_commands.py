@@ -1,0 +1,367 @@
+"""PA5: bot commands, confirmations and the hub calls behind them."""
+
+import time
+from contextlib import closing
+
+import pytest
+from conftest import FakeAgent
+
+from app import main
+from app.db import connect
+from app.phone import bot, chat as chat_module, commands
+from app.phone.chat import Chat
+from app.phone.commands import Hub, Project, match_project, parse
+from app.runs import create_task, get_run, start_run
+
+BASE = "https://omen.example.ts.net"
+DAN = 42
+PROJECTS = [Project(1, "Sketchbook"), Project(2, "Mediocrity"), Project(3, "Social Posts")]
+
+
+# --- parsing ----------------------------------------------------------------
+
+def test_new_with_overrides_and_more_lines():
+    command = parse("/new Sketchbook Draw a cat agent=codex type=art\nwith a hat\nand boots")
+    assert command.name == "new"
+    assert command.words == "Sketchbook Draw a cat"
+    assert command.overrides == {"agent": "codex", "type": "art"}
+    assert command.body == "with a hat\nand boots"
+
+
+def test_command_with_the_bot_s_name_and_unknown_commands():
+    assert parse("/status@AgentH18bot").name == "status"
+    assert parse("/frobnicate").name == "unknown"
+    assert parse("hello there") is None
+
+
+def test_a_reply_to_a_run_message_is_a_follow_up():
+    command = parse("Now add a test\nfor the menu", reply_to="Run 12 finished: Add a menu\nProject: X")
+    assert (command.name, command.run_id, command.words, command.body) == (
+        "followup", 12, "Now add a test", "for the menu")
+    assert parse("thanks", reply_to="Agent Hub is connected.") is None
+    assert parse("/status", reply_to="Run 12 failed (exit code 1): x").name == "status"
+
+
+def test_project_names_match_longest_first_and_any_case():
+    project, rest, near = match_project("social posts Write a thread", PROJECTS)
+    assert project.name == "Social Posts" and rest == "Write a thread" and near == []
+    assert match_project("SKETCHBOOK cat", PROJECTS)[0].name == "Sketchbook"
+
+
+def test_a_near_miss_gives_choices_and_no_project():
+    project, rest, near = match_project("Sketchbok Draw a cat", PROJECTS)
+    assert project is None and rest == "Draw a cat" and [p.name for p in near] == ["Sketchbook"]
+    assert match_project("Zebra x", PROJECTS)[2] == []
+
+
+def test_a_long_first_line_is_cut_for_the_title_and_kept_in_the_description():
+    line = "word " * 30
+    title, description = commands.title_and_description(line.strip(), "more")
+    assert len(title) == 80 and title.endswith("…")
+    assert description.startswith(line.strip()) and description.endswith("more")
+
+
+# --- the conversation, with a fake hub and client ---------------------------
+
+class FakeClient:
+    def __init__(self):
+        self.sent, self.edits, self.answers = [], [], []
+
+    def send(self, chat_id, text, buttons=None):
+        self.sent.append((chat_id, text, buttons))
+        return len(self.sent)
+
+    def edit(self, chat_id, message_id, text, buttons=None):
+        self.edits.append((message_id, text, buttons))
+
+    def answer(self, callback_id, text=""):
+        self.answers.append(text)
+
+
+class FakeHub:
+    def __init__(self):
+        self.started, self.plans = [], []
+        self.gone, self.busy = set(), False
+        self.hub = Hub(
+            projects=lambda: [p for p in PROJECTS if p.id not in self.gone],
+            preview_task=self.preview_task, start_task=self.start_task,
+            preview_plan=lambda pid: (("claude_code", None) if pid not in self.gone
+                                      else (None, "that project is gone (deleted or moved).")),
+            start_plan=self.start_plan,
+            status=lambda: ["Run 9 running: Slow one (Sketchbook, codex)"],
+            recent_runs=lambda pid, n: [{"id": 9, "title": "Slow one", "agent": "codex",
+                                         "exit_code": None, "project_name": "Sketchbook"},
+                                        {"id": 8, "title": "Old one", "agent": "claude_code",
+                                         "exit_code": 2, "project_name": "Sketchbook"}][:n],
+            run=lambda run_id: ({"id": run_id, "title": "Add a menu", "project_id": 2,
+                                 "task_type": "docs"} if run_id == 12 else None),
+            task_form=main.task_form,
+        )
+
+    def preview_task(self, pid, form):
+        if pid in self.gone:
+            return None, "that project is gone (deleted or moved)."
+        return form["agent"] if form["agent"] != "auto" else "claude_code", (main.BUSY_ERROR if self.busy else None)
+
+    def start_task(self, pid, form):
+        if pid in self.gone:
+            return None, "that project is gone (deleted or moved)."
+        self.started.append((pid, form))
+        return 100 + len(self.started), None
+
+    def start_plan(self, pid, goal):
+        self.plans.append((pid, goal))
+        return 200, None
+
+
+@pytest.fixture
+def talk():
+    client, hub = FakeClient(), FakeHub()
+    return client, hub, Chat(client, DAN, hub.hub, lambda: BASE)
+
+
+def say(chat, text, reply_to=None):
+    msg = {"chat": {"id": DAN, "type": "private"}, "text": text}
+    if reply_to:
+        msg["reply_to_message"] = {"text": reply_to, "from": {"is_bot": True}}
+    chat.on_message(msg)
+
+
+def press(chat, data, message_id=1):
+    chat.on_button({"id": "cb", "data": data, "message": {"message_id": message_id}})
+
+
+def buttons_of(client):
+    """The callback data of the last message's buttons (sent or edited)."""
+    last = (client.edits or client.sent)[-1]
+    return [data for row in (last[-1] or []) for _, data in row]
+
+
+def test_new_asks_first_and_start_runs_it_once(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook Draw a cat\nwith a hat")
+    text = client.sent[-1][1]
+    assert "Start this task?" in text and "Project: Sketchbook" in text and "Agent: claude_code" in text
+    assert hub.started == []                    # nothing spent before Start
+    start, cancel = buttons_of(client)
+    press(chat, start)
+    press(chat, start)                          # a double press or a redelivered update
+    assert len(hub.started) == 1
+    pid, form = hub.started[0]
+    assert pid == 1 and form["title"] == "Draw a cat" and form["description"] == "with a hat"
+    assert client.edits[0][1].startswith("Started run 101: Draw a cat") and f"{BASE}/runs/101" in client.edits[0][1]
+    assert client.answers[-1] == "Already started, cancelled or expired."
+
+
+def test_cancel_starts_nothing(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook Draw a cat")
+    start, cancel = buttons_of(client)
+    press(chat, cancel)
+    press(chat, start)
+    assert hub.started == [] and client.edits[0][1] == "Cancelled."
+
+
+def test_overrides_reach_the_form(talk):
+    client, hub, chat = talk
+    say(chat, "/new Mediocrity Fix the menu type=bugfix agent=codex")
+    assert "Type: bugfix" in client.sent[-1][1] and "Agent: codex" in client.sent[-1][1]
+    press(chat, buttons_of(client)[0])
+    assert hub.started[0][1]["type"] == "bugfix" and hub.started[0][1]["agent"] == "codex"
+
+
+def test_a_near_miss_offers_buttons_then_confirms(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbok Draw a cat")
+    assert "Did you mean" in client.sent[-1][1]
+    choices = buttons_of(client)
+    press(chat, next(data for data in choices if data.endswith(":1")))
+    assert "Project: Sketchbook" in client.edits[-1][1]
+    press(chat, buttons_of(client)[0])
+    assert hub.started[0][0] == 1 and hub.started[0][1]["title"] == "Draw a cat"
+
+
+def test_no_title_or_unknown_project_is_explained(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook")
+    assert "give the task a title" in client.sent[-1][1]
+    say(chat, "/new Zebra stripes")
+    assert 'No project is called "Zebra"' in client.sent[-1][1]
+    say(chat, "/new")
+    assert "Say which project" in client.sent[-1][1]
+
+
+def test_a_busy_project_is_refused_before_any_button(talk):
+    client, hub, chat = talk
+    hub.busy = True
+    say(chat, "/new Sketchbook Draw a cat")
+    assert "already has a run in progress" in client.sent[-1][1] and client.sent[-1][2] is None
+
+
+def test_a_project_that_vanished_before_start_gets_a_reply(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook Draw a cat")
+    hub.gone.add(1)
+    press(chat, buttons_of(client)[0])
+    assert client.edits[-1][1] == "Not started: that project is gone (deleted or moved)."
+
+
+def test_plan_asks_first_then_writes_the_plan(talk):
+    client, hub, chat = talk
+    say(chat, "/plan Mediocrity A level select screen\nwith three worlds")
+    assert "Make a plan?" in client.sent[-1][1] and "Planner: claude_code" in client.sent[-1][1]
+    press(chat, buttons_of(client)[0])
+    assert hub.plans == [(2, "A level select screen\nwith three worlds")]
+    assert "Writing the plan (run 200)" in client.edits[-1][1]
+
+
+def test_a_reply_to_a_run_message_follows_up_on_that_run(talk):
+    client, hub, chat = talk
+    say(chat, "Now add a test", reply_to="Run 12 finished: Add a menu\nProject: Mediocrity")
+    text = client.sent[-1][1]
+    assert "Project: Mediocrity" in text and "Follows: run 12" in text and "Type: docs" in text
+    press(chat, buttons_of(client)[0])
+    assert hub.started[0][1]["follows"] == "12" and hub.started[0][1]["type"] == "docs"
+
+
+def test_a_reply_to_a_vanished_run_says_so(talk):
+    client, hub, chat = talk
+    say(chat, "again", reply_to="Run 5 failed (exit code 1): x")
+    assert "Run 5 is gone" in client.sent[-1][1] and hub.started == []
+
+
+def test_status_runs_and_help(talk):
+    client, hub, chat = talk
+    say(chat, "/status")
+    assert client.sent[-1][1] == "Run 9 running: Slow one (Sketchbook, codex)"
+    say(chat, "/runs")
+    text = client.sent[-1][1]
+    assert "Run 9 running: Slow one" in text and "Run 8 failed (2): Old one" in text and f"{BASE}/runs/9" in text
+    say(chat, "/help")
+    assert "/new <project> <title>" in client.sent[-1][1]
+    say(chat, "hello")
+    assert "/help" in client.sent[-1][1]
+
+
+def test_a_confirmation_expires(talk, monkeypatch):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook Draw a cat")
+    start = buttons_of(client)[0]
+    later = time.monotonic() + chat_module.TTL_S + 1
+    monkeypatch.setattr(chat_module.time, "monotonic", lambda: later)
+    press(chat, start)
+    assert hub.started == []
+
+
+def test_a_command_that_crashes_answers_instead_of_killing_the_poller(talk):
+    client, hub, chat = talk
+    hub.hub.status = lambda: 1 / 0
+    say(chat, "/status")
+    assert "didn't work: ZeroDivisionError" in client.sent[-1][1]
+
+
+# --- only Dan's chat --------------------------------------------------------
+
+def test_buttons_from_another_chat_are_ignored(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook Draw a cat")
+    start = buttons_of(client)[0]
+    poller = bot.Bot(client, DAN, chat)
+    poller.handle({"callback_query": {"id": "x", "data": start, "from": {"id": 555},
+                                      "message": {"message_id": 1, "chat": {"id": 555, "type": "private"}}}})
+    poller.handle({"callback_query": {"id": "x", "data": start, "from": {"id": DAN},
+                                      "message": {"message_id": 1, "chat": {"id": -100, "type": "group"}}}})
+    assert hub.started == []
+    poller.handle({"callback_query": {"id": "x", "data": start, "from": {"id": DAN},
+                                      "message": {"message_id": 1, "chat": {"id": DAN, "type": "private"}}}})
+    assert len(hub.started) == 1
+
+
+def test_commands_from_another_chat_are_ignored(talk):
+    client, hub, chat = talk
+    poller = bot.Bot(client, DAN, chat)
+    poller.handle({"message": {"chat": {"id": 555, "type": "private"}, "text": "/new Sketchbook x"}})
+    poller.handle({"message": {"chat": {"id": DAN, "type": "group"}, "text": "/new Sketchbook x"}})
+    assert client.sent == []
+
+
+# --- the real hub functions behind the bot ----------------------------------
+
+@pytest.fixture
+def hub(client, settings, monkeypatch):
+    monkeypatch.setattr(main, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    return main.phone_hub()
+
+
+def wait_for_run(settings, run_id):
+    for _ in range(200):
+        with closing(connect(settings.db_path)) as conn:
+            run = get_run(conn, run_id)
+        if run["exit_code"] is not None:
+            return run
+        time.sleep(0.05)
+    raise AssertionError("the run never finished")
+
+
+def test_the_hub_starts_a_task_like_the_web_form(hub, settings):
+    assert [p.name for p in hub.projects()] == ["MyGame"]
+    form = main.task_form("Say hello", type="docs")
+    assert hub.preview_task(1, form) == ("claude_code", None)
+    run_id, error = hub.start_task(1, form)
+    assert error is None
+    run = wait_for_run(settings, run_id)
+    assert run["title"] == "Say hello" and run["exit_code"] == 0
+    assert hub.run(run_id)["project_id"] == 1
+    assert hub.recent_runs(1, 5)[0]["id"] == run_id
+
+
+def test_the_hub_refuses_a_busy_project_and_shows_it_in_status(hub, settings):
+    with closing(connect(settings.db_path)) as conn:
+        start_run(conn, create_task(conn, 1, "Slow one", "", "code", "auto"), "claude_code")
+    assert hub.preview_task(1, main.task_form("Another"))[1] == main.BUSY_ERROR
+    assert hub.start_task(1, main.task_form("Another")) == (None, main.BUSY_ERROR)
+    assert hub.preview_plan(1) == (None, main.BUSY_ERROR)
+    assert hub.status() == ["Run 1 running: Slow one (MyGame, claude_code)"]
+
+
+def test_the_hub_says_a_vanished_project_is_gone(hub):
+    assert hub.preview_task(99, main.task_form("x")) == (None, main.PROJECT_GONE)
+    assert hub.start_task(99, main.task_form("x")) == (None, main.PROJECT_GONE)
+    assert hub.start_plan(99, "a goal") == (None, main.PROJECT_GONE)
+
+
+def test_the_hub_never_runs_the_installer(hub, monkeypatch):
+    class Installer:
+        in_plans = False
+    monkeypatch.setattr(main, "tools", {"installer": Installer()})
+    form = main.task_form("Install", agent="installer")
+    assert "runs only from the hub's own pages" in hub.preview_task(1, form)[1]
+    assert hub.start_task(1, form)[0] is None
+
+
+def test_the_client_sends_buttons_edits_and_answers():
+    import io
+    import json
+    from app.phone.telegram import Telegram
+    calls = []
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def opener(request, timeout):
+        calls.append((request.full_url.rsplit("/", 1)[1], json.loads(request.data)))
+        return Response(b'{"ok":true,"result":{"message_id":77}}')
+    client = Telegram("1:x", opener=opener)
+    assert client.send(DAN, "Start?", [[("Start", "s:ab"), ("Cancel", "c:ab")]]) == 77
+    client.edit(DAN, 77, "Cancelled.")
+    client.answer("cb1", "ok")
+    (send, params), (edit, edited), (answer, answered) = calls
+    assert params["reply_markup"] == {"inline_keyboard": [[{"text": "Start", "callback_data": "s:ab"},
+                                                           {"text": "Cancel", "callback_data": "c:ab"}]]}
+    assert edit == "editMessageText" and edited["reply_markup"] == {"inline_keyboard": []}
+    assert answer == "answerCallbackQuery" and answered["callback_query_id"] == "cb1"

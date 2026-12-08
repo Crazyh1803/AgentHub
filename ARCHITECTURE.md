@@ -1956,7 +1956,21 @@ code calls `emit()` and nothing happens unless someone listens.
   `retry_after`); a refused token (401/403/404) stops the bot. The lifespan
   calls the function `start()` returns, which unsubscribes and ends both
   threads.
-Deleting `app/phone/` and its one line in the lifespan removes the bot.
+**Bot commands (PA5).** `app/phone/commands.py` parses messages
+(`/status`, `/runs`, `/new`, `/plan`, a reply to a run message) and matches
+project names (longest exact prefix of words, any case; else `difflib` near
+misses). `Hub` lists what the bot may do; `main.phone_hub()` fills it with
+the web's own functions: `_plan_task()` for the preview, `_start_task()`
+and `start_planner()` with a thread scheduler (`_Threads`), `_busy()`, and
+a 404 turned into "that project is gone". Tools the web keeps to its own
+pages (`in_plans` false, the installer) are refused. `app/phone/chat.py`
+holds the conversation: a preview with Start / Cancel, kept under a random
+token for an hour; Start pops it under a lock before anything starts, so
+it works once. `Bot` passes only Dan's private chat to it, and a button
+counts only when both its message's chat and its presser are Dan.
+
+Deleting `app/phone/`, the phone section of `main.py` (`phone_hub()`, its
+import) and the lifespan line removes the bot.
 
 ## Themes
 

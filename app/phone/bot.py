@@ -5,7 +5,8 @@ telegram.example.yaml) exists with a token. Only one private chat counts:
 `chat_id`. Groups and channels are ignored. Until `chat_id` is set, a
 /start in a private chat replies with that chat's id, once, so Dan can copy
 it into the file; after that, every other chat is ignored and logged.
-PA4 only sends; commands come in PA5.
+Dan's own chat gets the commands of app/phone/chat.py (PA5) when the hub
+passes a `Hub`; button presses count only from that chat too.
 """
 
 import sys
@@ -18,6 +19,8 @@ from pathlib import Path
 import yaml
 
 from app import events
+from app.phone.chat import Chat
+from app.phone.commands import Hub
 from app.phone.notify import KINDS, Notifier
 from app.phone.telegram import Telegram, TelegramError
 from app.settings import ROOT
@@ -60,20 +63,25 @@ def load_config(path: Path | None = None) -> BotConfig | None:
 class Bot:
     """Reads updates and answers the chat check. `client` is a Telegram."""
 
-    def __init__(self, client, chat_id: int):
-        self._client, self._chat_id = client, chat_id
+    def __init__(self, client, chat_id: int, chat: Chat | None = None):
+        self._client, self._chat_id, self._chat = client, chat_id, chat
         self._offset = 0
         self.stopped = threading.Event()
         self._told: set[int] = set()       # chats already given their id
 
     def handle(self, update: dict) -> None:
+        if "callback_query" in update:
+            self._button(update["callback_query"])
+            return
         msg = update.get("message") or {}
         chat = msg.get("chat") or {}
         if chat.get("type") != "private":
             return
         chat_id, text = chat.get("id"), (msg.get("text") or "").strip()
         if self._chat_id and chat_id == self._chat_id:
-            if text.startswith("/start"):
+            if self._chat is not None:
+                self._chat.on_message(msg)
+            elif text.startswith("/start"):
                 self._client.send(chat_id, "Agent Hub is connected. You'll get a message when a "
                                            "run finishes or a plan needs you.")
             return
@@ -82,6 +90,16 @@ class Bot:
             self._client.send(chat_id, f"This chat's id is {chat_id}. Put it in "
                                        "config/telegram.local.yaml as chat_id, then restart the hub.")
             self._told.add(chat_id)          # only once it was sent
+
+    def _button(self, callback: dict) -> None:
+        """A pressed button counts only on a message in Dan's private chat."""
+        chat = (callback.get("message") or {}).get("chat") or {}
+        if (self._chat is None or not self._chat_id or chat.get("type") != "private"
+                or chat.get("id") != self._chat_id
+                or (callback.get("from") or {}).get("id") != self._chat_id):
+            print(f"Agent Hub: Telegram: ignored a button from chat {chat.get('id')}", file=sys.stderr)
+            return
+        self._chat.on_button(callback)
 
     def poll_once(self, wait_s: int = WAIT_S) -> None:
         for update in self._client.updates(self._offset, wait_s):
@@ -114,7 +132,8 @@ class Bot:
                 backoff = min(backoff * 2, MAX_BACKOFF_S)
 
 
-def start(hub_url: Callable[[], str], path: Path | None = None) -> Callable[[], None] | None:
+def start(hub_url: Callable[[], str], path: Path | None = None,
+          hub: Hub | None = None) -> Callable[[], None] | None:
     """Start the bot and its notifier if configured; a function that stops
     them (for the lifespan's end), or None."""
     config = load_config(path)
@@ -124,7 +143,8 @@ def start(hub_url: Callable[[], str], path: Path | None = None) -> Callable[[], 
     notifier = Notifier(client, config.chat_id, config.notify, hub_url)
     events.subscribe(notifier)
     notifier.start()
-    poller = Bot(client, config.chat_id)
+    chat = Chat(client, config.chat_id, hub, hub_url) if hub and config.chat_id else None
+    poller = Bot(client, config.chat_id, chat)
     threading.Thread(target=poller.run_forever, daemon=True, name="telegram-poll").start()
     state = "on" if config.chat_id else "waiting for /start to learn your chat id"
     print(f"Agent Hub: Telegram bot {state}", file=sys.stderr)
