@@ -1,0 +1,123 @@
+from contextlib import closing
+
+import pytest
+
+from app import workbench
+from app.db import connect, init_db
+
+TYPES = {"game": {"name": "game"}, "ideas": {"name": "ideas", "standing": True}}
+
+
+@pytest.fixture
+def conn(tmp_path):
+    with closing(connect(tmp_path / "hub.db")) as conn:
+        init_db(conn)
+        yield conn
+
+
+def add(conn, name, status="parked", type="game"):
+    cursor = conn.execute(
+        "INSERT INTO projects (name, type, status, path, created_at) VALUES (?, ?, ?, ?, ?)",
+        (name, type, status, f"C:/p/{name}", "2026-12-08T00:00:00+00:00"),
+    )
+    conn.commit()
+    return cursor.lastrowid
+
+
+def status(conn, project_id):
+    return conn.execute("SELECT status FROM projects WHERE id = ?", (project_id,)).fetchone()[0]
+
+
+def test_load_cap_reads_the_file_and_falls_back_to_three(tmp_path):
+    path = tmp_path / "workbench.yaml"
+    assert workbench.load_cap(path) == 3                  # missing
+    path.write_text("cap: 5\n", encoding="utf-8")
+    assert workbench.load_cap(path) == 5
+    for bad in ("cap: 0\n", "cap: lots\n", "- a list\n"):
+        path.write_text(bad, encoding="utf-8")
+        assert workbench.load_cap(path) == 3
+
+
+def test_board_sorts_projects_into_buckets_and_leaves_out_standing_ones(conn):
+    add(conn, "A", "workbench")
+    add(conn, "B", "ice")
+    add(conn, "C", "active")             # an old status shows as Parked
+    add(conn, "Ideas", "parked", type="ideas")
+    columns = {c["key"]: [i["name"] for i in c["items"]] for c in workbench.board(conn, TYPES)}
+    assert columns == {"workbench": ["A"], "parked": ["C"], "ice": ["B"], "live": []}
+
+
+def test_moving_onto_a_full_workbench_needs_a_swap(conn):
+    on = [add(conn, name, "workbench") for name in ("A", "B")]
+    newcomer = add(conn, "C", "ice")
+    with pytest.raises(workbench.WorkbenchFull):
+        workbench.move(conn, newcomer, "workbench", cap=2)
+    assert status(conn, newcomer) == "ice"
+    workbench.move(conn, newcomer, "workbench", cap=2, swap_with=on[0])
+    assert (status(conn, newcomer), status(conn, on[0])) == ("workbench", "ice")
+
+
+def test_swap_must_name_a_workbench_project_and_bucket_must_exist(conn):
+    add(conn, "A", "workbench")
+    other = add(conn, "B", "live")
+    newcomer = add(conn, "C")
+    with pytest.raises(ValueError):
+        workbench.move(conn, newcomer, "workbench", cap=1, swap_with=other)
+    with pytest.raises(ValueError):
+        workbench.move(conn, newcomer, "attic", cap=1)
+    assert status(conn, newcomer) == "parked"
+
+
+def test_moving_between_other_buckets_ignores_the_cap(conn):
+    add(conn, "A", "workbench")
+    project = add(conn, "B")
+    workbench.move(conn, project, "live", cap=1)
+    assert status(conn, project) == "live"
+
+
+def test_save_note_trims_and_keeps_the_next_action_on_one_line(conn):
+    project = add(conn, "A")
+    assert workbench.save_note(conn, project, "next_action", "  test-fit\n the  ring ") == "test-fit the ring"
+    assert workbench.save_note(conn, project, "breadcrumb", "x" * 3000) == "x" * 2000
+    with pytest.raises(ValueError):
+        workbench.save_note(conn, project, "name", "hacked")
+    with pytest.raises(LookupError):
+        workbench.save_note(conn, 999, "breadcrumb", "x")
+
+
+@pytest.fixture
+def cap_two(tmp_path, monkeypatch):
+    path = tmp_path / "workbench.yaml"
+    path.write_text("cap: 2\n", encoding="utf-8")
+    monkeypatch.setattr(workbench, "CONFIG_FILE", path)
+    monkeypatch.setattr(workbench.load_cap, "__defaults__", (path,))
+
+
+def test_home_page_shows_the_board_with_the_new_project_parked(client):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    page = client.get("/").text
+    assert 'id="workbench"' in page
+    assert "0/3" in page
+    assert "To Workbench" in page
+
+
+def test_full_workbench_asks_which_project_to_swap_out(client, settings, cap_two):
+    with closing(connect(settings.db_path)) as conn:
+        ids = [add(conn, name, status) for name, status in
+               (("A", "workbench"), ("B", "workbench"), ("C", "parked"))]
+    board = client.post(f"/projects/{ids[2]}/bucket", data={"bucket": "workbench"}).text
+    assert "Which one makes room for <strong>C</strong>" in board
+    assert "Swap out A" in board and "Swap out B" in board
+    client.post(f"/projects/{ids[2]}/bucket", data={"bucket": "workbench", "swap_with": str(ids[1])})
+    with closing(connect(settings.db_path)) as conn:
+        assert (status(conn, ids[2]), status(conn, ids[1])) == ("workbench", "parked")
+
+
+def test_note_route_saves_and_refuses_other_fields(client, settings):
+    with closing(connect(settings.db_path)) as conn:
+        project = add(conn, "A")
+    response = client.post(f"/projects/{project}/note", data={"field": "next_action", "text": "Glue base"})
+    assert "Saved" in response.text
+    assert client.post(f"/projects/{project}/note", data={"field": "path", "text": "x"}).status_code == 400
+    assert client.post("/projects/999/note", data={"field": "breadcrumb", "text": "x"}).status_code == 404
+    assert 'value="Glue base"' in client.get("/").text

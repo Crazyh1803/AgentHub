@@ -72,7 +72,7 @@ def test_project_is_a_git_repo_with_one_clean_commit(conn, settings):
 def test_project_row_is_recorded(conn, settings):
     folder = create_project(conn, settings.projects_root, TYPES["game"], "  MyGame  ")
     (row,) = list_projects(conn)
-    assert (row["name"], row["type"], row["status"]) == ("MyGame", "game", "active")
+    assert (row["name"], row["type"], row["status"]) == ("MyGame", "game", "parked")
     assert row["path"] == str(folder)
 
 

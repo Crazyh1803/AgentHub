@@ -76,6 +76,7 @@ agent-hub/
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project
+    workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
     gitops.py        # (added, GH1) local git for the Git panel: branches, merge into main (GH2)
     github.py        # (added, GH3) GitHub through gh: link or create the repo, push, pull, secret guard
@@ -128,6 +129,7 @@ agent-hub/
     gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
+    workbench.yaml   # (added, W1 2026-12-08) how many projects the Workbench holds (cap)
     access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
     recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
     tool_catalog.yaml  # (added, 2026-12-03, G2) per capability: free tools to install, paid ones as advice
@@ -137,7 +139,8 @@ agent-hub/
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
-      index.html     # home page: recent runs, then the add-project forms
+      index.html     # home page: the workbench board (W1), the add-project forms, then recent runs
+      _workbench.html, _workbench_notes.html  # (added, W1) the board and a card's notes
       project.html   # one project: title bar, What next? (plan or task), tabs Plans/Run log/Assets (L4)/Git (GH1)
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
@@ -228,7 +231,7 @@ run in progress cannot be deleted.
 
 | Table | Columns |
 | --- | --- |
-| `projects` | `id`, `name` (unique), `type`, `status` (default `active`), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows) |
+| `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`) |
 | `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
 | `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `command` (tool runs: the command line the hub ran; NULL for agents) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
@@ -2035,7 +2038,8 @@ beside the content (above it in windows narrower than 48rem).
   is a class on `<html>`, kept in the browser's `localStorage` (not the
   database); `base.html` applies it before the page draws.
 
-*(added)* With the sidebar listing the projects, the home page no longer has
+*(added)* (Since W1 the home page opens with the Workbench board; see that
+section. What follows is below it.) With the sidebar listing the projects, the home page no longer has
 a projects table. It shows the 10 latest runs across all projects
 (`recent_runs()`), each linking to its run and its project. Above them, two
 buttons open the add-project forms as pop-up dialogs; the sidebar's `+`
@@ -2044,6 +2048,29 @@ an error opens again (`data-reopen`). While any of those runs is still
 going, the list reloads itself from `GET /runs/recent` every 3 s. Adding a
 project shows a link to it. Optional theme variables: `--backdrop` (behind
 a dialog) and `--add-icon` (the sidebar's `+`).
+
+## Workbench board *(added, W1, Dan 2026-12-08)*
+
+The home page opens with a board (`.ai/plans/workbench-home.md`, from Dan's
+"Workbench OS" design). Still five concepts: a bucket is a project's `status`,
+the notes are project columns.
+
+- **Buckets** (`app/workbench.py`, `BUCKETS`): Workbench, Parked, On ice, Live.
+  Any other status (the old `active`) shows as Parked. Standing projects
+  (Ideas, Sketchbook) are not on the board. Cards are most recently active first.
+- **Cap:** `config/workbench.yaml` `cap` (default 3, read at each use).
+  `POST /projects/<id>/bucket` (`bucket`, optional `swap_with`) moves a card and
+  returns `_workbench.html`. Onto a full Workbench it raises `WorkbenchFull`
+  and the board comes back asking which Workbench project makes room; that one
+  takes the newcomer's old bucket. The other buckets have no cap.
+- **Notes:** each card has Next 15 minutes (one line, 200 characters) and a
+  Breadcrumb (2000). They save on change (blur) or Ctrl+Enter to
+  `POST /projects/<id>/note` (`field`, `text`), which returns a fading
+  "Saved". Workbench cards show them open, other cards behind Notes. These are
+  Dan's words; STATE.md's Next stays the agents' section.
+- The board reloads from `GET /workbench` on the `projects-changed` event, so a
+  new project appears (in Parked) without a page reload. Recent runs move
+  below the add-project buttons.
 
 ## Closing with the browser *(added)*
 

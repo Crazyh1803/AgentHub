@@ -1,0 +1,66 @@
+{# The workbench board (W1): Workbench on the left, the other buckets beside it. #}
+<section id="workbench" hx-get="/workbench" hx-trigger="projects-changed from:body" hx-swap="outerHTML">
+  <div class="row">
+    <h2>Workbench <span class="muted">{{ on_workbench }}/{{ cap }}</span></h2>
+  </div>
+
+  {% if board_error %}<p class="error" role="alert">{{ board_error }}</p>{% endif %}
+
+  {% if swap %}
+  <div class="panel swap" role="alert">
+    <p>The Workbench holds {{ cap }}. Which one makes room for <strong>{{ swap.name }}</strong>?
+      <span class="muted">It goes where {{ swap.name }} was.</span></p>
+    <div class="actions">
+      {% for option in swap.options %}
+      <button type="button" hx-post="/projects/{{ swap.id }}/bucket" hx-target="#workbench" hx-swap="outerHTML"
+              hx-vals='{"bucket": "workbench", "swap_with": "{{ option.id }}"}'>Swap out {{ option.name }}</button>
+      {% endfor %}
+      <button type="button" class="quiet" hx-get="/workbench" hx-target="#workbench" hx-swap="outerHTML">Cancel</button>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="board">
+    {% for column in columns %}
+    {% if loop.first %}<div class="bucket bucket-workbench">{% elif loop.index == 2 %}<div class="bucket-side">{% endif %}
+      <section class="bucket-col" aria-labelledby="bucket-{{ column.key }}">
+        {% if not loop.first %}<h3 id="bucket-{{ column.key }}">{{ column.label }} <span class="muted">{{ column["items"]|length }}</span></h3>
+        {% else %}<h3 id="bucket-{{ column.key }}" class="visually-hidden">{{ column.label }}</h3>{% endif %}
+        {% for item in column["items"] %}
+        <article class="card panel">
+          <div class="row">
+            <a href="/projects/{{ item.id }}"><strong>{{ item.name }}</strong></a>
+            <span class="muted">{{ item.type }}
+              {% if item.state in ("running", "failed") %}
+              <span class="dot {{ item.state }}" role="img"
+                    aria-label="{{ 'Run in progress' if item.state == 'running' else 'Last run failed' }}"
+                    title="{{ 'Run in progress' if item.state == 'running' else 'Last run failed' }}"></span>
+              {% endif %}
+            </span>
+          </div>
+          {% if column.key == "workbench" %}
+          {% include "_workbench_notes.html" %}
+          {% else %}
+          {% if item.next_action %}<p class="next-line"><span class="muted">Next:</span> {{ item.next_action }}</p>{% endif %}
+          <details>
+            <summary class="muted">Notes</summary>
+            {% include "_workbench_notes.html" %}
+          </details>
+          {% endif %}
+          <div class="actions move">
+            {% for key, label in buckets if key != column.key %}
+            <button type="button" class="quiet" hx-post="/projects/{{ item.id }}/bucket"
+                    hx-target="#workbench" hx-swap="outerHTML" hx-vals='{"bucket": "{{ key }}"}'>
+              {% if key == "workbench" and on_workbench >= cap %}Swap onto {{ label }}{% else %}To {{ label }}{% endif %}
+            </button>
+            {% endfor %}
+          </div>
+        </article>
+        {% else %}
+        <p class="muted">{% if column.key == "workbench" %}Nothing on the Workbench. Bring up to {{ cap }} projects here from the other lists.{% else %}None.{% endif %}</p>
+        {% endfor %}
+      </section>
+    {% if loop.first or loop.last %}</div>{% endif %}
+    {% endfor %}
+  </div>
+</section>

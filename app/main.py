@@ -32,6 +32,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
+from app import workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -184,10 +185,69 @@ app.mount("/themes", StaticFiles(directory=THEMES_DIR), name="themes")
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request) -> HTMLResponse:
-    """Home: the latest runs across all projects, then the forms to add one."""
+    """Home: the workbench board, the forms to add a project, then the
+    latest runs across all projects."""
     with closing(connect(settings.db_path)) as conn:
-        context = _projects_context(conn) | {"recent": recent_runs(conn)}
+        context = (_projects_context(conn) | {"recent": recent_runs(conn)}
+                   | _workbench_context(conn))
     return _page(request, "index.html", context)
+
+
+def _workbench_context(conn, swap: dict | None = None, error: str | None = None) -> dict:
+    """The board's columns; `swap` is a project waiting to come onto a full
+    Workbench, shown with the Workbench projects it could swap with."""
+    cap = workbench.load_cap()
+    columns = workbench.board(conn, load_types(TYPES_DIR))
+    return {"columns": columns, "cap": cap, "buckets": workbench.BUCKETS,
+            "on_workbench": len(columns[0]["items"]), "swap": swap, "board_error": error}
+
+
+def _workbench_fragment(request: Request, swap: dict | None = None,
+                        error: str | None = None) -> HTMLResponse:
+    with closing(connect(settings.db_path)) as conn:
+        context = _workbench_context(conn, swap, error)
+    return templates.TemplateResponse(request, "_workbench.html", context)
+
+
+@app.get("/workbench", response_class=HTMLResponse)
+def workbench_board(request: Request) -> HTMLResponse:
+    """The board alone; it reloads itself when a project is added."""
+    return _workbench_fragment(request)
+
+
+@app.post("/projects/{project_id}/bucket", response_class=HTMLResponse)
+def move_project(
+    request: Request, project_id: int, bucket: str = Form(...), swap_with: str = Form("")
+) -> HTMLResponse:
+    """Move a project to another bucket, then return the board. Onto a full
+    Workbench, the board comes back asking which project to swap out."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        try:
+            workbench.move(conn, project_id, bucket, workbench.load_cap(),
+                           int(swap_with) if swap_with.isdigit() else None)
+        except workbench.WorkbenchFull:
+            swap = {"id": project_id, "name": project["name"],
+                    "options": [dict(r) for r in workbench.on_workbench(conn)]}
+            return _workbench_fragment(request, swap=swap)
+        except ValueError as error:
+            return _workbench_fragment(request, error=str(error))
+    return _workbench_fragment(request)
+
+
+@app.post("/projects/{project_id}/note", response_class=HTMLResponse)
+def save_project_note(
+    project_id: int, field: str = Form(...), text: str = Form("")
+) -> HTMLResponse:
+    """Save a card's next action or breadcrumb as Dan types (on blur or
+    Ctrl+Enter). Returns the small "Saved" flash."""
+    with closing(connect(settings.db_path)) as conn:
+        _project_or_404(conn, project_id)
+        try:
+            workbench.save_note(conn, project_id, field, text)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error))
+    return HTMLResponse('<span class="saved" role="status">Saved</span>')
 
 
 @app.get("/runs/recent", response_class=HTMLResponse)

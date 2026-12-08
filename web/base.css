@@ -1156,3 +1156,83 @@ form.git-new {
     max-width: 100%;
   }
 }
+
+/* Workbench board on the home page (W1): Workbench left, other buckets beside it. */
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.bucket-col h3 {
+  margin: 0 0 0.75rem;
+}
+
+.bucket-side .bucket-col + .bucket-col {
+  margin-top: 1.5rem;
+}
+
+.card {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 1rem;
+  border-left: 3px solid var(--muted);
+}
+
+.bucket-workbench .card {
+  border-left-color: var(--accent);
+}
+
+.card p,
+.card details {
+  margin: 0;
+}
+
+.card .move {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.card .move button {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.85em;
+}
+
+.note input,
+.note textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.saved {
+  color: var(--muted);
+  animation: saved-fade 2s ease-out forwards;
+}
+
+@keyframes saved-fade {
+  0%, 60% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (max-width: 48rem) {
+  .board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .saved {
+    animation: none;
+  }
+}

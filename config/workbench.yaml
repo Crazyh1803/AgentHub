@@ -1,0 +1,2 @@
+# The workbench board on the home page. Read at each use; no restart needed.
+cap: 3        # how many projects the Workbench holds at once
