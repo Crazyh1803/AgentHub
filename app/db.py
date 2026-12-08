@@ -97,6 +97,8 @@ ADDED_COLUMNS = [
     # Workbench (W3): a Live project's check-in interval and last check.
     ("projects", "check_days", "INTEGER"),
     ("projects", "checked_at", "TEXT"),
+    # Workbench (W5): 1 = a folder the board only watches (app/watch.py).
+    ("projects", "watch_only", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 

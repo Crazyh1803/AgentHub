@@ -298,6 +298,8 @@ def delete_project(
     if project is None:
         raise ProjectError("That project does not exist.")
     folder = Path(project["path"])
+    if remove_folder and project["watch_only"]:
+        raise ProjectError("This folder is only watched: the hub never deletes it.")
     if remove_folder and folder.exists():
         if not folder.resolve().is_relative_to(projects_root.resolve()):
             raise ProjectError(

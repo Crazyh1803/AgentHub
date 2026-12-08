@@ -79,6 +79,8 @@ agent-hub/
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
     opener.py        # (added, W4) open a project's folder in Files, VS Code or a terminal
+    watch.py         # (added, W5) watch-only projects: add, Make it a hub project, the POST guard
+    discover.py      # (added, W5) the Discover drawer: folders under the scan roots, unmapped GitHub repos
     gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
     gitops.py        # (added, GH1) local git for the Git panel: branches, merge into main (GH2)
     github.py        # (added, GH3) GitHub through gh: link or create the repo, push, pull, secret guard
@@ -131,7 +133,7 @@ agent-hub/
     gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
-    workbench.yaml   # (added, W1 2026-12-08) how many projects the Workbench holds (cap); W3: check-in intervals offered
+    workbench.yaml   # (added, W1 2026-12-08) how many projects the Workbench holds (cap); W3: check-in intervals offered; W5: scan_roots
     access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
     recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
     tool_catalog.yaml  # (added, 2026-12-03, G2) per capability: free tools to install, paid ones as advice
@@ -146,6 +148,7 @@ agent-hub/
       _parking_ideas.html, _next_line.html    # (added, W2/W1) the Parking lot's ideas, a collapsed card's Next line
       _squirrel.html, _checkin.html           # (added, W2/W3) the Squirrel bar, a Live card's check-in
       _folder_health.html                     # (added, W4) a card's folder line and open-in buttons
+      _discover.html, _scan_roots.html, _watch_only.html  # (added, W5) the drawer, Settings' roots, a watched folder's page
       project.html   # one project: title bar, What next? (plan or task), tabs Plans/Run log/Assets (L4)/Git (GH1)
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
@@ -236,7 +239,7 @@ run in progress cannot be deleted.
 
 | Table | Columns |
 | --- | --- |
-| `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`), `check_days` (W3: check-in interval in days, NULL: none), `checked_at` (W3: last check, UTC) |
+| `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`), `check_days` (W3: check-in interval in days, NULL: none), `checked_at` (W3: last check, UTC), `watch_only` (W5: 0/1, a folder the hub only watches) |
 | `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
 | `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `command` (tool runs: the command line the hub ran; NULL for agents) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
@@ -2128,6 +2131,37 @@ the notes are project columns.
   folder with `;`, which wt reads as a command separator) a new PowerShell console
   (`launch.start_console()`: `launch.py` is where windows meant to be seen start). VS Code's button hides when it is not installed. From
   the phone these open on the laptop.
+- **Watch-only projects** *(W5, `app/watch.py`)*: a projects row with
+  `watch_only = 1` for a folder Dan wants on the board without making it a
+  hub project. The hub writes nothing into it and never deletes it
+  (`delete_project()` refuses the folder; Settings offers only "forget").
+  `watch.Guard`, a middleware, answers 409 to every
+  `POST /projects/<id>/<action>` on one except the board's own (`ALLOWED`:
+  bucket, note, cadence, checked, open, pin, delete, adopt), so no route can
+  write there by mistake; `_start_task()` and `start_planner()` refuse it too
+  (the phone calls them directly) and the phone and Send to project don't
+  list it. Its page shows only `_watch_only.html`: **Make it a hub project**
+  (`POST .../adopt`, `watch.adopt()`) deletes the row, runs the ordinary
+  `import_project()` on the folder and copies the board fields (bucket,
+  notes, check-ins, pin) to the new row; on failure the watched row comes
+  back. Cards say "watched".
+- **Discover drawer** *(W5, `app/discover.py`)*: a `<details>` under the board,
+  loaded on first open (`GET /discover`). Folders straight under the scan
+  roots that aren't projects (no hidden, build or `*.worktrees` folders), each
+  with Watch (type guessed from its name, bucket). `POST /discover/watch`
+  accepts only a folder the drawer itself offers. GitHub repos come from
+  `gh repo list` (owner from `config/github.yaml`, archived left out), minus
+  any repo a project or found folder has as its origin (read from
+  `.git/config`, no git run). **Clone and watch** (`POST /discover/clone`)
+  runs `gh repo clone` into a new folder under a scan root and watches it;
+  **Park as idea** captures `GitHub: owner/name` into Ideas. If gh is
+  missing or signed out the drawer says so and still lists folders. A change
+  answers `HX-Trigger: projects-changed`, so the board and sidebar reload.
+- **Scan roots** *(W5)*: `config/workbench.yaml` `scan_roots` (default
+  `~/Coding`, `~/AgentHubProjects`), edited in Settings > General
+  (`_scan_roots.html`, `POST /settings/scan-roots/add|remove`):
+  `discover.save_roots()` rewrites only that one line. A root must be an
+  existing absolute folder.
 - The board reloads from `GET /workbench` on the `projects-changed` event, so a
   new project appears (in Parked) without a page reload. Recent runs move
   below the add-project buttons.

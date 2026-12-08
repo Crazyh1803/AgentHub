@@ -36,7 +36,7 @@
         <article class="card panel">
           <div class="row">
             <a href="/projects/{{ item.id }}"><strong>{{ item.name }}</strong></a>
-            <span class="muted">{{ item.type }}
+            <span class="muted">{{ item.type }}{% if item.watch_only %} · <span title="The hub only watches this folder">watched</span>{% endif %}
               {% if item.state in ("running", "failed") %}
               <span class="dot {{ item.state }}" role="img"
                     aria-label="{{ 'Run in progress' if item.state == 'running' else 'Last run failed' }}"

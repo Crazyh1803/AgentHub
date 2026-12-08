@@ -2,6 +2,12 @@
 {% block content %}
 {% include "_squirrel.html" %}
 {% include "_workbench.html" %}
+<details id="discover" class="panel">
+  <summary><h2>Discover</h2> <span class="muted">folders and GitHub repos not on the board yet</span></summary>
+  <div id="discover-body" hx-get="/discover" hx-trigger="toggle once from:#discover" hx-swap="outerHTML">
+    <p class="muted">Looking…</p>
+  </div>
+</details>
 {% include "_projects.html" %}
 {% include "_recent_runs.html" %}
 {% endblock %}

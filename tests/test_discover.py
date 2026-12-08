@@ -1,0 +1,236 @@
+import json
+import subprocess
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from app import discover, github, main, watch
+from app.db import connect, init_db
+from app.projects import ProjectError, delete_project
+
+GAME = {"name": "game", "label": "Game", "folders": ["src"]}
+
+
+@pytest.fixture
+def conn(tmp_path):
+    with closing(connect(tmp_path / "hub.db")) as conn:
+        init_db(conn)
+        yield conn
+
+
+def folder_with_files(path: Path) -> Path:
+    path.mkdir(parents=True)
+    (path / "main.scad").write_text("cube(1);", encoding="utf-8")
+    return path
+
+
+def snapshot(folder: Path) -> list[str]:
+    return sorted(str(p.relative_to(folder)) for p in folder.rglob("*"))
+
+
+# Watch-only projects.
+
+def test_watching_a_folder_adds_a_row_and_writes_nothing(conn, tmp_path):
+    folder = folder_with_files(tmp_path / "Coin Display")
+    before = snapshot(folder)
+    project = watch.add(conn, str(folder), "", "game", "ice")
+    row = conn.execute("SELECT * FROM projects WHERE id = ?", (project,)).fetchone()
+    assert (row["name"], row["status"], row["watch_only"]) == ("Coin Display", "ice", 1)
+    assert snapshot(folder) == before
+    with pytest.raises(ProjectError, match="already the project"):
+        watch.add(conn, str(folder), "Other", "game")
+    with pytest.raises(ProjectError, match="no folder"):
+        watch.add(conn, str(tmp_path / "gone"), "", "game")
+
+
+def test_a_watched_folder_is_never_deleted(conn, tmp_path):
+    folder = folder_with_files(tmp_path / "w")
+    project = watch.add(conn, str(folder), "W", "game")
+    with pytest.raises(ProjectError, match="never deletes"):
+        delete_project(conn, project, tmp_path, remove_folder=True)
+    delete_project(conn, project, tmp_path)
+    assert folder.is_dir() and conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 0
+
+
+def test_adopt_imports_the_folder_and_keeps_the_card(conn, tmp_path, git_identity):
+    folder = folder_with_files(tmp_path / "Coin")
+    project = watch.add(conn, str(folder), "Coin", "game", "live")
+    conn.execute("UPDATE projects SET next_action = 'Glue', check_days = 30 WHERE id = ?", (project,))
+    conn.commit()
+    new = watch.adopt(conn, project, GAME)
+    row = conn.execute("SELECT * FROM projects WHERE id = ?", (new,)).fetchone()
+    assert (row["watch_only"], row["status"], row["next_action"], row["check_days"]) == (0, "live", "Glue", 30)
+    assert (folder / "project.yaml").is_file() and (folder / ".git").is_dir()
+
+
+def test_a_failed_adopt_puts_the_watched_row_back(conn, tmp_path, monkeypatch):
+    folder = folder_with_files(tmp_path / "Coin")
+    project = watch.add(conn, str(folder), "Coin", "game")
+
+    def broken(*args, **kwargs):
+        raise ProjectError("git was not found")
+    monkeypatch.setattr(watch, "import_project", broken)
+    with pytest.raises(ProjectError):
+        watch.adopt(conn, project, GAME)
+    row = conn.execute("SELECT * FROM projects WHERE id = ?", (project,)).fetchone()
+    assert row["watch_only"] == 1 and row["name"] == "Coin"
+
+
+def watched(settings, tmp_path, name="Coin"):
+    folder = folder_with_files(tmp_path / name)
+    with closing(connect(settings.db_path)) as conn:
+        return watch.add(conn, str(folder), name, "game"), folder
+
+
+def test_the_guard_refuses_work_on_a_watched_folder_but_not_the_board(client, settings, tmp_path):
+    project, folder = watched(settings, tmp_path)
+    before = snapshot(folder)
+    for action in ("tasks", "plans", "pipeline", "git/branch", "assets/upload"):
+        response = client.post(f"/projects/{project}/{action}", data={"title": "x", "description": "x"})
+        assert response.status_code == 409, action
+    assert client.post(f"/projects/{project}/bucket", data={"bucket": "ice"}).status_code == 200
+    assert client.post(f"/projects/{project}/note", data={"field": "breadcrumb", "text": "x"}).status_code == 200
+    assert snapshot(folder) == before
+
+
+def test_planner_and_tasks_refuse_a_watched_project_from_the_phone_too(client, settings, tmp_path):
+    project, _ = watched(settings, tmp_path)
+    with closing(connect(settings.db_path)) as conn:
+        row = conn.execute("SELECT * FROM projects WHERE id = ?", (project,)).fetchone()
+    run_id, error = main.start_planner(type("B", (), {"add_task": lambda *a: None})(), row, "Build it")
+    assert run_id is None and error == main.WATCH_ONLY_ERROR
+    assert all(p.id != project for p in main.phone_hub().projects())
+
+
+def test_a_watched_projects_page_offers_make_it_a_hub_project(client, settings, tmp_path):
+    project, _ = watched(settings, tmp_path)
+    page = client.get(f"/projects/{project}").text
+    assert "Make it a hub project" in page and 'name="title"' not in page
+    settings_page = client.get(f"/settings?tab=project&project={project}").text
+    assert "delete_folder" not in settings_page and "only forgets it" in settings_page
+
+
+def test_adopt_route_makes_a_hub_project(client, settings, tmp_path):
+    project, folder = watched(settings, tmp_path)
+    response = client.post(f"/projects/{project}/adopt", data={"type": "game"})
+    assert response.headers["HX-Redirect"].startswith("/projects/")
+    assert (folder / "project.yaml").is_file()
+    assert client.post("/projects/999/adopt", data={"type": "game"}).status_code == 404
+    other, _ = watched(settings, tmp_path, "Other")
+    assert "Pick a project type." in client.post(f"/projects/{other}/adopt", data={"type": "ideas"}).text
+    new_id = int(response.headers["HX-Redirect"].rsplit("/", 1)[1])
+    assert "already a hub project" in client.post(f"/projects/{new_id}/adopt", data={"type": "game"}).text
+
+
+# Discovery.
+
+def test_folders_lists_new_folders_only(tmp_path):
+    root = tmp_path / "Coding"
+    for name in ("Alpha", "beta", ".hidden", "node_modules", "Alpha.worktrees", "Taken"):
+        (root / name).mkdir(parents=True)
+    (root / "notes.txt").write_text("", encoding="utf-8")
+    (root / "beta" / ".git").mkdir()
+    (root / "beta" / ".git" / "config").write_text(
+        '[remote "origin"]\n\turl = git@github.com:Me/Beta.git\n', encoding="utf-8")
+    found = discover.folders([str(root)], [str(root / "Taken")])
+    assert [(f["name"], f["slug"]) for f in found] == [("Alpha", None), ("beta", "me/beta")]
+
+
+def test_roots_are_saved_on_one_line_keeping_the_rest(tmp_path):
+    path = tmp_path / "workbench.yaml"
+    path.write_text("cap: 3   # keep me\n", encoding="utf-8")
+    assert discover.load_roots(path) == list(discover.DEFAULT_ROOTS)
+    discover.save_roots(["~/Coding", "D:\\Projects"], path)
+    discover.save_roots(["D:\\Projects"], path)
+    text = path.read_text(encoding="utf-8")
+    assert "cap: 3   # keep me" in text and text.count("scan_roots:") == 1
+    assert discover.load_roots(path) == ["D:\\Projects"]
+    path.write_text("scan_roots: 5\n", encoding="utf-8")
+    assert discover.load_roots(path) == list(discover.DEFAULT_ROOTS)
+
+
+def test_check_root_needs_an_existing_absolute_folder(tmp_path):
+    assert discover.check_root(f'  "{tmp_path}" ') == str(tmp_path)
+    for bad in ("", "relative/dir", str(tmp_path / "gone")):
+        with pytest.raises(ValueError):
+            discover.check_root(bad)
+
+
+def gh_answer(monkeypatch, rows, calls=None):
+    def fake(args, cwd, check=True):
+        if calls is not None:
+            calls.append(args)
+        return subprocess.CompletedProcess(args, 0, json.dumps(rows), "")
+    monkeypatch.setattr(github, "_gh", fake)
+
+
+def test_repos_drops_archived_and_unmapped_drops_known(monkeypatch):
+    gh_answer(monkeypatch, [
+        {"nameWithOwner": "Me/Old", "url": "u1", "pushedAt": "2026-01-01", "isPrivate": False, "isArchived": False},
+        {"nameWithOwner": "Me/New", "url": "u2", "pushedAt": "2026-12-01", "isPrivate": True, "isArchived": False},
+        {"nameWithOwner": "Me/Gone", "url": "u3", "pushedAt": "2026-06-01", "isArchived": True},
+    ])
+    found = discover.repos()
+    assert [r["slug"] for r in found] == ["Me/New", "Me/Old"]
+    assert [r["slug"] for r in discover.unmapped(found, {"me/new"})] == ["Me/Old"]
+
+
+def test_clone_checks_the_name_and_the_target(tmp_path, monkeypatch):
+    calls = []
+    gh_answer(monkeypatch, [], calls)
+    for bad in ("nope", "../x/y", "a/b c"):
+        with pytest.raises(ValueError):
+            discover.clone(bad, str(tmp_path))
+    (tmp_path / "Taken").mkdir()
+    with pytest.raises(ValueError, match="already exists"):
+        discover.clone("Me/Taken", str(tmp_path))
+    assert discover.clone("Me/Game", str(tmp_path)) == tmp_path / "Game"
+    assert calls == [["repo", "clone", "Me/Game", str(tmp_path / "Game"), "--", "--quiet"]]
+
+
+@pytest.fixture
+def one_root(tmp_path, monkeypatch):
+    root = tmp_path / "Coding"
+    root.mkdir()
+    config = tmp_path / "workbench.yaml"
+    config.write_text(f"scan_roots: [{json.dumps(str(root))}]\n", encoding="utf-8")
+    monkeypatch.setattr(discover, "CONFIG_FILE", config)
+    gh_answer(monkeypatch, [])
+    return root
+
+
+def test_drawer_lists_and_watches_a_found_folder(client, one_root):
+    folder_with_files(one_root / "Printer Mod")
+    drawer = client.get("/discover").text
+    assert "Printer Mod" in drawer and "GitHub repos not here" in drawer
+    response = client.post("/discover/watch", data={"path": str(one_root / "Printer Mod"), "name": "Printer Mod",
+                                                    "type": "game", "bucket": "ice"})
+    assert response.headers["HX-Trigger"] == "projects-changed"
+    assert "Added Printer Mod." in response.text
+    assert "watched" in client.get("/workbench").text
+
+
+def test_drawer_watches_only_folders_it_offers(client, one_root, tmp_path):
+    elsewhere = folder_with_files(tmp_path / "Elsewhere")
+    response = client.post("/discover/watch", data={"path": str(elsewhere), "type": "game"})
+    assert "not one the drawer offers" in response.text
+
+
+def test_drawer_says_when_github_cannot_be_asked(client, one_root, monkeypatch):
+    def signed_out(args, cwd, check=True):
+        raise github.GitHubError("gh is not signed in")
+    monkeypatch.setattr(github, "_gh", signed_out)
+    assert "GitHub could not be asked: gh is not signed in" in client.get("/discover").text
+
+
+def test_settings_adds_and_removes_scan_roots(client, one_root, tmp_path):
+    extra = tmp_path / "Prints"
+    extra.mkdir()
+    assert str(extra) in client.post("/settings/scan-roots/add", data={"root": str(extra)}).text
+    assert "already in the list" in client.post("/settings/scan-roots/add", data={"root": str(extra)}).text
+    assert "There is no folder" in client.post("/settings/scan-roots/add", data={"root": str(tmp_path / "x")}).text
+    page = client.post("/settings/scan-roots/remove", data={"root": str(extra)}).text
+    assert str(extra) not in page
+    assert discover.load_roots() == [str(one_root)]
+    assert "folders to look in" in client.get("/settings").text
