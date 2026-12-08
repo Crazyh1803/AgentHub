@@ -262,12 +262,16 @@ def any_active() -> bool:
         return bool(_active)
 
 
-def start_unchanged(folder: Path, plan_id: int, project_id: int, plan: dict) -> bool:
+def start_unchanged(folder: Path, plan_id: int, project_id: int, plan: dict,
+                    expect: str | None = None) -> bool:
     """Write the plan as started, under the lock, only if what was declined
-    (G5) is still what the person saw; else release the claim and False."""
+    (G5) is still what the person saw, and (`expect`, the phone, PA6) the
+    whole saved plan still has that fingerprint; else release the claim
+    and False."""
     with _lock:
         current = read_plan(folder, plan_id, project_id)
-        if current is None or current.get("declined", []) != plan.get("declined", []):
+        if (current is None or current.get("declined", []) != plan.get("declined", [])
+                or (expect is not None and fingerprint(current) != expect)):
             _active.discard(project_id)
             return False
         write_plan(folder, plan_id, plan)

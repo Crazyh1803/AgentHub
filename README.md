@@ -144,7 +144,7 @@ goes to the latest question. A reply to a "Run ... finished" message is
 always a follow-up.
 
 **Plans from the phone.** "Plan ready for your approval" comes with
-**Approve and run** (or type **approve**). "Plan needs you" (a step failed)
+**Approve and run** (or type **approve**; "yes" is only for tasks). "Plan needs you" (a step failed)
 comes with **Retry step N** and **Skip step N** (or type **retry** /
 **skip**). Both have **Leave it** (**no**) and **Open**. They do what the
 plan page's buttons do, once, and only if the plan hasn't changed since the

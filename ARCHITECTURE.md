@@ -1985,7 +1985,10 @@ its first failed step) with `plans.fingerprint()`, a hash of the whole plan
 file; `Chat.offer()` keeps it as a pending `plan_action` and gives the
 buttons (and a link button, Open) and hint; `Chat.bind()` ties the sent
 message to it. Approve / Retry / Skip run once, and only if the fingerprint
-is unchanged. A plan message becomes the latest question only when no other
+is unchanged: `approve_plan()` / `plan_step()` take it as `expect` and
+`plans.start_unchanged()` checks it again under the plan lock as the plan
+is written as started, so a web edit in between is never overwritten.
+"approve" is a plan word only and "yes" a task word only. A plan message becomes the latest question only when no other
 is open. `plan_settled` now carries the plan's `folder`. The bot's `Project` carries the uid and path, and
 `phone_hub()` refuses one whose id now names another project. A reply is a
 follow-up only if the run's title still matches the message. `Bot` passes

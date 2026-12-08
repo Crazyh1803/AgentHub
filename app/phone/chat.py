@@ -44,8 +44,8 @@ from app.phone.telegram import TelegramError
 TTL_S = 3600
 MAX_PENDING = 50
 RECENT = 5
-YES = {"yes", "y", "start", "ok", "go", "approve"}
-PLAN_WORDS = {"retry", "skip"}
+YES = {"yes", "y", "start", "ok", "go"}         # a task's Start
+PLAN_WORDS = {"approve", "retry", "skip"}       # a plan's buttons; never a task's
 NO = {"no", "n", "cancel", "stop"}
 CONFIRM_HINT = "\n\nReply yes to start, or no to cancel."
 CHOICE_HINT = "\n\nReply with a number, or no to cancel."
@@ -99,7 +99,11 @@ class Chat:
         number = re.fullmatch(r"[0-9]{1,3}", word) is not None
         if word not in YES and word not in NO and word not in PLAN_WORDS and not number:
             return False
-        token = self._asked.get(question) if question is not None else self._open_latest()
+        if question is not None:
+            with self._lock:
+                token = self._asked.get(question)
+        else:
+            token = self._open_latest()
         pending = self._get(token) if token else None
         if pending is None:
             if question is None:
@@ -110,9 +114,9 @@ class Chat:
         if word in NO:
             notice = self._press("c", token, "", None)
         elif pending.kind == "plan_action":
-            if pending.step is None and word in YES:
+            if pending.step is None and word == "approve":
                 notice = self._press("a", token, "", None)
-            elif pending.step is not None and word in PLAN_WORDS:
+            elif pending.step is not None and word in ("retry", "skip"):
                 notice = self._press("r" if word == "retry" else "k", token, "", None)
             else:
                 self._say(self._plan_hint(pending).strip())
@@ -325,9 +329,19 @@ class Chat:
     def bind(self, message_id: int, token: str) -> None:
         """For the notifier: replies to this message answer its offer. It is
         the latest question only if no other question is open."""
+        self._remember(message_id, token, latest=False)
+
+    def _remember(self, message_id: int | None, token: str, latest: bool) -> None:
+        """Replies to `message_id` answer `token`'s question; with `latest`,
+        or when no other question is open, it is also the latest. Under the
+        lock (the sender thread binds while the poller answers), and
+        forgetting answered, cancelled and expired questions, never open ones."""
         with self._lock:
-            self._asked[message_id] = token
-            if self._latest is None or self._latest not in self._pending:
+            self._expire()
+            if message_id is not None:
+                self._asked[message_id] = token
+            self._asked = {mid: t for mid, t in self._asked.items() if t in self._pending}
+            if latest or self._latest not in self._pending:
                 self._latest = token
 
     def _open_latest(self) -> str | None:
@@ -337,7 +351,7 @@ class Chat:
             self._expire()
             if self._latest in self._pending:
                 return self._latest
-            newest = [token for token in self._asked.values() if token in self._pending]
+            newest = [token for token in list(self._asked.values()) if token in self._pending]
             self._latest = newest[-1] if newest else None
             return self._latest
 
@@ -359,11 +373,11 @@ class Chat:
             return "\n".join(part for part in (
                 f"Plan {plan_id} changed since this message, so I did nothing. Open it:", link) if part)
         if kind == "a":
-            error = self._hub.approve_plan(project, plan_id)
+            error = self._hub.approve_plan(project, plan_id, pending.fingerprint)
             done = f"Approved: plan {plan_id} is running. I'll message you when it's done or needs you."
         else:
             action = "retry" if kind == "r" else "skip"
-            error = self._hub.plan_step(project, plan_id, pending.step, action)
+            error = self._hub.plan_step(project, plan_id, pending.step, action, pending.fingerprint)
             done = (f"{'Retrying' if kind == 'r' else 'Skipped'} step {pending.step}; "
                     f"plan {plan_id} carries on.")
         text = f"Not done: {error}" if error else done
@@ -422,14 +436,7 @@ class Chat:
     def _asked_with(self, message_id: int | None, token: str) -> None:
         """The question just shown is the latest, and replies to its message
         answer it."""
-        self._latest = token
-        if message_id is not None:
-            self._asked[message_id] = token
-            with self._lock:
-                self._expire()
-                open_tokens = set(self._pending)
-            # Forget answered, cancelled and expired questions, never open ones.
-            self._asked = {mid: t for mid, t in self._asked.items() if t in open_tokens}
+        self._remember(message_id, token, latest=True)
 
     def _say(self, text: str, buttons=None) -> int | None:
         """Send a message; its id."""

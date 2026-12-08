@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import FakeTool
 from test_plans import BrokenTool, hub, make_plan  # noqa: F401 (hub is a fixture)
 
 from app import events, main, plans
@@ -43,8 +44,8 @@ class PlanHub:
             start_plan=lambda p, g, a=None: (200, None), status=list, recent_runs=lambda p, n: [],
             run=lambda run_id: None, task_form=main.task_form,
             plan_fingerprint=lambda p, plan_id: self.print,
-            approve_plan=lambda p, plan_id: self.calls.append(("approve", plan_id)),
-            plan_step=lambda p, plan_id, n, action: self.calls.append((action, plan_id, n)),
+            approve_plan=lambda p, plan_id, fp: self.calls.append(("approve", plan_id, fp)) and None,
+            plan_step=lambda p, plan_id, n, action, fp: self.calls.append((action, plan_id, n, fp)) and None,
         )
 
 
@@ -90,7 +91,7 @@ def test_a_draft_offers_approve_leave_and_open(talk):
     approve = data_of(client, message_id)[0]
     press(chat, approve, message_id)
     press(chat, approve, message_id)            # pressed twice, or a redelivered update
-    assert fake.calls == [("approve", 7)]
+    assert fake.calls == [("approve", 7, "abc")]
     assert client.edits[0][1].startswith("Approved: plan 7 is running") and client.answers[-1].startswith("Already")
 
 
@@ -98,7 +99,7 @@ def test_typed_approve_answers_the_plan_message(talk):
     client, fake, chat = talk
     message_id = offered(chat, client)
     say(chat, "approve", reply_id=message_id)
-    assert fake.calls == [("approve", 7)] and client.sent[-1][1].startswith("Approved: plan 7")
+    assert fake.calls == [("approve", 7, "abc")] and client.sent[-1][1].startswith("Approved: plan 7")
 
 
 def test_a_failed_step_offers_retry_and_skip(talk):
@@ -108,14 +109,14 @@ def test_a_failed_step_offers_retry_and_skip(talk):
     say(chat, "yes")                            # ambiguous here: retry or skip?
     assert fake.calls == [] and "retry or skip" in client.sent[-1][1]
     say(chat, "skip")
-    assert fake.calls == [("skip", 7, 2)] and "Skipped step 2" in client.sent[-1][1]
+    assert fake.calls == [("skip", 7, 2, "abc")] and "Skipped step 2" in client.sent[-1][1]
 
 
 def test_retry_button(talk):
     client, fake, chat = talk
     message_id = offered(chat, client, step=2)
     press(chat, data_of(client, message_id)[0], message_id)
-    assert fake.calls == [("retry", 7, 2)] and client.edits[-1][1].startswith("Retrying step 2")
+    assert fake.calls == [("retry", 7, 2, "abc")] and client.edits[-1][1].startswith("Retrying step 2")
 
 
 def test_a_changed_plan_does_nothing(talk):
@@ -151,14 +152,14 @@ def test_a_plan_message_never_takes_a_yes_meant_for_a_task(talk):
     say(chat, "yes")
     assert fake.calls == [] and client.sent[-1][1].startswith("Started run 100")
     say(chat, "approve")                        # the task is answered: now the plan is the open one
-    assert fake.calls == [("approve", 7)]
+    assert fake.calls == [("approve", 7, "abc")]
 
 
 def test_with_nothing_else_open_a_plan_message_is_the_latest(talk):
     client, fake, chat = talk
     offered(chat, client)
     say(chat, "approve")
-    assert fake.calls == [("approve", 7)]
+    assert fake.calls == [("approve", 7, "abc")]
 
 
 def test_an_expired_offer_does_nothing(talk, monkeypatch):
@@ -218,24 +219,80 @@ def test_the_hub_approves_a_draft_like_the_plan_page(hub, settings):     # noqa:
     farm = phone.projects()[0]
     folder = Path(farm.path)
     assert phone.plan_fingerprint(farm, plan_id) == plans.fingerprint(plans.read_plan(folder, plan_id))
-    assert phone.approve_plan(farm, plan_id) is None
+    sent = phone.plan_fingerprint(farm, plan_id)
+    assert phone.approve_plan(farm, plan_id, sent) is None
     wait_until(lambda: plans.read_plan(folder, plan_id)["status"] == "done")
-    assert phone.approve_plan(farm, plan_id) == "This plan has already been approved."
+    assert phone.approve_plan(farm, plan_id, sent) == main.PLAN_CHANGED     # it ran: no longer that draft
 
 
-def test_the_hub_retries_and_skips_a_failed_step(hub, monkeypatch, settings):     # noqa: F811
-    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+class FailsOnce(FakeTool):
+    """Fails its first run in a project, then works: a Retry that helps."""
+    script = ("import os, sys\n"
+              "if not os.path.exists('fails_once.txt'):\n"
+              "    open('fails_once.txt', 'w').close(); sys.exit(3)\n"
+              "os.makedirs('out', exist_ok=True); open('out/params.txt', 'w').write('ok')\n")
+
+
+def failed_plan(hub, monkeypatch, tool):      # noqa: F811
+    monkeypatch.setattr(main, "tools", {"faketool": tool})
     plan_id = make_plan(hub)
     hub.post(f"/projects/1/plans/{plan_id}/run")
     phone = main.phone_hub()
     farm = phone.projects()[0]
+    assert plans.read_plan(Path(farm.path), plan_id)["status"] == "attention"
+    return phone, farm, plan_id
+
+
+def test_the_hub_retries_a_failed_step_and_it_runs_again(hub, monkeypatch, settings):     # noqa: F811
+    phone, farm, plan_id = failed_plan(hub, monkeypatch, FailsOnce())
     folder = Path(farm.path)
-    assert plans.read_plan(folder, plan_id)["status"] == "attention"
-    assert phone.plan_step(farm, plan_id, 1, "agent") == "That button isn't for the phone."
-    assert phone.plan_step(farm, plan_id, 1, "skip") is None
+    first_run = plans.read_plan(folder, plan_id)["steps"][0]["run_id"]
+    assert phone.plan_step(farm, plan_id, 1, "retry", phone.plan_fingerprint(farm, plan_id)) is None
+    wait_until(lambda: plans.read_plan(folder, plan_id)["status"] == "done")
+    step = plans.read_plan(folder, plan_id)["steps"][0]
+    assert step["status"] == "done" and step["run_id"] != first_run
+
+
+def test_the_hub_skips_a_failed_step(hub, monkeypatch, settings):     # noqa: F811
+    phone, farm, plan_id = failed_plan(hub, monkeypatch, BrokenTool())
+    folder = Path(farm.path)
+    sent = phone.plan_fingerprint(farm, plan_id)
+    assert phone.plan_step(farm, plan_id, 1, "agent", sent) == "That button isn't for the phone."
+    assert phone.plan_step(farm, plan_id, 1, "skip", sent) is None
     wait_until(lambda: plans.read_plan(folder, plan_id)["status"] == "done")
     assert [s["status"] for s in plans.read_plan(folder, plan_id)["steps"]] == ["skipped", "done", "done", "done"]
-    assert phone.plan_step(farm, plan_id, 99, "retry") == "that plan or step is gone."
+    assert phone.plan_step(farm, plan_id, 99, "retry", sent) in (main.PLAN_CHANGED, "that plan or step is gone.")
+
+
+def test_an_edit_before_approve_changes_nothing(hub, settings):     # noqa: F811
+    plan_id = make_plan(hub)
+    phone = main.phone_hub()
+    farm = phone.projects()[0]
+    folder = Path(farm.path)
+    sent = phone.plan_fingerprint(farm, plan_id)
+    edited = plans.read_plan(folder, plan_id) | {"description": "Edited on the web"}
+    plans.write_plan(folder, plan_id, edited)
+    assert phone.approve_plan(farm, plan_id, sent) == main.PLAN_CHANGED
+    assert plans.read_plan(folder, plan_id) == edited
+
+
+def test_an_edit_during_approve_is_caught_under_the_lock(hub, settings, monkeypatch):     # noqa: F811
+    """Review 2026-12-08: the web saves an edit after the first check but
+    before the plan is written as started: nothing starts, the edit stays."""
+    plan_id = make_plan(hub)
+    phone = main.phone_hub()
+    farm = phone.projects()[0]
+    folder = Path(farm.path)
+    sent = phone.plan_fingerprint(farm, plan_id)
+    edited = plans.read_plan(folder, plan_id) | {"description": "Edited on the web"}
+    real_recheck = plans.recheck
+
+    def recheck_then_web_edit(*args):
+        real_recheck(*args)
+        plans.write_plan(folder, plan_id, edited)
+    monkeypatch.setattr(main.plans, "recheck", recheck_then_web_edit)
+    assert phone.approve_plan(farm, plan_id, sent) == main.PLAN_CHANGED
+    assert plans.read_plan(folder, plan_id) == edited and not plans.is_active(1)
 
 
 def test_a_plan_message_reaches_the_phone_with_its_offer(hub, settings):     # noqa: F811
@@ -253,3 +310,17 @@ def test_a_plan_message_reaches_the_phone_with_its_offer(hub, settings):     # n
     say(chat, "approve", reply_id=len(client.sent))
     folder = Path(phone.projects()[0].path)
     wait_until(lambda: plans.read_plan(folder, plan_id)["status"] == "done")
+
+
+def test_approve_never_starts_a_task_and_yes_never_approves_a_plan(talk):
+    """Review 2026-12-08: the words are kept apart."""
+    client, fake, chat = talk
+    say(chat, "/new Farm Draw a cow")
+    say(chat, "approve")
+    assert client.sent[-1][1] == "Reply yes to start, or no to cancel." and fake.calls == []
+    say(chat, "no")
+    offered(chat, client)
+    say(chat, "yes")
+    assert fake.calls == [] and "Reply approve" in client.sent[-1][1]
+    say(chat, "approve")
+    assert fake.calls == [("approve", 7, "abc")]

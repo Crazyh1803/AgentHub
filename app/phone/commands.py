@@ -41,8 +41,9 @@ class Hub:
     recent_runs(pid | None, n)    dicts: id, title, agent, exit_code, project_name
     run(run_id)                   dict: id, title, project_id, task_type, or None
     plan_fingerprint(project, plan_id)  plans.fingerprint() of it now, or None (PA6)
-    approve_plan(project, plan_id)      the plan page's Approve: error or None
-    plan_step(project, plan_id, n, action)  its Retry / Skip on step n: error or None
+    approve_plan(project, plan_id, fingerprint)  the plan page's Approve: error or None
+    plan_step(project, plan_id, n, action, fingerprint)  its Retry / Skip on step n
+    Both write nothing unless the saved plan still has that fingerprint.
     task_form(...)                a task form with the web form's defaults
     """
     projects: Callable[[], list[Project]]
@@ -55,8 +56,8 @@ class Hub:
     run: Callable[[int], dict | None]
     task_form: Callable[..., dict]
     plan_fingerprint: Callable[[Project, int], str | None] = lambda project, plan_id: None
-    approve_plan: Callable[[Project, int], str | None] = lambda project, plan_id: "not available"
-    plan_step: Callable[[Project, int, int, str], str | None] = lambda *args: "not available"
+    approve_plan: Callable[[Project, int, str], str | None] = lambda *args: "not available"
+    plan_step: Callable[[Project, int, int, str, str], str | None] = lambda *args: "not available"
 
 
 @dataclass
