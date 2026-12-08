@@ -1939,6 +1939,8 @@ code calls `emit()` and nothing happens unless someone listens.
 `attention`. `app/phone/`:
 - `telegram.py`: the Bot API client, standard-library `urllib`. The token
   is in every URL, so its errors (`TelegramError`) have it replaced.
+  Certificates are checked with `certifi` (a requirement) when installed:
+  Python's view of the Windows list can't verify Telegram's GoDaddy chain.
 - `notify.py`: an event to `(kind, text)`, then a queue and a sender
   thread (one retry). Text is title, project, agent, exit code, file names
   and a `hub_url` link: never output, stderr or reports. A finished

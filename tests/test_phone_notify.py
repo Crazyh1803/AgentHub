@@ -363,3 +363,30 @@ def test_the_sender_honours_retry_after(monkeypatch):
     client = Limited()
     notify.Notifier(client, 42, notify.KINDS, lambda: BASE).send_one("hi")
     assert slept == [3] and client.sent == [(42, "hi")]
+
+
+def test_the_client_checks_certificates_with_certifi(monkeypatch):
+    import certifi
+    from app.phone import telegram
+    context = telegram.tls_context()
+    assert context.verify_mode == telegram.ssl.CERT_REQUIRED and context.check_hostname
+    loaded = []
+    monkeypatch.setattr(telegram.ssl, "create_default_context", lambda **kw: loaded.append(kw) or "ctx")
+    telegram.tls_context()
+    assert loaded == [{"cafile": certifi.where()}]
+
+
+def test_without_certifi_the_windows_list_is_used(monkeypatch):
+    import builtins
+    from app.phone import telegram
+    real_import = builtins.__import__
+
+    def no_certifi(name, *args, **kwargs):
+        if name == "certifi":
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+    monkeypatch.setattr(builtins, "__import__", no_certifi)
+    loaded = []
+    monkeypatch.setattr(telegram.ssl, "create_default_context", lambda **kw: loaded.append(kw) or "ctx")
+    telegram.tls_context()
+    assert loaded == [{}]

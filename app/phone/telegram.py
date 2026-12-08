@@ -1,14 +1,32 @@
 """The Telegram Bot API client (PA4): the few methods the bot needs, with the
 standard library only. The token is part of every URL, so no URL, request
 or raw exception text ever leaves this module: errors are TelegramError with
-the token removed."""
+the token removed.
+
+Certificates are checked against certifi's list when it is installed:
+Python reads Windows' own list, which can't verify the GoDaddy chain
+Telegram uses (found 2026-12-08). Without certifi, Windows' list is used."""
 
 import http.client
 import json
+import ssl
 import urllib.error
 import urllib.request
 
 API = "https://api.telegram.org"
+
+
+def tls_context() -> ssl.SSLContext:
+    """Verified TLS, with certifi's certificates when it is installed."""
+    try:
+        import certifi
+    except ImportError:
+        return ssl.create_default_context()
+    return ssl.create_default_context(cafile=certifi.where())
+
+
+def _open_verified(request, timeout):
+    return urllib.request.urlopen(request, timeout=timeout, context=tls_context())
 
 
 PERMANENT = (401, 403, 404)      # a wrong or revoked token: retrying won't help
@@ -29,7 +47,7 @@ class TelegramError(Exception):
 
 
 class Telegram:
-    def __init__(self, token: str, opener=urllib.request.urlopen):
+    def __init__(self, token: str, opener=_open_verified):
         self._token = token
         self._open = opener
 
