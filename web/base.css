@@ -1262,3 +1262,34 @@ form.git-new {
 .parking-ideas li + li {
   margin-top: 0.35rem;
 }
+
+/* Live check-ins (W3): the badge differs by words as well as colour. */
+.checkin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.checkin {
+  padding: 0.1rem 0.4rem;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.checkin.soon {
+  border-color: var(--text);
+  color: var(--text);
+}
+
+.checkin.overdue {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: bold;
+}
+
+.checkin-days select {
+  padding: 0.25rem 0.5rem;
+}

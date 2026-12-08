@@ -27,6 +27,9 @@
       <section class="bucket-col" aria-labelledby="bucket-{{ column.key }}">
         {% if column.key == "parked" %}<h3 id="bucket-parked">{{ column.label }} <span class="muted">{{ column["items"]|length }} projects · {{ ideas_count }} ideas</span></h3>
         {% include "_parking_ideas.html" %}
+        {% elif column.key == "live" %}
+        {% set overdue = column["items"]|selectattr("due")|map(attribute="due.state")|select("equalto", "overdue")|list|length %}
+        <h3 id="bucket-live">{{ column.label }} <span class="muted">{{ column["items"]|length }}{% if overdue %} · <span class="checkin overdue">{{ overdue }} overdue</span>{% endif %}</span></h3>
         {% elif not loop.first %}<h3 id="bucket-{{ column.key }}">{{ column.label }} <span class="muted">{{ column["items"]|length }}</span></h3>
         {% else %}<h3 id="bucket-{{ column.key }}" class="visually-hidden">{{ column.label }}</h3>{% endif %}
         {% for item in column["items"] %}
@@ -50,6 +53,7 @@
             {% include "_workbench_notes.html" %}
           </details>
           {% endif %}
+          {% if column.key == "live" %}{% include "_checkin.html" %}{% endif %}
           <div class="actions move">
             {% for key, label in buckets if key != column.key %}
             <button type="button" class="quiet" hx-post="/projects/{{ item.id }}/bucket"

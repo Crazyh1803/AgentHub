@@ -28,7 +28,7 @@ Still five concepts: buckets are a project status, the breadcrumb fields are pro
 - `web/templates/_workbench.html` + `index.html`: the board; recent runs move below it.
 
 ## Steps (each tested and reviewed, then stop)
-Done: W1 (2026-12-08), W2 (2026-12-08).
+Done: W1, W2, W3 (all 2026-12-08).
 - W1: buckets, cap with "swap with…", breadcrumb fields with save on blur, the new home board.
 - W2: squirrel bar (capture into Ideas, no Qwen), Parking lot column lists ideas + parked projects.
 - W3: maintenance cadence, badges, "Checked today".

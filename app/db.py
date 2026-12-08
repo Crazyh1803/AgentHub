@@ -94,6 +94,9 @@ ADDED_COLUMNS = [
     # Workbench home (W1): Dan's own notes on where a project stands.
     ("projects", "next_action", "TEXT NOT NULL DEFAULT ''"),
     ("projects", "breadcrumb", "TEXT NOT NULL DEFAULT ''"),
+    # Workbench (W3): a Live project's check-in interval and last check.
+    ("projects", "check_days", "INTEGER"),
+    ("projects", "checked_at", "TEXT"),
 ]
 
 

@@ -6,11 +6,16 @@ Live. Each project also has Dan's own notes: the next small action and a
 breadcrumb of where things were left. Standing projects (Ideas, Sketchbook)
 are not on the board.
 
+W3: a project can have a check-in interval (`check_days`) and the time it
+was last checked (`checked_at`). Live cards show OK, Due soon (85% of the
+interval gone) or Overdue, and the most urgent sort first.
+
 Deleting this module means removing its calls in main.py and the board in
 index.html; the columns it uses stay harmless.
 """
 
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -35,6 +40,9 @@ UNSORTED = "parked"        # where a project with any other status shows
 
 DEFAULT_CAP = 3
 NOTE_LIMITS = {"next_action": 200, "breadcrumb": 2000}
+DEFAULT_CADENCES = (30, 60, 90, 180, 365)      # days, the choices on a Live card
+DUE_SOON = 0.85                                # of the interval gone: Due soon
+LIVE = "live"
 
 
 class WorkbenchFull(Exception):
@@ -52,16 +60,82 @@ def load_cap(path: Path = CONFIG_FILE) -> int:
     return cap if cap >= 1 else DEFAULT_CAP
 
 
+def load_cadences(path: Path = CONFIG_FILE) -> tuple[int, ...]:
+    """The check-in intervals offered, in days (`cadences:` in the file).
+    A missing or bad list gives 30, 60, 90, 180 and 365."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        days = tuple(sorted({int(d) for d in data.get("cadences", DEFAULT_CADENCES)}))
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError, yaml.YAMLError):
+        return DEFAULT_CADENCES
+    return days if days and all(0 < d <= 3650 for d in days) else DEFAULT_CADENCES
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def due(check_days: int | None, checked_at: str | None, now: datetime) -> dict | None:
+    """Where a check-in stands: {"state": ok/soon/overdue, "days_left"} (negative
+    when overdue), or None without an interval. Never checked counts as overdue."""
+    if not check_days:
+        return None
+    try:
+        last = datetime.fromisoformat(checked_at) if checked_at else None
+    except ValueError:
+        last = None
+    if last is None:
+        return {"state": "overdue", "days_left": 0}
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    elapsed = int((now - last).total_seconds() // 86400)
+    state = ("overdue" if elapsed >= check_days
+             else "soon" if elapsed >= DUE_SOON * check_days else "ok")
+    return {"state": state, "days_left": check_days - elapsed}
+
+
+def set_cadence(conn: sqlite3.Connection, project_id: int, days: int | None,
+                cadences: tuple[int, ...], now: datetime | None = None) -> None:
+    """Give a project a check-in interval (one of `cadences`), or none. The
+    first interval starts the clock now, so a new one is not overdue at once."""
+    if days is not None and days not in cadences:
+        raise ValueError("Pick one of the intervals offered.")
+    cursor = conn.execute(
+        "UPDATE projects SET check_days = ?, checked_at = COALESCE(checked_at, ?) WHERE id = ?",
+        (days, _stamp(now or _now()), project_id))
+    if cursor.rowcount == 0:
+        raise LookupError("Project not found")
+    conn.commit()
+
+
+def mark_checked(conn: sqlite3.Connection, project_id: int, now: datetime | None = None) -> None:
+    """Checked today: the interval starts again."""
+    cursor = conn.execute("UPDATE projects SET checked_at = ? WHERE id = ?",
+                          (_stamp(now or _now()), project_id))
+    if cursor.rowcount == 0:
+        raise LookupError("Project not found")
+    conn.commit()
+
+
 def bucket_of(status: str | None) -> str:
     return status if status in KEYS else UNSORTED
 
 
-def board(conn: sqlite3.Connection, types: dict[str, dict]) -> list[dict]:
+def board(conn: sqlite3.Connection, types: dict[str, dict],
+          now: datetime | None = None) -> list[dict]:
     """The board's columns, in BUCKETS order: {"key", "label", "items"}.
-    Items are the non-standing projects, most recently active first."""
+    Items are the non-standing projects, most recently active first; each
+    has `due` (see due()). Live sorts by urgency: fewest days left first,
+    projects with no interval last."""
+    now = now or _now()
     rows = conn.execute(
         """
         SELECT p.id, p.name, p.type, p.status, p.next_action, p.breadcrumb,
+               p.check_days, p.checked_at,
                (SELECT t.status FROM tasks t WHERE t.project_id = p.id
                 ORDER BY t.id DESC LIMIT 1) AS state,
                COALESCE((SELECT MAX(t.created_at) FROM tasks t WHERE t.project_id = p.id),
@@ -74,7 +148,11 @@ def board(conn: sqlite3.Connection, types: dict[str, dict]) -> list[dict]:
     for row in rows:
         if is_standing(types.get(row["type"])):
             continue
-        columns[bucket_of(row["status"])]["items"].append(dict(row))
+        item = dict(row)
+        item["due"] = due(row["check_days"], row["checked_at"], now)
+        columns[bucket_of(row["status"])]["items"].append(item)
+    live = columns[LIVE]["items"]
+    live.sort(key=lambda i: (i["due"] is None, i["due"]["days_left"] if i["due"] else 0))
     return list(columns.values())
 
 

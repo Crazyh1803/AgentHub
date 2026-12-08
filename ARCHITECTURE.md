@@ -129,7 +129,7 @@ agent-hub/
     gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
-    workbench.yaml   # (added, W1 2026-12-08) how many projects the Workbench holds (cap)
+    workbench.yaml   # (added, W1 2026-12-08) how many projects the Workbench holds (cap); W3: check-in intervals offered
     access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
     recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
     tool_catalog.yaml  # (added, 2026-12-03, G2) per capability: free tools to install, paid ones as advice
@@ -142,6 +142,7 @@ agent-hub/
       index.html     # home page: the workbench board (W1), the add-project forms, then recent runs
       _workbench.html, _workbench_notes.html  # (added, W1) the board and a card's notes
       _parking_ideas.html, _next_line.html    # (added, W2/W1) the Parking lot's ideas, a collapsed card's Next line
+      _squirrel.html, _checkin.html           # (added, W2/W3) the Squirrel bar, a Live card's check-in
       project.html   # one project: title bar, What next? (plan or task), tabs Plans/Run log/Assets (L4)/Git (GH1)
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
@@ -232,7 +233,7 @@ run in progress cannot be deleted.
 
 | Table | Columns |
 | --- | --- |
-| `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`) |
+| `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`), `check_days` (W3: check-in interval in days, NULL: none), `checked_at` (W3: last check, UTC) |
 | `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
 | `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `command` (tool runs: the command line the hub ran; NULL for agents) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
@@ -2085,6 +2086,17 @@ the notes are project columns.
   newest open ideas (`ideas.open_ideas()`: threads not promoted, at most
   `PARKING_IDEAS` = 8), each linking to its thread on the Ideas page, plus
   "All N ideas" when there are more. Only run ids, titles and follow-ups are read for it.
+- **Check-ins** *(W3)*: a Live card has a badge, an interval list and
+  Checked today (`_checkin.html`). `POST /projects/<id>/cadence` (`days`, one
+  of `config/workbench.yaml` `cadences`, default 30/60/90/180/365, or empty
+  for none) sets `check_days`; the first interval also sets `checked_at` to
+  now, so a new interval is not overdue at once. `POST /projects/<id>/checked`
+  sets `checked_at` to now. `workbench.due()`: whole days since `checked_at`;
+  Overdue at the interval (or never checked), Due soon at 85% of it, else OK.
+  The badge says its state in words ("Overdue 4d", "Due soon · in 5d",
+  "OK · due in 42d"). Live sorts by days left, projects with no interval
+  last, and its heading counts the overdue ones. The interval stays when a
+  project leaves Live; only Live shows it.
 - The board reloads from `GET /workbench` on the `projects-changed` event, so a
   new project appears (in Parked) without a page reload. Recent runs move
   below the add-project buttons.

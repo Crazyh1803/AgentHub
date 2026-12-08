@@ -214,7 +214,8 @@ def _workbench_context(conn, swap: dict | None = None, error: str | None = None,
     return {"columns": columns, "cap": cap, "buckets": workbench.BUCKETS,
             "on_workbench": len(columns[0]["items"]), "swap": swap, "board_error": error,
             "ideas_project": ideas_project, "parking_ideas": open_ideas[:PARKING_IDEAS],
-            "ideas_count": len(open_ideas), "squirrel_error": squirrel_error}
+            "ideas_count": len(open_ideas), "squirrel_error": squirrel_error,
+            "cadences": workbench.load_cadences()}
 
 
 def _ideas_project(conn):
@@ -279,6 +280,31 @@ def move_project(
             return _workbench_fragment(request, swap=swap)
         except ValueError as error:
             return _workbench_fragment(request, error=str(error))
+    return _workbench_fragment(request)
+
+
+@app.post("/projects/{project_id}/cadence", response_class=HTMLResponse)
+def set_project_cadence(request: Request, project_id: int, days: str = Form("")) -> HTMLResponse:
+    """A Live card's check-in interval (W3): days, or empty for none. Returns the board."""
+    try:
+        value = int(days) if days.strip() else None
+    except ValueError:
+        raise HTTPException(status_code=400, detail="days must be a number of days")
+    with closing(connect(settings.db_path)) as conn:
+        _project_or_404(conn, project_id)
+        try:
+            workbench.set_cadence(conn, project_id, value, workbench.load_cadences())
+        except ValueError as error:
+            return _workbench_fragment(request, error=str(error))
+    return _workbench_fragment(request)
+
+
+@app.post("/projects/{project_id}/checked", response_class=HTMLResponse)
+def mark_project_checked(request: Request, project_id: int) -> HTMLResponse:
+    """Checked today (W3): the project's check-in interval starts again."""
+    with closing(connect(settings.db_path)) as conn:
+        _project_or_404(conn, project_id)
+        workbench.mark_checked(conn, project_id)
     return _workbench_fragment(request)
 
 

@@ -246,3 +246,85 @@ def test_ideas_page_shows_a_captured_ideas_whole_text(client, settings):
     project = ideas_project(settings)
     client.post("/squirrel", data={"text": "Coin display\nLED ring, ESP32, test-fit first"})
     assert "LED ring, ESP32, test-fit first" in client.get(f"/projects/{project}").text
+
+
+# W3: check-in intervals on Live projects.
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+NOW = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
+
+
+def ago(days):
+    return (NOW - timedelta(days=days)).isoformat()
+
+
+def test_due_is_ok_then_soon_at_85_percent_then_overdue():
+    assert workbench.due(None, ago(5), NOW) is None
+    assert workbench.due(100, ago(84), NOW) == {"state": "ok", "days_left": 16}
+    assert workbench.due(100, ago(85), NOW) == {"state": "soon", "days_left": 15}
+    assert workbench.due(100, ago(100), NOW) == {"state": "overdue", "days_left": 0}
+    assert workbench.due(30, ago(34), NOW) == {"state": "overdue", "days_left": -4}
+    assert workbench.due(30, None, NOW)["state"] == "overdue"
+    assert workbench.due(30, "2026-12-01T00:00:00", NOW)["days_left"] == 23    # no zone: UTC
+
+
+def test_load_cadences_falls_back_on_bad_lists(tmp_path):
+    path = tmp_path / "workbench.yaml"
+    assert workbench.load_cadences(path) == workbench.DEFAULT_CADENCES
+    path.write_text("cadences: [90, 7, 7]\n", encoding="utf-8")
+    assert workbench.load_cadences(path) == (7, 90)
+    for bad in ("cadences: [0]\n", "cadences: [soon]\n", "cadences: []\n", "cadences: 5\n"):
+        path.write_text(bad, encoding="utf-8")
+        assert workbench.load_cadences(path) == workbench.DEFAULT_CADENCES
+
+
+def test_set_cadence_starts_the_clock_once_and_checked_restarts_it(conn):
+    project = add(conn, "A", "live")
+    workbench.set_cadence(conn, project, 30, (30, 60), now=NOW - timedelta(days=10))
+    workbench.set_cadence(conn, project, 60, (30, 60), now=NOW)     # keeps the first start
+    row = conn.execute("SELECT check_days, checked_at FROM projects").fetchone()
+    assert (row[0], row[1]) == (60, ago(10))
+    workbench.mark_checked(conn, project, now=NOW)
+    assert conn.execute("SELECT checked_at FROM projects").fetchone()[0] == NOW.isoformat()
+    with pytest.raises(ValueError):
+        workbench.set_cadence(conn, project, 45, (30, 60))
+    workbench.set_cadence(conn, project, None, (30, 60))
+    assert conn.execute("SELECT check_days FROM projects").fetchone()[0] is None
+
+
+def test_live_column_puts_the_most_urgent_first(conn):
+    def live(name, days, checked):
+        project = add(conn, name, "live")
+        conn.execute("UPDATE projects SET check_days = ?, checked_at = ? WHERE id = ?",
+                     (days, checked, project))
+        conn.commit()
+    live("None", None, None)
+    live("Fine", 90, ago(10))
+    live("Late", 30, ago(40))
+    live("Soon", 30, ago(27))
+    columns = {c["key"]: c for c in workbench.board(conn, TYPES, now=NOW)}
+    assert [i["name"] for i in columns["live"]["items"]] == ["Late", "Soon", "Fine", "None"]
+
+
+def test_live_card_shows_its_badge_and_checked_today_resets_it(client, settings):
+    with closing(connect(settings.db_path)) as conn:
+        project = add(conn, "Pantry Logic", "live")
+        conn.execute("UPDATE projects SET check_days = 30, checked_at = ? WHERE id = ?",
+                     ((datetime.now(timezone.utc) - timedelta(days=34)).isoformat(), project))
+        conn.commit()
+    board = client.get("/workbench").text
+    assert "Overdue 4d" in board and "1 overdue" in board and "Checked today" in board
+    board = client.post(f"/projects/{project}/checked").text
+    assert "OK · due in 30d" in board and "overdue" not in board.split('id="bucket-live"')[1].split("</h3>")[0]
+
+
+def test_cadence_route_sets_clears_and_refuses_odd_values(client, settings):
+    with closing(connect(settings.db_path)) as conn:
+        project = add(conn, "A", "live")
+    assert "OK · due in 90d" in client.post(f"/projects/{project}/cadence", data={"days": "90"}).text
+    assert "Pick one of the intervals offered." in client.post(f"/projects/{project}/cadence", data={"days": "45"}).text
+    assert client.post(f"/projects/{project}/cadence", data={"days": "soon"}).status_code == 400
+    board = client.post(f"/projects/{project}/cadence", data={"days": ""}).text
+    assert "Checked today" not in board
+    assert client.post("/projects/999/checked").status_code == 404
