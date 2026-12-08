@@ -77,6 +77,8 @@ agent-hub/
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
+    scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
+    opener.py        # (added, W4) open a project's folder in Files, VS Code or a terminal
     gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
     gitops.py        # (added, GH1) local git for the Git panel: branches, merge into main (GH2)
     github.py        # (added, GH3) GitHub through gh: link or create the repo, push, pull, secret guard
@@ -143,6 +145,7 @@ agent-hub/
       _workbench.html, _workbench_notes.html  # (added, W1) the board and a card's notes
       _parking_ideas.html, _next_line.html    # (added, W2/W1) the Parking lot's ideas, a collapsed card's Next line
       _squirrel.html, _checkin.html           # (added, W2/W3) the Squirrel bar, a Live card's check-in
+      _folder_health.html                     # (added, W4) a card's folder line and open-in buttons
       project.html   # one project: title bar, What next? (plan or task), tabs Plans/Run log/Assets (L4)/Git (GH1)
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
@@ -2104,6 +2107,24 @@ the notes are project columns.
   while `#workbench.htmx-request`, so no click or note save is queued on a
   control about to go. A Live card with no readable last check says
   "Overdue · never checked".
+- **Folder line** *(W4)*: each card loads `GET /projects/<id>/health` after the
+  board draws (`hx-trigger="load"`), so a slow folder never holds the board.
+  `scanner.health()` walks the folder to depth 4, skipping build and cache
+  folders (`SKIP_DIRS`) and stopping at 20,000 entries ("partial"), for the
+  newest file time and the kinds of work (`KINDS`: Godot, OpenSCAD, STL,
+  Flutter...). A repo gets one `git status --porcelain=v2 --branch` with a 2 s
+  timeout (`GIT_OPTIONAL_LOCKS=0`, no prompt): branch, uncommitted files,
+  commits ahead of upstream. Results stay in memory for 5 minutes; Rescan
+  (`?fresh=1`) looks again. Nothing is stored. A missing folder (moved,
+  drive unplugged) shows "Folder not found" instead of an error.
+- **Open in** *(W4)*: Files, VS Code and Terminal buttons post to
+  `POST /projects/<id>/open` (`target`). `opener.open_folder()` only opens the
+  project's own folder (looked up by id; no path comes from the request),
+  through `launch.start()`: `explorer.exe` (`xdg-open`/`open` elsewhere);
+  VS Code's `Code.exe` found next to the `code.cmd` on PATH, so a folder name
+  never passes through cmd.exe; Windows Terminal `wt -d`, else a new
+  PowerShell console. VS Code's button hides when it is not installed. From
+  the phone these open on the laptop.
 - The board reloads from `GET /workbench` on the `projects-changed` event, so a
   new project appears (in Parked) without a page reload. Recent runs move
   below the add-project buttons.

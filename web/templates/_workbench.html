@@ -53,6 +53,8 @@
             {% include "_workbench_notes.html" %}
           </details>
           {% endif %}
+          <div class="folder-health" hx-get="/projects/{{ item.id }}/health" hx-trigger="load"
+               hx-target="this" hx-swap="outerHTML"><p class="muted">Looking at the folder…</p></div>
           {% if column.key == "live" %}{% include "_checkin.html" %}{% endif %}
           <div class="actions move">
             {% for key, label in buckets if key != column.key %}

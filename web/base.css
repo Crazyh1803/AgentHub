@@ -1186,6 +1186,31 @@ form.git-new {
   padding: 0.25rem 0.5rem;
 }
 
+/* A card's folder line (W4). */
+.folder-health {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.folder-health p {
+  margin: 0;
+}
+
+.git-dirty {
+  color: var(--accent);
+}
+
+.open-in {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.open-in button {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.85em;
+}
+
 /* While a board action is out, the board takes no more input (W3 review):
    its answer replaces every control, so a queued click or note save would be
    lost. The controls are also disabled (hx-disabled-elt), which stops the

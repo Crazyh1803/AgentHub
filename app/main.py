@@ -32,7 +32,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
-from app import workbench
+from app import opener, scanner, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -281,6 +281,34 @@ def move_project(
         except ValueError as error:
             return _workbench_fragment(request, error=str(error))
     return _workbench_fragment(request)
+
+
+@app.get("/projects/{project_id}/health", response_class=HTMLResponse)
+def folder_health(request: Request, project_id: int, fresh: str = "") -> HTMLResponse:
+    """A card's folder line (W4): last change, kinds of work, git state,
+    and the open-in buttons. Each card loads its own after the board."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if fresh:
+        scanner.forget(Path(project["path"]))
+    found = scanner.health(Path(project["path"]))
+    context = {"project": project, "found": found, "changed": scanner.ago(found["changed_at"]),
+               "open_targets": opener.TARGETS, "can_open": opener.available()}
+    return templates.TemplateResponse(request, "_folder_health.html", context)
+
+
+@app.post("/projects/{project_id}/open", response_class=HTMLResponse)
+def open_project_folder(project_id: int, target: str = Form(...)) -> HTMLResponse:
+    """Open the project's own folder in Files, VS Code or a terminal (W4)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if target not in opener.TARGETS:
+        raise HTTPException(status_code=400, detail="Unknown target")
+    try:
+        opener.open_folder(Path(project["path"]), target)
+    except opener.OpenError as error:
+        return HTMLResponse(f'<span class="error" role="alert">{escape(str(error))}</span>')
+    return HTMLResponse(f'<span class="saved" role="status">Opened in {opener.TARGETS[target]}</span>')
 
 
 @app.post("/projects/{project_id}/cadence", response_class=HTMLResponse)

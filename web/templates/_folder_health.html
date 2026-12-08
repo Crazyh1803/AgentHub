@@ -1,0 +1,27 @@
+{# A card's folder line (W4), loaded after the board by GET /projects/<id>/health. #}
+<div class="folder-health" id="health-{{ project.id }}">
+  {% if not found.exists %}
+  <p class="checkin overdue">Folder not found: <code>{{ project.path }}</code></p>
+  {% else %}
+  <p class="muted">
+    Changed {{ changed }}{% if found.partial %}+{% endif %}
+    {% if found.kinds %} · {{ found.kinds|join(", ") }}{% endif %}
+    {% if found.git %} ·
+      {% if found.git.error %}git: {{ found.git.error }}
+      {% else %}{{ found.git.branch or "detached" }}
+        {%- if found.git.changes %}, <span class="git-dirty">{{ found.git.changes }} uncommitted</span>{% endif %}
+        {%- if found.git.ahead %}, <span class="git-dirty">{{ found.git.ahead }} not pushed</span>{% endif %}
+      {% endif %}
+    {% endif %}
+    · <a href="#" hx-get="/projects/{{ project.id }}/health?fresh=1" hx-target="#health-{{ project.id }}"
+         hx-swap="outerHTML" title="Look at the folder again">Rescan</a>
+  </p>
+  <div class="actions open-in">
+    {% for key, label in open_targets.items() if can_open[key] %}
+    <button type="button" class="quiet" hx-post="/projects/{{ project.id }}/open" hx-vals='{"target": "{{ key }}"}'
+            hx-target="#opened-{{ project.id }}" hx-swap="innerHTML">{{ label }}</button>
+    {% endfor %}
+    <span id="opened-{{ project.id }}"></span>
+  </div>
+  {% endif %}
+</div>
