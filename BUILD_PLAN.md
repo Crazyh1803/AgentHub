@@ -880,7 +880,7 @@ open questions: `.ai/plans/phone-access.md`.
       tailnet grant for Dan's devices only, same-origin check on POSTs
 - [x] PA3. Phone layout for run, plan and project pages; PWA manifest
       (icon left for an asset/* branch)
-- [ ] PA4. Bot, outgoing: run finished / failed, approval waiting, with links
+- [x] PA4. Bot, outgoing: run finished / failed, approval waiting, with links (real check: Dan creates the bot)
 - [ ] PA5. Bot commands: `/status`, `/runs`, `/new`, `/plan`, reply = follow-up
 - [ ] PA6. Approve / Run / Skip buttons on plan steps; stale messages refused
 - [ ] PA7. Keep the laptop awake while runs are active, only on AC power

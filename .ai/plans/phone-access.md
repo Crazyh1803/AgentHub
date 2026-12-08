@@ -99,7 +99,7 @@ menu. Add a PWA manifest and icon so the hub can go on the home screen. Use
 CSS variables only, and add no build step.
 Check: the browser pane at the `mobile` preset, then on the phone.
 
-**PA4. Bot, outgoing.** Add `config/telegram.example.yaml` (`token`,
+**PA4. Bot, outgoing. Done 2026-12-08** (`app/events.py`, `app/phone/`; `tests/test_phone_notify.py`; the real check is Dan's). Add `config/telegram.example.yaml` (`token`,
 `chat_id`, `notify: [run_done, run_failed, approval_waiting]`), and add
 `config/telegram.local.yaml` to `.gitignore`. The bot
 starts with the hub only when the local file exists. It notifies on run
