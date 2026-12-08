@@ -1064,34 +1064,39 @@ class _Threads:
 
 
 def phone_hub() -> PhoneHub:
-    def project(project_id: int):
+    def project(shown: PhoneProject):
+        """The project the bot showed, or None if it is gone or its id now
+        names another project (SQLite reuses ids; the uid never is)."""
         with closing(connect(settings.db_path)) as conn:
-            return get_project(conn, project_id)
+            row = get_project(conn, shown.id)
+        if row is None or row["uid"] is None or (row["uid"], row["path"]) != (shown.uid, shown.path):
+            return None
+        return row
 
     def projects() -> list:
         with closing(connect(settings.db_path)) as conn:
-            return [PhoneProject(row["id"], row["name"]) for row in list_projects(conn)]
+            return [PhoneProject(row["id"], row["name"], row["uid"], row["path"]) for row in list_projects(conn)]
 
     def installer_only(form: dict) -> str | None:
         if not getattr(tools.get(form["agent"]), "in_plans", True):
             return f"{form['agent']} runs only from the hub's own pages."
         return None
 
-    def preview_task(project_id: int, form: dict):
-        found = project(project_id)
+    def preview_task(shown: PhoneProject, form: dict):
+        found = project(shown)
         if found is None:
             return None, PROJECT_GONE
         if error := installer_only(form):
             return None, error
         with closing(connect(settings.db_path)) as conn:
             plan = _plan_task(conn, found, dict(form))
-            if not plan["error"] and _busy(conn, project_id):
+            if not plan["error"] and _busy(conn, found["id"]):
                 plan["error"] = BUSY_ERROR
         agent = plan["route"].agent if plan["route"] is not None else form["agent"]
         return agent, plan["error"]
 
-    def start_task(project_id: int, form: dict):
-        found = project(project_id)
+    def start_task(shown: PhoneProject, form: dict):
+        found = project(shown)
         if found is None:
             return None, PROJECT_GONE
         if error := installer_only(form):
@@ -1102,22 +1107,22 @@ def phone_hub() -> PhoneHub:
             return None, PROJECT_GONE
         return run_id, plan["error"]
 
-    def preview_plan(project_id: int):
-        found = project(project_id)
+    def preview_plan(shown: PhoneProject):
+        found = project(shown)
         if found is None:
             return None, PROJECT_GONE
         if not Path(found["path"]).is_dir():
             return None, f"The project folder is missing: {found['path']}"
         with closing(connect(settings.db_path)) as conn:
-            if _busy(conn, project_id):
+            if _busy(conn, found["id"]):
                 return None, BUSY_ERROR
         route = _route_agent_step(found, planner.load_config().task_type)
         if route.agent is None:
             return None, "No agent is available to write the plan."
         return route.agent, None
 
-    def start_plan(project_id: int, goal: str):
-        found = project(project_id)
+    def start_plan(shown: PhoneProject, goal: str):
+        found = project(shown)
         if found is None:
             return None, PROJECT_GONE
         try:

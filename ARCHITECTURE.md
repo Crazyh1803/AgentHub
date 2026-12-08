@@ -1966,8 +1966,12 @@ a 404 turned into "that project is gone". Tools the web keeps to its own
 pages (`in_plans` false, the installer) are refused. `app/phone/chat.py`
 holds the conversation: a preview with Start / Cancel, kept under a random
 token for an hour; Start pops it under a lock before anything starts, so
-it works once. `Bot` passes only Dan's private chat to it, and a button
-counts only when both its message's chat and its presser are Dan.
+it works once. Start previews again first and asks again if routing would
+now pick another agent. The bot's `Project` carries the uid and path, and
+`phone_hub()` refuses one whose id now names another project. A reply is a
+follow-up only if the run's title still matches the message. `Bot` passes
+only Dan's private chat to it, and a button counts only when both its
+message's chat and its presser are Dan.
 
 Deleting `app/phone/`, the phone section of `main.py` (`phone_hub()`, its
 import) and the lifespan line removes the bot.

@@ -12,14 +12,18 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 OVERRIDE = re.compile(r"(?<!\S)(type|agent)=(\S+)")
-RUN_MESSAGE = re.compile(r"^Run (\d+) (?:finished|failed)\b")
+RUN_MESSAGE = re.compile(r"^Run (\d+) (?:finished|failed \(exit code -?\d+\)): (.*)$", re.M)
 TITLE_CHARS = 80
 
 
 @dataclass(frozen=True)
 class Project:
+    """A project as the bot showed it. `uid` and `path` tell it apart from a
+    later project that got the same id (SQLite reuses ids)."""
     id: int
     name: str
+    uid: str | None = None
+    path: str = ""
 
 
 @dataclass
@@ -27,20 +31,21 @@ class Hub:
     """What the bot may do in the hub; each returns text-ready values.
 
     projects()                    every project
-    preview_task(pid, form)       (agent that would run it, error)
-    start_task(pid, form)         (run id, error)
-    preview_plan(pid)             (agent that would write the plan, error)
-    start_plan(pid, goal)         (run id of the planner, error)
+    preview_task(project, form)   (agent that would run it, error)
+    start_task(project, form)     (run id, error)
+    preview_plan(project)         (agent that would write the plan, error)
+    start_plan(project, goal)     (run id of the planner, error)
+    Each refuses a project whose id now names another one (uid, path).
     status()                      lines: runs in progress, busy projects
     recent_runs(pid | None, n)    dicts: id, title, agent, exit_code, project_name
     run(run_id)                   dict: id, title, project_id, task_type, or None
     task_form(...)                a task form with the web form's defaults
     """
     projects: Callable[[], list[Project]]
-    preview_task: Callable[[int, dict], tuple[str | None, str | None]]
-    start_task: Callable[[int, dict], tuple[int | None, str | None]]
-    preview_plan: Callable[[int], tuple[str | None, str | None]]
-    start_plan: Callable[[int, str], tuple[int | None, str | None]]
+    preview_task: Callable[[Project, dict], tuple[str | None, str | None]]
+    start_task: Callable[[Project, dict], tuple[int | None, str | None]]
+    preview_plan: Callable[[Project], tuple[str | None, str | None]]
+    start_plan: Callable[[Project, str], tuple[int | None, str | None]]
     status: Callable[[], list[str]]
     recent_runs: Callable[[int | None, int], list[dict]]
     run: Callable[[int], dict | None]
@@ -54,6 +59,7 @@ class Command:
     body: str = ""                  # the lines after the first
     overrides: dict = field(default_factory=dict)
     run_id: int | None = None       # followup: the run replied to
+    run_title: str = ""             # followup: its title as the message gave it
 
 
 def parse(text: str, reply_to: str | None = None) -> Command | None:
@@ -65,7 +71,8 @@ def parse(text: str, reply_to: str | None = None) -> Command | None:
         if found and text:
             first, _, rest = text.partition("\n")
             first, overrides = _overrides(first)
-            return Command("followup", first, rest.strip(), overrides, int(found.group(1)))
+            return Command("followup", first, rest.strip(), overrides, int(found.group(1)),
+                           found.group(2).strip())
     if not text.startswith("/"):
         return None
     first, _, rest = text.partition("\n")
@@ -81,23 +88,33 @@ def _overrides(line: str) -> tuple[str, dict]:
     return " ".join(OVERRIDE.sub(" ", line).split()), overrides
 
 
-def match_project(words: str, projects: list[Project]) -> tuple[Project | None, str, list[Project]]:
+def match_project(words: str, projects: list[Project]
+                  ) -> tuple[Project | None, str, list[tuple[Project, str]]]:
     """(project, the rest of the words, near misses). The longest run of
     leading words that names a project exactly (any case) wins. Otherwise
-    no project, and the near misses for the first word (or all words)."""
+    no project, and up to 4 near misses, each with the rest of the words
+    after the leading words it stands for (a name can be several words)."""
     tokens = words.split()
     by_name = {p.name.casefold(): p for p in projects}
     for n in range(len(tokens), 0, -1):
         found = by_name.get(" ".join(tokens[:n]).casefold())
         if found:
             return found, " ".join(tokens[n:]), []
-    if not tokens:
-        return None, "", []
-    guess = tokens[0].casefold()
-    names = list(by_name)
-    close = difflib.get_close_matches(guess, names, n=4, cutoff=0.5)
-    close += [name for name in names if name.startswith(guess) and name not in close]
-    return None, " ".join(tokens[1:]), [by_name[name] for name in close[:4]]
+    best: dict[str, tuple[float, int]] = {}         # name -> (score, words it took)
+    for name in by_name:
+        span = len(name.split())
+        for n in ({span, 1} if len(tokens) >= span else {1}):
+            guess = " ".join(tokens[:n]).casefold()
+            if not guess:
+                continue
+            score = difflib.SequenceMatcher(None, guess, name).ratio()
+            if name.startswith(guess):
+                score = max(score, 0.6)
+            if score >= 0.6 and score > best.get(name, (0, 0))[0]:
+                best[name] = (score, n)
+    ranked = sorted(best.items(), key=lambda item: -item[1][0])[:4]
+    near = [(by_name[name], " ".join(tokens[n:])) for name, (_, n) in ranked]
+    return None, " ".join(tokens[1:]), near
 
 
 def title_and_description(first: str, body: str) -> tuple[str, str]:

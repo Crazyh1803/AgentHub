@@ -50,7 +50,7 @@ def test_project_names_match_longest_first_and_any_case():
 
 def test_a_near_miss_gives_choices_and_no_project():
     project, rest, near = match_project("Sketchbok Draw a cat", PROJECTS)
-    assert project is None and rest == "Draw a cat" and [p.name for p in near] == ["Sketchbook"]
+    assert project is None and [(p.name, words) for p, words in near] == [("Sketchbook", "Draw a cat")]
     assert match_project("Zebra x", PROJECTS)[2] == []
 
 
@@ -81,12 +81,12 @@ class FakeClient:
 class FakeHub:
     def __init__(self):
         self.started, self.plans = [], []
-        self.gone, self.busy = set(), False
+        self.gone, self.busy, self.agent = set(), False, "claude_code"
         self.hub = Hub(
             projects=lambda: [p for p in PROJECTS if p.id not in self.gone],
             preview_task=self.preview_task, start_task=self.start_task,
-            preview_plan=lambda pid: (("claude_code", None) if pid not in self.gone
-                                      else (None, "that project is gone (deleted or moved).")),
+            preview_plan=lambda p: ((self.agent, None) if p.id not in self.gone
+                                    else (None, "that project is gone (deleted or moved).")),
             start_plan=self.start_plan,
             status=lambda: ["Run 9 running: Slow one (Sketchbook, codex)"],
             recent_runs=lambda pid, n: [{"id": 9, "title": "Slow one", "agent": "codex",
@@ -98,19 +98,19 @@ class FakeHub:
             task_form=main.task_form,
         )
 
-    def preview_task(self, pid, form):
-        if pid in self.gone:
+    def preview_task(self, project, form):
+        if project.id in self.gone:
             return None, "that project is gone (deleted or moved)."
-        return form["agent"] if form["agent"] != "auto" else "claude_code", (main.BUSY_ERROR if self.busy else None)
+        return form["agent"] if form["agent"] != "auto" else self.agent, (main.BUSY_ERROR if self.busy else None)
 
-    def start_task(self, pid, form):
-        if pid in self.gone:
+    def start_task(self, project, form):
+        if project.id in self.gone:
             return None, "that project is gone (deleted or moved)."
-        self.started.append((pid, form))
+        self.started.append((project.id, form))
         return 100 + len(self.started), None
 
-    def start_plan(self, pid, goal):
-        self.plans.append((pid, goal))
+    def start_plan(self, project, goal):
+        self.plans.append((project.id, goal))
         return 200, None
 
 
@@ -307,8 +307,9 @@ def wait_for_run(settings, run_id):
 def test_the_hub_starts_a_task_like_the_web_form(hub, settings):
     assert [p.name for p in hub.projects()] == ["MyGame"]
     form = main.task_form("Say hello", type="docs")
-    assert hub.preview_task(1, form) == ("claude_code", None)
-    run_id, error = hub.start_task(1, form)
+    project = hub.projects()[0]
+    assert hub.preview_task(project, form) == ("claude_code", None)
+    run_id, error = hub.start_task(project, form)
     assert error is None
     run = wait_for_run(settings, run_id)
     assert run["title"] == "Say hello" and run["exit_code"] == 0
@@ -319,16 +320,30 @@ def test_the_hub_starts_a_task_like_the_web_form(hub, settings):
 def test_the_hub_refuses_a_busy_project_and_shows_it_in_status(hub, settings):
     with closing(connect(settings.db_path)) as conn:
         start_run(conn, create_task(conn, 1, "Slow one", "", "code", "auto"), "claude_code")
-    assert hub.preview_task(1, main.task_form("Another"))[1] == main.BUSY_ERROR
-    assert hub.start_task(1, main.task_form("Another")) == (None, main.BUSY_ERROR)
-    assert hub.preview_plan(1) == (None, main.BUSY_ERROR)
+    project = hub.projects()[0]
+    assert hub.preview_task(project, main.task_form("Another"))[1] == main.BUSY_ERROR
+    assert hub.start_task(project, main.task_form("Another")) == (None, main.BUSY_ERROR)
+    assert hub.preview_plan(project) == (None, main.BUSY_ERROR)
     assert hub.status() == ["Run 1 running: Slow one (MyGame, claude_code)"]
 
 
 def test_the_hub_says_a_vanished_project_is_gone(hub):
-    assert hub.preview_task(99, main.task_form("x")) == (None, main.PROJECT_GONE)
-    assert hub.start_task(99, main.task_form("x")) == (None, main.PROJECT_GONE)
-    assert hub.start_plan(99, "a goal") == (None, main.PROJECT_GONE)
+    gone = Project(99, "Gone", "nope", "C:/nowhere")
+    assert hub.preview_task(gone, main.task_form("x")) == (None, main.PROJECT_GONE)
+    assert hub.start_task(gone, main.task_form("x")) == (None, main.PROJECT_GONE)
+    assert hub.start_plan(gone, "a goal") == (None, main.PROJECT_GONE)
+    assert hub.preview_plan(gone) == (None, main.PROJECT_GONE)
+
+
+def test_a_project_whose_id_was_reused_is_gone(hub, settings):
+    """Shown, then deleted, then a new project gets the same id: Start must
+    not run in the new one (review 2026-12-08)."""
+    shown = hub.projects()[0]
+    with closing(connect(settings.db_path)) as conn:
+        conn.execute("UPDATE projects SET uid = 'someone-else' WHERE id = ?", (shown.id,))
+        conn.commit()
+    assert hub.start_task(shown, main.task_form("Say hello")) == (None, main.PROJECT_GONE)
+    assert hub.start_plan(shown, "a goal") == (None, main.PROJECT_GONE)
 
 
 def test_the_hub_never_runs_the_installer(hub, monkeypatch):
@@ -336,8 +351,9 @@ def test_the_hub_never_runs_the_installer(hub, monkeypatch):
         in_plans = False
     monkeypatch.setattr(main, "tools", {"installer": Installer()})
     form = main.task_form("Install", agent="installer")
-    assert "runs only from the hub's own pages" in hub.preview_task(1, form)[1]
-    assert hub.start_task(1, form)[0] is None
+    project = hub.projects()[0]
+    assert "runs only from the hub's own pages" in hub.preview_task(project, form)[1]
+    assert hub.start_task(project, form)[0] is None
 
 
 def test_the_client_sends_buttons_edits_and_answers():
@@ -365,3 +381,47 @@ def test_the_client_sends_buttons_edits_and_answers():
                                                            {"text": "Cancel", "callback_data": "c:ab"}]]}
     assert edit == "editMessageText" and edited["reply_markup"] == {"inline_keyboard": []}
     assert answer == "answerCallbackQuery" and answered["callback_query_id"] == "cb1"
+
+
+def test_a_multi_word_near_miss_keeps_the_right_words(talk):
+    """/plan Social Psts Write a thread: choosing Social Posts leaves the goal
+    as "Write a thread", not "Psts Write a thread" (review 2026-12-08)."""
+    client, hub, chat = talk
+    say(chat, "/plan Social Psts Write a thread")
+    press(chat, next(data for data in buttons_of(client) if data.endswith(":3")))
+    press(chat, buttons_of(client)[0])
+    assert hub.plans == [(3, "Write a thread")]
+
+
+def test_start_asks_again_when_routing_changed(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook Draw a cat")
+    hub.agent = "codex"                        # claude_code hit its limit meanwhile
+    press(chat, buttons_of(client)[0])
+    assert hub.started == [] and "Agent: codex" in client.edits[-1][1]
+    assert client.answers[-1].startswith("Routing changed: now codex")
+    press(chat, buttons_of(client)[0])
+    assert len(hub.started) == 1
+
+
+def test_a_reply_to_a_message_about_another_run_is_refused(talk):
+    client, hub, chat = talk
+    say(chat, "again", reply_to="Run 12 finished: Something else entirely")
+    assert "Run 12 is gone" in client.sent[-1][1] and hub.started == []
+
+
+def test_an_answer_is_retried_after_a_rate_limit(talk, monkeypatch):
+    from app.phone.telegram import TelegramError
+    client, hub, chat = talk
+    slept = []
+    monkeypatch.setattr(chat_module.time, "sleep", slept.append)
+    real_edit = client.edit
+
+    def limited_once(*args):
+        if not slept:
+            raise TelegramError("429", 429, retry_after=4)
+        real_edit(*args)
+    say(chat, "/new Sketchbook Draw a cat")
+    client.edit = limited_once
+    press(chat, buttons_of(client)[0])
+    assert slept == [4] and len(hub.started) == 1 and client.edits[-1][1].startswith("Started run")

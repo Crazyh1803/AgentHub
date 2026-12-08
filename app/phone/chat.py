@@ -6,6 +6,11 @@ with Start / Cancel. Each confirmation is single-use: Start takes it out of
 redelivered update never starts it twice. Confirmations expire after an
 hour. A name that matches no project exactly gets buttons for the near
 misses. Replies never hold run output, only titles, status and links.
+
+Start checks again before it starts: if routing would now pick another
+agent than the one shown, it asks again instead (review 2026-12-08). The
+project travels with its uid and path, so a project deleted meanwhile is
+never confused with a new one that got its id.
 """
 
 import secrets
@@ -18,10 +23,12 @@ from dataclasses import dataclass, field
 from app.phone import commands
 from app.phone.commands import Command, Hub, Project
 from app.phone.links import run_link
+from app.phone.telegram import TelegramError
 
 TTL_S = 3600
 MAX_PENDING = 50
 RECENT = 5
+MAX_RETRY_WAIT_S = 30
 
 
 @dataclass
@@ -32,6 +39,8 @@ class Pending:
     body: str
     overrides: dict
     follows: int | None = None
+    agent: str | None = None        # what the preview showed
+    choices: dict = field(default_factory=dict)     # project id -> (Project, words) for near misses
     created: float = field(default_factory=time.monotonic)
 
 
@@ -74,7 +83,7 @@ class Chat:
         if words:
             project, _, near = commands.match_project(words, self._hub.projects())
             if project is None:
-                self._say(self._no_project(words, near))
+                self._say(self._no_project(words, [p for p, _ in near]))
                 return
             project_id = project.id
         runs = self._hub.recent_runs(project_id, RECENT)
@@ -97,10 +106,11 @@ class Chat:
                           command.body, command.overrides)
         if project is None:
             if not near:
-                self._say(self._no_project(command.words, near))
+                self._say(self._no_project(command.words, []))
                 return
+            pending.choices = {p.id: (p, rest) for p, rest in near}
             token = self._keep(pending)
-            buttons = [[(p.name, f"p:{token}:{p.id}")] for p in near] + [[("Cancel", f"c:{token}")]]
+            buttons = [[(p.name, f"p:{token}:{p.id}")] for p, _ in near] + [[("Cancel", f"c:{token}")]]
             first = command.words.split()[0] if command.words.split() else ""
             self._say(f'No project is called "{first}". Did you mean:', buttons)
             return
@@ -108,7 +118,7 @@ class Chat:
 
     def _follow_up(self, command: Command) -> None:
         run = self._hub.run(command.run_id)
-        if run is None:
+        if run is None or (command.run_title and run["title"].strip() != command.run_title):
             self._say(f"Run {command.run_id} is gone, so I can't follow up on it.")
             return
         project = next((p for p in self._hub.projects() if p.id == run["project_id"]), None)
@@ -121,29 +131,31 @@ class Chat:
 
     def _confirm(self, pending: Pending, message_id: int | None = None, token: str | None = None) -> None:
         """Show what would start, with Start / Cancel; or why it can't."""
-        text, error = self._preview(pending)
+        text, agent, error = self._preview(pending)
         if error:
             if token:
                 self._drop(token)
             self._show(f"Can't start that: {error}", message_id)
             return
+        pending.agent = agent
         token = token or self._keep(pending)
         self._show(text, message_id, [[("Start", f"s:{token}"), ("Cancel", f"c:{token}")]])
 
-    def _preview(self, pending: Pending) -> tuple[str, str | None]:
+    def _preview(self, pending: Pending) -> tuple[str, str | None, str | None]:
+        """(text, agent, error)."""
         project = pending.project
         if pending.kind == "plan":
             goal = "\n".join(part for part in (pending.words, pending.body) if part)
             if not goal:
-                return "", "say what the plan is for: /plan <project> <goal>"
-            agent, error = self._hub.preview_plan(project.id)
+                return "", None, "say what the plan is for: /plan <project> <goal>"
+            agent, error = self._hub.preview_plan(project)
             short = goal if len(goal) <= 300 else goal[:299] + "…"
             return (f"Make a plan?\nProject: {project.name}\nGoal: {short}\n"
-                    f"Planner: {agent}"), error
+                    f"Planner: {agent}"), agent, error
         form = self._form(pending)
         if not form["title"]:
-            return "", "give the task a title: /new <project> <title>"
-        agent, error = self._hub.preview_task(project.id, form)
+            return "", None, "give the task a title: /new <project> <title>"
+        agent, error = self._hub.preview_task(project, form)
         lines = ["Start this task?", f"Project: {project.name}", f"Title: {form['title']}",
                  f"Type: {form['type']}", f"Agent: {agent}"]
         if pending.follows:
@@ -151,7 +163,7 @@ class Chat:
         if form["description"] and form["description"] != form["title"]:
             text = form["description"]
             lines.append(f"Description: {text if len(text) <= 300 else text[:299] + '…'}")
-        return "\n".join(lines), error
+        return "\n".join(lines), agent, error
 
     def _form(self, pending: Pending) -> dict:
         title, description = commands.title_and_description(pending.words, pending.body)
@@ -181,18 +193,24 @@ class Chat:
             return ""
         if kind == "p":
             pending = self._get(token)
-            project = next((p for p in self._hub.projects() if str(p.id) == extra), None)
-            if pending is None or project is None:
+            choice = pending.choices.get(int(extra)) if pending and extra.isdigit() else None
+            if choice is None:
                 self._show("That choice has expired. Send the command again.", message_id)
                 return ""
-            pending.project = project
+            pending.project, pending.words = choice
+            pending.choices = {}
             self._confirm(pending, message_id, token)
             return ""
         if kind == "s":
             pending = self._take(token)         # single-use, before anything starts
             if pending is None:
                 return "Already started, cancelled or expired."
-            self._show(self._start(pending), message_id)
+            shown = pending.agent
+            _, agent, error = self._preview(pending)
+            if not error and agent != shown:    # routing changed since the preview: ask again
+                self._confirm(pending, message_id)
+                return f"Routing changed: now {agent}. Check and press Start again."
+            self._show(f"Not started: {error}" if error else self._start(pending), message_id)
             return ""
         return ""
 
@@ -200,7 +218,7 @@ class Chat:
         base = self._hub_url()
         if pending.kind == "plan":
             goal = "\n".join(part for part in (pending.words, pending.body) if part)
-            run_id, error = self._hub.start_plan(pending.project.id, goal)
+            run_id, error = self._hub.start_plan(pending.project, goal)
             if error:
                 return f"Not started: {error}"
             link = run_link(base, run_id)
@@ -208,7 +226,7 @@ class Chat:
                 f"Writing the plan (run {run_id}) for {pending.project.name}. "
                 "I'll message you when it's ready to approve.", link) if part)
         form = self._form(pending)
-        run_id, error = self._hub.start_task(pending.project.id, form)
+        run_id, error = self._hub.start_task(pending.project, form)
         if error:
             return f"Not started: {error}"
         return "\n".join(part for part in (f"Started run {run_id}: {form['title']}",
@@ -247,14 +265,26 @@ class Chat:
     # --- sending ----------------------------------------------------------
 
     def _say(self, text: str, buttons=None) -> None:
-        self._client.send(self._chat_id, text, buttons)
+        self._retried(self._client.send, self._chat_id, text, buttons)
 
     def _show(self, text: str, message_id: int | None, buttons=None) -> None:
         """Edit the message the buttons were on, or send a new one."""
         if message_id is None:
             self._say(text, buttons)
         else:
-            self._client.edit(self._chat_id, message_id, text, buttons)
+            self._retried(self._client.edit, self._chat_id, message_id, text, buttons)
+
+    @staticmethod
+    def _retried(call, *args) -> None:
+        """Once more after a failure, waiting as long as Telegram asks (up to
+        30 s), so an answer after a run started isn't lost to a rate limit."""
+        try:
+            call(*args)
+        except TelegramError as exc:
+            if exc.permanent:
+                raise
+            time.sleep(min(exc.retry_after or 2, MAX_RETRY_WAIT_S))
+            call(*args)
 
     @staticmethod
     def _no_project(words: str, near: list[Project]) -> str:
