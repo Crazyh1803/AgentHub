@@ -2099,8 +2099,11 @@ the notes are project columns.
   project leaves Live; only Live shows it.
   Clearing an interval starts no clock. `cadences` must be a list of whole
   days (1-3650), else the defaults. Every control that replaces the board has
-  `hx-indicator="#workbench"`, and `base.css` stops clicks on the board while
-  `#workbench.htmx-request`, so no click is queued on a control about to go.
+  `hx-indicator="#workbench"` and `hx-disabled-elt` (every input, textarea,
+  select and button on the board), and `base.css` stops clicks on the board
+  while `#workbench.htmx-request`, so no click or note save is queued on a
+  control about to go. A Live card with no readable last check says
+  "Overdue · never checked".
 - The board reloads from `GET /workbench` on the `projects-changed` event, so a
   new project appears (in Parked) without a page reload. Recent runs move
   below the add-project buttons.

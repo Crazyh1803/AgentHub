@@ -1186,8 +1186,10 @@ form.git-new {
   padding: 0.25rem 0.5rem;
 }
 
-/* While a board action is out, the board takes no more clicks (W3 review):
-   its answer replaces every control, so a queued click would be lost. */
+/* While a board action is out, the board takes no more input (W3 review):
+   its answer replaces every control, so a queued click or note save would be
+   lost. The controls are also disabled (hx-disabled-elt), which stops the
+   keyboard too. */
 #workbench.htmx-request .board,
 #workbench.htmx-request .swap {
   pointer-events: none;

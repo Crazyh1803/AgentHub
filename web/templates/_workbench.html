@@ -13,10 +13,10 @@
       <span class="muted">It goes where {{ swap.name }} was.</span></p>
     <div class="actions">
       {% for option in swap.options %}
-      <button type="button" hx-post="/projects/{{ swap.id }}/bucket" hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench"
+      <button type="button" hx-post="/projects/{{ swap.id }}/bucket" hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button"
               hx-vals='{"bucket": "workbench", "swap_with": "{{ option.id }}"}'>Swap out {{ option.name }}</button>
       {% endfor %}
-      <button type="button" class="quiet" hx-get="/workbench" hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench">Cancel</button>
+      <button type="button" class="quiet" hx-get="/workbench" hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button">Cancel</button>
     </div>
   </div>
   {% endif %}
@@ -57,7 +57,7 @@
           <div class="actions move">
             {% for key, label in buckets if key != column.key %}
             <button type="button" class="quiet" hx-post="/projects/{{ item.id }}/bucket"
-                    hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-sync="#workbench:queue all" hx-vals='{"bucket": "{{ key }}"}'>
+                    hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button" hx-sync="#workbench:queue all" hx-vals='{"bucket": "{{ key }}"}'>
               {% if key == "workbench" and on_workbench >= cap %}Swap onto {{ label }}{% else %}To {{ label }}{% endif %}
             </button>
             {% endfor %}

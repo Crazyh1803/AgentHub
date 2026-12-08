@@ -261,11 +261,12 @@ def ago(days):
 
 def test_due_is_ok_then_soon_at_85_percent_then_overdue():
     assert workbench.due(None, ago(5), NOW) is None
-    assert workbench.due(100, ago(84), NOW) == {"state": "ok", "days_left": 16}
-    assert workbench.due(100, ago(85), NOW) == {"state": "soon", "days_left": 15}
-    assert workbench.due(100, ago(100), NOW) == {"state": "overdue", "days_left": 0}
-    assert workbench.due(30, ago(34), NOW) == {"state": "overdue", "days_left": -4}
-    assert workbench.due(30, None, NOW)["state"] == "overdue"
+    assert workbench.due(100, ago(84), NOW) == {"state": "ok", "days_left": 16, "never": False}
+    assert workbench.due(100, ago(85), NOW) == {"state": "soon", "days_left": 15, "never": False}
+    assert workbench.due(100, ago(100), NOW) == {"state": "overdue", "days_left": 0, "never": False}
+    assert workbench.due(30, ago(34), NOW) == {"state": "overdue", "days_left": -4, "never": False}
+    assert workbench.due(30, None, NOW) == {"state": "overdue", "days_left": 0, "never": True}
+    assert workbench.due(30, "not a date", NOW)["never"]
     assert workbench.due(30, "2026-12-01T00:00:00", NOW)["days_left"] == 23    # no zone: UTC
 
 
@@ -346,3 +347,12 @@ def test_every_board_action_blocks_the_board_while_it_runs(client, settings):
         project = add(conn, "B")
     board = client.post(f"/projects/{project}/cadence", data={"days": "30"}).text
     assert board.count('hx-target="#workbench"') == board.count('hx-indicator="#workbench"') > 0
+    assert board.count('hx-target="#workbench"') == board.count('hx-disabled-elt="#workbench input,')
+
+
+def test_a_live_card_never_checked_says_so(client, settings):
+    with closing(connect(settings.db_path)) as conn:
+        project = add(conn, "A", "live")
+        conn.execute("UPDATE projects SET check_days = 30 WHERE id = ?", (project,))
+        conn.commit()
+    assert "Overdue · never checked" in client.get("/workbench").text

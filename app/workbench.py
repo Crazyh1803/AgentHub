@@ -83,7 +83,8 @@ def _stamp(moment: datetime) -> str:
 
 def due(check_days: int | None, checked_at: str | None, now: datetime) -> dict | None:
     """Where a check-in stands: {"state": ok/soon/overdue, "days_left"} (negative
-    when overdue), or None without an interval. Never checked counts as overdue."""
+    when overdue, "never"), or None without an interval. No (readable) last
+    check counts as overdue, with "never" set."""
     if not check_days:
         return None
     try:
@@ -91,13 +92,13 @@ def due(check_days: int | None, checked_at: str | None, now: datetime) -> dict |
     except ValueError:
         last = None
     if last is None:
-        return {"state": "overdue", "days_left": 0}
+        return {"state": "overdue", "days_left": 0, "never": True}
     if last.tzinfo is None:
         last = last.replace(tzinfo=timezone.utc)
     elapsed = int((now - last).total_seconds() // 86400)
     state = ("overdue" if elapsed >= check_days
              else "soon" if elapsed >= DUE_SOON * check_days else "ok")
-    return {"state": state, "days_left": check_days - elapsed}
+    return {"state": state, "days_left": check_days - elapsed, "never": False}
 
 
 def set_cadence(conn: sqlite3.Connection, project_id: int, days: int | None,
