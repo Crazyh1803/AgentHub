@@ -1900,16 +1900,25 @@ through the same functions as the web forms, never through its own copy:
 `tailscale serve` proxies the laptop's tailnet HTTPS address to it (README:
 "From your phone"). `hub_url` in `config/settings.yaml` (Settings > General,
 `POST /settings/hub-url`, checked by `settings.clean_hub_url()`) is that
-address; `main.hub_url()` reads it from the file each time, so no restart is
-needed. `app/phone/links.py` builds page links from it and returns None
+address; `main.hub_url()` returns the value in memory, and saving it needs
+no restart. `app/phone/links.py` builds page links from it and returns None
 when it is empty.
 
-**Same-origin check (PA2).** `app/same_origin.py` is ASGI middleware. It
-refuses (403) a POST, PUT, PATCH or DELETE whose `Origin` is not the request's
-own Host or `hub_url`'s host. That includes `Origin: null`, and
-`Sec-Fetch-Site: cross-site` when there is no Origin. A request with neither
-header (the desktop window's quit, scripts, tests) passes. Reads are never
-checked.
+**Same-origin check (PA2).** `app/same_origin.py` is ASGI middleware with
+two checks, before any route runs:
+- **Host:** any request whose Host is not a loopback name (any port) or
+  `hub_url`'s host is refused (403), reads included. This blocks DNS
+  rebinding. Tests add `testserver` through `same_origin.EXTRA_HOSTS`
+  (autouse fixture in `conftest.py`).
+- **Origin:** a POST, PUT, PATCH or DELETE is refused unless its `Origin` is
+  exactly `http://<Host>` or `hub_url`'s origin. `Origin: null` is refused,
+  and so is `Sec-Fetch-Site: cross-site` when there is no Origin. A request
+  with neither header (the desktop window's quit, scripts, tests) passes.
+
+`hub_url` lives in memory (`main.settings`); the Settings route saves the
+file and replaces it, so the check never reads a half-written file. A
+recorded run whose agent setup (`_prepared()`) or scheduling fails is ended
+as failed.
 
 ## Themes
 

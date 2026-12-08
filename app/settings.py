@@ -53,10 +53,17 @@ def clean_hub_url(text: str) -> tuple[str, str | None]:
     text = text.strip().rstrip("/")
     if not text:
         return "", None
-    parts = urlsplit(text)
+    bad = "", "Give the address only, like https://laptop.example.ts.net"
+    if any(c.isspace() or c in '"\'#\\' for c in text):
+        return bad
+    try:
+        parts = urlsplit(text)
+        parts.port                       # raises on a bad port
+    except ValueError:
+        return bad
     if (parts.scheme not in ("http", "https") or not parts.hostname or parts.path
-            or parts.query or parts.fragment or "@" in parts.netloc or '"' in text):
-        return "", "Give the address only, like https://laptop.example.ts.net"
+            or parts.query or parts.fragment or "@" in parts.netloc):
+        return bad
     return text, None
 
 

@@ -39,3 +39,26 @@ def test_the_hub_url_host_is_accepted_even_when_host_differs(client, monkeypatch
 
 def test_reading_is_never_refused(client):
     assert client.get("/settings", headers={"Origin": "https://evil.example"}).status_code == 200
+
+
+def test_an_unknown_host_is_refused_even_with_a_matching_origin(client):
+    """DNS rebinding: evil.example now points at 127.0.0.1."""
+    headers = {"Host": "evil.example:8000", "Origin": "http://evil.example:8000"}
+    assert client.post("/settings/hub-url", data=FORM, headers=headers).status_code == 403
+    response = client.get("/settings", headers={"Host": "evil.example:8000"})
+    assert response.status_code == 403 and "unknown host" in response.text
+
+
+def test_loopback_hosts_pass_on_any_port(client):
+    for host in ("127.0.0.1:8000", "localhost:8011", "[::1]:8000"):
+        headers = {"Host": host, "Origin": f"http://{host}"}
+        assert client.post("/settings/hub-url", data=FORM, headers=headers).status_code == 200, host
+
+
+def test_the_phone_host_passes_and_its_origin_must_match_exactly(client, monkeypatch):
+    monkeypatch.setattr(main, "hub_url", lambda: "https://laptop.example.ts.net")
+    headers = {"Host": "laptop.example.ts.net", "Origin": "https://laptop.example.ts.net"}
+    assert client.post("/settings/hub-url", data=FORM, headers=headers).status_code == 200
+    headers["Origin"] = "http://laptop.example.ts.net:8188"           # another port: another site
+    assert client.post("/settings/hub-url", data=FORM, headers=headers).status_code == 403
+    assert client.get("/settings", headers={"Host": "other.example.ts.net"}).status_code == 403

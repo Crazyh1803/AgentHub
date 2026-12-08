@@ -17,7 +17,8 @@ def test_clean_hub_url_takes_an_address_only():
     assert clean_hub_url("  https://laptop.example.ts.net/ ") == ("https://laptop.example.ts.net", None)
     assert clean_hub_url("http://100.64.0.1:8000") == ("http://100.64.0.1:8000", None)
     assert clean_hub_url("") == ("", None)
-    for bad in ("laptop.ts.net", "ftp://x", "https://x/runs", "https://x?a=1", "https://me@x", 'https://x"y'):
+    for bad in ("laptop.ts.net", "ftp://x", "https://x/runs", "https://x?a=1", "https://me@x", 'https://x"y',
+                "https://x:99999", "https://x:abc", "https://x\\y", "https://x y", "https://[::1"):
         url, error = clean_hub_url(bad)
         assert url == "" and error, bad
 

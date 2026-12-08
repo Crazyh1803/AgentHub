@@ -171,8 +171,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
 app.add_middleware(instance.CountPosts)     # a quit waits for run starts in flight
-app.add_middleware(same_origin.SameOrigin,  # no form posts from other sites (PA2)
-                   allowed_hosts=lambda: same_origin.host_of(hub_url()))
+app.add_middleware(same_origin.SameOrigin, hub_url=lambda: hub_url())   # no other sites (PA2)
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 app.mount("/themes", StaticFiles(directory=THEMES_DIR), name="themes")
 
@@ -903,21 +902,32 @@ def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int |
             task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
             run_id = start_run(conn, task_id, route.agent, plan["model"])
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
-    # A copy, so the settings for this run never leak into another.
-    adapter = copy.copy(runner)
-    adapter.run_timeout_s = (run_timeout_s(route.agent, CAPABILITIES_FILE) if route.agent in adapters
-                             else timeout_s(route.agent, CAPABILITIES_FILE))
-    if route.agent in adapters:
-        adapter.model = plan["model"]
-        if _agent_tools_on(Path(project["path"])):
-            mcp_config.refresh(Path(project["path"]))
-            adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, Path(project["path"]))]
-        _grant_access(adapter, route.agent, project)
+    try:
+        adapter = _prepared(runner, route.agent, plan["model"], project)
+    except Exception as exc:        # the run is recorded: never leave the project busy
+        with closing(connect(settings.db_path)) as conn:
+            fail_run(conn, run_id, f"the run could not be set up ({exc})")
+        return None, plan | {"error": f"The run could not be set up: {exc}"}
     error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, adapter, text,
                       Path(project["path"]), note)
     if error:
         return None, plan | {"error": error}
     return run_id, plan
+
+
+def _prepared(runner, agent: str, model, project):
+    """A copy of the agent or tool, set up for this run (so its settings
+    never leak into another)."""
+    adapter = copy.copy(runner)
+    adapter.run_timeout_s = (run_timeout_s(agent, CAPABILITIES_FILE) if agent in adapters
+                             else timeout_s(agent, CAPABILITIES_FILE))
+    if agent in adapters:
+        adapter.model = model
+        if _agent_tools_on(Path(project["path"])):
+            mcp_config.refresh(Path(project["path"]))
+            adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(agent, Path(project["path"]))]
+        _grant_access(adapter, agent, project)
+    return adapter
 
 
 def _schedule(background, run_id: int, fn, *args) -> str | None:
@@ -1675,21 +1685,20 @@ def set_close_with_browser(on: str = Form("")) -> HTMLResponse:
 @app.post("/settings/hub-url", response_class=HTMLResponse)
 def set_hub_url(url: str = Form("")) -> HTMLResponse:
     """Save the phone address (PA2); links use it at once, no restart."""
+    global settings
     url, error = clean_hub_url(url)
     if error:
         return HTMLResponse(f'<span class="error">{escape(error)}</span>')
     save_hub_url(url, SETTINGS_FILE)
+    settings = dataclasses.replace(settings, hub_url=url)
     return HTMLResponse('<span class="muted">Saved.</span>' if url
                         else '<span class="muted">Cleared: phone messages get no links.</span>')
 
 
 def hub_url() -> str:
-    """The `hub_url` setting as saved now (read from the file each time)."""
-    try:
-        raw = yaml.safe_load(SETTINGS_FILE.read_text(encoding="utf-8")) or {}
-        return str(raw.get("hub_url") or "")
-    except (OSError, AttributeError, yaml.YAMLError):
-        return settings.hub_url
+    """The `hub_url` setting: read at start, changed by the Settings page.
+    Kept in memory, so the same-origin check never reads a half-written file."""
+    return settings.hub_url
 
 
 def _close_with_browser_saved() -> bool:

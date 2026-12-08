@@ -100,3 +100,20 @@ def test_a_planner_the_scheduler_refuses_fails_and_frees_the_project(project, se
     assert run_id is None and "no threads left" in error
     run_id, error = main.start_planner(Later(), project, "A farming game")
     assert run_id == 2 and error is None
+
+
+def test_a_run_whose_setup_fails_is_failed_and_frees_the_project(project, settings, monkeypatch):
+    real, calls = main._prepared, []
+
+    def broken_once(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("mcp config is read-only")
+        return real(*args)
+    monkeypatch.setattr(main, "_prepared", broken_once)
+    run_id, plan = main._start_task(Later(), project, main.task_form("Say hello", type="docs"))
+    assert run_id is None and "read-only" in plan["error"]
+    with closing(connect(settings.db_path)) as conn:
+        assert get_run(conn, 1)["finished_at"] is not None
+    run_id, plan = main._start_task(Later(), project, main.task_form("Again", type="docs"))
+    assert run_id == 2

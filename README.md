@@ -94,6 +94,11 @@ listening on 127.0.0.1. Once:
    address and save. Phone messages then link to hub pages.
 6. On the phone, open the address. Add it to the home screen if you like.
 
+The hub has to be running for the phone to reach it. With `run.bat`, keep
+its window open. With `run-browser.bat`, untick **Settings > General > Stop
+the hub when its last browser tab closes** and restart the hub, or closing
+the last tab (on the laptop or the phone) stops it.
+
 The hub refuses any form post sent by another website (`app/same_origin.py`),
 from the phone and from the laptop alike. To turn phone access off again:
 `tailscale serve reset`.

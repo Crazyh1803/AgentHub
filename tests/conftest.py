@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main
+from app import main, same_origin
 from app.adapters.base import Adapter, RunResult
 from app.db import connect, init_db
 from app.settings import Settings
@@ -98,3 +98,10 @@ def client(settings, git_identity, monkeypatch):
     # No usage readings (never stale), so routing never depends on this machine's logs.
     monkeypatch.setattr(main, "_usage", {"at": float("inf"), "readings": {}})
     return TestClient(main.app)
+
+
+@pytest.fixture(autouse=True)
+def test_host(monkeypatch):
+    """TestClient sends `Host: testserver`; the same-origin check (PA2) only
+    knows loopback names and the phone address."""
+    monkeypatch.setattr(same_origin, "EXTRA_HOSTS", {"testserver"})
