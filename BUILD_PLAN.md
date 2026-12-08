@@ -881,7 +881,7 @@ open questions: `.ai/plans/phone-access.md`.
 - [x] PA3. Phone layout for run, plan and project pages; PWA manifest
       (icon left for an asset/* branch)
 - [x] PA4. Bot, outgoing: run finished / failed, approval waiting, with links (real check: Dan creates the bot)
-- [ ] PA5. Bot commands: `/status`, `/runs`, `/new`, `/plan`, reply = follow-up
+- [x] PA5. Bot commands: `/status`, `/runs`, `/new`, `/plan`, reply = follow-up (real check: Dan, from the phone)
 - [ ] PA6. Approve / Run / Skip buttons on plan steps; stale messages refused
 - [ ] PA7. Keep the laptop awake while runs are active, only on AC power
 - [ ] PA8. Real check from the phone on mobile data
