@@ -58,10 +58,20 @@ def test_adopt_imports_the_folder_and_keeps_the_card(conn, tmp_path, git_identit
     project = watch.add(conn, str(folder), "Coin", "game", "live")
     conn.execute("UPDATE projects SET next_action = 'Glue', check_days = 30 WHERE id = ?", (project,))
     conn.commit()
-    new = watch.adopt(conn, project, GAME)
-    row = conn.execute("SELECT * FROM projects WHERE id = ?", (new,)).fetchone()
-    assert (row["watch_only"], row["status"], row["next_action"], row["check_days"]) == (0, "live", "Glue", 30)
+    uid = conn.execute("SELECT uid FROM projects WHERE id = ?", (project,)).fetchone()[0]
+    assert watch.adopt(conn, project, GAME) == project               # the same row, id and uid
+    row = conn.execute("SELECT * FROM projects WHERE id = ?", (project,)).fetchone()
+    assert (row["watch_only"], row["status"], row["next_action"], row["check_days"], row["uid"]) ==         (0, "live", "Glue", 30, uid)
     assert (folder / "project.yaml").is_file() and (folder / ".git").is_dir()
+    tracked = subprocess.run(["git", "ls-files"], cwd=folder, capture_output=True, text=True).stdout.split()
+    assert "project.yaml" in tracked and "main.scad" not in tracked   # what was there stays uncommitted
+    assert (folder / "main.scad").is_file()
+
+
+def test_adopt_takes_any_name_an_import_would(conn, tmp_path, git_identity):
+    folder = folder_with_files(tmp_path / "printer.v2")
+    project = watch.add(conn, str(folder), "", "game")
+    assert watch.adopt(conn, project, GAME) == project
 
 
 def test_a_failed_adopt_puts_the_watched_row_back(conn, tmp_path, monkeypatch):
@@ -77,6 +87,24 @@ def test_a_failed_adopt_puts_the_watched_row_back(conn, tmp_path, monkeypatch):
     assert row["watch_only"] == 1 and row["name"] == "Coin"
 
 
+def test_a_failed_adopt_leaves_no_hub_files(conn, tmp_path, git_identity, monkeypatch):
+    folder = folder_with_files(tmp_path / "Coin")
+    project = watch.add(conn, str(folder), "Coin", "game")
+    before = snapshot(folder)
+    real = conn.execute
+    from app import projects as projects_module
+
+    def failing_git(git, cwd, *args):
+        if args[0] == "commit":
+            raise ProjectError("commit refused")
+        return subprocess.run([git, *args], cwd=cwd, capture_output=True, check=True)
+    monkeypatch.setattr(projects_module, "_git", failing_git)
+    with pytest.raises(ProjectError):
+        watch.adopt(conn, project, GAME)
+    assert snapshot(folder) == before
+    assert real("SELECT watch_only FROM projects WHERE id = ?", (project,)).fetchone()[0] == 1
+
+
 def watched(settings, tmp_path, name="Coin"):
     folder = folder_with_files(tmp_path / name)
     with closing(connect(settings.db_path)) as conn:
@@ -86,9 +114,14 @@ def watched(settings, tmp_path, name="Coin"):
 def test_the_guard_refuses_work_on_a_watched_folder_but_not_the_board(client, settings, tmp_path):
     project, folder = watched(settings, tmp_path)
     before = snapshot(folder)
-    for action in ("tasks", "plans", "pipeline", "git/branch", "assets/upload"):
+    for action in ("tasks", "plans", "pipeline", "git/branch", "upload"):
         response = client.post(f"/projects/{project}/{action}", data={"title": "x", "description": "x"})
         assert response.status_code == 409, action
+    (folder / "index.html").write_text("<script>fetch('/projects')</script>", encoding="utf-8")
+    before = snapshot(folder)
+    for page in ("play/index.html", "git", "assets"):
+        assert client.get(f"/projects/{project}/{page}").status_code == 409, page
+    assert client.get(f"/projects/{project}/health").status_code == 200
     assert client.post(f"/projects/{project}/bucket", data={"bucket": "ice"}).status_code == 200
     assert client.post(f"/projects/{project}/note", data={"field": "breadcrumb", "text": "x"}).status_code == 200
     assert snapshot(folder) == before
@@ -98,8 +131,15 @@ def test_planner_and_tasks_refuse_a_watched_project_from_the_phone_too(client, s
     project, _ = watched(settings, tmp_path)
     with closing(connect(settings.db_path)) as conn:
         row = conn.execute("SELECT * FROM projects WHERE id = ?", (project,)).fetchone()
-    run_id, error = main.start_planner(type("B", (), {"add_task": lambda *a: None})(), row, "Build it")
+    scheduled = []
+    background = type("B", (), {"add_task": lambda self, *a: scheduled.append(a)})()
+    run_id, error = main.start_planner(background, row, "Build it")
     assert run_id is None and error == main.WATCH_ONLY_ERROR
+    run_id, plan = main._start_task(background, row, main.task_form("Build it", agent="fake"))
+    assert run_id is None and plan["error"] == main.WATCH_ONLY_ERROR
+    assert scheduled == []
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
     assert all(p.id != project for p in main.phone_hub().projects())
 
 

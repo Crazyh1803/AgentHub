@@ -10,7 +10,9 @@ Deleting this module removes the drawer and the Settings list.
 """
 
 import configparser
+import os
 import re
+import threading
 from pathlib import Path
 
 import yaml
@@ -23,6 +25,7 @@ DEFAULT_ROOTS = ("~/Coding", "~/AgentHubProjects")
 SKIP = {"node_modules", "build", "dist", "__pycache__", ".venv", "venv"}
 REPO_LIMIT = 200
 _ROOTS_LINE = re.compile(r"^scan_roots:.*$", re.MULTILINE)
+_roots_lock = threading.Lock()      # Settings' add and remove: read, change, write as one step
 
 
 def load_roots(path: Path | None = None) -> list[str]:
@@ -38,9 +41,19 @@ def load_roots(path: Path | None = None) -> list[str]:
     return [r.strip() for r in roots]
 
 
+def change_roots(change, path: Path | None = None) -> list[str]:
+    """Read the roots, apply `change` (list -> list, may raise ValueError)
+    and save the result, with no other change in between. Returns the list."""
+    with _roots_lock:
+        roots = change(load_roots(path))
+        save_roots(roots, path)
+        return roots
+
+
 def save_roots(roots: list[str], path: Path | None = None) -> None:
     """Write the list as one `scan_roots:` line, keeping the rest of the file
-    and its comments."""
+    and its comments. A reader never sees half a file (written beside it,
+    then swapped in)."""
     path = path or CONFIG_FILE
     line = "scan_roots: " + yaml.safe_dump([str(r) for r in roots], default_flow_style=True,
                                            allow_unicode=True, width=10_000).strip()
@@ -50,7 +63,9 @@ def save_roots(roots: list[str], path: Path | None = None) -> None:
         text = _ROOTS_LINE.sub(lambda _: line, text, count=1)
     else:
         text = text.rstrip("\n") + ("\n" if text else "") + line + "\n"
-    path.write_text(text, encoding="utf-8")
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def check_root(text: str) -> str:

@@ -17,14 +17,16 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.projects import NAME_PATTERN, ProjectError, import_project, list_projects
+from app.projects import ProjectError, import_project, list_projects
 
 # The project actions a watch-only project allows: the board's, and removing it.
 ALLOWED = {"bucket", "note", "cadence", "checked", "open", "pin", "delete", "adopt"}
-PROJECT_POST = re.compile(r"^/projects/(\d+)/([^/]+)")
+# Its only sub-page: the card's folder line. Never Play (a cloned repo's page
+# on the hub's own address could act on the hub), the Git panel or assets.
+ALLOWED_GET = {"health"}
+PROJECT_ACTION = re.compile(r"^/projects/(\d+)/([^/]+)")
 REFUSED = (b"This project is watch-only: the hub does not change its folder. "
            b"Use Make it a hub project on its page first.")
-BOARD_FIELDS = ("status", "next_action", "breadcrumb", "check_days", "checked_at", "pinned")
 
 
 def is_watch_only(project) -> bool:
@@ -56,45 +58,31 @@ def add(conn: sqlite3.Connection, folder_text: str, name: str, project_type: str
 
 
 def adopt(conn: sqlite3.Connection, project_id: int, project_type: dict) -> int:
-    """Make a watched folder a hub project: the normal import (it adds only
-    what is missing and commits only that), then the board fields carried
-    over. Returns the new project id. On failure the watched row comes back."""
+    """Make a watched folder a hub project: the ordinary import adds what is
+    missing and commits only that, and the same row (id, uid, card) becomes
+    a hub project in the same step. Returns the project id. On failure the
+    files the hub added are removed and the row stays watched."""
     row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
     if not is_watch_only(row):
         raise ProjectError("That project is already a hub project.")
-    if not NAME_PATTERN.fullmatch(row["name"]):
-        raise ProjectError("Rename it first: a hub project's name uses only letters, digits, "
-                           "spaces, dashes and underscores.")
-    saved = dict(row)
-    conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
-    conn.commit()
-    try:
-        import_project(conn, project_type, saved["path"], saved["name"])
-    except Exception:
-        columns = ", ".join(saved)
-        conn.execute(f"INSERT INTO projects ({columns}) VALUES ({', '.join('?' * len(saved))})",
-                     tuple(saved.values()))
-        conn.commit()
-        raise
-    new = conn.execute("SELECT id FROM projects WHERE path = ?", (saved["path"],)).fetchone()["id"]
-    conn.execute(f"UPDATE projects SET {', '.join(f'{f} = ?' for f in BOARD_FIELDS)} WHERE id = ?",
-                 (*(saved[f] for f in BOARD_FIELDS), new))
-    conn.commit()
-    return new
+    import_project(conn, project_type, row["path"], row["name"], adopt_id=project_id)
+    return project_id
 
 
 class Guard:
     """ASGI middleware: refuse any POST to a watch-only project's actions
-    other than ALLOWED, so no route can write into its folder by mistake."""
+    other than ALLOWED, and any GET of its sub-pages other than ALLOWED_GET,
+    so no route can write into its folder, or serve its files, by mistake."""
 
     def __init__(self, app, db_path):
         self.app = app
         self.db_path = db_path          # a callable: the hub's current database
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope["method"] == "POST":
-            match = PROJECT_POST.match(scope.get("path", ""))
-            if match and match.group(2) not in ALLOWED and self._watched(int(match.group(1))):
+        if scope["type"] == "http":
+            match = PROJECT_ACTION.match(scope.get("path", ""))
+            allowed = {"POST": ALLOWED, "GET": ALLOWED_GET, "HEAD": ALLOWED_GET}.get(scope["method"], set())
+            if match and match.group(2) not in allowed and self._watched(int(match.group(1))):
                 await send({"type": "http.response.start", "status": 409,
                             "headers": [(b"content-type", b"text/plain; charset=utf-8")]})
                 await send({"type": "http.response.body", "body": REFUSED})

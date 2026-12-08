@@ -2137,14 +2137,18 @@ the notes are project columns.
   (`delete_project()` refuses the folder; Settings offers only "forget").
   `watch.Guard`, a middleware, answers 409 to every
   `POST /projects/<id>/<action>` on one except the board's own (`ALLOWED`:
-  bucket, note, cadence, checked, open, pin, delete, adopt), so no route can
-  write there by mistake; `_start_task()` and `start_planner()` refuse it too
+  bucket, note, cadence, checked, open, pin, delete, adopt), and to every
+  `GET /projects/<id>/<page>` but `health` (`ALLOWED_GET`): no Play (a cloned
+  repo's HTML on the hub's own address could act on the hub), Git panel or
+  assets, so no route can write there or serve its files by mistake; `_start_task()` and `start_planner()` refuse it too
   (the phone calls them directly) and the phone and Send to project don't
   list it. Its page shows only `_watch_only.html`: **Make it a hub project**
-  (`POST .../adopt`, `watch.adopt()`) deletes the row, runs the ordinary
-  `import_project()` on the folder and copies the board fields (bucket,
-  notes, check-ins, pin) to the new row; on failure the watched row comes
-  back. Cards say "watched".
+  (`POST .../adopt`, `watch.adopt()`, under `_admission` with the project
+  claimed) runs `import_project(..., adopt_id=)`: it adds what is missing and
+  updates the same row in place (id, uid and card kept; name rule as for any
+  import), and a folder with no repo gets one whose first commit holds only
+  the hub's files, never what was there. On failure the hub's files are
+  removed and the row stays watched. Cards say "watched".
 - **Discover drawer** *(W5, `app/discover.py`)*: a `<details>` under the board,
   loaded on first open (`GET /discover`). Folders straight under the scan
   roots that aren't projects (no hidden, build or `*.worktrees` folders), each
@@ -2160,8 +2164,9 @@ the notes are project columns.
 - **Scan roots** *(W5)*: `config/workbench.yaml` `scan_roots` (default
   `~/Coding`, `~/AgentHubProjects`), edited in Settings > General
   (`_scan_roots.html`, `POST /settings/scan-roots/add|remove`):
-  `discover.save_roots()` rewrites only that one line. A root must be an
-  existing absolute folder.
+  `discover.change_roots()` reads, changes and saves under a lock;
+  `save_roots()` rewrites only that one line, written beside the file and
+  swapped in. A root must be an existing absolute folder.
 - The board reloads from `GET /workbench` on the `projects-changed` event, so a
   new project appears (in Parked) without a page reload. Recent runs move
   below the add-project buttons.

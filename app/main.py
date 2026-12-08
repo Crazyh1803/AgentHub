@@ -416,12 +416,13 @@ def _scan_roots_context(error: str | None = None) -> dict:
 
 @app.post("/settings/scan-roots/add", response_class=HTMLResponse)
 def add_scan_root(request: Request, root: str = Form("")) -> HTMLResponse:
-    roots = discover.load_roots()
-    try:
+    def add(roots: list[str]) -> list[str]:
         cleaned = discover.check_root(root)
         if any(discover.resolved(r) == discover.resolved(cleaned) for r in roots):
             raise ValueError("That folder is already in the list.")
-        discover.save_roots([*roots, cleaned])
+        return [*roots, cleaned]
+    try:
+        discover.change_roots(add)
         error = None
     except ValueError as exc:
         error = str(exc)
@@ -430,9 +431,7 @@ def add_scan_root(request: Request, root: str = Form("")) -> HTMLResponse:
 
 @app.post("/settings/scan-roots/remove", response_class=HTMLResponse)
 def remove_scan_root(request: Request, root: str = Form("")) -> HTMLResponse:
-    roots = discover.load_roots()
-    if root in roots:
-        discover.save_roots([r for r in roots if r != root])
+    discover.change_roots(lambda roots: [r for r in roots if r != root])
     return templates.TemplateResponse(request, "_scan_roots.html", _scan_roots_context())
 
 
@@ -443,15 +442,25 @@ def adopt_project(request: Request, project_id: int, type: str = Form("")) -> Re
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         chosen = types.get(type)
+        with _admission:        # one adoption (or removal) of a project at a time
+            claimed = project_id not in _claimed
+            if claimed:
+                _claimed.add(project_id)
         try:
+            if not claimed:
+                raise ProjectError("Something else is changing this project. Try again in a moment.")
             if chosen is None or is_standing(chosen):
                 raise ProjectError("Pick a project type.")
-            new_id = watch.adopt(conn, project_id, chosen)
-            scan_project(conn, new_id, Path(project["path"]))
+            watch.adopt(conn, project_id, chosen)
+            scan_project(conn, project_id, Path(project["path"]))
         except ProjectError as exc:
             context = {"project": project, "adopt_types": addable_types(types), "adopt_error": str(exc)}
             return templates.TemplateResponse(request, "_watch_only.html", context)
-    return Response(headers={"HX-Redirect": f"/projects/{new_id}"})
+        finally:
+            if claimed:
+                with _admission:
+                    _claimed.discard(project_id)
+    return Response(headers={"HX-Redirect": f"/projects/{project_id}"})
 
 
 @app.post("/projects/{project_id}/cadence", response_class=HTMLResponse)
