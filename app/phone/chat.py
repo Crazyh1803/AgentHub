@@ -114,6 +114,10 @@ class Chat:
         if word in NO:
             notice = self._press("c", token, "", None)
         elif pending.kind == "plan_action":
+            if question is None and self._open_offers() > 1:
+                self._say("More than one plan is waiting. Reply to that plan's message with your "
+                          "answer, or use its buttons.")
+                return True
             if pending.step is None and word == "approve":
                 notice = self._press("a", token, "", None)
             elif pending.step is not None and word in ("retry", "skip"):
@@ -343,6 +347,16 @@ class Chat:
             self._asked = {mid: t for mid, t in self._asked.items() if t in self._pending}
             if latest or self._latest not in self._pending:
                 self._latest = token
+
+    def _open_offers(self) -> int:
+        """How many plan messages (PA6) are open."""
+        with self._lock:
+            self._expire()
+            return sum(1 for p in self._pending.values() if p.kind == "plan_action")
+
+    def release(self, token: str) -> None:
+        """For the notifier: an offer whose message never went out."""
+        self._drop(token)
 
     def _open_latest(self) -> str | None:
         """The latest question if it is still open, else the newest open one

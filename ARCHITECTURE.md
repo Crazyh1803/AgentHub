@@ -1988,7 +1988,13 @@ message to it. Approve / Retry / Skip run once, and only if the fingerprint
 is unchanged: `approve_plan()` / `plan_step()` take it as `expect` and
 `plans.start_unchanged()` checks it again under the plan lock as the plan
 is written as started, so a web edit in between is never overwritten.
-"approve" is a plan word only and "yes" a task word only. A plan message becomes the latest question only when no other
+"approve" is a plan word only and "yes" a task word only. With two plan
+messages open, a typed answer must be a reply to one. The other way round,
+the plan page's Save (and Give to agent on a draft) writes only if the
+saved plan still has the fingerprint it was read with
+(`plans.write_draft_unchanged()`), so an approval that landed meanwhile is
+never overwritten. An offer's token is made when its message is sent, and
+dropped if the send fails. A plan message becomes the latest question only when no other
 is open. `plan_settled` now carries the plan's `folder`. The bot's `Project` carries the uid and path, and
 `phone_hub()` refuses one whose id now names another project. A reply is a
 follow-up only if the run's title still matches the message. `Bot` passes

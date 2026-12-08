@@ -128,12 +128,15 @@ class Notifier:
 
     def __init__(self, client, chat_id: int, kinds: tuple[str, ...], hub_url: Callable[[], str],
                  retry_s: float = RETRY_S, offer: Callable[[dict], tuple | None] | None = None,
-                 bind: Callable[[int, str], None] | None = None):
+                 bind: Callable[[int, str], None] | None = None,
+                 release: Callable[[str], None] | None = None):
         """`offer(spec)` gives (extra text, buttons, token) for a plan_offer()
-        spec, or None; `bind(message_id, token)` ties the sent message to it."""
+        spec, or None, when the message is sent (so its hour starts then);
+        `bind(message_id, token)` ties the sent message to it, and
+        `release(token)` drops it if the message never went out."""
         self._client, self._chat_id, self._kinds = client, chat_id, set(kinds)
         self._hub_url, self._retry_s = hub_url, retry_s
-        self._offer, self._bind = offer, bind
+        self._offer, self._bind, self._release = offer, bind, release
         self._queue: queue.Queue[tuple | None] = queue.Queue(maxsize=100)
         self._stop = threading.Event()
 
@@ -143,14 +146,9 @@ class Notifier:
         built = message(event, data, self._hub_url())
         if not built or built[0] not in self._kinds:
             return
-        text, buttons, token = built[1], None, None
         spec = plan_offer(event, data) if self._offer and built[0] == APPROVAL else None
-        offered = self._offer(spec) if spec else None
-        if offered:
-            extra, buttons, token = offered
-            text += extra
         try:
-            self._queue.put_nowait((text, buttons, token))
+            self._queue.put_nowait((built[1], spec))
         except queue.Full:
             print("Agent Hub: Telegram: too many messages waiting; one was dropped", file=sys.stderr)
 
@@ -180,7 +178,17 @@ class Notifier:
             if item:
                 self.send_one(*item)
 
-    def send_one(self, text: str, buttons=None, token: str | None = None) -> None:
+    def send_one(self, text: str, spec: dict | None = None) -> None:
+        buttons = token = None
+        offered = self._offer(spec) if spec and self._offer else None
+        if offered:
+            extra, buttons, token = offered
+            text += extra
+        if not self._send(text, buttons, token) and token and self._release:
+            self._release(token)
+
+    def _send(self, text: str, buttons, token: str | None) -> bool:
+        """Send, once more after a failure; True if it went out."""
         for attempt in range(2):
             try:
                 if buttons:
@@ -189,10 +197,11 @@ class Notifier:
                         self._bind(message_id, token)
                 else:
                     self._client.send(self._chat_id, text)
-                return
+                return True
             except TelegramError as exc:        # its text never holds the token
                 print(f"Agent Hub: Telegram: {exc}", file=sys.stderr)
                 if attempt == 0 and not exc.permanent:
                     time.sleep(exc.retry_after or self._retry_s)     # Telegram's wait in full
                 else:
-                    return
+                    return False
+        return False

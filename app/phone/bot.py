@@ -142,7 +142,8 @@ def start(hub_url: Callable[[], str], path: Path | None = None,
     client = Telegram(config.token)
     chat = Chat(client, config.chat_id, hub, hub_url) if hub and config.chat_id else None
     notifier = Notifier(client, config.chat_id, config.notify, hub_url,
-                        offer=chat.offer if chat else None, bind=chat.bind if chat else None)
+                        offer=chat.offer if chat else None, bind=chat.bind if chat else None,
+                        release=chat.release if chat else None)
     events.subscribe(notifier)
     notifier.start()
     poller = Bot(client, config.chat_id, chat)

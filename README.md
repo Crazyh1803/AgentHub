@@ -149,7 +149,8 @@ comes with **Retry step N** and **Skip step N** (or type **retry** /
 **skip**). Both have **Leave it** (**no**) and **Open**. They do what the
 plan page's buttons do, once, and only if the plan hasn't changed since the
 message: otherwise the bot says so and does nothing. A step that installs a
-tool still starts only from the plan page.
+tool still starts only from the plan page. With two plans waiting, reply
+to the one you mean.
 
 ## Using it
 

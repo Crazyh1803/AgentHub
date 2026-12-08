@@ -207,10 +207,19 @@ def test_the_notifier_sends_the_offer_and_binds_it(tmp_path):
 
 def wait_until(check, seconds=20):
     for _ in range(int(seconds / 0.05)):
-        if check():
-            return
+        try:
+            if check():
+                return
+        except TypeError:           # the plan file is being swapped in: try again
+            pass
         time.sleep(0.05)
     raise AssertionError("never happened")
+
+
+def plan_done(folder, plan_id):
+    """Done, and its thread has let go of the project (nothing leaks into
+    the next test)."""
+    return lambda: plans.read_plan(folder, plan_id)["status"] == "done" and not plans.is_active(1)
 
 
 def test_the_hub_approves_a_draft_like_the_plan_page(hub, settings):     # noqa: F811
@@ -221,7 +230,7 @@ def test_the_hub_approves_a_draft_like_the_plan_page(hub, settings):     # noqa:
     assert phone.plan_fingerprint(farm, plan_id) == plans.fingerprint(plans.read_plan(folder, plan_id))
     sent = phone.plan_fingerprint(farm, plan_id)
     assert phone.approve_plan(farm, plan_id, sent) is None
-    wait_until(lambda: plans.read_plan(folder, plan_id)["status"] == "done")
+    wait_until(plan_done(folder, plan_id))
     assert phone.approve_plan(farm, plan_id, sent) == main.PLAN_CHANGED     # it ran: no longer that draft
 
 
@@ -248,7 +257,7 @@ def test_the_hub_retries_a_failed_step_and_it_runs_again(hub, monkeypatch, setti
     folder = Path(farm.path)
     first_run = plans.read_plan(folder, plan_id)["steps"][0]["run_id"]
     assert phone.plan_step(farm, plan_id, 1, "retry", phone.plan_fingerprint(farm, plan_id)) is None
-    wait_until(lambda: plans.read_plan(folder, plan_id)["status"] == "done")
+    wait_until(plan_done(folder, plan_id))
     step = plans.read_plan(folder, plan_id)["steps"][0]
     assert step["status"] == "done" and step["run_id"] != first_run
 
@@ -259,7 +268,7 @@ def test_the_hub_skips_a_failed_step(hub, monkeypatch, settings):     # noqa: F8
     sent = phone.plan_fingerprint(farm, plan_id)
     assert phone.plan_step(farm, plan_id, 1, "agent", sent) == "That button isn't for the phone."
     assert phone.plan_step(farm, plan_id, 1, "skip", sent) is None
-    wait_until(lambda: plans.read_plan(folder, plan_id)["status"] == "done")
+    wait_until(plan_done(folder, plan_id))
     assert [s["status"] for s in plans.read_plan(folder, plan_id)["steps"]] == ["skipped", "done", "done", "done"]
     assert phone.plan_step(farm, plan_id, 99, "retry", sent) in (main.PLAN_CHANGED, "that plan or step is gone.")
 
@@ -309,7 +318,7 @@ def test_a_plan_message_reaches_the_phone_with_its_offer(hub, settings):     # n
     assert text.startswith("Plan ready for your approval") and "Reply approve" in text
     say(chat, "approve", reply_id=len(client.sent))
     folder = Path(phone.projects()[0].path)
-    wait_until(lambda: plans.read_plan(folder, plan_id)["status"] == "done")
+    wait_until(plan_done(folder, plan_id))
 
 
 def test_approve_never_starts_a_task_and_yes_never_approves_a_plan(talk):
@@ -324,3 +333,50 @@ def test_approve_never_starts_a_task_and_yes_never_approves_a_plan(talk):
     assert fake.calls == [] and "Reply approve" in client.sent[-1][1]
     say(chat, "approve")
     assert fake.calls == [("approve", 7, "abc")]
+
+
+def test_two_waiting_plans_need_a_reply_or_a_button(talk):
+    """Review 2026-12-08: a bare "approve" with two drafts open could pick
+    the wrong one."""
+    client, fake, chat = talk
+    first = offered(chat, client)
+    offered(chat, client)
+    say(chat, "approve")
+    assert fake.calls == [] and "More than one plan is waiting" in client.sent[-1][1]
+    say(chat, "approve", reply_id=first)
+    assert fake.calls == [("approve", 7, "abc")]
+
+
+def test_an_offer_is_made_when_sent_and_dropped_if_it_never_goes(tmp_path):
+    from app.phone.telegram import TelegramError
+    plans.write_plan(tmp_path, 7, {"status": "draft", "description": "x", "steps": []})
+    offers, released = [], []
+
+    class Down(FakeClient):
+        def send(self, chat_id, text, buttons=None):
+            raise TelegramError("sendMessage: URLError")
+    notifier = notify.Notifier(Down(), DAN, notify.KINDS, lambda: BASE, retry_s=0,
+                               offer=lambda spec: offers.append(spec) or ("", [[("A", "a:t")]], "t"),
+                               bind=lambda *args: None, release=released.append)
+    run = {"id": 7, "project_id": 1, "exit_code": 0, "title": "Plan: x", "agent": "claude_code"}
+    notifier("run_finished", {"run": run, "folder": tmp_path})
+    assert offers == []                         # queued: no question open yet
+    notifier.send_waiting()
+    assert len(offers) == 1 and released == ["t"]
+
+
+def test_a_web_save_never_overwrites_an_approval_that_landed_meanwhile(hub, settings, monkeypatch):  # noqa: F811
+    """Review 2026-12-08: the web read the draft, the phone approved, then
+    the web's save must not write the old draft back."""
+    plan_id = make_plan(hub)
+    folder = Path(main.phone_hub().projects()[0].path)
+    approved = plans.read_plan(folder, plan_id) | {"status": "done", "approved_at": "now"}
+    real_recheck = plans.recheck
+
+    def recheck_then_phone_approves(*args):
+        real_recheck(*args)
+        plans.write_plan(folder, plan_id, approved)
+    monkeypatch.setattr(main.plans, "recheck", recheck_then_phone_approves)
+    page = hub.post(f"/projects/1/plans/{plan_id}/save", data={"title_1": "Edited"}).text
+    assert "approved or edited elsewhere" in page
+    assert plans.read_plan(folder, plan_id) == approved

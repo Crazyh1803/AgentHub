@@ -278,6 +278,19 @@ def start_unchanged(folder: Path, plan_id: int, project_id: int, plan: dict,
         return True
 
 
+def write_draft_unchanged(folder: Path, plan_id: int, project_id: int, plan: dict, read_as: str) -> bool:
+    """Write an edited draft, under the lock, only if the saved plan is still
+    the one the edit started from (`read_as`, its fingerprint) and isn't
+    running: an approval that landed meanwhile (the phone, PA6, or another
+    tab) is never overwritten. False if it changed."""
+    with _lock:
+        current = read_plan(folder, plan_id, project_id)
+        if current is None or fingerprint(current) != read_as or project_id in _active:
+            return False
+        write_plan(folder, plan_id, plan)
+        return True
+
+
 def write_keeping_declined(folder: Path, plan_id: int, project_id: int, plan: dict) -> None:
     """Write a draft back (an approval that didn't start) keeping what was
     declined in the saved file meanwhile (G5), never a stale copy of it."""

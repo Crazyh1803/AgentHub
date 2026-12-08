@@ -1215,6 +1215,7 @@ async def save_plan(request: Request, project_id: int, plan_id: int) -> HTMLResp
         project = _project_or_404(conn, project_id)
     folder = Path(project["path"])
     plan = _plan_or_404(project, plan_id)
+    read_as = plans.fingerprint(plan)
     error = None
     if plan["status"] != plans.DRAFT:
         error = "Only a plan that has not started can be edited."
@@ -1222,7 +1223,8 @@ async def save_plan(request: Request, project_id: int, plan_id: int) -> HTMLResp
         plan["quality"] = form.get("quality") if form.get("quality") in quality.POSITIONS else None
         try:
             plans.recheck(plan, planner.renumber(_rows_from_form(form)), _plan_checker(project))
-            plans.write_plan(folder, plan_id, plan)
+            if not plans.write_draft_unchanged(folder, plan_id, project_id, plan, read_as):
+                error = DRAFT_CHANGED
         except planner.PlanError as exc:
             error = str(exc)
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
@@ -1255,7 +1257,8 @@ def plan_step(background, project, plan_id: int, number: int, action: str, form:
     for a plan or step that isn't there."""
     folder = Path(project["path"])
     plan = _plan_or_404(project, plan_id)
-    if expect is not None and (action not in ("retry", "skip") or plans.fingerprint(plan) != expect):
+    read_as = plans.fingerprint(plan)
+    if expect is not None and (action not in ("retry", "skip") or read_as != expect):
         return PLAN_CHANGED
     step = next((s for s in plan["steps"] if s["number"] == number), None)
     if step is None or action not in ("agent", "retry", "skip", "reviewer", "run", "pick"):
@@ -1286,7 +1289,8 @@ def plan_step(background, project, plan_id: int, number: int, action: str, form:
             for saved in plan["steps"]:
                 if saved["number"] == number:
                     saved["note"] = "given to an agent on the plan page (uses tokens)"
-            plans.write_plan(folder, plan_id, plan)
+            if not plans.write_draft_unchanged(folder, plan_id, project["id"], plan, read_as):
+                error = DRAFT_CHANGED
         except planner.PlanError as exc:
             error = str(exc)
     elif plan["status"] == plans.ATTENTION and step["status"] == plans.FAILED:
@@ -1417,6 +1421,7 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
 
 
 PLAN_CHANGED = "The plan changed since that message. Open it and check it."
+DRAFT_CHANGED = "The plan changed meanwhile (approved or edited elsewhere), so this wasn't saved. Check it again."
 
 
 def approve_plan(background, project, plan_id: int, htmx: bool = False,
