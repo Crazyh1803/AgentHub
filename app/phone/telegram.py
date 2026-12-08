@@ -34,6 +34,11 @@ def _open_verified(request, timeout):
 PERMANENT = (401, 403, 404)      # a wrong or revoked token: retrying won't help
 
 
+def keyboard(buttons: list[list[tuple[str, str]]]) -> dict:
+    return {"inline_keyboard": [[{"text": label, "callback_data": data} for label, data in row]
+                                for row in buttons]}
+
+
 class TelegramError(Exception):
     """A Telegram call failed. The message never holds the token. `status`
     is the HTTP status if there was one; `retry_after` is Telegram's own
@@ -75,14 +80,29 @@ class Telegram:
                                 body.get("error_code"), self._retry_after(body))
         return body.get("result")
 
-    def send(self, chat_id: int, text: str) -> None:
-        """A plain-text message; links in it show as links."""
-        self.call("sendMessage", chat_id=chat_id, text=text[:4000], disable_web_page_preview=True)
+    def send(self, chat_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> int | None:
+        """A plain-text message (links in it show as links), with rows of
+        (label, callback data) buttons; its message id."""
+        params = {"chat_id": chat_id, "text": text[:4000], "disable_web_page_preview": True}
+        if buttons:
+            params["reply_markup"] = keyboard(buttons)
+        result = self.call("sendMessage", **params)
+        return result.get("message_id") if isinstance(result, dict) else None
+
+    def edit(self, chat_id: int, message_id: int, text: str,
+             buttons: list[list[tuple[str, str]]] | None = None) -> None:
+        """Replace a message's text; its buttons go unless new ones are given."""
+        self.call("editMessageText", chat_id=chat_id, message_id=message_id, text=text[:4000],
+                  disable_web_page_preview=True, reply_markup=keyboard(buttons or []))
+
+    def answer(self, callback_id: str, text: str = "") -> None:
+        """Stop a pressed button's spinner, with an optional short notice."""
+        self.call("answerCallbackQuery", callback_query_id=callback_id, text=text[:200])
 
     def updates(self, offset: int, wait_s: int = 30) -> list[dict]:
         """New updates after `offset`, waiting up to `wait_s` (long polling)."""
         return self.call("getUpdates", http_timeout=wait_s + 10, offset=offset, timeout=wait_s,
-                         allowed_updates=["message"]) or []
+                         allowed_updates=["message", "callback_query"]) or []
 
     def _clean(self, text: str) -> str:
         return text.replace(self._token, "<token>") if self._token else text

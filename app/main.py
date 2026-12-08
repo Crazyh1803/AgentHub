@@ -33,6 +33,7 @@ from fastapi.templating import Jinja2Templates
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
 from app.phone import bot as phone_bot
+from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
     from app import android_version
 except ImportError:     # pragma: no cover
@@ -70,6 +71,7 @@ from app.runs import (
     list_runs,
     project_is_busy,
     recent_runs,
+    RUN_QUERY,
     retried_as,
     start_run,
     thread_for,
@@ -167,7 +169,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=_scan_loop, daemon=True).start()         # Tools & disk (G7)
     if settings.close_with_browser:
         watch_browser()
-    stop_phone = phone_bot.start(lambda: hub_url())     # only with config/telegram.local.yaml (PA4)
+    stop_phone = phone_bot.start(lambda: hub_url(), hub=phone_hub())   # only with config/telegram.local.yaml (PA4-5)
     yield
     if stop_phone:
         stop_phone()
@@ -877,18 +879,23 @@ def task_form(title: str, description: str = "", type: str = "code", agent: str 
             "model": model, "follows": follows, "quality": quality}
 
 
-def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int | None, dict]:
+def _start_task(background: BackgroundTasks, project, form: dict,
+                expect_agent: str | None = None) -> tuple[int | None, dict]:
     """Create the task and start its run in the background: (run id, plan),
     or (None, plan) with plan["error"] saying why not. `form` is a full task
     form (see `task_form()`); `background` is anything with FastAPI's
     `add_task(fn, *args)`, so it also works outside a request. Raises
-    HTTPException(404) if the project was deleted or moved meanwhile."""
+    HTTPException(404) if the project was deleted or moved meanwhile.
+    `expect_agent` (the phone's Start): refuse if routing now picks another."""
     project_id = project["id"]
     title, description = form["title"], form["description"]
     with closing(connect(settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
         if not plan["error"] and _busy(conn, project_id):
             plan["error"] = BUSY_ERROR
+        chosen = plan["route"].agent if plan["route"] is not None else form["agent"]
+        if not plan["error"] and expect_agent is not None and chosen != expect_agent:
+            plan["error"] = f"{ROUTE_CHANGED} now {chosen}, not {expect_agent}. Send it again."
         if plan["error"]:
             return None, plan
         route = plan["route"]
@@ -994,7 +1001,11 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
 
-def start_planner(background, project, description: str) -> tuple[int | None, str | None]:
+ROUTE_CHANGED = "Routing changed since you confirmed:"
+
+
+def start_planner(background, project, description: str,
+                  expect_agent: str | None = None) -> tuple[int | None, str | None]:
     """Start a planner run for `description`: (run id, None), or (None, why not).
     Shared by the Plan form and the phone bot (PA1). `background` is anything
     with FastAPI's `add_task(fn, *args)`. Raises HTTPException(404) if the
@@ -1014,6 +1025,8 @@ def start_planner(background, project, description: str) -> tuple[int | None, st
             route = _route_agent_step(project, config.task_type)
             if route.agent is None:
                 error = "No agent is available to write the plan. Check the CLIs, then press Recheck."
+            elif expect_agent is not None and route.agent != expect_agent:
+                error = f"{ROUTE_CHANGED} now {route.agent}, not {expect_agent}. Send it again."
         if error:
             return None, error
         model = config.models.get(route.agent)
@@ -1045,6 +1058,111 @@ def start_planner(background, project, description: str) -> tuple[int | None, st
     error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, planner_run, brief,
                       folder, note)
     return (None, error) if error else (run_id, None)
+
+
+# --- the phone bot's view of the hub (PA5) -------------------------------------
+# The same functions the web pages use. Deleting app/phone/ means deleting this
+# section, its import and the lifespan line.
+
+PROJECT_GONE = "that project is gone (deleted or moved)."
+
+
+class _Threads:
+    """`add_task()` for callers without a request: the job runs on its own thread."""
+
+    def add_task(self, fn, *args) -> None:
+        threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+def phone_hub() -> PhoneHub:
+    def project(shown: PhoneProject):
+        """The project the bot showed, or None if it is gone or its id now
+        names another project (SQLite reuses ids; the uid never is)."""
+        with closing(connect(settings.db_path)) as conn:
+            row = get_project(conn, shown.id)
+        if row is None or row["uid"] is None or (row["uid"], row["path"]) != (shown.uid, shown.path):
+            return None
+        return row
+
+    def projects() -> list:
+        with closing(connect(settings.db_path)) as conn:
+            return [PhoneProject(row["id"], row["name"], row["uid"], row["path"]) for row in list_projects(conn)]
+
+    def installer_only(form: dict) -> str | None:
+        if not getattr(tools.get(form["agent"]), "in_plans", True):
+            return f"{form['agent']} runs only from the hub's own pages."
+        return None
+
+    def preview_task(shown: PhoneProject, form: dict):
+        found = project(shown)
+        if found is None:
+            return None, PROJECT_GONE
+        if error := installer_only(form):
+            return None, error
+        with closing(connect(settings.db_path)) as conn:
+            plan = _plan_task(conn, found, dict(form))
+            if not plan["error"] and _busy(conn, found["id"]):
+                plan["error"] = BUSY_ERROR
+        agent = plan["route"].agent if plan["route"] is not None else form["agent"]
+        return agent, plan["error"]
+
+    def start_task(shown: PhoneProject, form: dict, expect_agent: str | None = None):
+        found = project(shown)
+        if found is None:
+            return None, PROJECT_GONE
+        if error := installer_only(form):
+            return None, error
+        try:
+            run_id, plan = _start_task(_Threads(), found, dict(form), expect_agent)
+        except HTTPException:
+            return None, PROJECT_GONE
+        return run_id, plan["error"]
+
+    def preview_plan(shown: PhoneProject):
+        found = project(shown)
+        if found is None:
+            return None, PROJECT_GONE
+        if not Path(found["path"]).is_dir():
+            return None, f"The project folder is missing: {found['path']}"
+        with closing(connect(settings.db_path)) as conn:
+            if _busy(conn, found["id"]):
+                return None, BUSY_ERROR
+        route = _route_agent_step(found, planner.load_config().task_type)
+        if route.agent is None:
+            return None, "No agent is available to write the plan."
+        return route.agent, None
+
+    def start_plan(shown: PhoneProject, goal: str, expect_agent: str | None = None):
+        found = project(shown)
+        if found is None:
+            return None, PROJECT_GONE
+        try:
+            return start_planner(_Threads(), found, goal, expect_agent)
+        except HTTPException:
+            return None, PROJECT_GONE
+
+    def status() -> list[str]:
+        with closing(connect(settings.db_path)) as conn:
+            running = conn.execute(RUN_QUERY + "WHERE runs.finished_at IS NULL ORDER BY runs.id").fetchall()
+            names = {row["id"]: row["name"] for row in list_projects(conn)}
+        lines = [f"Run {r['id']} running: {r['title']} ({r['project_name']}, {r['agent']})" for r in running]
+        busy = {r["project_id"] for r in running}
+        lines += [f"{name}: a plan or pipeline is running" for pid, name in names.items()
+                  if pid not in busy and (plans.is_active(pid) or pipeline.is_active(pid))]
+        return lines
+
+    def runs(project_id: int | None, count: int) -> list[dict]:
+        with closing(connect(settings.db_path)) as conn:
+            rows = recent_runs(conn, count) if project_id is None else list_runs(conn, project_id)[:count]
+        return [dict(row) for row in rows]
+
+    def run(run_id: int) -> dict | None:
+        with closing(connect(settings.db_path)) as conn:
+            row = get_run(conn, run_id)
+        return dict(row) if row is not None else None
+
+    return PhoneHub(projects, preview_task, start_task, preview_plan, start_plan, status, runs, run,
+                    task_form)
 
 
 @app.get("/projects/{project_id}/plans/{plan_id}", response_class=HTMLResponse)

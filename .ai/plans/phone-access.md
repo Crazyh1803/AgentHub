@@ -115,7 +115,7 @@ run whose stderr holds a fake secret sends a message without it (fake Telegram
 client).
 Real check: run a small task and get the message.
 
-**PA5. Bot commands.**
+**PA5. Bot commands. Done 2026-12-08** (`app/phone/commands.py`, `chat.py`, `main.phone_hub()`; `tests/test_phone_commands.py`; the real check is Dan's).
 - `/status`: busy projects and the runs in progress.
 - `/runs [project]`: the last 5 runs, with links.
 - `/new <project> <title>` (more lines become the description): the project

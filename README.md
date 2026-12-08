@@ -122,6 +122,27 @@ never the run's output. They work without Tailscale too, just without links.
 From then on the bot answers only that private chat. Group chats and anyone
 else are ignored. Delete `telegram.local.yaml` to turn it off.
 
+**Commands** (send `/help` in the chat for this list):
+
+| Command | What it does |
+|---|---|
+| `/status` | runs in progress, and projects with a plan or pipeline running |
+| `/runs [project]` | the last 5 runs, with links |
+| `/new <project> <title>` | a task; more lines become its description; add `type=...` or `agent=...` to choose them (otherwise routing picks, as on the web) |
+| `/plan <project> <goal>` | a plan draft, like the Plan button; you get a message when it's ready to approve |
+| reply to a "Run ... finished" message | a follow-up task on that run |
+
+Anything that uses tokens shows what it would do first (project, title,
+type, the agent routing picked) with **Start** and **Cancel**. Each Start
+works once, and expires after an hour. A project name that isn't exact
+(`/new sketchbok ...`) gets buttons for the closest names.
+
+No buttons in your chat app (Beeper and other bridges hide them)? Type the
+answer instead: **yes** to start, **no** to cancel, or the number of a
+choice. Send it as a reply to a question to answer that one; otherwise it
+goes to the latest question. A reply to a "Run ... finished" message is
+always a follow-up.
+
 ## Using it
 
 1. **Create a project.** On the home page give it a name, pick a type (Game,
