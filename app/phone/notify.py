@@ -25,7 +25,6 @@ RUN_DONE, RUN_FAILED, APPROVAL = "run_done", "run_failed", "approval_waiting"
 KINDS = (RUN_DONE, RUN_FAILED, APPROVAL)
 MAX_FILES = 8
 RETRY_S = 10
-MAX_WAIT_S = 120     # the longest rate-limit wait the sender honours
 
 
 def message(event: str, data: dict, base: str) -> tuple[str, str] | None:
@@ -143,6 +142,6 @@ class Notifier:
             except TelegramError as exc:        # its text never holds the token
                 print(f"Agent Hub: Telegram: {exc}", file=sys.stderr)
                 if attempt == 0 and not exc.permanent:
-                    time.sleep(min(exc.retry_after or self._retry_s, MAX_WAIT_S))
+                    time.sleep(exc.retry_after or self._retry_s)     # Telegram's wait in full
                 else:
                     return

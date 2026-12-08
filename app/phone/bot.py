@@ -85,6 +85,8 @@ class Bot:
 
     def poll_once(self, wait_s: int = WAIT_S) -> None:
         for update in self._client.updates(self._offset, wait_s):
+            if self.stopped.is_set():           # the hub is shutting down
+                return
             self._offset = max(self._offset, int(update.get("update_id", 0)) + 1)
             try:
                 self.handle(update)
@@ -104,7 +106,7 @@ class Bot:
                     print(f"Agent Hub: Telegram is off: the token was refused ({exc})", file=sys.stderr)
                     return
                 print(f"Agent Hub: Telegram: {exc}", file=sys.stderr)
-                sleep(min(exc.retry_after or backoff, MAX_BACKOFF_S))
+                sleep(exc.retry_after or backoff)      # Telegram's own wait in full
                 backoff = min(backoff * 2, MAX_BACKOFF_S)
             except Exception as exc:         # the poller never dies on a surprise
                 print(f"Agent Hub: Telegram: polling failed ({type(exc).__name__})", file=sys.stderr)
