@@ -70,7 +70,7 @@ check, for the code around `app/main.py:982`.
 Tests: start a task through the function with a plain dict. A busy project
 gives the busy error.
 
-**PA2. Tailscale and `hub_url`.** Add `hub_url:` (empty by default) to
+**PA2. Tailscale and `hub_url`. Done 2026-12-08** (code and tests; the real check on the phone is Dan's, below). Add `hub_url:` (empty by default) to
 `config/settings.yaml`, plus a helper that builds page links (`run_link(id)`,
 `plan_link(id)`, `project_link(id)`) and returns `None` when it is empty. Add a
 README section for Dan's one-time setup: install Tailscale on the laptop and
