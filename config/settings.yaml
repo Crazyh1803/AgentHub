@@ -4,6 +4,7 @@ projects_root: ~/AgentHubProjects   # where project folders are created
 db_path: data/hub.db                # relative to the repo root
 default_theme: hackers                # a file name in themes/, without .css
 close_with_browser: true            # stop the server when the last hub page is closed
+hub_url: ""                         # the hub's address from your phone (Tailscale), for links in phone messages
 
 # One heavy local job (Qwen, ComfyUI, Blender) at a time, shared with
 # agent-kit's ak-* scripts. Read at each run; no restart needed.

@@ -1896,6 +1896,21 @@ through the same functions as the web forms, never through its own copy:
 - Both raise FastAPI's 404 `HTTPException` when the project was deleted or
   moved after it was chosen, as the web routes do.
 
+**Reaching the hub (PA2).** The hub still listens on 127.0.0.1 only.
+`tailscale serve` proxies the laptop's tailnet HTTPS address to it (README:
+"From your phone"). `hub_url` in `config/settings.yaml` (Settings > General,
+`POST /settings/hub-url`, checked by `settings.clean_hub_url()`) is that
+address; `main.hub_url()` reads it from the file each time, so no restart is
+needed. `app/phone/links.py` builds page links from it and returns None
+when it is empty.
+
+**Same-origin check (PA2).** `app/same_origin.py` is ASGI middleware. It
+refuses (403) a POST, PUT, PATCH or DELETE whose `Origin` is not the request's
+own Host or `hub_url`'s host. That includes `Origin: null`, and
+`Sec-Fetch-Site: cross-site` when there is no Origin. A request with neither
+header (the desktop window's quit, scripts, tests) passes. Reads are never
+checked.
+
 ## Themes
 
 A theme is one CSS file that sets variables only: `--bg`, `--panel`, `--text`, `--muted`, `--accent`, `--font-ui`, `--font-mono`, `--radius`. The UI uses those variables and nothing else for colour and type. Hackers = black background, neon green/cyan, monospace, scanline overlay; Comfy = warm neutrals, rounded corners, a sans-serif UI font.

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 SETTINGS_FILE = ROOT / "config" / "settings.yaml"
@@ -16,6 +17,7 @@ class Settings:
     db_path: Path
     default_theme: str
     close_with_browser: bool = True
+    hub_url: str = ""               # the hub's address from the phone (PA2); empty: none
 
 
 def load_settings(path: Path = SETTINGS_FILE, root: Path = ROOT) -> Settings:
@@ -26,6 +28,7 @@ def load_settings(path: Path = SETTINGS_FILE, root: Path = ROOT) -> Settings:
         db_path=_resolve(raw["db_path"], root),
         default_theme=raw["default_theme"],
         close_with_browser=bool(raw.get("close_with_browser", True)),
+        hub_url=str(raw.get("hub_url") or ""),
     )
 
 
@@ -37,6 +40,24 @@ def save_theme(theme: str, path: Path = SETTINGS_FILE) -> None:
 def save_close_with_browser(on: bool, path: Path = SETTINGS_FILE) -> None:
     """Change `close_with_browser` (v0.4 L3); it takes effect at the next start."""
     _save(path, "close_with_browser", "true" if on else "false")
+
+
+def save_hub_url(url: str, path: Path = SETTINGS_FILE) -> None:
+    """Change `hub_url` (PA2). Pass it through `clean_hub_url()` first."""
+    _save(path, "hub_url", f'"{url}"')
+
+
+def clean_hub_url(text: str) -> tuple[str, str | None]:
+    """(url, None) for an empty value or an http(s) address with no path,
+    query or login, without its trailing slash; ("", why not) otherwise."""
+    text = text.strip().rstrip("/")
+    if not text:
+        return "", None
+    parts = urlsplit(text)
+    if (parts.scheme not in ("http", "https") or not parts.hostname or parts.path
+            or parts.query or parts.fragment or "@" in parts.netloc or '"' in text):
+        return "", "Give the address only, like https://laptop.example.ts.net"
+    return text, None
 
 
 def _save(path: Path, key: str, value: str) -> None:

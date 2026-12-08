@@ -31,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
-from app import install as installer_cli, instance, inventory, proposals, research
+from app import install as installer_cli, instance, inventory, proposals, research, same_origin
 try:                    # optional (Android version line in the Play menu)
     from app import android_version
 except ImportError:     # pragma: no cover
@@ -74,8 +74,8 @@ from app.runs import (
     thread_for,
 )
 from app.usage import read_usage, write_usage
-from app.settings import (ROOT, SETTINGS_FILE, ensure_folders, load_settings,
-                          save_close_with_browser, save_theme)
+from app.settings import (ROOT, SETTINGS_FILE, clean_hub_url, ensure_folders, load_settings,
+                          save_close_with_browser, save_hub_url, save_theme)
 from app.tools import can_drive, check_tools, help_text, load_tools, reload_recipes, timeout_s
 from app.tools.base import ParamError, parse_params
 
@@ -171,6 +171,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
 app.add_middleware(instance.CountPosts)     # a quit waits for run starts in flight
+app.add_middleware(same_origin.SameOrigin,  # no form posts from other sites (PA2)
+                   allowed_hosts=lambda: same_origin.host_of(hub_url()))
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 app.mount("/themes", StaticFiles(directory=THEMES_DIR), name="themes")
 
@@ -1603,7 +1605,7 @@ def settings_page(request: Request, tab: str = "general", project: int | None = 
         tab = "general"
     context = {"tab": tab, "tabs": tabs, "project": row,
                "current_project_id": row["id"] if row else None,
-               "close_with_browser_saved": _close_with_browser_saved()}
+               "close_with_browser_saved": _close_with_browser_saved(), "hub_url_saved": hub_url()}
     if tab == "agents":
         context |= {"gdrive_status": drive().status(), "gdrive_message": gdrive,
                     "gdrive_client_file": drive().client_file, "gdrive_folder": drive().folder}
@@ -1668,6 +1670,26 @@ def set_close_with_browser(on: str = Form("")) -> HTMLResponse:
     """Save the switch; the server reads it when it starts."""
     save_close_with_browser(on == "1", SETTINGS_FILE)
     return HTMLResponse('<span class="muted">Saved. It takes effect when the hub starts again.</span>')
+
+
+@app.post("/settings/hub-url", response_class=HTMLResponse)
+def set_hub_url(url: str = Form("")) -> HTMLResponse:
+    """Save the phone address (PA2); links use it at once, no restart."""
+    url, error = clean_hub_url(url)
+    if error:
+        return HTMLResponse(f'<span class="error">{escape(error)}</span>')
+    save_hub_url(url, SETTINGS_FILE)
+    return HTMLResponse('<span class="muted">Saved.</span>' if url
+                        else '<span class="muted">Cleared: phone messages get no links.</span>')
+
+
+def hub_url() -> str:
+    """The `hub_url` setting as saved now (read from the file each time)."""
+    try:
+        raw = yaml.safe_load(SETTINGS_FILE.read_text(encoding="utf-8")) or {}
+        return str(raw.get("hub_url") or "")
+    except (OSError, AttributeError, yaml.YAMLError):
+        return settings.hub_url
 
 
 def _close_with_browser_saved() -> bool:

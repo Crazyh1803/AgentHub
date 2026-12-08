@@ -56,6 +56,48 @@ are in `data/hub.log`.
 
 To use another port, set `HUB_PORT` before starting `run.bat` or `run-browser.bat`.
 
+## From your phone (Tailscale)
+
+The hub has no login, so it is never put on the internet. Tailscale makes it
+reachable from your own devices only, over HTTPS, while the hub keeps
+listening on 127.0.0.1. Once:
+
+1. Install Tailscale on the laptop and on the phone, and sign in to both with
+   the same account.
+2. **Lock the tailnet down first.** In the Tailscale admin console, open
+   **Access controls**. The default policy lets every device reach every
+   other device. Replace its `grants` (and remove any `acls`) with only:
+
+   ```json
+   "grants": [
+     {"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"]}
+   ]
+   ```
+
+   Each user then reaches only their own devices. Remove any broader rule
+   that is left, and don't **Share** the laptop with other tailnets or tag
+   it (`autogroup:self` doesn't cover tagged devices).
+3. Check that the rule works *before* the next step. A device signed in as
+   another user (or the console's **Preview rules** for another user) must
+   not reach the laptop.
+4. In a terminal on the laptop, with the hub running:
+
+   ```powershell
+   tailscale serve --bg 8000
+   ```
+
+   Use your `HUB_PORT` if you changed it. Tailscale may ask you to turn on
+   HTTPS certificates for the tailnet; do so. It prints the address, like
+   `https://laptop.example.ts.net`. Never use `tailscale funnel`: that
+   puts the hub on the public internet.
+5. In the hub, go to **Settings > General > Phone address**, paste that
+   address and save. Phone messages then link to hub pages.
+6. On the phone, open the address. Add it to the home screen if you like.
+
+The hub refuses any form post sent by another website (`app/same_origin.py`),
+from the phone and from the laptop alike. To turn phone access off again:
+`tailscale serve reset`.
+
 ## Using it
 
 1. **Create a project.** On the home page give it a name, pick a type (Game,
@@ -183,7 +225,7 @@ installed and logged in (`claude auth status`, `codex login status`).
 
 | File | What it holds |
 | --- | --- |
-| `config/settings.yaml` | Projects folder, database path, theme, close-with-browser switch |
+| `config/settings.yaml` | Projects folder, database path, theme, close-with-browser switch, phone address (`hub_url`) |
 | `config/routing.yaml` | Default agent per task type, and the fallback order |
 | `config/capabilities.yaml` | Per agent: brief size budget (`brief_budget_chars`) and time limit for a run (`run_timeout_minutes`, default 30). Per tool: program path, presets, addresses, and who may run it (`can_drive`) |
 | `types/*.yaml` | Project types: folders to create and default agents |
