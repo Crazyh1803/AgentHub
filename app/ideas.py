@@ -30,7 +30,7 @@ def capture(conn: sqlite3.Connection, project_id: int, text: str) -> int:
     if not text:
         raise ValueError("Type the idea first.")
     first = " ".join(text.splitlines()[0].split())
-    title = first if len(first) <= TITLE_LIMIT else first[:TITLE_LIMIT].rsplit(" ", 1)[0] + "…"
+    title = first if len(first) <= TITLE_LIMIT else first[:TITLE_LIMIT - 1].rsplit(" ", 1)[0] + "…"
     description = text if text != first else ""
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with conn:

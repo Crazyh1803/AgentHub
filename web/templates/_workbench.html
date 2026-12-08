@@ -4,17 +4,7 @@
     <h2>Workbench <span class="muted">{{ on_workbench }}/{{ cap }}</span></h2>
   </div>
 
-  <form class="squirrel" hx-post="/squirrel" hx-target="#workbench" hx-swap="outerHTML">
-    <label for="squirrel-text">Squirrel <span class="muted">— park a sudden idea and get back to work</span></label>
-    <div class="squirrel-row">
-      <input type="text" id="squirrel-text" name="text" maxlength="4000" required
-             value="{{ squirrel_text or '' }}" placeholder="Got a shiny new idea? Type it and press Enter"
-             {% if squirrel_focus %}autofocus{% endif %}>
-      <button type="submit">Park it</button>
-    </div>
-    {% if squirrel_error %}<p class="error" role="alert">{{ squirrel_error }}</p>{% endif %}
-  </form>
-
+  {% if squirrel_error %}<p class="error" role="alert">{{ squirrel_error }}</p>{% endif %}
   {% if board_error %}<p class="error" role="alert">{{ board_error }}</p>{% endif %}
 
   {% if swap %}

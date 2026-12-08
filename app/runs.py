@@ -89,7 +89,7 @@ def retried_as(conn: sqlite3.Connection, run) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT runs.id, runs.agent FROM runs JOIN tasks ON tasks.id = runs.task_id "
         "WHERE tasks.project_id = ? AND tasks.title = ? AND tasks.description = ? "
-        "AND runs.id > ? ORDER BY runs.id LIMIT 1",
+        "AND runs.id > ? AND runs.agent != 'note' ORDER BY runs.id LIMIT 1",   # a captured idea (W2) is no retry
         (run["project_id"], run["title"], run["description"], run["id"]),
     ).fetchone()
 

@@ -206,8 +206,11 @@ def _workbench_context(conn, swap: dict | None = None, error: str | None = None,
     ideas_project = _ideas_project(conn)
     open_ideas = []
     if ideas_project is not None:
-        open_ideas = ideas.open_ideas(ideas.threads(list_runs(conn, ideas_project["id"])),
-                                      ideas.promoted(Path(ideas_project["path"])))
+        heads = conn.execute(
+            "SELECT runs.id, tasks.title, tasks.follows_run_id FROM runs "
+            "JOIN tasks ON tasks.id = runs.task_id WHERE tasks.project_id = ?",
+            (ideas_project["id"],)).fetchall()
+        open_ideas = ideas.open_ideas(ideas.threads(heads), ideas.promoted(Path(ideas_project["path"])))
     return {"columns": columns, "cap": cap, "buckets": workbench.BUCKETS,
             "on_workbench": len(columns[0]["items"]), "swap": swap, "board_error": error,
             "ideas_project": ideas_project, "parking_ideas": open_ideas[:PARKING_IDEAS],
@@ -234,10 +237,10 @@ def squirrel(request: Request, text: str = Form("")) -> HTMLResponse:
             except ValueError as exc:
                 error = str(exc)
         context = _workbench_context(conn, squirrel_error=error)
-    if error:
-        context["squirrel_text"] = text
-    context["squirrel_focus"] = True        # ready for the next idea
-    return templates.TemplateResponse(request, "_workbench.html", context)
+    response = templates.TemplateResponse(request, "_workbench.html", context)
+    if not error:
+        response.headers["HX-Trigger"] = "squirrel-saved"     # the bar clears its draft
+    return response
 
 
 def _workbench_fragment(request: Request, swap: dict | None = None,

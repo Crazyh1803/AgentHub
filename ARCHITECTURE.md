@@ -2074,14 +2074,17 @@ the notes are project columns.
   project as a new thread with no agent call: a `docs` task with status `done`
   and a finished run whose agent is `note` (exit 0, no output). The title is
   the first line, cut at a word to 80 characters; the whole text (4000 max) is
-  the description when longer. The board comes back with the box focused for
-  the next one. Reply, Ask Qwen and Make this a project work on a captured
+  the description when longer. The bar (`_squirrel.html`) sits above the
+  board, not in it, so a board refresh never clears a draft; on success the
+  response's `HX-Trigger: squirrel-saved` clears it, on an error it stays.
+  The Ideas page shows a captured idea's whole text at once, and
+  `runs.retried_as()` skips `note` runs. Reply, Ask Qwen and Make this a project work on a captured
   idea as on any other; code that looks up a run's agent already checks it is
   an adapter or tool, so `note` runs are never retried or counted.
 - **Parking lot** *(W2)*: the Parked column. Above its projects it lists the
   newest open ideas (`ideas.open_ideas()`: threads not promoted, at most
   `PARKING_IDEAS` = 8), each linking to its thread on the Ideas page, plus
-  "All N ideas" when there are more.
+  "All N ideas" when there are more. Only run ids, titles and follow-ups are read for it.
 - The board reloads from `GET /workbench` on the `projects-changed` event, so a
   new project appears (in Parked) without a page reload. Recent runs move
   below the add-project buttons.

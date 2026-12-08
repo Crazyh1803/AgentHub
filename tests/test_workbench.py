@@ -181,7 +181,8 @@ def test_capture_cuts_a_long_first_line_and_keeps_the_whole_text(conn):
     project = add(conn, "Ideas", type="ideas")
     text = "word " * 30 + "\nsecond line"
     run = get_run(conn, ideas.capture(conn, project, text))
-    assert len(run["title"]) <= 81 and run["title"].endswith("…")
+    assert len(run["title"]) <= 80 and run["title"].endswith("…")
+    assert len(get_run(conn, ideas.capture(conn, project, "x" * 200))["title"]) == 80
     assert run["description"] == text.strip()
     with pytest.raises(ValueError):
         ideas.capture(conn, project, "   ")
@@ -206,16 +207,18 @@ def ideas_project(settings):
 
 def test_squirrel_bar_parks_an_idea_in_the_parking_lot(client, settings):
     project = ideas_project(settings)
-    board = client.post("/squirrel", data={"text": "Whiplash Shift racer"}).text
+    response = client.post("/squirrel", data={"text": "Whiplash Shift racer"})
+    board = response.text
     assert f'href="/projects/{project}#idea-' in board and "Whiplash Shift racer" in board
     assert "0 projects · 1 ideas" in board
-    assert "autofocus" in board
+    assert response.headers["HX-Trigger"] == "squirrel-saved"
     assert "Whiplash Shift racer" in client.get("/").text
 
 
 def test_squirrel_bar_errors_keep_the_text(client, settings):
-    page = client.post("/squirrel", data={"text": "no ideas project"}).text
-    assert "There is no Ideas project" in page and 'value="no ideas project"' in page
+    response = client.post("/squirrel", data={"text": "no ideas project"})
+    assert "There is no Ideas project" in response.text
+    assert "HX-Trigger" not in response.headers          # the draft stays in the bar
     ideas_project(settings)
     assert "Type the idea first." in client.post("/squirrel", data={"text": "  "}).text
 
@@ -228,3 +231,18 @@ def test_parking_lot_shows_the_newest_ideas_and_links_to_the_rest(client, settin
     board = client.get("/workbench").text
     assert "Idea 2" in board and "Idea 1" in board and "Idea 0" not in board
     assert f'<a href="/projects/{project}">All 3 ideas</a>' in board
+
+
+def test_a_captured_idea_is_never_taken_for_a_retry(conn):
+    from app import ideas
+    from app.runs import create_task, get_run, retried_as, start_run
+    project = add(conn, "Ideas", type="ideas")
+    failed = start_run(conn, create_task(conn, project, "Same idea", "", "docs", "claude_code"), "claude_code")
+    ideas.capture(conn, project, "Same idea")
+    assert retried_as(conn, get_run(conn, failed)) is None
+
+
+def test_ideas_page_shows_a_captured_ideas_whole_text(client, settings):
+    project = ideas_project(settings)
+    client.post("/squirrel", data={"text": "Coin display\nLED ring, ESP32, test-fit first"})
+    assert "LED ring, ESP32, test-fit first" in client.get(f"/projects/{project}").text
