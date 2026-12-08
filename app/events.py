@@ -7,7 +7,7 @@ reported on stderr and never breaks the caller.
 
 Events:
     run_finished   {"run": dict of the run row, "folder": Path | None}
-    plan_settled   {"project_id", "project_name", "plan_id", "status", "summary"}
+    plan_settled   {"project_id", "project_name", "plan_id", "status", "summary", "folder"}
 """
 
 import sys

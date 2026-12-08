@@ -1,0 +1,255 @@
+"""PA6: Approve / Retry / Skip on plan messages, by button or typed answer."""
+
+import time
+from pathlib import Path
+
+import pytest
+from test_plans import BrokenTool, hub, make_plan  # noqa: F401 (hub is a fixture)
+
+from app import events, main, plans
+from app.phone import notify
+from app.phone.chat import Chat
+from app.phone.commands import Hub, Project
+from app.phone.telegram import keyboard
+
+BASE = "https://omen.example.ts.net"
+DAN = 42
+FARM = Project(1, "Farm", "uid-1", "C:/farm")
+
+
+class FakeClient:
+    def __init__(self):
+        self.sent, self.edits, self.answers = [], [], []
+
+    def send(self, chat_id, text, buttons=None):
+        self.sent.append((chat_id, text, buttons))
+        return len(self.sent)
+
+    def edit(self, chat_id, message_id, text, buttons=None):
+        self.edits.append((message_id, text, buttons))
+
+    def answer(self, callback_id, text=""):
+        self.answers.append(text)
+
+
+class PlanHub:
+    """A fake hub whose plan 7 can be approved and its step 2 retried or skipped."""
+
+    def __init__(self):
+        self.calls, self.print = [], "abc"
+        self.hub = Hub(
+            projects=lambda: [FARM], preview_task=lambda p, f: ("claude_code", None),
+            start_task=lambda p, f, a=None: (100, None), preview_plan=lambda p: ("claude_code", None),
+            start_plan=lambda p, g, a=None: (200, None), status=list, recent_runs=lambda p, n: [],
+            run=lambda run_id: None, task_form=main.task_form,
+            plan_fingerprint=lambda p, plan_id: self.print,
+            approve_plan=lambda p, plan_id: self.calls.append(("approve", plan_id)),
+            plan_step=lambda p, plan_id, n, action: self.calls.append((action, plan_id, n)),
+        )
+
+
+@pytest.fixture
+def talk():
+    client, fake = FakeClient(), PlanHub()
+    return client, fake, Chat(client, DAN, fake.hub, lambda: BASE)
+
+
+def offered(chat, client, step=None):
+    """The notifier's part: offer, send with the buttons, bind. The message id."""
+    spec = {"project_id": 1, "plan_id": 7, "status": "attention" if step else "draft",
+            "fingerprint": "abc", "step": step, "step_title": "Crop sprites" if step else ""}
+    hint, buttons, token = chat.offer(spec)
+    message_id = client.send(DAN, "Plan message" + hint, buttons)
+    chat.bind(message_id, token)
+    return message_id
+
+
+def data_of(client, message_id):
+    return [data for row in client.sent[message_id - 1][2] for _, data in row]
+
+
+def press(chat, data, message_id):
+    chat.on_button({"id": "cb", "data": data, "message": {"message_id": message_id}})
+
+
+def say(chat, text, reply_id=None):
+    msg = {"chat": {"id": DAN, "type": "private"}, "text": text}
+    if reply_id:
+        msg["reply_to_message"] = {"text": "Plan message", "from": {"is_bot": True}, "message_id": reply_id}
+    chat.on_message(msg)
+
+
+def test_a_draft_offers_approve_leave_and_open(talk):
+    client, fake, chat = talk
+    message_id = offered(chat, client)
+    text, buttons = client.sent[-1][1], client.sent[-1][2]
+    assert text.endswith("Reply approve to run it, or no to leave it.")
+    assert [label for row in buttons for label, _ in row] == ["Approve and run", "Leave it", "Open"]
+    assert buttons[-1][0][1] == f"{BASE}/projects/1/plans/7"
+    assert keyboard(buttons)["inline_keyboard"][-1][0] == {"text": "Open", "url": f"{BASE}/projects/1/plans/7"}
+    approve = data_of(client, message_id)[0]
+    press(chat, approve, message_id)
+    press(chat, approve, message_id)            # pressed twice, or a redelivered update
+    assert fake.calls == [("approve", 7)]
+    assert client.edits[0][1].startswith("Approved: plan 7 is running") and client.answers[-1].startswith("Already")
+
+
+def test_typed_approve_answers_the_plan_message(talk):
+    client, fake, chat = talk
+    message_id = offered(chat, client)
+    say(chat, "approve", reply_id=message_id)
+    assert fake.calls == [("approve", 7)] and client.sent[-1][1].startswith("Approved: plan 7")
+
+
+def test_a_failed_step_offers_retry_and_skip(talk):
+    client, fake, chat = talk
+    message_id = offered(chat, client, step=2)
+    assert "Reply retry or skip (step 2: Crop sprites)" in client.sent[-1][1]
+    say(chat, "yes")                            # ambiguous here: retry or skip?
+    assert fake.calls == [] and "retry or skip" in client.sent[-1][1]
+    say(chat, "skip")
+    assert fake.calls == [("skip", 7, 2)] and "Skipped step 2" in client.sent[-1][1]
+
+
+def test_retry_button(talk):
+    client, fake, chat = talk
+    message_id = offered(chat, client, step=2)
+    press(chat, data_of(client, message_id)[0], message_id)
+    assert fake.calls == [("retry", 7, 2)] and client.edits[-1][1].startswith("Retrying step 2")
+
+
+def test_a_changed_plan_does_nothing(talk):
+    client, fake, chat = talk
+    message_id = offered(chat, client)
+    fake.print = "edited since"
+    press(chat, data_of(client, message_id)[0], message_id)
+    assert fake.calls == []
+    assert client.edits[-1][1].startswith("Plan 7 changed since this message, so I did nothing")
+    assert f"{BASE}/projects/1/plans/7" in client.edits[-1][1]
+
+
+def test_a_vanished_plan_says_so(talk):
+    client, fake, chat = talk
+    message_id = offered(chat, client)
+    fake.print = None
+    press(chat, data_of(client, message_id)[0], message_id)
+    assert fake.calls == [] and client.edits[-1][1] == "Plan 7 is gone."
+
+
+def test_leave_it_does_nothing(talk):
+    client, fake, chat = talk
+    message_id = offered(chat, client)
+    say(chat, "no")
+    say(chat, "approve", reply_id=message_id)
+    assert fake.calls == [] and "Left as it is" in client.sent[-2][1]
+
+
+def test_a_plan_message_never_takes_a_yes_meant_for_a_task(talk):
+    client, fake, chat = talk
+    say(chat, "/new Farm Draw a cow")           # a task question is open
+    offered(chat, client)                       # then a plan draft arrives
+    say(chat, "yes")
+    assert fake.calls == [] and client.sent[-1][1].startswith("Started run 100")
+    say(chat, "approve")                        # the task is answered: now the plan is the open one
+    assert fake.calls == [("approve", 7)]
+
+
+def test_with_nothing_else_open_a_plan_message_is_the_latest(talk):
+    client, fake, chat = talk
+    offered(chat, client)
+    say(chat, "approve")
+    assert fake.calls == [("approve", 7)]
+
+
+def test_an_expired_offer_does_nothing(talk, monkeypatch):
+    from app.phone import chat as chat_module
+    client, fake, chat = talk
+    message_id = offered(chat, client)
+    later = time.monotonic() + chat_module.TTL_S + 1
+    monkeypatch.setattr(chat_module.time, "monotonic", lambda: later)
+    press(chat, data_of(client, message_id)[0], message_id)
+    assert fake.calls == [] and client.answers[-1].startswith("Already done, left or expired")
+
+
+# --- the notifier offers only for plans that wait ---------------------------
+
+def test_plan_offer_for_a_draft_and_a_failed_step(tmp_path):
+    plans.write_plan(tmp_path, 7, {"status": "draft", "steps": []})
+    run = {"id": 7, "project_id": 1, "exit_code": 0}
+    spec = notify.plan_offer("run_finished", {"run": run, "folder": tmp_path})
+    assert spec["plan_id"] == 7 and spec["step"] is None and spec["fingerprint"]
+    plans.write_plan(tmp_path, 8, {"status": "attention", "steps": [
+        {"number": 1, "status": "done", "title": "a"}, {"number": 2, "status": "failed", "title": "b"}]})
+    spec = notify.plan_offer("plan_settled", {"project_id": 1, "plan_id": 8, "status": "attention",
+                                              "folder": tmp_path})
+    assert (spec["step"], spec["step_title"]) == (2, "b")
+    assert notify.plan_offer("run_finished", {"run": run | {"exit_code": 1}, "folder": tmp_path}) is None
+    assert notify.plan_offer("run_finished", {"run": run | {"id": 99}, "folder": tmp_path}) is None
+
+
+def test_the_notifier_sends_the_offer_and_binds_it(tmp_path):
+    plans.write_plan(tmp_path, 7, {"status": "draft", "description": "x", "steps": []})
+    client, bound = FakeClient(), []
+    notifier = notify.Notifier(client, DAN, notify.KINDS, lambda: BASE, retry_s=0,
+                               offer=lambda spec: ("\n\nhint", [[("Approve and run", "a:tok")]], "tok"),
+                               bind=lambda message_id, token: bound.append((message_id, token)))
+    run = {"id": 7, "project_id": 1, "exit_code": 0, "title": "Plan: x", "agent": "claude_code"}
+    notifier("run_finished", {"run": run, "folder": tmp_path})
+    notifier("run_finished", {"run": run | {"id": 8, "title": "Plain"}, "folder": tmp_path})
+    notifier.send_waiting()
+    assert client.sent[0][1].endswith("hint") and client.sent[0][2] == [[("Approve and run", "a:tok")]]
+    assert bound == [(1, "tok")]
+    assert client.sent[1][2] is None            # a plain run: no buttons
+
+
+# --- the plan page's own code behind the buttons ----------------------------
+
+def wait_until(check, seconds=20):
+    for _ in range(int(seconds / 0.05)):
+        if check():
+            return
+        time.sleep(0.05)
+    raise AssertionError("never happened")
+
+
+def test_the_hub_approves_a_draft_like_the_plan_page(hub, settings):     # noqa: F811
+    plan_id = make_plan(hub)
+    phone = main.phone_hub()
+    farm = phone.projects()[0]
+    folder = Path(farm.path)
+    assert phone.plan_fingerprint(farm, plan_id) == plans.fingerprint(plans.read_plan(folder, plan_id))
+    assert phone.approve_plan(farm, plan_id) is None
+    wait_until(lambda: plans.read_plan(folder, plan_id)["status"] == "done")
+    assert phone.approve_plan(farm, plan_id) == "This plan has already been approved."
+
+
+def test_the_hub_retries_and_skips_a_failed_step(hub, monkeypatch, settings):     # noqa: F811
+    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    phone = main.phone_hub()
+    farm = phone.projects()[0]
+    folder = Path(farm.path)
+    assert plans.read_plan(folder, plan_id)["status"] == "attention"
+    assert phone.plan_step(farm, plan_id, 1, "agent") == "That button isn't for the phone."
+    assert phone.plan_step(farm, plan_id, 1, "skip") is None
+    wait_until(lambda: plans.read_plan(folder, plan_id)["status"] == "done")
+    assert [s["status"] for s in plans.read_plan(folder, plan_id)["steps"]] == ["skipped", "done", "done", "done"]
+    assert phone.plan_step(farm, plan_id, 99, "retry") == "that plan or step is gone."
+
+
+def test_a_plan_message_reaches_the_phone_with_its_offer(hub, settings):     # noqa: F811
+    """End to end: the planner's run ends, the notifier offers Approve."""
+    client = FakeClient()
+    phone = main.phone_hub()
+    chat = Chat(client, DAN, phone, lambda: BASE)
+    notifier = notify.Notifier(client, DAN, notify.KINDS, lambda: BASE, retry_s=0,
+                               offer=chat.offer, bind=chat.bind)
+    events.subscribe(notifier)
+    plan_id = make_plan(hub)
+    notifier.send_waiting()
+    text, buttons = client.sent[-1][1], client.sent[-1][2]
+    assert text.startswith("Plan ready for your approval") and "Reply approve" in text
+    say(chat, "approve", reply_id=len(client.sent))
+    folder = Path(phone.projects()[0].path)
+    wait_until(lambda: plans.read_plan(folder, plan_id)["status"] == "done")

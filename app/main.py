@@ -1161,8 +1161,33 @@ def phone_hub() -> PhoneHub:
             row = get_run(conn, run_id)
         return dict(row) if row is not None else None
 
+    def plan_fingerprint(shown: PhoneProject, plan_id: int) -> str | None:
+        found = project(shown)
+        plan = plans.read_plan(Path(found["path"]), plan_id, found["id"]) if found else None
+        return plans.fingerprint(plan) if plan else None
+
+    def plan_approve(shown: PhoneProject, plan_id: int) -> str | None:
+        found = project(shown)
+        if found is None:
+            return PROJECT_GONE
+        try:
+            return approve_plan(_Threads(), found, plan_id)
+        except HTTPException:
+            return "that plan is gone."
+
+    def step_action(shown: PhoneProject, plan_id: int, number: int, action: str) -> str | None:
+        found = project(shown)
+        if found is None:
+            return PROJECT_GONE
+        if action not in ("retry", "skip"):
+            return "That button isn't for the phone."
+        try:
+            return plan_step(_Threads(), found, plan_id, number, action, {})
+        except HTTPException:
+            return "that plan or step is gone."
+
     return PhoneHub(projects, preview_task, start_task, preview_plan, start_plan, status, runs, run,
-                    task_form)
+                    task_form, plan_fingerprint, plan_approve, step_action)
 
 
 @app.get("/projects/{project_id}/plans/{plan_id}", response_class=HTMLResponse)
@@ -1213,6 +1238,17 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
     form = {key: str(value) for key, value in (await request.form()).items()}
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+    error = plan_step(background, project, plan_id, number, action, form, _htmx(request))
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
+def plan_step(background, project, plan_id: int, number: int, action: str, form: dict,
+              htmx: bool = False) -> str | None:
+    """A plan page step button (see `plan_step_action()`): why not, or None.
+    Shared with the phone bot (PA6), which has no form and is never `htmx`,
+    so a step that installs a tool still starts only from the plan page.
+    Raises HTTPException(404) for a plan or step that isn't there."""
     folder = Path(project["path"])
     plan = _plan_or_404(project, plan_id)
     step = next((s for s in plan["steps"] if s["number"] == number), None)
@@ -1226,7 +1262,7 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
         if not plans.set_agent(folder, plan_id, number, picked):
             error = "That step can't be changed now."
     elif action == "run":
-        error = _run_one_step(background, project, plan_id, plan, number, _htmx(request))
+        error = _run_one_step(background, project, plan_id, plan, number, htmx)
     elif action == "reviewer":
         if not (plan["status"] == plans.ATTENTION and step["status"] == plans.FAILED and step.get("final")):
             error = "That step can't be changed now."
@@ -1235,7 +1271,7 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
         else:
             step["reviewer"], step["status"] = form["agent"], plans.PENDING
             step["note"] = f"{form['agent']} picked on the plan page, though it worked on this plan"
-            error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request))
+            error = _start_plan(background, project, plan_id, plan, htmx=htmx)
     elif plan["status"] == plans.DRAFT and action == "agent":
         plans.unroute(step)
         step["worker"] = "agent"
@@ -1257,11 +1293,10 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
             step.pop("reviewer", None)
         step.pop("install_tried", None)     # Retry may install again
         step["status"] = plans.SKIPPED if action == "skip" else plans.PENDING
-        error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request))
+        error = _start_plan(background, project, plan_id, plan, htmx=htmx)
     else:
         error = "That step can't be changed now."
-    context = _plan_page_context(project, plan_id) | {"plan_error": error}
-    return templates.TemplateResponse(request, "_plan.html", context)
+    return error
 
 
 @app.post("/projects/{project_id}/plans/{plan_id}/install/{option_id}")
@@ -1370,6 +1405,15 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
     """Approve a draft plan and run it (v0.4 step 5)."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+    error = approve_plan(background, project, plan_id, _htmx(request))
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
+def approve_plan(background, project, plan_id: int, htmx: bool = False) -> str | None:
+    """Approve and run a draft plan: why not, or None. Shared by the plan
+    page and the phone bot (PA6). Raises HTTPException(404) if it's gone."""
+    project_id = project["id"]
     folder = Path(project["path"])
     plan = _plan_or_404(project, plan_id)
     error = None
@@ -1397,9 +1441,8 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
             plans.write_keeping_declined(folder, plan_id, project_id, plan)
         else:
             plan["approved_at"] = plans.now()
-            error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request))
-    context = _plan_page_context(project, plan_id) | {"plan_error": error}
-    return templates.TemplateResponse(request, "_plan.html", context)
+            error = _start_plan(background, project, plan_id, plan, htmx=htmx)
+    return error
 
 
 @app.post("/projects/{project_id}/plans/{plan_id}/stop", response_class=HTMLResponse)

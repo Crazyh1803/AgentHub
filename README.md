@@ -143,6 +143,14 @@ choice. Send it as a reply to a question to answer that one; otherwise it
 goes to the latest question. A reply to a "Run ... finished" message is
 always a follow-up.
 
+**Plans from the phone.** "Plan ready for your approval" comes with
+**Approve and run** (or type **approve**). "Plan needs you" (a step failed)
+comes with **Retry step N** and **Skip step N** (or type **retry** /
+**skip**). Both have **Leave it** (**no**) and **Open**. They do what the
+plan page's buttons do, once, and only if the plan hasn't changed since the
+message: otherwise the bot says so and does nothing. A step that installs a
+tool still starts only from the plan page.
+
 ## Using it
 
 1. **Create a project.** On the home page give it a name, pick a type (Game,

@@ -140,10 +140,11 @@ def start(hub_url: Callable[[], str], path: Path | None = None,
     if config is None:
         return None
     client = Telegram(config.token)
-    notifier = Notifier(client, config.chat_id, config.notify, hub_url)
+    chat = Chat(client, config.chat_id, hub, hub_url) if hub and config.chat_id else None
+    notifier = Notifier(client, config.chat_id, config.notify, hub_url,
+                        offer=chat.offer if chat else None, bind=chat.bind if chat else None)
     events.subscribe(notifier)
     notifier.start()
-    chat = Chat(client, config.chat_id, hub, hub_url) if hub and config.chat_id else None
     poller = Bot(client, config.chat_id, chat)
     threading.Thread(target=poller.run_forever, daemon=True, name="telegram-poll").start()
     state = "on" if config.chat_id else "waiting for /start to learn your chat id"

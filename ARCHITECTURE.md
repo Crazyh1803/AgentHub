@@ -1972,9 +1972,21 @@ now pick another agent, and passes the confirmed agent to `_start_task()` /
 routing picks another. `/plan` keeps `type=` and `agent=` in its goal.
 Typed answers (Beeper shows no buttons, Dan 2026-12-08): "yes", "no" or a
 choice's number answer the question they reply to (`Chat._asked`, by
-message id), else the latest (`Chat._latest`), through the same `_press()`
-as its buttons, so they are single-use and expire alike. A reply to a run
-message is always a follow-up. The bot's `Project` carries the uid and path, and
+message id), else the latest open one (`Chat._open_latest()`), through the
+same `_press()` as its buttons, so they are single-use and expire alike. A
+reply to a run message is always a follow-up.
+
+**Plan buttons (PA6).** `approve_plan()` and `plan_step()` in `main.py` are
+the plan page's Approve and step buttons, moved out of their routes so
+`phone_hub()` calls the same code (never `htmx`, so a step that installs a
+tool still starts only from the page; only retry and skip). For an
+approval_waiting message, `notify.plan_offer()` reads the plan (a draft, or
+its first failed step) with `plans.fingerprint()`, a hash of the whole plan
+file; `Chat.offer()` keeps it as a pending `plan_action` and gives the
+buttons (and a link button, Open) and hint; `Chat.bind()` ties the sent
+message to it. Approve / Retry / Skip run once, and only if the fingerprint
+is unchanged. A plan message becomes the latest question only when no other
+is open. `plan_settled` now carries the plan's `folder`. The bot's `Project` carries the uid and path, and
 `phone_hub()` refuses one whose id now names another project. A reply is a
 follow-up only if the run's title still matches the message. `Bot` passes
 only Dan's private chat to it, and a button counts only when both its
