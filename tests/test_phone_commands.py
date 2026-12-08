@@ -547,3 +547,29 @@ def test_odd_digits_are_not_a_choice(talk):
     assert "/help" in client.sent[-1][1]
     say(chat, "1")
     assert "Project: Sketchbook" in client.sent[-1][1]
+
+
+def test_yes_to_the_choice_message_never_skips_the_preview(talk):
+    """Review 2026-12-08: after a typed choice, only the new preview can be
+    confirmed; a "yes" replying to the choice message starts nothing."""
+    client, hub, chat = talk
+    say(chat, "/new Sketchbok Draw a cat")
+    choice_id = len(client.sent)
+    say(chat, "1", reply_id=choice_id)
+    preview_id = len(client.sent)
+    assert "Project: Sketchbook" in client.sent[-1][1]
+    say(chat, "yes", reply_id=choice_id)
+    assert hub.started == [] and "no longer open" in client.sent[-1][1]
+    say(chat, "yes", reply_id=preview_id)
+    assert len(hub.started) == 1
+
+
+def test_an_open_question_stays_answerable_after_many_others(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook Keep me")
+    keep_id = len(client.sent)
+    for n in range(chat_module.MAX_PENDING + 5):
+        say(chat, f"/new Mediocrity Throwaway {n}")
+        say(chat, "no")
+    say(chat, "yes", reply_id=keep_id)
+    assert [form["title"] for _, form in hub.started] == ["Keep me"]

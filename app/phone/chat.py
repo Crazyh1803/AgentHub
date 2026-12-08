@@ -251,7 +251,10 @@ class Chat:
                 return ""
             pending.project, pending.words = choice
             pending.choices = {}
-            self._confirm(pending, message_id, token)
+            # A new token for the confirmation: a "yes" to the choice message
+            # must not start what the person hasn't seen previewed.
+            self._drop(token)
+            self._confirm(pending, message_id)
             return ""
         if kind == "s":
             pending = self._take(token)         # single-use, before anything starts
@@ -322,8 +325,11 @@ class Chat:
         self._latest = token
         if message_id is not None:
             self._asked[message_id] = token
-            while len(self._asked) > 2 * MAX_PENDING:
-                self._asked.pop(next(iter(self._asked)))
+            with self._lock:
+                self._expire()
+                open_tokens = set(self._pending)
+            # Forget answered, cancelled and expired questions, never open ones.
+            self._asked = {mid: t for mid, t in self._asked.items() if t in open_tokens}
 
     def _say(self, text: str, buttons=None) -> int | None:
         """Send a message; its id."""
