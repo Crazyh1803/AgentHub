@@ -274,7 +274,8 @@ def test_load_cadences_falls_back_on_bad_lists(tmp_path):
     assert workbench.load_cadences(path) == workbench.DEFAULT_CADENCES
     path.write_text("cadences: [90, 7, 7]\n", encoding="utf-8")
     assert workbench.load_cadences(path) == (7, 90)
-    for bad in ("cadences: [0]\n", "cadences: [soon]\n", "cadences: []\n", "cadences: 5\n"):
+    for bad in ("cadences: [0]\n", "cadences: [soon]\n", "cadences: []\n", "cadences: 5\n",
+                'cadences: "30"\n', "cadences: ['37']\n", "cadences: [true]\n", "cadences: [30.9]\n"):
         path.write_text(bad, encoding="utf-8")
         assert workbench.load_cadences(path) == workbench.DEFAULT_CADENCES
 
@@ -328,3 +329,20 @@ def test_cadence_route_sets_clears_and_refuses_odd_values(client, settings):
     board = client.post(f"/projects/{project}/cadence", data={"days": ""}).text
     assert "Checked today" not in board
     assert client.post("/projects/999/checked").status_code == 404
+
+
+def test_clearing_an_interval_never_set_starts_no_clock(conn):
+    project = add(conn, "A", "live")
+    workbench.set_cadence(conn, project, None, (30,), now=NOW - timedelta(days=90))
+    assert conn.execute("SELECT checked_at FROM projects").fetchone()[0] is None
+    workbench.set_cadence(conn, project, 30, (30,), now=NOW)
+    checked = conn.execute("SELECT checked_at FROM projects").fetchone()[0]
+    assert workbench.due(30, checked, NOW)["state"] == "ok"
+
+
+def test_every_board_action_blocks_the_board_while_it_runs(client, settings):
+    with closing(connect(settings.db_path)) as conn:
+        add(conn, "A", "live")
+        project = add(conn, "B")
+    board = client.post(f"/projects/{project}/cadence", data={"days": "30"}).text
+    assert board.count('hx-target="#workbench"') == board.count('hx-indicator="#workbench"') > 0

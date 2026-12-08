@@ -12,7 +12,7 @@
   <label class="checkin-days">
     <span class="visually-hidden">Check-in interval for {{ item.name }}</span>
     <select name="days" hx-post="/projects/{{ item.id }}/cadence" hx-trigger="change"
-            hx-target="#workbench" hx-swap="outerHTML" hx-sync="#workbench:queue all">
+            hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-sync="#workbench:queue all">
       <option value="" {% if not item.check_days %}selected{% endif %}>No check-ins</option>
       {% for days in cadences %}
       <option value="{{ days }}" {% if item.check_days == days %}selected{% endif %}>Every {{ days }} days</option>
@@ -24,6 +24,6 @@
   </label>
   {% if item.check_days %}
   <button type="button" class="quiet" hx-post="/projects/{{ item.id }}/checked"
-          hx-target="#workbench" hx-swap="outerHTML" hx-sync="#workbench:queue all">Checked today</button>
+          hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-sync="#workbench:queue all">Checked today</button>
   {% endif %}
 </div>

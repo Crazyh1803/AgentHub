@@ -1293,3 +1293,11 @@ form.git-new {
 .checkin-days select {
   padding: 0.25rem 0.5rem;
 }
+
+/* While a board action is out, the board takes no more clicks (W3 review):
+   its answer replaces every control, so a queued click would be lost. */
+#workbench.htmx-request .board,
+#workbench.htmx-request .swap {
+  pointer-events: none;
+  opacity: 0.7;
+}

@@ -65,10 +65,12 @@ def load_cadences(path: Path = CONFIG_FILE) -> tuple[int, ...]:
     A missing or bad list gives 30, 60, 90, 180 and 365."""
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        days = tuple(sorted({int(d) for d in data.get("cadences", DEFAULT_CADENCES)}))
-    except (OSError, ValueError, TypeError, AttributeError, OverflowError, yaml.YAMLError):
+        listed = data.get("cadences", DEFAULT_CADENCES)
+    except (OSError, AttributeError, yaml.YAMLError):
         return DEFAULT_CADENCES
-    return days if days and all(0 < d <= 3650 for d in days) else DEFAULT_CADENCES
+    good = (isinstance(listed, (list, tuple)) and listed
+            and all(type(d) is int and 0 < d <= 3650 for d in listed))   # no bools, floats or text
+    return tuple(sorted(set(listed))) if good else DEFAULT_CADENCES
 
 
 def _now() -> datetime:
@@ -104,9 +106,10 @@ def set_cadence(conn: sqlite3.Connection, project_id: int, days: int | None,
     first interval starts the clock now, so a new one is not overdue at once."""
     if days is not None and days not in cadences:
         raise ValueError("Pick one of the intervals offered.")
+    start = None if days is None else _stamp(now or _now())     # clearing starts no clock
     cursor = conn.execute(
         "UPDATE projects SET check_days = ?, checked_at = COALESCE(checked_at, ?) WHERE id = ?",
-        (days, _stamp(now or _now()), project_id))
+        (days, start, project_id))
     if cursor.rowcount == 0:
         raise LookupError("Project not found")
     conn.commit()

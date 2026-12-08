@@ -296,6 +296,8 @@ def set_project_cadence(request: Request, project_id: int, days: str = Form(""))
             workbench.set_cadence(conn, project_id, value, workbench.load_cadences())
         except ValueError as error:
             return _workbench_fragment(request, error=str(error))
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Project not found")
     return _workbench_fragment(request)
 
 
@@ -304,7 +306,10 @@ def mark_project_checked(request: Request, project_id: int) -> HTMLResponse:
     """Checked today (W3): the project's check-in interval starts again."""
     with closing(connect(settings.db_path)) as conn:
         _project_or_404(conn, project_id)
-        workbench.mark_checked(conn, project_id)
+        try:
+            workbench.mark_checked(conn, project_id)
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Project not found")
     return _workbench_fragment(request)
 
 
