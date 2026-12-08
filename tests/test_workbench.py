@@ -121,3 +121,24 @@ def test_note_route_saves_and_refuses_other_fields(client, settings):
     assert client.post(f"/projects/{project}/note", data={"field": "path", "text": "x"}).status_code == 400
     assert client.post("/projects/999/note", data={"field": "breadcrumb", "text": "x"}).status_code == 404
     assert 'value="Glue base"' in client.get("/").text
+
+
+def test_bucket_route_refuses_standing_projects_and_bad_swap_ids(client, settings):
+    with closing(connect(settings.db_path)) as conn:
+        ideas = add(conn, "Ideas", type="ideas")
+        project = add(conn, "A")
+    assert client.post(f"/projects/{ideas}/bucket", data={"bucket": "workbench"}).status_code == 400
+    response = client.post(f"/projects/{project}/bucket", data={"bucket": "workbench", "swap_with": "²"})
+    assert response.status_code == 400
+
+
+def test_imported_projects_start_parked_even_on_an_old_database(client, settings, tmp_path):
+    with closing(connect(settings.db_path)) as conn:     # an upgraded database keeps the old default
+        conn.execute("ALTER TABLE projects RENAME COLUMN status TO old_status")
+        conn.execute("ALTER TABLE projects ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+        conn.commit()
+    folder = tmp_path / "Elsewhere"
+    folder.mkdir()
+    client.post("/projects/import", data={"folder": str(folder), "type": "game"})
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT status FROM projects WHERE name = 'Elsewhere'").fetchone()[0] == "parked"

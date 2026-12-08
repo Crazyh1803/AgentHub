@@ -143,8 +143,8 @@ def create_project(
         _git(git, folder, "commit", "-m", f"hub: create project {name}")
 
         conn.execute(
-            "INSERT INTO projects (name, type, path, created_at, uid) VALUES (?, ?, ?, ?, ?)",
-            (name, project_type["name"], str(folder), created_at, uuid.uuid4().hex),
+            "INSERT INTO projects (name, type, status, path, created_at, uid) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, project_type["name"], "parked", str(folder), created_at, uuid.uuid4().hex),
         )
         conn.commit()
     except Exception:
@@ -267,8 +267,8 @@ def import_project(
             _git(git, folder, "commit", "-m", f"hub: add project files for {name}", "--", *paths)
 
         conn.execute(
-            "INSERT INTO projects (name, type, path, created_at, uid) VALUES (?, ?, ?, ?, ?)",
-            (name, project_type["name"], str(folder), created_at, uuid.uuid4().hex),
+            "INSERT INTO projects (name, type, status, path, created_at, uid) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, project_type["name"], "parked", str(folder), created_at, uuid.uuid4().hex),
         )
         conn.commit()
     except Exception:

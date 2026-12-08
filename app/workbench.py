@@ -90,22 +90,28 @@ def move(conn: sqlite3.Connection, project_id: int, bucket: str, cap: int,
     takes the moving project's old place."""
     if bucket not in KEYS:
         raise ValueError(f"Not a bucket: {bucket}")
-    row = conn.execute("SELECT status FROM projects WHERE id = ?", (project_id,)).fetchone()
-    if row is None:
-        raise LookupError("Project not found")
-    old = bucket_of(row["status"])
-    if old == bucket:
-        return
-    if bucket == WORKBENCH:
-        current = {r["id"] for r in on_workbench(conn)}
-        if swap_with is not None:
-            if swap_with not in current:
-                raise ValueError("That project is not on the Workbench.")
-            conn.execute("UPDATE projects SET status = ? WHERE id = ?", (old, swap_with))
-        elif len(current) >= cap:
-            raise WorkbenchFull(f"The Workbench holds {cap}. Pick one to swap out.")
-    conn.execute("UPDATE projects SET status = ? WHERE id = ?", (bucket, project_id))
-    conn.commit()
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")      # no other move reads the same free slot
+    try:
+        row = conn.execute("SELECT status FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if row is None:
+            raise LookupError("Project not found")
+        old = bucket_of(row["status"])
+        if old != bucket:
+            if bucket == WORKBENCH:
+                current = {r["id"] for r in on_workbench(conn)}
+                if swap_with is not None:
+                    if swap_with not in current:
+                        raise ValueError("That project is not on the Workbench.")
+                    conn.execute("UPDATE projects SET status = ? WHERE id = ?", (old, swap_with))
+                elif len(current) >= cap:
+                    raise WorkbenchFull(f"The Workbench holds {cap}. Pick one to swap out.")
+            conn.execute("UPDATE projects SET status = ? WHERE id = ?", (bucket, project_id))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def save_note(conn: sqlite3.Connection, project_id: int, field: str, text: str) -> str:

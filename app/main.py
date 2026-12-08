@@ -221,11 +221,16 @@ def move_project(
 ) -> HTMLResponse:
     """Move a project to another bucket, then return the board. Onto a full
     Workbench, the board comes back asking which project to swap out."""
+    try:
+        swap_id = int(swap_with) if swap_with.strip() else None
+    except ValueError:
+        raise HTTPException(status_code=400, detail="swap_with must be a project id")
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+        if is_standing(load_types(TYPES_DIR).get(project["type"])):
+            raise HTTPException(status_code=400, detail="Ideas and Sketchbook are not on the board")
         try:
-            workbench.move(conn, project_id, bucket, workbench.load_cap(),
-                           int(swap_with) if swap_with.isdigit() else None)
+            workbench.move(conn, project_id, bucket, workbench.load_cap(), swap_id)
         except workbench.WorkbenchFull:
             swap = {"id": project_id, "name": project["name"],
                     "options": [dict(r) for r in workbench.on_workbench(conn)]}
