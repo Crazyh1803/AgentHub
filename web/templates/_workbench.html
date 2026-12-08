@@ -41,7 +41,7 @@
           {% if column.key == "workbench" %}
           {% include "_workbench_notes.html" %}
           {% else %}
-          {% if item.next_action %}<p class="next-line"><span class="muted">Next:</span> {{ item.next_action }}</p>{% endif %}
+          {% include "_next_line.html" %}
           <details>
             <summary class="muted">Notes</summary>
             {% include "_workbench_notes.html" %}
@@ -50,7 +50,7 @@
           <div class="actions move">
             {% for key, label in buckets if key != column.key %}
             <button type="button" class="quiet" hx-post="/projects/{{ item.id }}/bucket"
-                    hx-target="#workbench" hx-swap="outerHTML" hx-vals='{"bucket": "{{ key }}"}'>
+                    hx-target="#workbench" hx-swap="outerHTML" hx-sync="#workbench:queue all" hx-vals='{"bucket": "{{ key }}"}'>
               {% if key == "workbench" and on_workbench >= cap %}Swap onto {{ label }}{% else %}To {{ label }}{% endif %}
             </button>
             {% endfor %}

@@ -242,17 +242,24 @@ def move_project(
 
 @app.post("/projects/{project_id}/note", response_class=HTMLResponse)
 def save_project_note(
-    project_id: int, field: str = Form(...), text: str = Form("")
+    request: Request, project_id: int, field: str = Form(...), text: str = Form(""),
+    preview: str = Form("0"),
 ) -> HTMLResponse:
     """Save a card's next action or breadcrumb as Dan types (on blur or
-    Ctrl+Enter). Returns the small "Saved" flash."""
+    Ctrl+Enter). Returns the small "Saved" flash, and for the next action
+    a collapsed card's "Next:" line too (out of band; `preview=1`)."""
     with closing(connect(settings.db_path)) as conn:
         _project_or_404(conn, project_id)
         try:
-            workbench.save_note(conn, project_id, field, text)
+            saved = workbench.save_note(conn, project_id, field, text)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error))
-    return HTMLResponse('<span class="saved" role="status">Saved</span>')
+    flash = '<span class="saved" role="status">Saved</span>'
+    if field != "next_action" or preview != "1":
+        return HTMLResponse(flash)
+    line = templates.get_template("_next_line.html").render(
+        item={"id": project_id, "next_action": saved}, oob=True)
+    return HTMLResponse(flash + line)
 
 
 @app.get("/runs/recent", response_class=HTMLResponse)

@@ -46,7 +46,7 @@ def load_cap(path: Path = CONFIG_FILE) -> int:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         cap = int(data.get("cap", DEFAULT_CAP))
-    except (OSError, ValueError, TypeError, AttributeError, yaml.YAMLError):
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError, yaml.YAMLError):
         return DEFAULT_CAP
     return cap if cap >= 1 else DEFAULT_CAP
 

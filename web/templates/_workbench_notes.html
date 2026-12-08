@@ -3,13 +3,13 @@
   Next 15 minutes <span class="note-saved" id="saved-next-{{ item.id }}"></span>
   <input type="text" name="text" value="{{ item.next_action }}" maxlength="200"
          placeholder="One small concrete step"
-         hx-post="/projects/{{ item.id }}/note" hx-vals='{"field": "next_action"}'
-         hx-trigger="change, keydown[ctrlKey&&key=='Enter']" hx-target="#saved-next-{{ item.id }}" hx-swap="innerHTML">
+         hx-post="/projects/{{ item.id }}/note" hx-vals='{"field": "next_action", "preview": "{{ 0 if column.key == 'workbench' else 1 }}"}'
+         hx-trigger="change, keydown[ctrlKey&&key=='Enter']" hx-target="#saved-next-{{ item.id }}" hx-swap="innerHTML" hx-sync="#workbench:queue all">
 </label>
 <label class="note">
   Breadcrumb <span class="note-saved" id="saved-crumb-{{ item.id }}"></span>
   <textarea name="text" rows="2" maxlength="2000"
             placeholder="Where you left off: branch, where the parts are, the last bug"
             hx-post="/projects/{{ item.id }}/note" hx-vals='{"field": "breadcrumb"}'
-            hx-trigger="change, keydown[ctrlKey&&key=='Enter']" hx-target="#saved-crumb-{{ item.id }}" hx-swap="innerHTML">{{ item.breadcrumb }}</textarea>
+            hx-trigger="change, keydown[ctrlKey&&key=='Enter']" hx-target="#saved-crumb-{{ item.id }}" hx-swap="innerHTML" hx-sync="#workbench:queue all">{{ item.breadcrumb }}</textarea>
 </label>

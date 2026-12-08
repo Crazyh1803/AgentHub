@@ -1,0 +1,2 @@
+{# A collapsed card's next action; a note save replaces it out of band. #}
+<p class="next-line" id="next-line-{{ item.id }}"{% if oob %} hx-swap-oob="true"{% endif %}{% if not item.next_action %} hidden{% endif %}><span class="muted">Next:</span> {{ item.next_action }}</p>

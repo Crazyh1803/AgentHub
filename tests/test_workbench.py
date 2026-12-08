@@ -142,3 +142,18 @@ def test_imported_projects_start_parked_even_on_an_old_database(client, settings
     client.post("/projects/import", data={"folder": str(folder), "type": "game"})
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT status FROM projects WHERE name = 'Elsewhere'").fetchone()[0] == "parked"
+
+
+def test_load_cap_survives_infinity(tmp_path):
+    path = tmp_path / "workbench.yaml"
+    path.write_text("cap: .inf\n", encoding="utf-8")
+    assert workbench.load_cap(path) == 3
+
+
+def test_saving_a_next_action_updates_the_collapsed_line(client, settings):
+    with closing(connect(settings.db_path)) as conn:
+        project = add(conn, "A")
+    text = client.post(f"/projects/{project}/note", data={"field": "next_action", "text": "Glue", "preview": "1"}).text
+    assert f'id="next-line-{project}" hx-swap-oob="true">' in text and "Glue" in text
+    workbench_card = client.post(f"/projects/{project}/note", data={"field": "next_action", "text": "Glue"}).text
+    assert "next-line" not in workbench_card
