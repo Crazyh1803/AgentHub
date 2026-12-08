@@ -1969,7 +1969,10 @@ token for an hour; Start pops it under a lock before anything starts, so
 it works once. Start previews again first and asks again if routing would
 now pick another agent, and passes the confirmed agent to `_start_task()` /
 `start_planner()` (`expect_agent`), which refuse before recording a run if
-routing picks another. `/plan` keeps `type=` and `agent=` in its goal. The bot's `Project` carries the uid and path, and
+routing picks another. `/plan` keeps `type=` and `agent=` in its goal.
+Typed answers (Beeper shows no buttons, Dan 2026-12-08): "yes", "no" or a
+choice's number answer the latest question (`Chat._latest`) through the
+same `_press()` as its buttons, so they are single-use and expire alike. The bot's `Project` carries the uid and path, and
 `phone_hub()` refuses one whose id now names another project. A reply is a
 follow-up only if the run's title still matches the message. `Bot` passes
 only Dan's private chat to it, and a button counts only when both its

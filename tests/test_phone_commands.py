@@ -447,3 +447,72 @@ def test_start_refuses_when_routing_changes_between_check_and_launch(hub, settin
     run_id, error = hub.start_task(project, main.task_form("Say hello"), "claude_code")
     assert error is None
     wait_for_run(settings, run_id)          # no thread left running into the next test
+
+
+# --- typed answers, for chat apps without buttons (Beeper) -----------------
+
+def test_typed_yes_starts_once(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook Draw a cat")
+    assert client.sent[-1][1].endswith("Reply yes to start, or no to cancel.")
+    say(chat, "Yes!")
+    assert len(hub.started) == 1 and client.sent[-1][1].startswith("Started run 101: Draw a cat")
+    say(chat, "yes")
+    assert len(hub.started) == 1 and "Nothing is waiting" in client.sent[-1][1]
+
+
+def test_typed_no_cancels(talk):
+    client, hub, chat = talk
+    say(chat, "/plan Mediocrity A level select")
+    say(chat, "no")
+    say(chat, "yes")
+    assert hub.plans == [] and client.sent[-2][1] == "Cancelled."
+
+
+def test_typed_number_picks_then_yes_starts(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbok Draw a cat")
+    assert "1. Sketchbook" in client.sent[-1][1] and client.sent[-1][1].endswith("or no to cancel.")
+    say(chat, "yes")
+    assert "Reply with a number from 1 to" in client.sent[-1][1] and hub.started == []
+    say(chat, "1")
+    assert "Project: Sketchbook" in client.sent[-1][1]
+    say(chat, "7")
+    assert client.sent[-1][1] == "Reply yes to start, or no to cancel."
+    say(chat, "yes")
+    assert hub.started[0][0] == 1 and hub.started[0][1]["title"] == "Draw a cat"
+
+
+def test_typed_yes_answers_only_the_latest_question(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook First one")
+    first_start = buttons_of(client)[0]
+    say(chat, "/new Mediocrity Second one")
+    say(chat, "yes")
+    assert [form["title"] for _, form in hub.started] == ["Second one"]
+    press(chat, first_start)                    # the older question still has its button
+    assert [form["title"] for _, form in hub.started] == ["Second one", "First one"]
+
+
+def test_typed_yes_after_a_button_start_does_nothing(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook Draw a cat")
+    press(chat, buttons_of(client)[0])
+    say(chat, "yes")
+    assert len(hub.started) == 1 and "Nothing is waiting" in client.sent[-1][1]
+
+
+def test_typed_yes_expires_with_its_question(talk, monkeypatch):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook Draw a cat")
+    later = time.monotonic() + chat_module.TTL_S + 1
+    monkeypatch.setattr(chat_module.time, "monotonic", lambda: later)
+    say(chat, "yes")
+    assert hub.started == [] and "Nothing is waiting" in client.sent[-1][1]
+
+
+def test_ordinary_words_are_not_answers(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook Draw a cat")
+    say(chat, "yes please draw it")
+    assert hub.started == [] and "/help" in client.sent[-1][1]

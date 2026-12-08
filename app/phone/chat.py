@@ -7,6 +7,10 @@ redelivered update never starts it twice. Confirmations expire after an
 hour. A name that matches no project exactly gets buttons for the near
 misses. Replies never hold run output, only titles, status and links.
 
+Typed answers work too, for chat apps that don't show Telegram's buttons
+(Beeper, Dan 2026-12-08): "yes" / "no", or a number for a choice. They
+answer only the latest question, and do exactly what its buttons do.
+
 Start checks again before it starts: if routing would now pick another
 agent than the one shown, it asks again instead (review 2026-12-08). The
 project travels with its uid and path, so a project deleted meanwhile is
@@ -28,6 +32,10 @@ from app.phone.telegram import TelegramError
 TTL_S = 3600
 MAX_PENDING = 50
 RECENT = 5
+YES = {"yes", "y", "start", "ok", "go"}
+NO = {"no", "n", "cancel", "stop"}
+CONFIRM_HINT = "\n\nReply yes to start, or no to cancel."
+CHOICE_HINT = "\n\nReply with a number, or no to cancel."
 
 
 @dataclass
@@ -48,18 +56,49 @@ class Chat:
         self._client, self._chat_id, self._hub, self._hub_url = client, chat_id, hub, hub_url
         self._pending: dict[str, Pending] = {}
         self._lock = threading.Lock()
+        self._latest: str | None = None     # the token of the last question asked
 
     # --- messages ---------------------------------------------------------
 
     def on_message(self, msg: dict) -> None:
         replied = msg.get("reply_to_message") or {}
         reply_to = replied.get("text") if (replied.get("from") or {}).get("is_bot") else None
-        command = commands.parse(msg.get("text") or "", reply_to)
         try:
-            self._dispatch(command)
+            if self._typed_answer(msg.get("text") or ""):
+                return
+            self._dispatch(commands.parse(msg.get("text") or "", reply_to))
         except Exception as exc:        # a bug never kills the poller; the chat hears of it
             print(f"Agent Hub: Telegram: a command failed ({type(exc).__name__}: {exc})", file=sys.stderr)
             self._say(f"That didn't work: {type(exc).__name__}. The hub's log has more.")
+
+    def _typed_answer(self, text: str) -> bool:
+        """yes / no / a number answers the latest question, like its buttons.
+        True if the text was one of those."""
+        word = text.strip().strip(".!").casefold()
+        if word not in YES and word not in NO and not word.isdigit():
+            return False
+        token = self._latest
+        pending = self._get(token) if token else None
+        if pending is None:
+            self._latest = None
+            self._say("Nothing is waiting for an answer. Send /help to see what I can do.")
+            return True
+        if word in NO:
+            notice = self._press("c", token, "", None)
+        elif pending.choices:
+            order = list(pending.choices)
+            if not word.isdigit() or not 1 <= int(word) <= len(order):
+                self._say(f"Reply with a number from 1 to {len(order)}, or no to cancel.")
+                return True
+            notice = self._press("p", token, str(order[int(word) - 1]), None)
+        elif word.isdigit():
+            self._say("Reply yes to start, or no to cancel.")
+            return True
+        else:
+            notice = self._press("s", token, "", None)
+        if notice:
+            self._say(notice)
+        return True
 
     def _dispatch(self, command: Command | None) -> None:
         if command is None:
@@ -111,7 +150,9 @@ class Chat:
             token = self._keep(pending)
             buttons = [[(p.name, f"p:{token}:{p.id}")] for p, _ in near] + [[("Cancel", f"c:{token}")]]
             first = command.words.split()[0] if command.words.split() else ""
-            self._say(f'No project is called "{first}". Did you mean:', buttons)
+            names = "\n".join(f"{n}. {p.name}" for n, (p, _) in enumerate(near, 1))
+            self._say(f'No project is called "{first}". Did you mean:\n{names}{CHOICE_HINT}', buttons)
+            self._latest = token
             return
         self._confirm(pending)
 
@@ -138,7 +179,8 @@ class Chat:
             return
         pending.agent = agent
         token = token or self._keep(pending)
-        self._show(text, message_id, [[("Start", f"s:{token}"), ("Cancel", f"c:{token}")]])
+        self._show(text + CONFIRM_HINT, message_id, [[("Start", f"s:{token}"), ("Cancel", f"c:{token}")]])
+        self._latest = token
 
     def _preview(self, pending: Pending) -> tuple[str, str | None, str | None]:
         """(text, agent, error)."""

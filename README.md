@@ -137,6 +137,10 @@ type, the agent routing picked) with **Start** and **Cancel**. Each Start
 works once, and expires after an hour. A project name that isn't exact
 (`/new sketchbok ...`) gets buttons for the closest names.
 
+No buttons in your chat app (Beeper and other bridges hide them)? Type the
+answer instead: **yes** to start, **no** to cancel, or the number of a
+choice. A typed answer goes to the latest question only.
+
 ## Using it
 
 1. **Create a project.** On the home page give it a name, pick a type (Game,
