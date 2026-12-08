@@ -8,8 +8,10 @@ hour. A name that matches no project exactly gets buttons for the near
 misses. Replies never hold run output, only titles, status and links.
 
 Typed answers work too, for chat apps that don't show Telegram's buttons
-(Beeper, Dan 2026-12-08): "yes" / "no", or a number for a choice. They
-answer only the latest question, and do exactly what its buttons do.
+(Beeper, Dan 2026-12-08): "yes" / "no", or a number for a choice. Sent as a
+reply to a question, they answer that question; otherwise only the latest.
+They do exactly what its buttons do. A reply to a run message stays a
+follow-up, whatever it says.
 
 Start checks again before it starts: if routing would now pick another
 agent than the one shown, it asks again instead (review 2026-12-08). The
@@ -17,6 +19,7 @@ project travels with its uid and path, so a project deleted meanwhile is
 never confused with a new one that got its id.
 """
 
+import re
 import secrets
 import sys
 import threading
@@ -57,41 +60,49 @@ class Chat:
         self._pending: dict[str, Pending] = {}
         self._lock = threading.Lock()
         self._latest: str | None = None     # the token of the last question asked
+        self._asked: dict[int, str] = {}    # question message id -> its token
 
     # --- messages ---------------------------------------------------------
 
     def on_message(self, msg: dict) -> None:
         replied = msg.get("reply_to_message") or {}
-        reply_to = replied.get("text") if (replied.get("from") or {}).get("is_bot") else None
+        from_bot = bool((replied.get("from") or {}).get("is_bot"))
+        reply_to = replied.get("text") if from_bot else None
         try:
-            if self._typed_answer(msg.get("text") or ""):
+            to_run = reply_to is not None and commands.RUN_MESSAGE.match(reply_to)
+            question = replied.get("message_id") if from_bot else None
+            if not to_run and self._typed_answer(msg.get("text") or "", question):
                 return
             self._dispatch(commands.parse(msg.get("text") or "", reply_to))
         except Exception as exc:        # a bug never kills the poller; the chat hears of it
             print(f"Agent Hub: Telegram: a command failed ({type(exc).__name__}: {exc})", file=sys.stderr)
             self._say(f"That didn't work: {type(exc).__name__}. The hub's log has more.")
 
-    def _typed_answer(self, text: str) -> bool:
-        """yes / no / a number answers the latest question, like its buttons.
-        True if the text was one of those."""
+    def _typed_answer(self, text: str, question: int | None = None) -> bool:
+        """yes / no / a number answers a question like its buttons: the one
+        replied to (`question`, a message id), else the latest. True if the
+        text was one of those."""
         word = text.strip().strip(".!").casefold()
-        if word not in YES and word not in NO and not word.isdigit():
+        number = re.fullmatch(r"[0-9]{1,3}", word) is not None
+        if word not in YES and word not in NO and not number:
             return False
-        token = self._latest
+        token = self._asked.get(question) if question is not None else self._latest
         pending = self._get(token) if token else None
         if pending is None:
-            self._latest = None
-            self._say("Nothing is waiting for an answer. Send /help to see what I can do.")
+            if question is None:
+                self._latest = None
+            self._say("That question is no longer open. Send the command again." if question is not None
+                      else "Nothing is waiting for an answer. Send /help to see what I can do.")
             return True
         if word in NO:
             notice = self._press("c", token, "", None)
         elif pending.choices:
             order = list(pending.choices)
-            if not word.isdigit() or not 1 <= int(word) <= len(order):
+            if not number or not 1 <= int(word) <= len(order):
                 self._say(f"Reply with a number from 1 to {len(order)}, or no to cancel.")
                 return True
             notice = self._press("p", token, str(order[int(word) - 1]), None)
-        elif word.isdigit():
+        elif number:
             self._say("Reply yes to start, or no to cancel.")
             return True
         else:
@@ -151,8 +162,8 @@ class Chat:
             buttons = [[(p.name, f"p:{token}:{p.id}")] for p, _ in near] + [[("Cancel", f"c:{token}")]]
             first = command.words.split()[0] if command.words.split() else ""
             names = "\n".join(f"{n}. {p.name}" for n, (p, _) in enumerate(near, 1))
-            self._say(f'No project is called "{first}". Did you mean:\n{names}{CHOICE_HINT}', buttons)
-            self._latest = token
+            self._asked_with(self._say(f'No project is called "{first}". Did you mean:\n{names}{CHOICE_HINT}',
+                                       buttons), token)
             return
         self._confirm(pending)
 
@@ -179,8 +190,8 @@ class Chat:
             return
         pending.agent = agent
         token = token or self._keep(pending)
-        self._show(text + CONFIRM_HINT, message_id, [[("Start", f"s:{token}"), ("Cancel", f"c:{token}")]])
-        self._latest = token
+        self._asked_with(self._show(text + CONFIRM_HINT, message_id,
+                                    [[("Start", f"s:{token}"), ("Cancel", f"c:{token}")]]), token)
 
     def _preview(self, pending: Pending) -> tuple[str, str | None, str | None]:
         """(text, agent, error)."""
@@ -305,28 +316,38 @@ class Chat:
 
     # --- sending ----------------------------------------------------------
 
-    def _say(self, text: str, buttons=None) -> None:
-        self._retried(self._client.send, self._chat_id, text, buttons)
+    def _asked_with(self, message_id: int | None, token: str) -> None:
+        """The question just shown is the latest, and replies to its message
+        answer it."""
+        self._latest = token
+        if message_id is not None:
+            self._asked[message_id] = token
+            while len(self._asked) > 2 * MAX_PENDING:
+                self._asked.pop(next(iter(self._asked)))
 
-    def _show(self, text: str, message_id: int | None, buttons=None) -> None:
-        """Edit the message the buttons were on, or send a new one."""
+    def _say(self, text: str, buttons=None) -> int | None:
+        """Send a message; its id."""
+        return self._retried(self._client.send, self._chat_id, text, buttons)
+
+    def _show(self, text: str, message_id: int | None, buttons=None) -> int | None:
+        """Edit the message the buttons were on, or send a new one; its id."""
         if message_id is None:
-            self._say(text, buttons)
-        else:
-            self._retried(self._client.edit, self._chat_id, message_id, text, buttons)
+            return self._say(text, buttons)
+        self._retried(self._client.edit, self._chat_id, message_id, text, buttons)
+        return message_id
 
     @staticmethod
-    def _retried(call, *args) -> None:
+    def _retried(call, *args):
         """Once more after a rate limit, waiting as long as Telegram asks, so
         an answer after a run started isn't lost. Other failures aren't
         retried: the first try may have arrived."""
         try:
-            call(*args)
+            return call(*args)
         except TelegramError as exc:
             if exc.retry_after is None:
                 raise
             time.sleep(exc.retry_after)
-            call(*args)
+            return call(*args)
 
     @staticmethod
     def _no_project(words: str, near: list[Project]) -> str:

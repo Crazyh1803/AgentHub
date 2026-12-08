@@ -1971,8 +1971,10 @@ now pick another agent, and passes the confirmed agent to `_start_task()` /
 `start_planner()` (`expect_agent`), which refuse before recording a run if
 routing picks another. `/plan` keeps `type=` and `agent=` in its goal.
 Typed answers (Beeper shows no buttons, Dan 2026-12-08): "yes", "no" or a
-choice's number answer the latest question (`Chat._latest`) through the
-same `_press()` as its buttons, so they are single-use and expire alike. The bot's `Project` carries the uid and path, and
+choice's number answer the question they reply to (`Chat._asked`, by
+message id), else the latest (`Chat._latest`), through the same `_press()`
+as its buttons, so they are single-use and expire alike. A reply to a run
+message is always a follow-up. The bot's `Project` carries the uid and path, and
 `phone_hub()` refuses one whose id now names another project. A reply is a
 follow-up only if the run's title still matches the message. `Bot` passes
 only Dan's private chat to it, and a button counts only when both its

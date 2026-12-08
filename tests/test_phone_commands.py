@@ -120,10 +120,10 @@ def talk():
     return client, hub, Chat(client, DAN, hub.hub, lambda: BASE)
 
 
-def say(chat, text, reply_to=None):
+def say(chat, text, reply_to=None, reply_id=None):
     msg = {"chat": {"id": DAN, "type": "private"}, "text": text}
-    if reply_to:
-        msg["reply_to_message"] = {"text": reply_to, "from": {"is_bot": True}}
+    if reply_to or reply_id:
+        msg["reply_to_message"] = {"text": reply_to or "", "from": {"is_bot": True}, "message_id": reply_id}
     chat.on_message(msg)
 
 
@@ -516,3 +516,34 @@ def test_ordinary_words_are_not_answers(talk):
     say(chat, "/new Sketchbook Draw a cat")
     say(chat, "yes please draw it")
     assert hub.started == [] and "/help" in client.sent[-1][1]
+
+
+def test_a_typed_reply_answers_the_question_it_replies_to(talk):
+    """Review 2026-12-08: "yes" as a reply to an older question starts that
+    one, never the newer one."""
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook First one")
+    first_id = len(client.sent)                 # FakeClient's message id
+    say(chat, "/new Mediocrity Second one")
+    say(chat, "yes", reply_id=first_id)
+    assert [form["title"] for _, form in hub.started] == ["First one"]
+    say(chat, "yes", reply_id=first_id)
+    assert "no longer open" in client.sent[-1][1] and len(hub.started) == 1
+    say(chat, "yes")                            # not a reply: the latest
+    assert [form["title"] for _, form in hub.started] == ["First one", "Second one"]
+
+
+def test_a_reply_to_a_run_message_stays_a_follow_up(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbook Pending one")
+    say(chat, "Go", reply_to="Run 12 finished: Add a menu\nProject: Mediocrity")
+    assert hub.started == [] and "Follows: run 12" in client.sent[-1][1] and "Title: Go" in client.sent[-1][1]
+
+
+def test_odd_digits_are_not_a_choice(talk):
+    client, hub, chat = talk
+    say(chat, "/new Sketchbok Draw a cat")
+    say(chat, "²")                         # a "digit" that int() refuses
+    assert "/help" in client.sent[-1][1]
+    say(chat, "1")
+    assert "Project: Sketchbook" in client.sent[-1][1]

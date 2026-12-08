@@ -139,7 +139,9 @@ works once, and expires after an hour. A project name that isn't exact
 
 No buttons in your chat app (Beeper and other bridges hide them)? Type the
 answer instead: **yes** to start, **no** to cancel, or the number of a
-choice. A typed answer goes to the latest question only.
+choice. Send it as a reply to a question to answer that one; otherwise it
+goes to the latest question. A reply to a "Run ... finished" message is
+always a follow-up.
 
 ## Using it
 
