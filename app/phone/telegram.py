@@ -3,6 +3,7 @@ standard library only. The token is part of every URL, so no URL, request
 or raw exception text ever leaves this module: errors are TelegramError with
 the token removed."""
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -10,8 +11,21 @@ import urllib.request
 API = "https://api.telegram.org"
 
 
+PERMANENT = (401, 403, 404)      # a wrong or revoked token: retrying won't help
+
+
 class TelegramError(Exception):
-    """A Telegram call failed. The message never holds the token."""
+    """A Telegram call failed. The message never holds the token. `status`
+    is the HTTP status if there was one; `retry_after` is Telegram's own
+    wait, in seconds, when it limits the rate."""
+
+    def __init__(self, text: str, status: int | None = None, retry_after: float | None = None):
+        super().__init__(text)
+        self.status, self.retry_after = status, retry_after
+
+    @property
+    def permanent(self) -> bool:
+        return self.status in PERMANENT
 
 
 class Telegram:
@@ -30,11 +44,15 @@ class Telegram:
             with self._open(request, timeout=http_timeout) as response:
                 body = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            raise TelegramError(self._clean(f"{method}: HTTP {exc.code} {self._description(exc)}")) from None
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+            body = self._body(exc)
+            raise TelegramError(self._clean(f"{method}: HTTP {exc.code} {body.get('description', '')}"),
+                                exc.code, self._retry_after(body)) from None
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
             raise TelegramError(self._clean(f"{method}: {type(exc).__name__} {exc}")) from None
-        if not body.get("ok"):
-            raise TelegramError(self._clean(f"{method}: {body.get('description', 'not ok')}"))
+        if not isinstance(body, dict) or not body.get("ok"):
+            body = body if isinstance(body, dict) else {}
+            raise TelegramError(self._clean(f"{method}: {body.get('description', 'not ok')}"),
+                                body.get("error_code"), self._retry_after(body))
         return body.get("result")
 
     def send(self, chat_id: int, text: str) -> None:
@@ -50,8 +68,15 @@ class Telegram:
         return text.replace(self._token, "<token>") if self._token else text
 
     @staticmethod
-    def _description(exc: urllib.error.HTTPError) -> str:
+    def _body(exc: urllib.error.HTTPError) -> dict:
         try:
-            return str(json.loads(exc.read().decode("utf-8")).get("description", ""))
-        except (OSError, ValueError, AttributeError):
-            return ""
+            body = json.loads(exc.read().decode("utf-8"))
+        except (OSError, ValueError, http.client.HTTPException):
+            return {}
+        return body if isinstance(body, dict) else {}
+
+    @staticmethod
+    def _retry_after(body: dict) -> float | None:
+        params = body.get("parameters")
+        value = params.get("retry_after") if isinstance(params, dict) else None
+        return float(value) if isinstance(value, (int, float)) else None

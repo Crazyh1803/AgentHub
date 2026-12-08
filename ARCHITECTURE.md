@@ -1949,7 +1949,11 @@ code calls `emit()` and nothing happens unless someone listens.
   `run_failed`, `approval_waiting`). `start()` runs from the lifespan and
   does nothing without a token. A long-polling thread handles private chats
   only. Until `chat_id` is set, `/start` replies with the chat's id, once
-  per chat; after that every other chat is ignored and logged.
+  per chat; after that every other chat is ignored and logged. Failed
+  polls wait longer each time (5 s doubling to 5 min, or Telegram's own
+  `retry_after`); a refused token (401/403/404) stops the bot. The lifespan
+  calls the function `start()` returns, which unsubscribes and ends both
+  threads.
 Deleting `app/phone/` and its one line in the lifespan removes the bot.
 
 ## Themes

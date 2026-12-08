@@ -2,6 +2,7 @@
 
 import io
 import json
+import time
 import urllib.error
 from contextlib import closing
 from pathlib import Path
@@ -205,15 +206,33 @@ def test_config_reads_token_chat_and_kinds(tmp_path):
     assert bot.load_config(path).notify == notify.KINDS
 
 
-def test_example_config_matches_the_loader():
+def test_example_config_matches_the_loader(tmp_path):
     example = Path(bot.ROOT) / "config" / "telegram.example.yaml"
-    text = example.read_text(encoding="utf-8").replace('token: ""', f'token: "{TOKEN}"')
-    copy = example.parent / "_example_check.yaml"
-    try:
-        copy.write_text(text, encoding="utf-8")
-        assert bot.load_config(copy) == bot.BotConfig(TOKEN, 0, notify.KINDS)
-    finally:
-        copy.unlink(missing_ok=True)
+    copy = tmp_path / "telegram.local.yaml"
+    copy.write_text(example.read_text(encoding="utf-8").replace('token: ""', f'token: "{TOKEN}"'),
+                    encoding="utf-8")
+    assert bot.load_config(copy) == bot.BotConfig(TOKEN, 0, notify.KINDS)
+
+
+def test_a_config_that_is_not_utf8_leaves_the_bot_off(tmp_path, capsys):
+    path = tmp_path / "telegram.local.yaml"
+    path.write_bytes(b'token: "\xff\xfe"\n')
+    assert bot.load_config(path) is None
+    assert "Telegram is off" in capsys.readouterr().err
+
+
+def test_stop_unsubscribes_and_ends_the_workers(tmp_path, monkeypatch):
+    class Idle(FakeClient):
+        def updates(self, offset, wait_s=30):
+            time.sleep(0.01)
+            return []
+    monkeypatch.setattr(bot, "Telegram", lambda token: Idle())      # never the real API
+    path = tmp_path / "telegram.local.yaml"
+    path.write_text(f'token: "{TOKEN}"\nchat_id: 42\n', encoding="utf-8")
+    stop =bot.start(lambda: BASE, path)
+    assert len(events._listeners) == 1
+    stop()
+    assert events._listeners == []
 
 
 def test_local_config_is_git_ignored():
@@ -262,3 +281,85 @@ def test_client_posts_json():
     assert Telegram(TOKEN, opener=opener).updates(5, wait_s=30) == []
     assert seen["url"].endswith("/getUpdates") and seen["body"]["offset"] == 5
     assert seen["body"]["timeout"] == 30 and seen["timeout"] == 40
+
+
+def test_a_truncated_response_is_a_telegram_error_and_the_next_call_works():
+    import http.client
+    calls = []
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def opener(request, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            raise http.client.IncompleteRead(b"{", 10)
+        return Response(b'{"ok":true,"result":[]}')
+    client = Telegram(TOKEN, opener=opener)
+    with pytest.raises(TelegramError):
+        client.updates(0)
+    assert client.updates(0) == []
+
+
+def test_a_failed_id_reply_is_tried_again_on_the_next_start():
+    class Flaky(FakeClient):
+        failures = 1
+
+        def send(self, chat_id, text):
+            if self.failures:
+                self.failures -= 1
+                raise TelegramError("sendMessage: URLError")
+            super().send(chat_id, text)
+    client = Flaky([private(555), private(555, update_id=2)])
+    bot.Bot(client, 0).poll_once(0)
+    assert len(client.sent) == 1 and "555" in client.sent[0][1]
+
+
+class Scripted(FakeClient):
+    """updates() raises the given errors in turn, then stops the bot."""
+
+    def __init__(self, errors, poller_box):
+        super().__init__()
+        self.errors, self.box = list(errors), poller_box
+
+    def updates(self, offset, wait_s=30):
+        if self.errors:
+            raise self.errors.pop(0)
+        self.box[0].stopped.set()
+        return []
+
+
+def test_polling_backs_off_and_honours_telegram_s_wait():
+    box, waits = [None], []
+    client = Scripted([TelegramError("x"), TelegramError("x"), TelegramError("429", 429, retry_after=7),
+                       RuntimeError("surprise")], box)
+    box[0] = bot.Bot(client, 42)
+    box[0].run_forever(sleep=waits.append)
+    assert waits == [5, 10, 7, 40]
+
+
+def test_a_refused_token_stops_polling(capsys):
+    box, waits = [None], []
+    client = Scripted([TelegramError("getUpdates: HTTP 401 Unauthorized", 401)] * 3, box)
+    box[0] = bot.Bot(client, 42)
+    box[0].run_forever(sleep=waits.append)
+    assert waits == [] and len(client.errors) == 2
+    assert "token was refused" in capsys.readouterr().err
+
+
+def test_the_sender_honours_retry_after(monkeypatch):
+    slept = []
+    monkeypatch.setattr(notify.time, "sleep", slept.append)
+
+    class Limited(FakeClient):
+        def send(self, chat_id, text):
+            if not slept:
+                raise TelegramError("429", 429, retry_after=3)
+            super().send(chat_id, text)
+    client = Limited()
+    notify.Notifier(client, 42, notify.KINDS, lambda: BASE).send_one("hi")
+    assert slept == [3] and client.sent == [(42, "hi")]

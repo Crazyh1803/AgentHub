@@ -25,6 +25,7 @@ RUN_DONE, RUN_FAILED, APPROVAL = "run_done", "run_failed", "approval_waiting"
 KINDS = (RUN_DONE, RUN_FAILED, APPROVAL)
 MAX_FILES = 8
 RETRY_S = 10
+MAX_WAIT_S = 120     # the longest rate-limit wait the sender honours
 
 
 def message(event: str, data: dict, base: str) -> tuple[str, str] | None:
@@ -98,6 +99,7 @@ class Notifier:
         self._client, self._chat_id, self._kinds = client, chat_id, set(kinds)
         self._hub_url, self._retry_s = hub_url, retry_s
         self._queue: queue.Queue[str] = queue.Queue(maxsize=100)
+        self._stop = threading.Event()
 
     def __call__(self, event: str, data: dict) -> None:
         if not self._chat_id:
@@ -112,9 +114,21 @@ class Notifier:
     def start(self) -> None:
         threading.Thread(target=self._loop, daemon=True, name="telegram-send").start()
 
+    def stop(self) -> None:
+        self._stop.set()
+        try:
+            self._queue.put_nowait("")      # wakes the loop
+        except queue.Full:
+            pass                            # it is awake anyway
+
     def _loop(self) -> None:
-        while True:
-            self.send_one(self._queue.get())
+        while not self._stop.is_set():
+            text = self._queue.get()
+            if text and not self._stop.is_set():
+                try:
+                    self.send_one(text)
+                except Exception as exc:         # the sender never dies
+                    print(f"Agent Hub: Telegram: sending failed ({type(exc).__name__})", file=sys.stderr)
 
     def send_waiting(self) -> None:
         """Send everything queued now (tests)."""
@@ -128,5 +142,7 @@ class Notifier:
                 return
             except TelegramError as exc:        # its text never holds the token
                 print(f"Agent Hub: Telegram: {exc}", file=sys.stderr)
-                if attempt == 0:
-                    time.sleep(self._retry_s)
+                if attempt == 0 and not exc.permanent:
+                    time.sleep(min(exc.retry_after or self._retry_s, MAX_WAIT_S))
+                else:
+                    return

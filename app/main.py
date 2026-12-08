@@ -167,8 +167,10 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=_scan_loop, daemon=True).start()         # Tools & disk (G7)
     if settings.close_with_browser:
         watch_browser()
-    phone_bot.start(lambda: hub_url())       # only with config/telegram.local.yaml (PA4)
+    stop_phone = phone_bot.start(lambda: hub_url())     # only with config/telegram.local.yaml (PA4)
     yield
+    if stop_phone:
+        stop_phone()
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)

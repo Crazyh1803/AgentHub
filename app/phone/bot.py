@@ -24,7 +24,8 @@ from app.settings import ROOT
 
 LOCAL_FILE = ROOT / "config" / "telegram.local.yaml"
 WAIT_S = 30         # long-poll wait
-BACKOFF_S = 15      # after a failed poll
+BACKOFF_S = 5       # after a failed poll, doubling up to MAX_BACKOFF_S
+MAX_BACKOFF_S = 300
 
 
 @dataclass(frozen=True)
@@ -41,7 +42,7 @@ def load_config(path: Path | None = None) -> BotConfig | None:
         return None
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:      # ValueError: not UTF-8
         print(f"Agent Hub: Telegram is off: {path.name} can't be read ({type(exc).__name__})",
               file=sys.stderr)
         return None
@@ -62,6 +63,7 @@ class Bot:
     def __init__(self, client, chat_id: int):
         self._client, self._chat_id = client, chat_id
         self._offset = 0
+        self.stopped = threading.Event()
         self._told: set[int] = set()       # chats already given their id
 
     def handle(self, update: dict) -> None:
@@ -77,9 +79,9 @@ class Bot:
             return
         print(f"Agent Hub: Telegram: ignored a message from chat {chat_id}", file=sys.stderr)
         if not self._chat_id and text.startswith("/start") and chat_id not in self._told:
-            self._told.add(chat_id)
             self._client.send(chat_id, f"This chat's id is {chat_id}. Put it in "
                                        "config/telegram.local.yaml as chat_id, then restart the hub.")
+            self._told.add(chat_id)          # only once it was sent
 
     def poll_once(self, wait_s: int = WAIT_S) -> None:
         for update in self._client.updates(self._offset, wait_s):
@@ -89,17 +91,30 @@ class Bot:
             except TelegramError as exc:
                 print(f"Agent Hub: Telegram: {exc}", file=sys.stderr)
 
-    def run_forever(self) -> None:
-        while True:
+    def run_forever(self, sleep=time.sleep) -> None:
+        """Poll until stopped. Failures wait longer each time (capped), or
+        Telegram's own wait; a refused token stops the bot."""
+        backoff = BACKOFF_S
+        while not self.stopped.is_set():
             try:
                 self.poll_once()
+                backoff = BACKOFF_S
             except TelegramError as exc:
+                if exc.permanent:
+                    print(f"Agent Hub: Telegram is off: the token was refused ({exc})", file=sys.stderr)
+                    return
                 print(f"Agent Hub: Telegram: {exc}", file=sys.stderr)
-                time.sleep(BACKOFF_S)
+                sleep(min(exc.retry_after or backoff, MAX_BACKOFF_S))
+                backoff = min(backoff * 2, MAX_BACKOFF_S)
+            except Exception as exc:         # the poller never dies on a surprise
+                print(f"Agent Hub: Telegram: polling failed ({type(exc).__name__})", file=sys.stderr)
+                sleep(backoff)
+                backoff = min(backoff * 2, MAX_BACKOFF_S)
 
 
-def start(hub_url: Callable[[], str], path: Path | None = None) -> Notifier | None:
-    """Start the bot and its notifier if configured; the notifier, or None."""
+def start(hub_url: Callable[[], str], path: Path | None = None) -> Callable[[], None] | None:
+    """Start the bot and its notifier if configured; a function that stops
+    them (for the lifespan's end), or None."""
     config = load_config(path)
     if config is None:
         return None
@@ -107,8 +122,13 @@ def start(hub_url: Callable[[], str], path: Path | None = None) -> Notifier | No
     notifier = Notifier(client, config.chat_id, config.notify, hub_url)
     events.subscribe(notifier)
     notifier.start()
-    threading.Thread(target=Bot(client, config.chat_id).run_forever, daemon=True,
-                     name="telegram-poll").start()
+    poller = Bot(client, config.chat_id)
+    threading.Thread(target=poller.run_forever, daemon=True, name="telegram-poll").start()
     state = "on" if config.chat_id else "waiting for /start to learn your chat id"
     print(f"Agent Hub: Telegram bot {state}", file=sys.stderr)
-    return notifier
+
+    def stop() -> None:
+        events.unsubscribe(notifier)
+        notifier.stop()
+        poller.stopped.set()       # the poll in flight ends within WAIT_S
+    return stop
