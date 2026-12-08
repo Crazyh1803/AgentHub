@@ -1,0 +1,264 @@
+"""PA4: phone messages, the bot's chat check and its config."""
+
+import io
+import json
+import urllib.error
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from app import events, plans
+from app.phone import bot, notify
+from app.phone.telegram import Telegram, TelegramError
+from app.db import connect
+from app.runs import create_task, execute_run, fail_run, start_run
+from conftest import FakeAgent
+
+from app.db import init_db
+from app.projects import create_project, load_types
+from app.settings import ROOT
+
+BASE = "https://omen.example.ts.net"
+TOKEN = "123456:SECRET-token-value"
+
+
+class FakeClient:
+    def __init__(self, updates=()):
+        self.sent: list[tuple[int, str]] = []
+        self._updates = [list(updates)]
+
+    def send(self, chat_id, text):
+        self.sent.append((chat_id, text))
+
+    def updates(self, offset, wait_s=30):
+        return self._updates.pop(0) if self._updates else []
+
+
+def run_row(**over):
+    row = {"id": 7, "title": "Add a README", "agent": "claude", "project_id": 2,
+           "project_name": "Sketchbook", "exit_code": 0,
+           "files_changed": json.dumps(["README.md", "runs/7.md", "STATE.md"]),
+           "stdout": "", "stderr": ""}
+    return row | over
+
+
+# --- message text -----------------------------------------------------------
+
+def test_finished_run_message():
+    kind, text = notify.run_message(run_row(), None, BASE)
+    assert kind == notify.RUN_DONE
+    assert text.splitlines() == ["Run 7 finished: Add a README", "Project: Sketchbook", "Agent: claude",
+                                 "Files changed: README.md, STATE.md", f"{BASE}/runs/7"]
+
+
+def test_failed_run_message_has_no_stderr_or_output():
+    secret = "sk-live-THIS-MUST-NOT-LEAVE"
+    kind, text = notify.run_message(run_row(exit_code=2, stderr=f"token={secret}", stdout=secret), None, BASE)
+    assert kind == notify.RUN_FAILED
+    assert secret not in text
+    assert "failed (exit code 2)" in text and f"{BASE}/runs/7" in text
+
+
+def test_no_link_without_hub_url():
+    _, text = notify.run_message(run_row(), None, "")
+    assert "http" not in text
+
+
+def test_many_files_are_cut():
+    names = [f"f{i}.py" for i in range(12)]
+    _, text = notify.run_message(run_row(files_changed=json.dumps(names)), None, BASE)
+    assert "f7.py (+4 more)" in text and "f8.py" not in text
+
+
+def test_planner_run_with_a_draft_asks_for_approval(tmp_path):
+    plans.write_plan(tmp_path, 7, {"status": "draft", "description": "x", "steps": []})
+    kind, text = notify.run_message(run_row(title="Plan: a todo app"), tmp_path, BASE)
+    assert kind == notify.APPROVAL
+    assert text.startswith("Plan ready for your approval: a todo app")
+    assert f"{BASE}/projects/2/plans/7" in text
+
+
+def test_plan_messages():
+    data = {"project_id": 2, "project_name": "Sketchbook", "plan_id": 9, "summary": "a todo app"}
+    kind, text = notify.plan_message(data | {"status": "attention"}, BASE)
+    assert kind == notify.APPROVAL and "Plan 9 needs you" in text and f"{BASE}/projects/2/plans/9" in text
+    assert notify.plan_message(data | {"status": "done"}, BASE)[0] == notify.RUN_DONE
+    assert notify.plan_message(data | {"status": "stopped"}, BASE) is None
+
+
+@pytest.fixture
+def conn(settings, git_identity):
+    settings.projects_root.mkdir()
+    with closing(connect(settings.db_path)) as conn:
+        init_db(conn)
+        yield conn
+
+
+@pytest.fixture
+def folder(conn, settings):
+    return create_project(conn, settings.projects_root, load_types(ROOT / "types")["utility"], "Tool")
+
+
+# --- the notifier -----------------------------------------------------------
+
+def test_notifier_sends_only_the_kinds_asked_for():
+    client = FakeClient()
+    notifier = notify.Notifier(client, 42, (notify.RUN_FAILED,), lambda: BASE, retry_s=0)
+    notifier("run_finished", {"run": run_row(), "folder": None})
+    notifier("run_finished", {"run": run_row(exit_code=1), "folder": None})
+    notifier.send_waiting()
+    assert len(client.sent) == 1 and client.sent[0][0] == 42 and "failed" in client.sent[0][1]
+
+
+def test_notifier_without_chat_id_sends_nothing():
+    client = FakeClient()
+    notifier = notify.Notifier(client, 0, notify.KINDS, lambda: BASE, retry_s=0)
+    notifier("run_finished", {"run": run_row(), "folder": None})
+    notifier.send_waiting()
+    assert client.sent == []
+
+
+def test_a_finished_run_reaches_the_phone(conn, settings, folder):
+    """The real path: execute_run emits, the notifier turns it into a message."""
+    client = FakeClient()
+    events.subscribe(notify.Notifier(client, 42, notify.KINDS, lambda: BASE, retry_s=0))
+    run_id = start_run(conn, create_task(conn, 1, "Say hello", "hello", "code", "auto"), "fake")
+    execute_run(settings.db_path, run_id, FakeAgent(), "brief", folder)
+    failed = start_run(conn, create_task(conn, 1, "Never ran", "", "code", "auto"), "fake")
+    fail_run(conn, failed, "no thread")
+    for listener in list(events._listeners):
+        listener.send_waiting()
+    texts = [text for _, text in client.sent]
+    assert texts[0].startswith(f"Run {run_id} finished: Say hello") and "src/hello.txt" in texts[0]
+    assert texts[1].startswith(f"Run {failed} failed (exit code 125)") and "no thread" not in texts[1]
+
+
+def test_plan_steps_are_quiet(conn, settings, folder):
+    client = FakeClient()
+    events.subscribe(notify.Notifier(client, 42, notify.KINDS, lambda: BASE, retry_s=0))
+    run_id = start_run(conn, create_task(conn, 1, "Plan 1, step 1: x", "x", "code", "auto"), "fake")
+    execute_run(settings.db_path, run_id, FakeAgent(), "brief", folder, announce=False)
+    for listener in list(events._listeners):
+        listener.send_waiting()
+    assert client.sent == []
+
+
+def test_a_broken_listener_never_breaks_the_caller(capsys):
+    def broken(event, data):
+        raise RuntimeError(TOKEN)
+    events.subscribe(broken)
+    events.emit("run_finished", run={}, folder=None)
+    assert TOKEN not in capsys.readouterr().err
+
+
+# --- the bot's chat check ---------------------------------------------------
+
+def private(chat_id, text="/start", kind="private", update_id=1):
+    return {"update_id": update_id, "message": {"chat": {"id": chat_id, "type": kind}, "text": text}}
+
+
+def test_unknown_chat_gets_its_id_once_before_setup(capsys):
+    client = FakeClient([private(555), private(555, update_id=2)])
+    bot.Bot(client, 0).poll_once(0)
+    assert client.sent == [(555, client.sent[0][1])] and "555" in client.sent[0][1]
+    assert "ignored a message from chat 555" in capsys.readouterr().err
+
+
+def test_unknown_chat_is_ignored_once_set_up():
+    client = FakeClient([private(555), private(555, "/status", update_id=2)])
+    bot.Bot(client, 42).poll_once(0)
+    assert client.sent == []
+
+
+def test_group_chat_is_ignored_even_the_known_id():
+    client = FakeClient([private(42, kind="group"), private(-100, kind="supergroup", update_id=2)])
+    bot.Bot(client, 0).poll_once(0)
+    assert client.sent == []
+
+
+def test_known_chat_start_is_answered():
+    client = FakeClient([private(42)])
+    bot.Bot(client, 42).poll_once(0)
+    assert client.sent and client.sent[0][0] == 42 and "connected" in client.sent[0][1]
+
+
+# --- config -----------------------------------------------------------------
+
+def test_missing_config_means_no_bot(tmp_path):
+    assert bot.load_config(tmp_path / "telegram.local.yaml") is None
+    assert bot.start(lambda: BASE, tmp_path / "telegram.local.yaml") is None
+    assert events._listeners == []
+
+
+def test_config_without_token_means_no_bot(tmp_path):
+    path = tmp_path / "telegram.local.yaml"
+    path.write_text('token: ""\nchat_id: 42\n', encoding="utf-8")
+    assert bot.load_config(path) is None
+
+
+def test_config_reads_token_chat_and_kinds(tmp_path):
+    path = tmp_path / "telegram.local.yaml"
+    path.write_text(f'token: "{TOKEN}"\nchat_id: 42\nnotify: [run_failed, nonsense]\n', encoding="utf-8")
+    assert bot.load_config(path) == bot.BotConfig(TOKEN, 42, ("run_failed",))
+    path.write_text(f'token: "{TOKEN}"\n', encoding="utf-8")
+    assert bot.load_config(path).notify == notify.KINDS
+
+
+def test_example_config_matches_the_loader():
+    example = Path(bot.ROOT) / "config" / "telegram.example.yaml"
+    text = example.read_text(encoding="utf-8").replace('token: ""', f'token: "{TOKEN}"')
+    copy = example.parent / "_example_check.yaml"
+    try:
+        copy.write_text(text, encoding="utf-8")
+        assert bot.load_config(copy) == bot.BotConfig(TOKEN, 0, notify.KINDS)
+    finally:
+        copy.unlink(missing_ok=True)
+
+
+def test_local_config_is_git_ignored():
+    assert "config/telegram.local.yaml" in (Path(bot.ROOT) / ".gitignore").read_text(encoding="utf-8")
+
+
+# --- the token never leaves the client --------------------------------------
+
+def test_errors_never_hold_the_token():
+    def refused(request, timeout):
+        raise urllib.error.URLError(f"could not reach {request.full_url}")
+    with pytest.raises(TelegramError) as caught:
+        Telegram(TOKEN, opener=refused).send(42, "hi")
+    assert TOKEN not in str(caught.value) and "<token>" in str(caught.value)
+
+    def unauthorized(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {},
+                                     io.BytesIO(b'{"ok":false,"description":"Unauthorized"}'))
+    with pytest.raises(TelegramError) as caught:
+        Telegram(TOKEN, opener=unauthorized).send(42, "hi")
+    assert TOKEN not in str(caught.value) and "401" in str(caught.value)
+
+
+def test_send_failure_is_logged_without_the_token(capsys):
+    def refused(request, timeout):
+        raise urllib.error.URLError(f"could not reach {request.full_url}")
+    notifier = notify.Notifier(Telegram(TOKEN, opener=refused), 42, notify.KINDS, lambda: BASE, retry_s=0)
+    notifier.send_one("hello")
+    err = capsys.readouterr().err
+    assert "Telegram" in err and TOKEN not in err
+
+
+def test_client_posts_json():
+    seen = {}
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def opener(request, timeout):
+        seen.update(url=request.full_url, body=json.loads(request.data), timeout=timeout)
+        return Response(b'{"ok":true,"result":[]}')
+    assert Telegram(TOKEN, opener=opener).updates(5, wait_s=30) == []
+    assert seen["url"].endswith("/getUpdates") and seen["body"]["offset"] == 5
+    assert seen["body"]["timeout"] == 30 and seen["timeout"] == 40

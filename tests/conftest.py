@@ -105,3 +105,13 @@ def test_host(monkeypatch):
     """TestClient sends `Host: testserver`; the same-origin check (PA2) only
     knows loopback names and the phone address."""
     monkeypatch.setattr(same_origin, "EXTRA_HOSTS", {"testserver"})
+
+
+@pytest.fixture(autouse=True)
+def no_phone_bot(monkeypatch, tmp_path_factory):
+    """Tests never start the real Telegram bot (PA4), even when Dan's
+    config/telegram.local.yaml exists, and leave no event listeners behind."""
+    from app import events
+    from app.phone import bot
+    monkeypatch.setattr(bot, "LOCAL_FILE", tmp_path_factory.mktemp("phone") / "missing.yaml")
+    monkeypatch.setattr(events, "_listeners", [])

@@ -1930,6 +1930,28 @@ file and replaces it, so the check never reads a half-written file. A
 recorded run whose agent setup (`_prepared()`) or scheduling fails is ended
 as failed.
 
+**Telegram messages (PA4).** `app/events.py` is a list of listeners: core
+code calls `emit()` and nothing happens unless someone listens.
+`execute_run()` emits `run_finished` after saving the run (unless
+`announce=False`), and so does `fail_run()`. A plan's steps run with
+`announce=False` (one step of a draft run alone is announced), and
+`plans.finish()` emits `plan_settled` once when the plan ends `done` or
+`attention`. `app/phone/`:
+- `telegram.py`: the Bot API client, standard-library `urllib`. The token
+  is in every URL, so its errors (`TelegramError`) have it replaced.
+- `notify.py`: an event to `(kind, text)`, then a queue and a sender
+  thread (one retry). Text is title, project, agent, exit code, file names
+  and a `hub_url` link: never output, stderr or reports. A finished
+  planner run whose plan file is a draft reads "Plan ready for your
+  approval" with the plan link.
+- `bot.py`: `config/telegram.local.yaml` (git-ignored; copy
+  `telegram.example.yaml`): `token`, `chat_id`, `notify` (kinds `run_done`,
+  `run_failed`, `approval_waiting`). `start()` runs from the lifespan and
+  does nothing without a token. A long-polling thread handles private chats
+  only. Until `chat_id` is set, `/start` replies with the chat's id, once
+  per chat; after that every other chat is ignored and logged.
+Deleting `app/phone/` and its one line in the lifespan removes the bot.
+
 ## Themes
 
 A theme is one CSS file that sets variables only: `--bg`, `--panel`, `--text`, `--muted`, `--accent`, `--font-ui`, `--font-mono`, `--radius`. The UI uses those variables and nothing else for colour and type. Hackers = black background, neon green/cyan, monospace, scanline overlay; Comfy = warm neutrals, rounded corners, a sans-serif UI font.

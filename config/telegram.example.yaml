@@ -1,0 +1,12 @@
+# The phone bot (PA4). Copy this file to telegram.local.yaml (git-ignored)
+# and fill it in there; the hub starts the bot only when that file has a token.
+# 1. In Telegram, message @BotFather, send /newbot and copy the token it gives.
+# 2. Put it below, start the hub, open your bot and send /start.
+#    It replies with your chat id: put that below and restart the hub.
+token: ""
+chat_id: 0
+# What to send. Remove a line to stop that kind of message.
+notify:
+  - run_done          # a run finished (and a whole plan finished)
+  - run_failed        # a run failed
+  - approval_waiting  # a plan is ready to approve, or a plan step needs you

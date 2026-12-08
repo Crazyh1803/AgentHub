@@ -1,0 +1,114 @@
+"""The Telegram bot (PA4): its config, the long-polling loop and the chat check.
+
+On only when `config/telegram.local.yaml` (git-ignored; copy
+telegram.example.yaml) exists with a token. Only one private chat counts:
+`chat_id`. Groups and channels are ignored. Until `chat_id` is set, a
+/start in a private chat replies with that chat's id, once, so Dan can copy
+it into the file; after that, every other chat is ignored and logged.
+PA4 only sends; commands come in PA5.
+"""
+
+import sys
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+from app import events
+from app.phone.notify import KINDS, Notifier
+from app.phone.telegram import Telegram, TelegramError
+from app.settings import ROOT
+
+LOCAL_FILE = ROOT / "config" / "telegram.local.yaml"
+WAIT_S = 30         # long-poll wait
+BACKOFF_S = 15      # after a failed poll
+
+
+@dataclass(frozen=True)
+class BotConfig:
+    token: str
+    chat_id: int
+    notify: tuple[str, ...]
+
+
+def load_config(path: Path | None = None) -> BotConfig | None:
+    """The bot's config, or None when the file is missing or has no token."""
+    path = path or LOCAL_FILE
+    if not path.is_file():
+        return None
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        print(f"Agent Hub: Telegram is off: {path.name} can't be read ({type(exc).__name__})",
+              file=sys.stderr)
+        return None
+    if not isinstance(raw, dict) or not str(raw.get("token") or "").strip():
+        return None
+    try:
+        chat_id = int(raw.get("chat_id") or 0)
+    except (TypeError, ValueError):
+        chat_id = 0
+    notify = raw.get("notify", list(KINDS))
+    notify = tuple(kind for kind in (notify if isinstance(notify, list) else []) if kind in KINDS)
+    return BotConfig(str(raw["token"]).strip(), chat_id, notify)
+
+
+class Bot:
+    """Reads updates and answers the chat check. `client` is a Telegram."""
+
+    def __init__(self, client, chat_id: int):
+        self._client, self._chat_id = client, chat_id
+        self._offset = 0
+        self._told: set[int] = set()       # chats already given their id
+
+    def handle(self, update: dict) -> None:
+        msg = update.get("message") or {}
+        chat = msg.get("chat") or {}
+        if chat.get("type") != "private":
+            return
+        chat_id, text = chat.get("id"), (msg.get("text") or "").strip()
+        if self._chat_id and chat_id == self._chat_id:
+            if text.startswith("/start"):
+                self._client.send(chat_id, "Agent Hub is connected. You'll get a message when a "
+                                           "run finishes or a plan needs you.")
+            return
+        print(f"Agent Hub: Telegram: ignored a message from chat {chat_id}", file=sys.stderr)
+        if not self._chat_id and text.startswith("/start") and chat_id not in self._told:
+            self._told.add(chat_id)
+            self._client.send(chat_id, f"This chat's id is {chat_id}. Put it in "
+                                       "config/telegram.local.yaml as chat_id, then restart the hub.")
+
+    def poll_once(self, wait_s: int = WAIT_S) -> None:
+        for update in self._client.updates(self._offset, wait_s):
+            self._offset = max(self._offset, int(update.get("update_id", 0)) + 1)
+            try:
+                self.handle(update)
+            except TelegramError as exc:
+                print(f"Agent Hub: Telegram: {exc}", file=sys.stderr)
+
+    def run_forever(self) -> None:
+        while True:
+            try:
+                self.poll_once()
+            except TelegramError as exc:
+                print(f"Agent Hub: Telegram: {exc}", file=sys.stderr)
+                time.sleep(BACKOFF_S)
+
+
+def start(hub_url: Callable[[], str], path: Path | None = None) -> Notifier | None:
+    """Start the bot and its notifier if configured; the notifier, or None."""
+    config = load_config(path)
+    if config is None:
+        return None
+    client = Telegram(config.token)
+    notifier = Notifier(client, config.chat_id, config.notify, hub_url)
+    events.subscribe(notifier)
+    notifier.start()
+    threading.Thread(target=Bot(client, config.chat_id).run_forever, daemon=True,
+                     name="telegram-poll").start()
+    state = "on" if config.chat_id else "waiting for /start to learn your chat id"
+    print(f"Agent Hub: Telegram bot {state}", file=sys.stderr)
+    return notifier

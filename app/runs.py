@@ -11,7 +11,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import state
+from app import events, state
 from app.adapters.base import Adapter, RunResult
 from app.db import connect
 from app.heavy_lock import run_with_lock
@@ -154,6 +154,7 @@ def fail_run(conn: sqlite3.Connection, run_id: int, reason: str) -> None:
     conn.execute("UPDATE tasks SET status = 'failed' WHERE id = (SELECT task_id FROM runs WHERE id = ?)",
                  (run_id,))
     conn.commit()
+    _announce(conn, run_id, None)
 
 
 def fail_unfinished_runs(conn: sqlite3.Connection) -> int:
@@ -168,7 +169,8 @@ def fail_unfinished_runs(conn: sqlite3.Connection) -> int:
 
 
 def execute_run(
-    db_path: Path, run_id: int, adapter: Adapter, brief: str, folder: Path, route_note: str = ""
+    db_path: Path, run_id: int, adapter: Adapter, brief: str, folder: Path, route_note: str = "",
+    announce: bool = True,
 ) -> None:
     """Do one run from start to finish. Meant for a background thread.
 
@@ -177,6 +179,8 @@ def execute_run(
 
     Brief file, snapshot commit, agent, diff, runs/<id>.md, run commit, then
     the result is saved. Never raises: a hub failure is recorded on the run.
+    Then a `run_finished` event (app/events.py), unless `announce` is False
+    (a plan's steps: the plan announces itself when it settles).
     """
     with closing(connect(db_path)) as conn:
         run = get_run(conn, run_id)
@@ -215,6 +219,14 @@ def execute_run(
             result.stderr = f"{result.stderr}\nHub error: {exc}".strip()
             result.exit_code = result.exit_code or EXIT_HUB_ERROR
         _save_result(conn, run, result, brief_path)
+        if announce:
+            _announce(conn, run_id, folder)
+
+
+def _announce(conn: sqlite3.Connection, run_id: int, folder: Path | None) -> None:
+    run = get_run(conn, run_id)
+    if run is not None:
+        events.emit("run_finished", run=dict(run), folder=folder)
 
 
 def run_markdown(run: sqlite3.Row, result: RunResult, brief_path: str, route_note: str = "") -> str:

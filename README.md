@@ -103,6 +103,25 @@ The hub refuses any form post sent by another website (`app/same_origin.py`),
 from the phone and from the laptop alike. To turn phone access off again:
 `tailscale serve reset`.
 
+### Messages in Telegram
+
+The hub can message you when a run finishes or fails, when a plan is ready
+for your approval, and when a plan finishes or needs you. Messages hold the
+title, project, agent and changed file names, plus a link to the hub page;
+never the run's output. They work without Tailscale too, just without links.
+
+1. In Telegram, message **@BotFather**, send `/newbot`, pick a name, and copy
+   the token it gives you. Keep it private: anyone with it controls the bot.
+2. Copy `config/telegram.example.yaml` to `config/telegram.local.yaml` (git
+   ignores it) and put the token in it.
+3. Restart the hub, open your new bot in Telegram and send `/start`. It
+   replies with your chat id.
+4. Put that number in `telegram.local.yaml` as `chat_id` and restart the hub.
+   Send `/start` again: it answers "Agent Hub is connected".
+
+From then on the bot answers only that private chat. Group chats and anyone
+else are ignored. Delete `telegram.local.yaml` to turn it off.
+
 ## Using it
 
 1. **Create a project.** On the home page give it a name, pick a type (Game,

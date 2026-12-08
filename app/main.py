@@ -32,6 +32,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
+from app.phone import bot as phone_bot
 try:                    # optional (Android version line in the Play menu)
     from app import android_version
 except ImportError:     # pragma: no cover
@@ -166,6 +167,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=_scan_loop, daemon=True).start()         # Tools & disk (G7)
     if settings.close_with_browser:
         watch_browser()
+    phone_bot.start(lambda: hub_url())       # only with config/telegram.local.yaml (PA4)
     yield
 
 

@@ -40,7 +40,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import limits
+from app import events, limits
 from app.adapters.base import RunResult
 from app.db import connect
 from app.planner import DROPPED, NO_WORKER, PlanError, Step, check_plan, parse_plan
@@ -357,6 +357,7 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                 if step is None:
                     settle(plan)
                     write_plan(folder, plan_id, plan)
+                    _announce(db_path, project_id, plan_id, plan)
                     return
                 try:
                     runner, text, asked, agent, model, note = prepare(step, plan)
@@ -376,7 +377,8 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                 plan["last_run_id"] = run_id
                 write_plan(folder, plan_id, plan)
             note = f"step {step['number']} of plan {plan_id}; {note}".rstrip("; ")
-            execute_run(db_path, run_id, runner, text, folder, note)
+            # One step of a draft is announced as a run; a whole plan announces itself once.
+            execute_run(db_path, run_id, runner, text, folder, note, announce=bool(plan.get("single")))
             after_run()
             with _lock, closing(connect(db_path)) as conn:
                 run = get_run(conn, run_id)
@@ -407,6 +409,16 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
     finally:
         with _lock:
             _active.discard(project_id)
+
+
+def _announce(db_path: Path, project_id: int, plan_id: int, plan: dict) -> None:
+    """A `plan_settled` event (app/events.py) for a plan that is done or needs Dan."""
+    if plan["status"] not in (DONE, ATTENTION):
+        return
+    with closing(connect(db_path)) as conn:
+        row = conn.execute("SELECT name FROM projects WHERE id = ?", (project_id,)).fetchone()
+    events.emit("plan_settled", project_id=project_id, project_name=row["name"] if row else "",
+                plan_id=plan_id, status=plan["status"], summary=summary(plan))
 
 
 def set_declined(folder: Path, plan_id: int, project_id: int, capability: str, declined: bool) -> str | None:
