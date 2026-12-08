@@ -6,6 +6,7 @@ can be deleted without touching the core. A listener that raises is
 reported on stderr and never breaks the caller.
 
 Events:
+    run_started    {"run_id"}   (recorded; it may still fail to start)
     run_finished   {"run": dict of the run row, "folder": Path | None}
     plan_settled   {"project_id", "project_name", "plan_id", "status", "summary"}
 """

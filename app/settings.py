@@ -1,6 +1,7 @@
 """Loads config/settings.yaml and creates the folders it names."""
 
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,13 +31,19 @@ def load_settings(path: Path = SETTINGS_FILE, root: Path = ROOT) -> Settings:
         default_theme=raw["default_theme"],
         close_with_browser=bool(raw.get("close_with_browser", True)),
         hub_url=str(raw.get("hub_url") or ""),
-        keep_awake=_keep_awake((raw.get("phone") or {}).get("keep_awake")),
+        keep_awake=_keep_awake(raw.get("phone")),
     )
 
 
-def _keep_awake(value) -> str:
+def _keep_awake(phone) -> str:
     """phone.keep_awake: plugged_in (also when missing) or off. YAML reads a
-    bare `off` as false, so false means off too."""
+    bare `off` as false, so false means off too. A `phone:` that isn't a
+    section is reported and ignored, never a hub that won't start."""
+    if phone is not None and not isinstance(phone, dict):
+        print("Agent Hub: settings.yaml: phone: should hold keep_awake: on its own line; ignored",
+              file=sys.stderr)
+        phone = {}
+    value = (phone or {}).get("keep_awake")
     if value is None:
         return "plugged_in"
     if value is False:

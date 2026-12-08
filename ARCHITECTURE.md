@@ -1991,8 +1991,10 @@ thread asks Windows not to sleep
 `main._hub_working()` (a run in progress, or a plan or pipeline running) and
 `GetSystemPowerStatus().ACLineStatus == 1`, and lets go otherwise. Windows
 ties the request to the calling thread, so the watcher makes every call. It
-checks every 15 s and at once on `run_finished` / `plan_settled`; a failed
-check lets go. Not Windows: `NoPower`, nothing happens. It is not part of
+checks every 15 s, at once on `run_started` / `run_finished` /
+`plan_settled`, and again 2 s after (a plan or pipeline lets go of its
+project just after its last event); a failed check lets go, and a call
+Windows refuses (returns 0) is logged and tried again at the next check. Not Windows: `NoPower`, nothing happens. It is not part of
 `app/phone/`: deleting the module and its lifespan line removes it.
 
 ## Themes

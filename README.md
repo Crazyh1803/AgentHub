@@ -101,8 +101,13 @@ the last tab (on the laptop or the phone) stops it.
 
 While a run, plan or pipeline is going and the laptop is plugged in, the
 hub keeps it from going to sleep, so work started from the phone finishes.
-On battery it sleeps as usual, and the screen still turns off. Set
-`phone: keep_awake: off` in `config/settings.yaml` to turn this off.
+On battery it sleeps as usual, and the screen still turns off. To turn
+this off, set it in `config/settings.yaml`:
+
+```yaml
+phone:
+  keep_awake: off
+```
 
 The hub refuses any form post sent by another website (`app/same_origin.py`),
 from the phone and from the laptop alike. To turn phone access off again:

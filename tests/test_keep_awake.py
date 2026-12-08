@@ -16,6 +16,7 @@ class FakePower:
 
     def hold(self, on):
         self.calls.append(on)
+        return True
 
 
 def keeper(busy=True, plugged=True, mode="plugged_in"):
@@ -98,8 +99,8 @@ def wait_for(check, seconds=5):
 # --- the Windows calls ------------------------------------------------------
 
 class FakeKernel32:
-    def __init__(self, ac_line):
-        self.ac_line, self.flags = ac_line, []
+    def __init__(self, ac_line, answer=ES_CONTINUOUS):
+        self.ac_line, self.flags, self.answer = ac_line, [], answer
 
     def GetSystemPowerStatus(self, pointer):
         status = ctypes.cast(pointer, ctypes.POINTER(keep_awake._SystemPowerStatus)).contents
@@ -108,7 +109,7 @@ class FakeKernel32:
 
     def SetThreadExecutionState(self, flags):
         self.flags.append(flags.value)
-        return ES_CONTINUOUS
+        return self.answer
 
 
 def test_windows_power_reads_the_charger():
@@ -156,3 +157,70 @@ def test_the_hub_is_working_while_a_run_is_in_progress(client, settings):
     with closing(connect(settings.db_path)) as conn:
         start_run(conn, create_task(conn, 1, "Slow one", "", "code", "auto"), "claude_code")
     assert main._hub_working() is True
+
+
+def test_a_run_starting_wakes_the_watcher_at_once(client, settings):
+    """Review 2026-12-08: from idle, the hold comes with the run, not up to
+    15 s later."""
+    from contextlib import closing
+    from app.db import connect
+    from app.runs import create_task, start_run
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    power = FakePower()
+    keeper_ = KeepAwake(main._hub_working, power, interval_s=3600)
+    events.subscribe(keeper_.nudge)
+    thread = __import__("threading").Thread(target=keeper_.run, daemon=True)
+    thread.start()
+    time.sleep(0.1)
+    assert power.calls == []
+    with closing(connect(settings.db_path)) as conn:
+        start_run(conn, create_task(conn, 1, "Slow one", "", "code", "auto"), "claude_code")
+    wait_for(lambda: power.calls == [True], seconds=2)
+    keeper_.stop()
+    thread.join(5)
+
+
+def test_a_late_let_go_is_caught_by_the_second_check(monkeypatch):
+    """A plan's last event comes just before it lets go of its project: the
+    check 2 s later sees it idle."""
+    monkeypatch.setattr(keep_awake, "SETTLE_S", 0.2)
+    power, state = FakePower(), {"busy": True}
+    awake = KeepAwake(lambda: state["busy"], power, interval_s=3600)
+    thread = __import__("threading").Thread(target=awake.run, daemon=True)
+    thread.start()
+    wait_for(lambda: power.calls == [True])
+    awake.nudge()                               # plan_settled: still busy at this moment
+    time.sleep(0.05)
+    state["busy"] = False                       # ...then the plan lets go
+    wait_for(lambda: power.calls == [True, False], seconds=2)
+    awake.stop()
+    thread.join(5)
+
+
+def test_a_refused_hold_is_tried_again(capsys):
+    kernel = FakeKernel32(1, answer=0)
+    awake = KeepAwake(lambda: True, keep_awake.WindowsPower(kernel))
+    assert awake.check() is False and not awake.held
+    assert "Windows refused" in capsys.readouterr().err
+    kernel.answer = ES_CONTINUOUS
+    assert awake.check() is True and len(kernel.flags) == 2
+
+
+def test_a_refused_release_is_tried_again():
+    state = {"busy": True}
+    kernel = FakeKernel32(1)
+    awake = KeepAwake(lambda: state["busy"], keep_awake.WindowsPower(kernel))
+    awake.check()
+    state["busy"], kernel.answer = False, 0
+    awake.check()
+    assert awake.held
+    kernel.answer = ES_CONTINUOUS
+    awake.check()
+    assert not awake.held and kernel.flags[-1] == ES_CONTINUOUS
+
+
+def test_a_phone_line_that_is_not_a_section_is_ignored(tmp_path, capsys):
+    path = tmp_path / "settings.yaml"
+    path.write_text("projects_root: p\ndb_path: d.db\ndefault_theme: comfy\nphone: yes\n", encoding="utf-8")
+    assert settings_module.load_settings(path, tmp_path).keep_awake == "plugged_in"
+    assert "phone: should hold keep_awake" in capsys.readouterr().err

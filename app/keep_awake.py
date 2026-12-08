@@ -7,8 +7,9 @@ when the hub is idle or the charger is unplugged: on battery the laptop
 sleeps as usual. The screen may still turn off; only sleep is held off.
 
 Windows ties that request to the thread that made it, so one watcher thread
-makes every call. It checks every `INTERVAL_S` and at once when a run or a
-plan ends (app/events.py). Setting `phone.keep_awake`: `plugged_in`
+makes every call. It checks every `INTERVAL_S`, at once when a run starts
+or a run or plan ends (app/events.py), and again `SETTLE_S` after that,
+since a plan or pipeline lets go of its project just after its last event. Setting `phone.keep_awake`: `plugged_in`
 (default) or `off`. Not Windows: nothing happens.
 
 Deleting this module and its line in the lifespan removes it.
@@ -17,6 +18,7 @@ Deleting this module and its line in the lifespan removes it.
 import ctypes
 import sys
 import threading
+import time
 from collections.abc import Callable
 
 from app import events
@@ -24,6 +26,7 @@ from app import events
 PLUGGED_IN, OFF = "plugged_in", "off"
 MODES = (PLUGGED_IN, OFF)
 INTERVAL_S = 15
+SETTLE_S = 2
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
 
@@ -47,10 +50,11 @@ class WindowsPower:
             return False
         return status.ACLineStatus == 1
 
-    def hold(self, on: bool) -> None:
-        """Ask Windows not to sleep (on), or let it again (off)."""
+    def hold(self, on: bool) -> bool:
+        """Ask Windows not to sleep (on), or let it again (off); False if
+        Windows refused (it returns 0)."""
         flags = ES_CONTINUOUS | ES_SYSTEM_REQUIRED if on else ES_CONTINUOUS
-        self._k.SetThreadExecutionState(ctypes.c_uint(flags))
+        return bool(self._k.SetThreadExecutionState(ctypes.c_uint(flags)))
 
 
 class NoPower:
@@ -59,8 +63,8 @@ class NoPower:
     def plugged_in(self) -> bool:
         return False
 
-    def hold(self, on: bool) -> None:
-        pass
+    def hold(self, on: bool) -> bool:
+        return True
 
 
 class KeepAwake:
@@ -81,9 +85,12 @@ class KeepAwake:
             print(f"Agent Hub: keep-awake check failed ({type(exc).__name__})", file=sys.stderr)
             want = False
         if want != self.held:
-            self._power.hold(want)
-            self.held = want
-        return want
+            if self._power.hold(want):
+                self.held = want
+            else:       # tried again at the next check
+                print(f"Agent Hub: Windows refused to {'hold off' if want else 'allow'} sleep",
+                      file=sys.stderr)
+        return self.held
 
     def nudge(self, event: str = "", data: dict | None = None) -> None:
         """Check now (a listener for run_finished and plan_settled)."""
@@ -91,10 +98,13 @@ class KeepAwake:
 
     def run(self) -> None:
         """The watcher thread: every Windows call is made here."""
+        again_at = None         # a second check soon after a nudge
         while not self._stop.is_set():
             self.check()
-            self._wake.wait(self._interval)
+            wait = self._interval if again_at is None else max(0.0, again_at - time.monotonic())
+            nudged = self._wake.wait(wait)
             self._wake.clear()
+            again_at = time.monotonic() + SETTLE_S if nudged else None
         if self.held:
             self._power.hold(False)
             self.held = False
