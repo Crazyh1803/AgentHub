@@ -13,6 +13,15 @@ reply to a question, they answer that question; otherwise only the latest.
 They do exactly what its buttons do. A reply to a run message stays a
 follow-up, whatever it says.
 
+A plan waiting for Dan (PA6) gets a message from the notifier with
+Approve (a draft) or Retry / Skip (its first failed step), through
+`offer()` and `bind()`. Pressing one, or typing approve / retry / skip,
+calls the plan page's own code, once, and only if the plan is still exactly
+as it was when the message was sent (its fingerprint); otherwise it says
+the plan changed and does nothing. A plan message becomes the latest
+question only when no other question is open, so a "yes" meant for a task
+never approves a plan.
+
 Start checks again before it starts: if routing would now pick another
 agent than the one shown, it asks again instead (review 2026-12-08). The
 project travels with its uid and path, so a project deleted meanwhile is
@@ -29,13 +38,14 @@ from dataclasses import dataclass, field
 
 from app.phone import commands
 from app.phone.commands import Command, Hub, Project
-from app.phone.links import run_link
+from app.phone.links import plan_link, run_link
 from app.phone.telegram import TelegramError
 
 TTL_S = 3600
 MAX_PENDING = 50
 RECENT = 5
-YES = {"yes", "y", "start", "ok", "go"}
+YES = {"yes", "y", "start", "ok", "go"}         # a task's Start
+PLAN_WORDS = {"approve", "retry", "skip"}       # a plan's buttons; never a task's
 NO = {"no", "n", "cancel", "stop"}
 CONFIRM_HINT = "\n\nReply yes to start, or no to cancel."
 CHOICE_HINT = "\n\nReply with a number, or no to cancel."
@@ -43,7 +53,7 @@ CHOICE_HINT = "\n\nReply with a number, or no to cancel."
 
 @dataclass
 class Pending:
-    kind: str                       # task or plan
+    kind: str                       # task, plan, or plan_action (PA6)
     project: Project | None
     words: str                      # the title (task) or goal (plan), first line
     body: str
@@ -51,6 +61,9 @@ class Pending:
     follows: int | None = None
     agent: str | None = None        # what the preview showed
     choices: dict = field(default_factory=dict)     # project id -> (Project, words) for near misses
+    plan_id: int | None = None      # plan_action: the plan, its failed step and fingerprint
+    step: int | None = None
+    fingerprint: str = ""
     created: float = field(default_factory=time.monotonic)
 
 
@@ -84,9 +97,13 @@ class Chat:
         text was one of those."""
         word = text.strip().strip(".!").casefold()
         number = re.fullmatch(r"[0-9]{1,3}", word) is not None
-        if word not in YES and word not in NO and not number:
+        if word not in YES and word not in NO and word not in PLAN_WORDS and not number:
             return False
-        token = self._asked.get(question) if question is not None else self._latest
+        if question is not None:
+            with self._lock:
+                token = self._asked.get(question)
+        else:
+            token = self._open_latest()
         pending = self._get(token) if token else None
         if pending is None:
             if question is None:
@@ -96,6 +113,21 @@ class Chat:
             return True
         if word in NO:
             notice = self._press("c", token, "", None)
+        elif pending.kind == "plan_action":
+            if question is None and self._open_offers() > 1:
+                self._say("More than one plan is waiting. Reply to that plan's message with your "
+                          "answer, or use its buttons.")
+                return True
+            if pending.step is None and word == "approve":
+                notice = self._press("a", token, "", None)
+            elif pending.step is not None and word in ("retry", "skip"):
+                notice = self._press("r" if word == "retry" else "k", token, "", None)
+            else:
+                self._say(self._plan_hint(pending).strip())
+                return True
+        elif word in PLAN_WORDS:
+            self._say("Reply yes to start, or no to cancel.")
+            return True
         elif pending.choices:
             order = list(pending.choices)
             if not number or not 1 <= int(word) <= len(order):
@@ -240,8 +272,17 @@ class Chat:
 
     def _press(self, kind: str, token: str, extra: str, message_id: int | None) -> str:
         if kind == "c":
+            pending = self._get(token)
             self._drop(token)
-            self._show("Cancelled.", message_id)
+            left = pending is not None and pending.kind == "plan_action"
+            self._show("Left as it is. Open the plan in the hub to change it." if left else "Cancelled.",
+                       message_id)
+            return ""
+        if kind in ("a", "r", "k"):
+            pending = self._take(token)         # single-use, before anything starts
+            if pending is None or pending.kind != "plan_action":
+                return "Already done, left or expired."
+            self._show(self._plan_action(kind, pending), message_id)
             return ""
         if kind == "p":
             pending = self._get(token)
@@ -268,6 +309,93 @@ class Chat:
             self._show(f"Not started: {error}" if error else self._start(pending), message_id)
             return ""
         return ""
+
+    # --- plans waiting for Dan (PA6) ---------------------------------------
+
+    def offer(self, spec: dict) -> tuple[str, list, str] | None:
+        """For the notifier: (hint text, buttons, token) for a plan_offer()
+        spec, or None if its project is gone."""
+        project = next((p for p in self._hub.projects() if p.id == spec["project_id"]), None)
+        if project is None:
+            return None
+        pending = Pending("plan_action", project, spec.get("step_title", ""), "", {},
+                          plan_id=spec["plan_id"], step=spec.get("step"), fingerprint=spec["fingerprint"])
+        token = self._keep(pending)
+        if pending.step is None:
+            buttons = [[("Approve and run", f"a:{token}"), ("Leave it", f"c:{token}")]]
+        else:
+            buttons = [[(f"Retry step {pending.step}", f"r:{token}"), (f"Skip step {pending.step}", f"k:{token}")],
+                       [("Leave it", f"c:{token}")]]
+        if link := plan_link(self._hub_url(), project.id, pending.plan_id):
+            buttons.append([("Open", link)])
+        return self._plan_hint(pending), buttons, token
+
+    def bind(self, message_id: int, token: str) -> None:
+        """For the notifier: replies to this message answer its offer. It is
+        the latest question only if no other question is open."""
+        self._remember(message_id, token, latest=False)
+
+    def _remember(self, message_id: int | None, token: str, latest: bool) -> None:
+        """Replies to `message_id` answer `token`'s question; with `latest`,
+        or when no other question is open, it is also the latest. Under the
+        lock (the sender thread binds while the poller answers), and
+        forgetting answered, cancelled and expired questions, never open ones."""
+        with self._lock:
+            self._expire()
+            if message_id is not None:
+                self._asked[message_id] = token
+            self._asked = {mid: t for mid, t in self._asked.items() if t in self._pending}
+            if latest or self._latest not in self._pending:
+                self._latest = token
+
+    def _open_offers(self) -> int:
+        """How many plan messages (PA6) are open."""
+        with self._lock:
+            self._expire()
+            return sum(1 for p in self._pending.values() if p.kind == "plan_action")
+
+    def release(self, token: str) -> None:
+        """For the notifier: an offer whose message never went out."""
+        self._drop(token)
+
+    def _open_latest(self) -> str | None:
+        """The latest question if it is still open, else the newest open one
+        (say, a plan message that came while a task question was open)."""
+        with self._lock:
+            self._expire()
+            if self._latest in self._pending:
+                return self._latest
+            newest = [token for token in list(self._asked.values()) if token in self._pending]
+            self._latest = newest[-1] if newest else None
+            return self._latest
+
+    @staticmethod
+    def _plan_hint(pending: Pending) -> str:
+        if pending.step is None:
+            return "\n\nReply approve to run it, or no to leave it."
+        title = f": {pending.words}" if pending.words else ""
+        return f"\n\nReply retry or skip (step {pending.step}{title}), or no to leave it."
+
+    def _plan_action(self, kind: str, pending: Pending) -> str:
+        """Approve, Retry or Skip, if the plan is still as the message showed."""
+        project, plan_id = pending.project, pending.plan_id
+        link = plan_link(self._hub_url(), project.id, plan_id)
+        now = self._hub.plan_fingerprint(project, plan_id)
+        if now is None:
+            return f"Plan {plan_id} is gone."
+        if now != pending.fingerprint:
+            return "\n".join(part for part in (
+                f"Plan {plan_id} changed since this message, so I did nothing. Open it:", link) if part)
+        if kind == "a":
+            error = self._hub.approve_plan(project, plan_id, pending.fingerprint)
+            done = f"Approved: plan {plan_id} is running. I'll message you when it's done or needs you."
+        else:
+            action = "retry" if kind == "r" else "skip"
+            error = self._hub.plan_step(project, plan_id, pending.step, action, pending.fingerprint)
+            done = (f"{'Retrying' if kind == 'r' else 'Skipped'} step {pending.step}; "
+                    f"plan {plan_id} carries on.")
+        text = f"Not done: {error}" if error else done
+        return "\n".join(part for part in (text, link) if part)
 
     def _start(self, pending: Pending) -> str:
         base = self._hub_url()
@@ -322,14 +450,7 @@ class Chat:
     def _asked_with(self, message_id: int | None, token: str) -> None:
         """The question just shown is the latest, and replies to its message
         answer it."""
-        self._latest = token
-        if message_id is not None:
-            self._asked[message_id] = token
-            with self._lock:
-                self._expire()
-                open_tokens = set(self._pending)
-            # Forget answered, cancelled and expired questions, never open ones.
-            self._asked = {mid: t for mid, t in self._asked.items() if t in open_tokens}
+        self._remember(message_id, token, latest=True)
 
     def _say(self, text: str, buttons=None) -> int | None:
         """Send a message; its id."""

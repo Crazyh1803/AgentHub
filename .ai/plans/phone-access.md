@@ -139,7 +139,7 @@ Tests: the command parser (name matching, overrides, multi-line); Start calls
 the PA1 function and Cancel does nothing; a replayed Start starts nothing; a
 vanished project gives a reply, not a crash.
 
-**PA6. Buttons on plan steps.** A "waiting for approval" message gets Approve
+**PA6. Buttons on plan steps. Done 2026-12-08** (`approve_plan()`, `plan_step()`, `notify.plan_offer()`, `Chat.offer()`; `tests/test_phone_plans.py`; also typed approve / retry / skip for Beeper). A "waiting for approval" message gets Approve
 / Run / Skip / Open. Pressing one calls the same code as the plan page's
 buttons. A button on a stale message (the plan changed since) answers "plan
 changed, open it" and does nothing.
