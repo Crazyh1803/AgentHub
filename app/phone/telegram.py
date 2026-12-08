@@ -3,9 +3,9 @@ standard library only. The token is part of every URL, so no URL, request
 or raw exception text ever leaves this module: errors are TelegramError with
 the token removed.
 
-Certificates are checked against certifi's list when it is installed:
-Python reads Windows' own list, which can't verify the GoDaddy chain
-Telegram uses (found 2026-12-08). Without certifi, Windows' list is used."""
+Certificates are checked against Windows' list plus certifi's when it is
+installed: Python's view of Windows' list alone can't verify the GoDaddy
+chain Telegram uses (found 2026-12-08)."""
 
 import http.client
 import json
@@ -17,12 +17,14 @@ API = "https://api.telegram.org"
 
 
 def tls_context() -> ssl.SSLContext:
-    """Verified TLS, with certifi's certificates when it is installed."""
+    """Verified TLS: Windows' certificates, plus certifi's when it is installed."""
+    context = ssl.create_default_context()
     try:
         import certifi
     except ImportError:
-        return ssl.create_default_context()
-    return ssl.create_default_context(cafile=certifi.where())
+        return context
+    context.load_verify_locations(cafile=certifi.where())
+    return context
 
 
 def _open_verified(request, timeout):

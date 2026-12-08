@@ -365,15 +365,22 @@ def test_the_sender_honours_retry_after(monkeypatch):
     assert slept == [3] and client.sent == [(42, "hi")]
 
 
-def test_the_client_checks_certificates_with_certifi(monkeypatch):
+class FakeContext:
+    def __init__(self):
+        self.added = []
+
+    def load_verify_locations(self, cafile):
+        self.added.append(cafile)
+
+
+def test_the_client_adds_certifi_to_the_windows_list(monkeypatch):
     import certifi
     from app.phone import telegram
     context = telegram.tls_context()
     assert context.verify_mode == telegram.ssl.CERT_REQUIRED and context.check_hostname
-    loaded = []
-    monkeypatch.setattr(telegram.ssl, "create_default_context", lambda **kw: loaded.append(kw) or "ctx")
-    telegram.tls_context()
-    assert loaded == [{"cafile": certifi.where()}]
+    fake = FakeContext()
+    monkeypatch.setattr(telegram.ssl, "create_default_context", lambda: fake)
+    assert telegram.tls_context() is fake and fake.added == [certifi.where()]
 
 
 def test_without_certifi_the_windows_list_is_used(monkeypatch):
@@ -386,7 +393,26 @@ def test_without_certifi_the_windows_list_is_used(monkeypatch):
             raise ImportError(name)
         return real_import(name, *args, **kwargs)
     monkeypatch.setattr(builtins, "__import__", no_certifi)
-    loaded = []
-    monkeypatch.setattr(telegram.ssl, "create_default_context", lambda **kw: loaded.append(kw) or "ctx")
-    telegram.tls_context()
-    assert loaded == [{}]
+    fake = FakeContext()
+    monkeypatch.setattr(telegram.ssl, "create_default_context", lambda: fake)
+    assert telegram.tls_context() is fake and fake.added == []
+
+
+def test_the_default_client_opens_with_the_verified_context(monkeypatch):
+    from app.phone import telegram
+    seen = {}
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def urlopen(request, timeout, context):
+        seen.update(timeout=timeout, context=context)
+        return Response(b'{"ok":true,"result":{}}')
+    monkeypatch.setattr(telegram.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(telegram, "tls_context", lambda: "verified")
+    Telegram(TOKEN).call("getMe")
+    assert seen == {"timeout": 20, "context": "verified"}
