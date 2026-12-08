@@ -1023,6 +1023,10 @@ def start_planner(background, project, description: str) -> tuple[int | None, st
         if adapters[route.agent].extra_rule:        # the planner's prompt skips the output rules
             brief = "\n\n".join([brief, adapters[route.agent].extra_rule])
         first_line = description.strip().splitlines()[0][:60]
+        # Set up before the run is recorded: a failure here leaves nothing busy.
+        adapter = copy.copy(adapters[route.agent])
+        adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
+        adapter.model = model
         with _admission:
             _still_there(conn, project)
             if _busy(conn, project_id):
@@ -1030,9 +1034,6 @@ def start_planner(background, project, description: str) -> tuple[int | None, st
             task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
                                   config.task_type, AUTO)
             run_id = start_run(conn, task_id, route.agent, model)
-    adapter = copy.copy(adapters[route.agent])
-    adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
-    adapter.model = model
     planned_by = {"agent": route.agent, "model": model, "run_id": run_id}
     planner_run = plans.AfterRun(adapter, lambda result, workdir: plans.save_new_plan(
         result, workdir, run_id, description, planned_by, _plan_checker(project)))

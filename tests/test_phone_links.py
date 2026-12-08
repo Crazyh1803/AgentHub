@@ -42,3 +42,20 @@ def test_settings_page_saves_and_shows_the_address(client):
     response = client.post("/settings/hub-url", data={"url": "not an address"})
     assert "Give the address only" in response.text
     assert main.hub_url() == "https://laptop.example.ts.net"
+
+
+def test_save_over_an_empty_entry_with_a_comment_keeps_valid_yaml(tmp_path):
+    path = tmp_path / "settings.yaml"
+    path.write_text("projects_root: p\ndb_path: d\ndefault_theme: comfy\n"
+                    "hub_url:   # for phone links\nclose_with_browser: true\n", encoding="utf-8")
+    save_hub_url("https://laptop.example.ts.net", path)
+    text = path.read_text(encoding="utf-8")
+    assert 'hub_url: "https://laptop.example.ts.net" # for phone links' in text
+    assert load_settings(path, tmp_path).hub_url == "https://laptop.example.ts.net"
+    assert load_settings(path, tmp_path).close_with_browser is True
+
+
+def test_a_default_port_is_dropped_so_it_matches_the_browsers_origin():
+    assert clean_hub_url("https://laptop.example.ts.net:443") == ("https://laptop.example.ts.net", None)
+    assert clean_hub_url("http://100.64.0.1:80/") == ("http://100.64.0.1", None)
+    assert clean_hub_url("https://x.ts.net:8443") == ("https://x.ts.net:8443", None)

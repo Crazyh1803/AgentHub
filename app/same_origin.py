@@ -7,8 +7,8 @@ The hub has no login, so two things are checked before any route runs:
   its name at 127.0.0.1 (DNS rebinding) sends its own name as Host and is
   refused, for reads too.
 - **Origin.** A POST, PUT, PATCH or DELETE sent by a browser must come from
-  the hub itself: `http://<the request's Host>` or exactly the `hub_url`
-  origin. A browser says where a request came from in `Origin` (or, without
+  the hub itself: `http://<Host>` for a loopback Host, or exactly the
+  `hub_url` origin. A browser says where a request came from in `Origin` (or, without
   it, `Sec-Fetch-Site`). Requests with neither header come from programs,
   not pages (the desktop window's quit, scripts, tests), and pass.
 
@@ -60,7 +60,8 @@ def _same_origin(headers: dict, host: str, phone: str) -> bool:
     origin = headers.get("origin")
     if origin is None:
         return headers.get("sec-fetch-site", "same-origin") in ("same-origin", "none")
-    return origin.lower() in {f"http://{host}", phone} - {""}      # "null" never matches
+    own = f"http://{host}" if _hostname(host) in LOOPBACK | EXTRA_HOSTS else ""
+    return origin.lower() in {own, phone} - {""}      # "null" never matches
 
 
 def _hostname(netloc: str) -> str:

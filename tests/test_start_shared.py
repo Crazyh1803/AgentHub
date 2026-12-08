@@ -117,3 +117,13 @@ def test_a_run_whose_setup_fails_is_failed_and_frees_the_project(project, settin
         assert get_run(conn, 1)["finished_at"] is not None
     run_id, plan = main._start_task(Later(), project, main.task_form("Again", type="docs"))
     assert run_id == 2
+
+
+def test_a_planner_whose_setup_fails_records_nothing(project, settings, monkeypatch):
+    def broken(*args):
+        raise OSError("capabilities.yaml is unreadable")
+    monkeypatch.setattr(main, "run_timeout_s", broken)
+    with pytest.raises(OSError):
+        main.start_planner(Later(), project, "A farming game")
+    with closing(connect(settings.db_path)) as conn:
+        assert get_run(conn, 1) is None                 # nothing recorded, nothing busy

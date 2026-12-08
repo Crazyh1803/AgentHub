@@ -62,3 +62,9 @@ def test_the_phone_host_passes_and_its_origin_must_match_exactly(client, monkeyp
     headers["Origin"] = "http://laptop.example.ts.net:8188"           # another port: another site
     assert client.post("/settings/hub-url", data=FORM, headers=headers).status_code == 403
     assert client.get("/settings", headers={"Host": "other.example.ts.net"}).status_code == 403
+
+
+def test_the_phone_host_does_not_trust_its_http_origin(client, monkeypatch):
+    monkeypatch.setattr(main, "hub_url", lambda: "https://laptop.example.ts.net")
+    headers = {"Host": "laptop.example.ts.net", "Origin": "http://laptop.example.ts.net"}
+    assert client.post("/settings/hub-url", data=FORM, headers=headers).status_code == 403

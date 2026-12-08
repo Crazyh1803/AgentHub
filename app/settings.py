@@ -64,13 +64,21 @@ def clean_hub_url(text: str) -> tuple[str, str | None]:
     if (parts.scheme not in ("http", "https") or not parts.hostname or parts.path
             or parts.query or parts.fragment or "@" in parts.netloc):
         return bad
+    if parts.port == {"http": 80, "https": 443}[parts.scheme]:    # browsers leave it out of Origin
+        host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+        text = f"{parts.scheme}://{host}"
     return text, None
 
 
 def _save(path: Path, key: str, value: str) -> None:
     """Set a top-level `key: value` in the file, keeping its comments."""
     text = path.read_text(encoding="utf-8")
-    text, count = re.subn(rf"(?m)^{key}:[ \t]*\S+", f"{key}: {value}", text)
+
+    def line(match: re.Match) -> str:       # a function, so `value` is never read as a pattern
+        comment_follows = match.string[match.end():match.end() + 1] == "#"
+        return f"{key}: {value}" + (" " if comment_follows else "")
+    # The old value may be quoted, plain, or empty (then a comment may follow).
+    text, count = re.subn(rf'(?m)^{key}:[ \t]*(?:"[^"\n]*"|[^\s#]+)?', line, text)
     if count == 0:
         text = text.rstrip("\n") + f"\n{key}: {value}\n"
     path.write_text(text, encoding="utf-8")
