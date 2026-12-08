@@ -875,7 +875,8 @@ def _start_task(background: BackgroundTasks, project, form: dict) -> tuple[int |
     """Create the task and start its run in the background: (run id, plan),
     or (None, plan) with plan["error"] saying why not. `form` is a full task
     form (see `task_form()`); `background` is anything with FastAPI's
-    `add_task(fn, *args)`, so it also works outside a request."""
+    `add_task(fn, *args)`, so it also works outside a request. Raises
+    HTTPException(404) if the project was deleted or moved meanwhile."""
     project_id = project["id"]
     title, description = form["title"], form["description"]
     with closing(connect(settings.db_path)) as conn:
@@ -966,7 +967,8 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
 def start_planner(background, project, description: str) -> tuple[int | None, str | None]:
     """Start a planner run for `description`: (run id, None), or (None, why not).
     Shared by the Plan form and the phone bot (PA1). `background` is anything
-    with FastAPI's `add_task(fn, *args)`."""
+    with FastAPI's `add_task(fn, *args)`. Raises HTTPException(404) if the
+    project was deleted or moved meanwhile."""
     project_id = project["id"]
     with closing(connect(settings.db_path)) as conn:
         folder = Path(project["path"])

@@ -874,9 +874,10 @@ one allowed chat id, no public URL). Each half works alone; `hub_url` links
 them. WhatsApp, Signal, SMS and a native app were ruled out. Details and
 open questions: `.ai/plans/phone-access.md`.
 
-- [ ] PA1. One function to start a task or plan, shared by the web form and
+- [x] PA1. One function to start a task or plan, shared by the web form and
       the bot (`_start_task()` in `app/main.py`)
-- [ ] PA2. `hub_url` setting, page-link helper, README Tailscale setup
+- [ ] PA2. `hub_url` setting, page-link helper, README Tailscale setup with a
+      tailnet grant for Dan's devices only, same-origin check on POSTs
 - [ ] PA3. Phone layout for run, plan and project pages; PWA manifest
 - [ ] PA4. Bot, outgoing: run finished / failed, approval waiting, with links
 - [ ] PA5. Bot commands: `/status`, `/runs`, `/new`, `/plan`, reply = follow-up

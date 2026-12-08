@@ -40,8 +40,10 @@ web form does. The bot is an interface, not a new concept.
 - Secrets go in `config/telegram.local.yaml` (git-ignored), with
   `config/telegram.example.yaml` committed. No token in code, logs or run
   records.
-- Messages never contain file contents or secrets: only titles, status, files
-  changed, and the last ~1500 characters of a report.
+- Messages never contain file contents, raw output or secrets: only titles,
+  status, agent, exit code, file names changed, and a hub link. Reports,
+  stdout and stderr stay in the hub (review 2026-12-08: truncation does not
+  keep secrets out).
 - Each module is deletable. Removing the Telegram import from `main.py` removes
   the bot, and the hub runs as before.
 
@@ -58,7 +60,8 @@ web form does. The bot is an interface, not a new concept.
 
 ## Steps (each one: tests, show the diff, stop for review)
 
-**PA1. One way to start a task.** `_start_task(background, project, form)` in
+**PA1. One way to start a task. Done 2026-12-08** (`task_form()`,
+`start_planner()`; `tests/test_start_shared.py`). `_start_task(background, project, form)` in
 `app/main.py` already holds the core of the task form. Check that it has no
 request-only dependencies. If it does, move them out, so the bot can call it
 with a plain dict (`title`, `description`, `type`, `agent`, `follows`) and get
@@ -73,8 +76,19 @@ gives the busy error.
 README section for Dan's one-time setup: install Tailscale on the laptop and
 phone, run `tailscale serve --bg <port>`, and paste the `ts.net` address into
 Settings. The hub itself does not change how it listens.
-Tests: link helper with and without `hub_url`.
-Real check: open a run page on the phone over Tailscale.
+Two guards first (review 2026-12-08):
+- **Tailnet access policy.** `tailscale serve` reaches every device in the
+  tailnet by default. The README setup adds a grant so only Dan's own tagged
+  devices reach the hub's port, and the real check includes a denied device.
+- **Same-origin POSTs.** The hub has no CSRF check today (only `/hub/quit`
+  checks the Host). Add middleware that refuses a state-changing request whose
+  `Origin` (or, without it, `Sec-Fetch-Site: cross-site`) is not the hub's own
+  host. This also closes the same hole on `localhost`.
+Tests: link helper with and without `hub_url`; a cross-origin POST is refused
+(403); a same-origin POST and an htmx POST still work; a POST with no Origin
+from a non-browser (the test client) still works.
+Real check: open a run page on the phone over Tailscale; a device outside the
+grant cannot.
 
 **PA3. Phone layout.** Make these pages usable at 375 px wide: run detail, plan,
 and project (task form, recent runs, Git tab), plus the sidebar collapsing to a
@@ -86,15 +100,16 @@ Check: the browser pane at the `mobile` preset, then on the phone.
 `chat_id`, `notify: [run_done, run_failed, approval_waiting]`), and add
 `config/telegram.local.yaml` to `.gitignore`. The bot
 starts with the hub only when the local file exists. It notifies on run
-finished (title, agent, files changed, pass/fail, link), run failed (also the
-last lines of stderr), and plan step waiting for approval. A `/start` from an
+finished (title, agent, file names changed, pass/fail, link), run failed
+(exit code and link, no stderr), and plan step waiting for approval. A `/start` from an
 unknown chat replies with that chat's id once, so Dan can copy it into config,
 and does nothing else.
 Only private-chat updates are handled (`chat.type == "private"`), so adding
 the bot to a group does nothing.
 Tests: message text from a fake run, an unknown chat is ignored, a group chat
-is ignored, a missing
-config means no bot, and no token appears in logs (fake Telegram client).
+is ignored, a missing config means no bot, no token appears in logs, and a
+run whose stderr holds a fake secret sends a message without it (fake Telegram
+client).
 Real check: run a small task and get the message.
 
 **PA5. Bot commands.**
@@ -108,8 +123,18 @@ Real check: run a small task and get the message.
   same confirmation.
 - A reply to a "run finished" message makes a follow-up task on that run,
   with the same confirmation.
-Tests: the command parser (name matching, overrides, multi-line), and that
-Start calls the PA1 function and does nothing on Cancel.
+- Each confirmation is single-use: Start consumes it atomically before the
+  run starts, so a double press or a redelivered update never starts the task
+  twice, even after the project is idle again (review 2026-12-08).
+- The PA1 functions raise FastAPI's 404 `HTTPException` when the project was
+  deleted or moved after it was chosen (same as the web). The bot catches it
+  and replies "that project is gone".
+- The bot's scheduler runs the job on a thread. If starting it fails, the run
+  is marked failed at once, so the project is not left busy.
+Tests: the command parser (name matching, overrides, multi-line); Start calls
+the PA1 function and Cancel does nothing; a replayed Start starts nothing; a
+vanished project gives a reply, not a crash; a failing scheduler leaves the
+run failed and the next start works.
 
 **PA6. Buttons on plan steps.** A "waiting for approval" message gets Approve
 / Run / Skip / Open. Pressing one calls the same code as the plan page's
