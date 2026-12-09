@@ -5,7 +5,7 @@
   <div class="actions move">
     {% for option in swap.options %}
     <button type="button" hx-post="/projects/{{ swap.uid }}/bucket" hx-target="closest .bar-result"
-            hx-swap="innerHTML" hx-disabled-elt="this"
+            hx-swap="innerHTML" hx-disabled-elt="this" hx-sync="closest .side-project:queue all"
             hx-vals='{"bucket": "workbench", "swap_with": "{{ option.uid }}", "place": "bar"}'>Swap out {{ option.name }}</button>
     {% endfor %}
   </div>

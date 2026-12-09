@@ -15,7 +15,7 @@
   {% for key, label in buckets if key != (project.status if project.status in ("workbench", "ice", "live") else "parked") %}
   <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/bucket"
           hx-vals='{"bucket": "{{ key }}", "place": "bar"}' hx-target="#bar-result-{{ project.id }}"
-          hx-swap="innerHTML" hx-disabled-elt="this">
+          hx-swap="innerHTML" hx-disabled-elt="this" hx-sync="closest .side-project:queue all">
     {% if key == "workbench" and on_workbench >= cap %}Swap onto {{ label }}{% else %}To {{ label }}{% endif %}
   </button>
   {% endfor %}

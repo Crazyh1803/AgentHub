@@ -288,6 +288,9 @@ def move_project(
         if swap_with.strip():           # a uid, like every project link
             other = get_project_by_uid(conn, swap_with.strip())
             if other is None:
+                if from_bar:        # the card shows why its swap question went stale
+                    return HTMLResponse('<span class="error" role="alert">That project is no longer '
+                                        'in the hub. Open the card again to see the Workbench now.</span>')
                 raise HTTPException(status_code=404, detail="That project is no longer in the hub")
             swap_id, swap_uid = other["id"], other["uid"]
         if is_standing(load_types(TYPES_DIR).get(project["type"])):

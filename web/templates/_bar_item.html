@@ -1,4 +1,5 @@
-{# One project in the project bar (B1): its name as now; a click opens its card in place. #}
+{# One project in the project bar (B1): its name as now; a click opens its card in
+   place, loaded fresh at each opening (so a failed load is tried again). #}
 <li class="sidebar-item{% if item.id == current_project_id %} current{% endif %}{% if item.pinned %} pinned{% endif %}">
   <details class="side-project">
     <summary title="{{ item.name }}"{% if item.id == current_project_id %} aria-current="page"{% endif %}>
@@ -11,7 +12,7 @@
       {% endif %}
     </summary>
     <div class="side-card" hx-get="/projects/{{ item.uid }}/bar"
-         hx-trigger="toggle once from:closest details" hx-swap="innerHTML">
+         hx-trigger="toggle[target.open] from:closest details" hx-swap="innerHTML">
       <p><a href="/projects/{{ item.uid }}">Open project</a></p>
     </div>
   </details>

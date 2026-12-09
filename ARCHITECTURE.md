@@ -2079,8 +2079,8 @@ now carry `status`):
 - Workbench and Live projects are not in the bar.
 
 Each project still looks as before. Its name is the `<summary>` of a
-`<details class="side-project">`; opening it loads `GET /projects/<uid>/bar`
-(`_bar_card.html`) once:
+`<details class="side-project">`; each opening loads `GET /projects/<uid>/bar`
+(`_bar_card.html`) fresh, so a failed load is tried again:
 
 - First an **Open project** link.
 - Then the card's notes (`_workbench_notes.html` with `sync` = `closest
@@ -2101,7 +2101,10 @@ When things reload:
 - Board moves answer with `HX-Trigger: parking-changed`, and the Squirrel
   bar with `squirrel-saved, parking-changed`; the bar listens for both.
 - The 10-second refresh skips while any card is open, so a note being typed
-  is never replaced.
+  is never replaced. No refresh runs while a note is still saving, and a
+  card's moves queue behind its note saves (`hx-sync`).
+- A swap whose other project was deleted answers an error in the card,
+  not a 404.
 
 How the bar is drawn:
 

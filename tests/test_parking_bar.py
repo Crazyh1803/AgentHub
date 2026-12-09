@@ -97,6 +97,26 @@ def test_bar_asks_which_project_to_swap_out_of_a_full_workbench(client, settings
     assert (status(settings, project), status(settings, bench)) == ("workbench", "parked")
 
 
+def test_bar_swap_with_a_project_gone_says_so_in_the_card(client, settings):
+    with closing(connect(settings.db_path)) as conn:
+        project = add(conn, "Parked One")
+    response = client.post(f"/projects/{project}/bucket",
+                           data={"bucket": "workbench", "swap_with": "0" * 32, "place": "bar"})
+    assert response.status_code == 200 and "no longer in the hub" in response.text
+    assert status(settings, project) == "parked"
+
+
+def test_bar_waits_for_note_saves(client, settings):
+    with closing(connect(settings.db_path)) as conn:
+        project = add(conn, "Parked One")
+    card = client.get(f"/projects/{project}/bar").text
+    # Moves queue behind the card's note saves; the bar never reloads mid-save.
+    assert card.count('hx-sync="closest .side-project:queue all"') == 2 + 3
+    bar = client.get("/sidebar").text
+    assert bar.count("[!document.querySelector('#sidebar .note .htmx-request')]") == 2
+    assert 'hx-trigger="toggle[target.open] from:closest details"' in bar
+
+
 def test_board_moves_reload_the_bar(client, settings):
     with closing(connect(settings.db_path)) as conn:
         project = add(conn, "Bench One", "workbench")
