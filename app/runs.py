@@ -47,12 +47,13 @@ def create_task(
 
 
 def start_run(conn: sqlite3.Connection, task_id: int, agent: str, model: str | None = None,
-              may_ask: bool = False) -> int:
+              may_ask: bool = False, answers: int | None = None) -> int:
     """Insert the run row (so its id exists) and mark the task as running.
-    `may_ask`: its brief lets it ask questions first (R3)."""
+    `may_ask`: its brief lets it ask questions first (R3); `answers`: the run
+    whose questions it answers."""
     cursor = conn.execute(
-        "INSERT INTO runs (task_id, agent, model, started_at, may_ask) VALUES (?, ?, ?, ?, ?)",
-        (task_id, agent, model, _now(), int(may_ask)),
+        "INSERT INTO runs (task_id, agent, model, started_at, may_ask, answers) VALUES (?, ?, ?, ?, ?, ?)",
+        (task_id, agent, model, _now(), int(may_ask), answers),
     )
     conn.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (task_id,))
     conn.commit()
@@ -149,16 +150,12 @@ def any_run_in_progress(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT 1 FROM runs WHERE finished_at IS NULL LIMIT 1").fetchone() is not None
 
 
-def answering_run(conn: sqlite3.Connection, run: sqlite3.Row) -> int | None:
-    """The run that answered this run's questions (R3): `answered_by`, else
-    (that write failed) the first run following it that really started, not
-    one fail_run() ended before it began."""
-    if run["answered_by"] is not None:
-        return run["answered_by"]
+def answering_run(conn: sqlite3.Connection, run_id: int) -> int | None:
+    """The run that answers this run's questions (R3), running or finished;
+    not one fail_run() ended before it began."""
     row = conn.execute(
-        "SELECT runs.id FROM runs JOIN tasks ON tasks.id = runs.task_id WHERE tasks.follows_run_id = ? "
-        "AND NOT (runs.exit_code = ? AND runs.duration_s IS NULL) ORDER BY runs.id LIMIT 1",
-        (run["id"], EXIT_HUB_ERROR)).fetchone()
+        "SELECT id FROM runs WHERE answers = ? AND NOT (exit_code IS ? AND duration_s IS NULL) "
+        "ORDER BY id LIMIT 1", (run_id, EXIT_HUB_ERROR)).fetchone()
     return row["id"] if row else None
 
 
@@ -220,6 +217,7 @@ def execute_run(
                                "diff", "--cached", base)
             names = _git(git, folder, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", base)
             result.files_changed = names.splitlines()
+            _check_asked(run, result)       # before the report and STATE.md record it
             report = run_markdown(run, result, brief_path, route_note)
             (folder / "runs" / f"{run_id}.md").write_text(report, encoding="utf-8")
             _update_state(conn, run, result, folder)
@@ -285,12 +283,21 @@ def _update_state(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult,
     state.write_recent(folder, [this, *earlier])
 
 
-def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, brief_path: str) -> None:
-    asked = result.exit_code == 0 and run["may_ask"] and reports.parse_questions(result.stdout)
-    if asked and result.files_changed:      # R3/R4: asking means changing nothing
+def _asked(run: sqlite3.Row, result: RunResult) -> bool:
+    """It was let ask (R3/R4), ended well, and its output is a questions block."""
+    return bool(result.exit_code == 0 and run["may_ask"] and reports.parse_questions(result.stdout))
+
+
+def _check_asked(run: sqlite3.Row, result: RunResult) -> None:
+    """Asking means changing nothing: a run that asked and changed files fails."""
+    if _asked(run, result) and result.files_changed:
         result.exit_code = 1
         result.stderr = (f"{result.stderr}\nHub: it asked questions but also changed files; "
                          "check the diff, then send it again.").strip()
+
+
+def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, brief_path: str) -> None:
+    asked = _asked(run, result)
     conn.execute(
         """
         UPDATE runs SET finished_at = ?, duration_s = ?, exit_code = ?, stdout = ?, stderr = ?,

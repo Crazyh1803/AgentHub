@@ -7,7 +7,6 @@ import dataclasses
 import json
 import os
 import re
-import sqlite3
 import sys
 import threading
 import time
@@ -1270,13 +1269,14 @@ def task_form(title: str, description: str = "", type: str = "code", agent: str 
 
 
 def _start_task(background: BackgroundTasks, project, form: dict,
-                expect_agent: str | None = None) -> tuple[int | None, dict]:
+                expect_agent: str | None = None, answers: int | None = None) -> tuple[int | None, dict]:
     """Create the task and start its run in the background: (run id, plan),
     or (None, plan) with plan["error"] saying why not. `form` is a full task
     form (see `task_form()`); `background` is anything with FastAPI's
     `add_task(fn, *args)`, so it also works outside a request. Raises
     HTTPException(404) if the project was deleted or moved meanwhile.
-    `expect_agent` (the phone's Start): refuse if routing now picks another."""
+    `expect_agent` (the phone's Start): refuse if routing now picks another.
+    `answers`: the run whose questions this task answers (R3)."""
     project_id = project["id"]
     title, description = form["title"], form["description"]
     with closing(connect(settings.db_path)) as conn:
@@ -1303,7 +1303,7 @@ def _start_task(background: BackgroundTasks, project, form: dict,
             if _busy(conn, project_id):
                 return None, plan | {"error": BUSY_ERROR}
             task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
-            run_id = start_run(conn, task_id, route.agent, plan["model"], plan.get("may_ask", False))
+            run_id = start_run(conn, task_id, route.agent, plan["model"], plan.get("may_ask", False), answers)
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     try:
         adapter = _prepared(runner, route.agent, plan["model"], project)
@@ -1397,18 +1397,18 @@ ROUTE_CHANGED = "Routing changed since you confirmed:"
 
 
 def start_planner(background, project, description: str,
-                  expect_agent: str | None = None, follows: int | None = None) -> tuple[int | None, str | None]:
+                  expect_agent: str | None = None, answers: int | None = None) -> tuple[int | None, str | None]:
     """Start a planner run for `description`: (run id, None), or (None, why not).
     Shared by the Plan form and the phone bot (PA1). `background` is anything
     with FastAPI's `add_task(fn, *args)`. Raises HTTPException(404) if the
-    project was deleted or moved meanwhile. `follows`: the planner run whose
-    questions this answers (R4); then it may not ask again."""
+    project was deleted or moved meanwhile. `answers`: the planner run whose
+    questions this answers (R4); it follows that run and may not ask again."""
     project_id = project["id"]
     with closing(connect(settings.db_path)) as conn:
         folder = Path(project["path"])
         config = planner.load_config()
         error = route = None
-        followed, error = _followed_run(conn, project_id, str(follows or ""))
+        followed, error = _followed_run(conn, project_id, str(answers or ""))
         if error:
             pass
         elif watch.is_watch_only(get_project(conn, project_id)):
@@ -1449,8 +1449,9 @@ def start_planner(background, project, description: str,
             if _busy(conn, project_id):
                 return None, BUSY_ERROR
             task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
-                                  config.task_type, AUTO, follows if followed is not None else None)
-            run_id = start_run(conn, task_id, route.agent, model, may_ask)
+                                  config.task_type, AUTO, answers if followed is not None else None)
+            run_id = start_run(conn, task_id, route.agent, model, may_ask,
+                               answers if followed is not None else None)
     planned_by = {"agent": route.agent, "model": model, "run_id": run_id}
     planner_run = plans.AfterRun(adapter, lambda result, workdir: plans.save_new_plan(
         result, workdir, run_id, description, planned_by, _plan_checker(project), may_ask))
@@ -2755,7 +2756,7 @@ def _run_context(run_id: int) -> dict:
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
         next_runs = followed_by(conn, run_id) if run is not None else []
-        answered_by = answering_run(conn, run) if run is not None and run["task_status"] == QUESTIONS else None
+        answered_by = answering_run(conn, run_id) if run is not None and run["task_status"] == QUESTIONS else None
         limited = run is not None and _limited(run)
         retried = retried_as(conn, run) if limited else None
     if run is None:
@@ -2823,22 +2824,16 @@ def answer_questions(background: BackgroundTasks, run_id: int, answers: str = Fo
             return HTMLResponse("This page is out of date: open the run again.")
         description = reports.answered(run["description"] or "", questions, answers)
         if context["is_planner"]:       # R4: plan again with the answers
-            new_id, error = start_planner(background, row, description, follows=run_id)
+            new_id, error = start_planner(background, row, description, answers=run_id)
         else:
             # A model picked with a named agent stays; on auto, routing and Quality pick again.
             named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], CAPABILITIES_FILE)
             form = task_form(run["title"], description, run["task_type"], run["asked_agent"],
                              run["model"] if named else "", str(run_id))
-            new_id, plan = _start_task(background, row, form)
+            new_id, plan = _start_task(background, row, form, answers=run_id)
             error = plan["error"]
         if new_id is None:      # not started: the form stays for another try
             return HTMLResponse(escape(error))
-        try:    # a failed write never stops the run: answering_run() finds it anyway
-            with closing(connect(settings.db_path)) as conn:
-                conn.execute("UPDATE runs SET answered_by = ? WHERE id = ?", (new_id, run_id))
-                conn.commit()
-        except sqlite3.Error:
-            pass
     return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
 
 

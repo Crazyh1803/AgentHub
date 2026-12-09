@@ -237,8 +237,9 @@ One SQLite file at `db_path`, created on startup by `app/db.py` (plain
 and added to an older database at startup. Timestamps are ISO 8601 text in UTC; pages
 show them in the computer's local time (the `local_time` template filter).
 
-*(R3)* `runs.may_ask` (the hub let the run ask first) and `runs.answered_by`
-(the run that answered its questions); a task's status may be `questions`.
+*(R3)* `runs.may_ask` (the hub let the run ask first) and `runs.answers`
+(the run whose questions this run answers, written in the run's own insert);
+a task's status may be `questions`.
 
 Deleting a project (`POST /projects/<id>/delete`, `delete_project()`)
 removes its row, and the foreign keys remove its tasks, runs and assets. The
@@ -1017,7 +1018,8 @@ sender can decide is unclear, the agent changes nothing and replies with a
 `QUESTIONS` ... `END QUESTIONS` block of at most 3. `_may_ask()` decides,
 and `start_run(..., may_ask=)` records it in `runs.may_ask`, so words in the
 task's own text never count. If such a run holds a complete block but also
-changed files, `_save_result()` fails it (exit code 1, "it asked questions
+changed files, `_check_asked()` fails it, before its report and STATE.md are
+written (exit code 1, "it asked questions
 but also changed files" in stderr). When it ends with exit code 0 and a
 complete block and changed nothing, `_save_result()` sets its task's status to `questions`
 (`runs.QUESTIONS`) instead of `done`; run lists say "has questions". The
@@ -1026,10 +1028,10 @@ one answer box and folds the rest (questions win over a summary).
 `POST /runs/<id>/answer` (`answers`) starts the same task again through
 `_start_task()`: same title, type and asked agent (the model only with a
 named agent), following the run, with `reports.answered()` adding the
-questions and answers to the description, and sets `runs.answered_by`
-(best effort: a failed write never stops the started run, and
-`runs.answering_run()` falls back to the first following run that really
-started). It holds `_answering` throughout, so an answer sent twice (a stale
+questions and answers to the description, and `answers=<run>` so the new
+run row records which run it answers in its own insert (an ordinary Follow
+up never does). `runs.answering_run()` finds it, running or finished, but
+not one `fail_run()` ended before it began. The route holds `_answering` throughout, so an answer sent twice (a stale
 page, a retry) goes to the run that answered; one that could not start
 leaves the form. The form carries the project's uid, checked against the
 run's project and again against the project row it loads (ids SQLite
@@ -1047,7 +1049,7 @@ started with `may_ask`. `plans.save_new_plan(..., may_ask=)` then
 takes a complete QUESTIONS block as an answer: no plan file and no
 `Plan error`, so the run ends `questions` as above. A planner run is known by
 its brief starting with `planner.HEADING`; answering it calls
-`start_planner(..., follows=<run>)` with the answered description, so the
+`start_planner(..., answers=<run>)` with the answered description, so the
 new planner run follows the asking one, may not ask again, and keeps the
 title `Plan: <first line>`. A planner not let ask that answers with
 questions still fails with `Plan error`, as before. The phone can't answer

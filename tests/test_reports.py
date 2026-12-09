@@ -1,6 +1,5 @@
 """Report style and Ask first (R1); the summary a run ends with (R2)."""
 
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 from datetime import datetime, timezone
@@ -186,7 +185,7 @@ def test_a_tool_run_never_gets_the_summary_layout(client, config, monkeypatch):
     monkeypatch.setattr(main, "tools", {"faketool": object()})
     run = {"id": 1, "finished_at": "now", "command": "faketool x", "agent": "faketool",
            "stdout": AGENT_REPLY, "project_path": "nowhere", "project_id": 1, "files_changed": "[]",
-           "task_status": "done", "answered_by": None}
+           "task_status": "done"}
     monkeypatch.setattr(main, "get_run", lambda conn, run_id: run)
     monkeypatch.setattr(main, "followed_by", lambda conn, run_id: [])
     assert main._run_context(1)["summary"] is None
@@ -364,32 +363,26 @@ def test_a_run_that_asked_but_changed_files_fails_and_says_why(asking_hub, confi
     assert "run-questions" not in page and "asked questions but also changed files" in page
 
 
-def test_a_failed_link_write_still_starts_the_answer(asking_hub, config, monkeypatch):
+def test_an_ordinary_follow_up_is_not_an_answer(asking_hub, config):
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
-    real_connect = main.connect
+    asking_hub.post("/projects/1/tasks", data={"title": "Something else", "description": "",
+                                               "type": "code", "agent": "claude_code", "follows_run_id": "1"})
+    page = asking_hub.get("/runs/1").text
+    assert 'hx-post="/runs/1/answer"' in page and "Answered:" not in page
 
-    class Refusing:
-        def __init__(self, conn):
-            self.conn = conn
 
-        def execute(self, sql, *args):
-            if sql.startswith("UPDATE runs SET answered_by"):
-                raise sqlite3.OperationalError("database is locked")
-            return self.conn.execute(sql, *args)
-
-        def __getattr__(self, name):
-            return getattr(self.conn, name)
-
-    monkeypatch.setattr(main, "connect", lambda path: Refusing(real_connect(path)))
-    answer = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. level 2"})
-    assert answer.headers["HX-Redirect"] == "/runs/2"
-    with closing(real_connect(main.settings.db_path)) as conn:
-        assert get_run(conn, 2)["finished_at"] is not None       # it ran: the project isn't left busy
-        assert get_run(conn, 1)["answered_by"] is None
-    again = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. level 3"})
-    assert again.headers["HX-Redirect"] == "/runs/2" and len(AskingAgent.briefs) == 2
-    assert 'Answered: <a href="/runs/2">' in asking_hub.get("/runs/1").text
+def test_an_answer_sent_again_while_it_runs_goes_to_it(asking_hub, config, settings):
+    reports.save("ask_first", "when_unclear", config)
+    send(asking_hub)
+    with closing(connect(settings.db_path)) as conn:      # an answer that is still running
+        task = conn.execute("INSERT INTO tasks (project_id, title, description, type, agent, follows_run_id, "
+                            "created_at) VALUES (1, 'Jump higher', '', 'code', 'claude_code', 1, 'now')").lastrowid
+        conn.execute("INSERT INTO runs (task_id, agent, started_at, answers) VALUES (?, 'claude_code', 'now', 1)",
+                     (task,))
+        conn.commit()
+    again = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. x"})
+    assert again.headers["HX-Redirect"] == "/runs/2" and len(AskingAgent.briefs) == 1
 
 
 def test_an_answer_whose_run_never_started_doesn_t_count(asking_hub, config, monkeypatch):
