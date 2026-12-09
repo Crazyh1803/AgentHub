@@ -287,8 +287,9 @@ def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, 
         ),
     )
     status = "done" if result.exit_code == 0 else "failed"
-    if status == "done" and run["may_ask"] and reports.parse_questions(result.stdout):
-        status = QUESTIONS      # R3: it asked instead of working
+    if (status == "done" and run["may_ask"] and not result.files_changed
+            and reports.parse_questions(result.stdout)):
+        status = QUESTIONS      # R3: it asked instead of working (and changed nothing)
     conn.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, run["task_id"]))
     conn.commit()
 

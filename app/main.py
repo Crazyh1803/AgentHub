@@ -7,6 +7,7 @@ import dataclasses
 import json
 import os
 import re
+import sqlite3
 import sys
 import threading
 import time
@@ -2787,7 +2788,8 @@ _answering = threading.Lock()   # one answer per question run, even sent twice
 
 
 @app.post("/runs/{run_id}/answer", response_class=HTMLResponse)
-def answer_questions(background: BackgroundTasks, run_id: int, answers: str = Form("")) -> Response:
+def answer_questions(background: BackgroundTasks, run_id: int, answers: str = Form(""),
+                     project: str = Form("")) -> Response:
     """Answer a run's questions (R3): the same task again, following this run,
     with the questions and answers in its description. It won't ask again.
     Sent again (a stale page, a retry), it goes to the run that answered."""
@@ -2796,6 +2798,8 @@ def answer_questions(background: BackgroundTasks, run_id: int, answers: str = Fo
     with _answering:
         context = _run_context(run_id)
         run, questions = context["run"], context["questions"]
+        if project != run["project_uid"]:       # a run id SQLite gave to another project's run
+            return HTMLResponse("This page is out of date: open the run again.")
         if run["answered_by"] is not None:
             return Response(headers={"HX-Redirect": f"/runs/{run['answered_by']}"})
         if not questions:
@@ -2809,9 +2813,12 @@ def answer_questions(background: BackgroundTasks, run_id: int, answers: str = Fo
         new_id, plan = _start_task(background, project, form)
         if new_id is None:      # not started: the form stays for another try
             return HTMLResponse(escape(plan["error"]))
-        with closing(connect(settings.db_path)) as conn:
-            conn.execute("UPDATE runs SET answered_by = ? WHERE id = ?", (new_id, run_id))
-            conn.commit()
+        try:        # only guards against a second answer: never let it stop the run
+            with closing(connect(settings.db_path)) as conn:
+                conn.execute("UPDATE runs SET answered_by = ? WHERE id = ?", (new_id, run_id))
+                conn.commit()
+        except sqlite3.Error:
+            pass
     return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
 
 

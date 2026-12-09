@@ -13,6 +13,7 @@
     <p>Answered: <a href="/runs/{{ answered_by }}">run #{{ answered_by }}</a></p>
     {% else %}
     <form hx-post="/runs/{{ run.id }}/answer" hx-target="#answer-result" hx-swap="innerHTML">
+      <input type="hidden" name="project" value="{{ run.project_uid }}">
       <label>Your answers
         <textarea name="answers" rows="5" required placeholder="1. ...&#10;2. ..."></textarea>
       </label>

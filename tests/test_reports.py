@@ -1,10 +1,11 @@
 """Report style and Ask first (R1); the summary a run ends with (R2)."""
 
+import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 
 import pytest
-from conftest import FakeAgent, link
+from conftest import FakeAgent, link, uid
 
 from app import main, reports
 from app.adapters.base import RunResult
@@ -295,8 +296,8 @@ def test_questions_then_answers_start_the_task_once_more_without_asking(asking_h
     assert "Nothing was changed." in page and 'hx-post="/runs/1/answer"' in page
     assert "has questions" in asking_hub.get(link(1)).text      # the project's run log
 
-    assert "Write your answers" in asking_hub.post("/runs/1/answer", data={"answers": " "}).text
-    answer = asking_hub.post("/runs/1/answer", data={"answers": "1. level 2\n2. yes\n3. no"})
+    assert "Write your answers" in asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": " "}).text
+    answer = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. level 2\n2. yes\n3. no"})
     assert answer.headers["HX-Redirect"] == "/runs/2"
     brief = AskingAgent.briefs[1]
     assert reports.ASK_MARK not in brief                       # it asks once
@@ -307,7 +308,7 @@ def test_questions_then_answers_start_the_task_once_more_without_asking(asking_h
     first = asking_hub.get("/runs/1").text                     # answered: a link, no second form
     assert 'Answered: <a href="/runs/2">' in first and 'hx-post="/runs/1/answer"' not in first
 
-    again = asking_hub.post("/runs/1/answer", data={"answers": "1. level 3"})   # a stale page
+    again = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. level 3"})   # a stale page
     assert again.headers["HX-Redirect"] == "/runs/2" and len(AskingAgent.briefs) == 2
 
 
@@ -315,7 +316,7 @@ def test_an_answer_that_could_not_start_keeps_the_form(asking_hub, config, monke
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
     monkeypatch.setattr(main, "_start_task", lambda *args, **kwargs: (None, {"error": "No agent is available."}))
-    answer = asking_hub.post("/runs/1/answer", data={"answers": "1. level 2"})
+    answer = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. level 2"})
     assert "No agent is available." in answer.text
     assert 'hx-post="/runs/1/answer"' in asking_hub.get("/runs/1").text
 
@@ -335,4 +336,50 @@ def test_a_reply_block_without_leave_to_ask_is_just_output(asking_hub, config, m
         duration_s=1.0, exit_code=0, stdout=ASKING_REPLY, stderr=""))
     send(asking_hub)
     assert "run-questions" not in asking_hub.get("/runs/1").text
-    assert "no questions" in asking_hub.post("/runs/1/answer", data={"answers": "x"}).text
+    assert "no questions" in asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "x"}).text
+
+
+def test_an_answer_from_another_project_s_page_is_refused(asking_hub, config):
+    reports.save("ask_first", "when_unclear", config)
+    send(asking_hub)
+    answer = asking_hub.post("/runs/1/answer", data={"project": "someone-else", "answers": "1. x"})
+    assert "out of date" in answer.text and len(AskingAgent.briefs) == 1
+
+
+def test_a_run_that_changed_files_is_done_even_with_a_questions_block(asking_hub, config, monkeypatch):
+    reports.save("ask_first", "when_unclear", config)
+
+    def ask_and_work(self, brief, workdir):
+        (workdir / "src" / "enemy.txt").write_text("enemy\n", encoding="utf-8")
+        now = datetime.now(timezone.utc)
+        return RunResult(agent="claude_code", started_at=now, finished_at=now, duration_s=1.0,
+                         exit_code=0, stdout=ASKING_REPLY, stderr="")
+    monkeypatch.setattr(AskingAgent, "run", ask_and_work)
+    send(asking_hub)
+    with closing(connect(main.settings.db_path)) as conn:
+        assert get_run(conn, 1)["task_status"] == "done"
+    assert "run-questions" not in asking_hub.get("/runs/1").text
+
+
+def test_a_failed_link_write_still_starts_the_answer(asking_hub, config, monkeypatch):
+    reports.save("ask_first", "when_unclear", config)
+    send(asking_hub)
+    real_connect = main.connect
+
+    class Refusing:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def execute(self, sql, *args):
+            if sql.startswith("UPDATE runs SET answered_by"):
+                raise sqlite3.OperationalError("database is locked")
+            return self.conn.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self.conn, name)
+
+    monkeypatch.setattr(main, "connect", lambda path: Refusing(real_connect(path)))
+    answer = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. level 2"})
+    assert answer.headers["HX-Redirect"] == "/runs/2"
+    with closing(real_connect(main.settings.db_path)) as conn:
+        assert get_run(conn, 2)["finished_at"] is not None       # it ran: the project isn't left busy
