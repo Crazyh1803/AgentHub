@@ -23,7 +23,7 @@
         <form class="actions" hx-post="/projects/{{ project.uid }}/sketches/send" hx-target="next .sent">
           <input type="hidden" name="image" value="{{ sketch.image }}">
           <select name="target" aria-label="Project">
-            {% for row in send_targets %}<option value="{{ row.id }}">{{ row.name }}</option>{% endfor %}
+            {% for row in send_targets %}<option value="{{ row.uid }}">{{ row.name }}</option>{% endfor %}
           </select>
           <button type="submit" class="quiet" hx-disabled-elt="this">Send to project</button>
         </form>

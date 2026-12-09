@@ -8,7 +8,7 @@ import pytest
 from app import discover, github, main, watch
 from app.db import connect, init_db
 from app.projects import ProjectError, delete_project
-from conftest import link
+from conftest import link, uid
 from fastapi.testclient import TestClient
 
 GAME = {"name": "game", "label": "Game", "folders": ["src"]}
@@ -149,7 +149,7 @@ def test_a_watched_projects_page_offers_make_it_a_hub_project(client, settings, 
     project, _ = watched(settings, tmp_path)
     page = client.get(f"/projects/{project}").text
     assert "Make it a hub project" in page and 'name="title"' not in page
-    settings_page = client.get(f"/settings?tab=project&project={project}").text
+    settings_page = client.get(f"/settings?tab=project&project={uid(project)}").text
     assert "delete_folder" not in settings_page and "only forgets it" in settings_page
 
 

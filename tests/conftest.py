@@ -101,11 +101,14 @@ def client(settings, git_identity, monkeypatch):
     return UidClient(main.app, settings.db_path)
 
 
+def uid(project_id: int) -> str:
+    with closing(connect(main.settings.db_path)) as conn:
+        return conn.execute("SELECT uid FROM projects WHERE id = ?", (project_id,)).fetchone()["uid"]
+
+
 def link(project_id: int) -> str:
     """A project's link as pages now write it: /projects/<uid> (app/uid_paths.py)."""
-    with closing(connect(main.settings.db_path)) as conn:
-        row = conn.execute("SELECT uid FROM projects WHERE id = ?", (project_id,)).fetchone()
-    return f"/projects/{row['uid']}"
+    return f"/projects/{uid(project_id)}"
 
 
 class UidClient(TestClient):

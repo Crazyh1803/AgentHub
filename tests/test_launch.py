@@ -6,6 +6,8 @@ from app import launch, main
 from app.db import connect
 from conftest import FakeTool
 
+UID = "ab" * 16      # project links name the uid (app/uid_paths.py)
+
 
 def keys(found):
     return [(c.key, bool(c.problem)) for c in found]
@@ -17,8 +19,8 @@ def test_an_empty_folder_offers_nothing(tmp_path):
 
 def test_a_web_game_opens_in_the_browser(tmp_path):
     (tmp_path / "index.html").write_text("hi", encoding="utf-8")
-    (choice,) = launch.choices(tmp_path, 3, None)
-    assert (choice.key, choice.url) == ("browser", "/projects/3/play/")
+    (choice,) = launch.choices(tmp_path, UID, None)
+    assert (choice.key, choice.url) == ("browser", f"/projects/{UID}/play/")
 
 
 def test_a_godot_project_runs_in_godot_or_its_editor(tmp_path):
@@ -45,9 +47,9 @@ def test_builds_come_from_export_presets_and_the_build_folder(tmp_path):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text("x", encoding="utf-8")
     (tmp_path.parent / "outside.exe").write_text("x", encoding="utf-8")
-    found = launch.choices(tmp_path, 1, None)
+    found = launch.choices(tmp_path, UID, None)
     assert [c.key for c in found] == ["build:out/Game.exe", "build:build/web/index.html", "build:build/win/Other.exe"]
-    assert found[1].url == "/projects/1/play/build/web/index.html"
+    assert found[1].url == f"/projects/{UID}/play/build/web/index.html"
     assert launch.command(tmp_path, "build:out/Game.exe", None) == [str(tmp_path.resolve() / "out/Game.exe")]
     assert launch.command(tmp_path, "build:../outside.exe", None) is None
     assert launch.command(tmp_path, "build:build/web/index.html", None) is None    # a link, not a program

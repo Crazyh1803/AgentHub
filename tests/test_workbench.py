@@ -4,7 +4,7 @@ import pytest
 
 from app import main, workbench
 from app.db import connect, init_db
-from conftest import link
+from conftest import link, uid
 
 TYPES = {"game": {"name": "game"}, "ideas": {"name": "ideas", "standing": True}}
 
@@ -109,7 +109,7 @@ def test_full_workbench_asks_which_project_to_swap_out(client, settings, cap_two
     board = client.post(f"/projects/{ids[2]}/bucket", data={"bucket": "workbench"}).text
     assert "Which one makes room for <strong>C</strong>" in board
     assert "Swap out A" in board and "Swap out B" in board
-    client.post(f"/projects/{ids[2]}/bucket", data={"bucket": "workbench", "swap_with": str(ids[1])})
+    client.post(f"/projects/{ids[2]}/bucket", data={"bucket": "workbench", "swap_with": uid(ids[1])})
     with closing(connect(settings.db_path)) as conn:
         assert (status(conn, ids[2]), status(conn, ids[1])) == ("workbench", "parked")
 
@@ -130,7 +130,9 @@ def test_bucket_route_refuses_standing_projects_and_bad_swap_ids(client, setting
         project = add(conn, "A")
     assert client.post(f"/projects/{ideas}/bucket", data={"bucket": "workbench"}).status_code == 400
     response = client.post(f"/projects/{project}/bucket", data={"bucket": "workbench", "swap_with": "²"})
-    assert response.status_code == 400
+    assert response.status_code == 404
+    response = client.post(f"/projects/{project}/bucket", data={"bucket": "workbench", "swap_with": str(ideas)})
+    assert response.status_code == 404          # the swap names a uid, never an id
 
 
 def test_imported_projects_start_parked_even_on_an_old_database(client, settings, tmp_path):

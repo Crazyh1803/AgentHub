@@ -92,6 +92,10 @@ def get_project(conn: sqlite3.Connection, project_id: int) -> sqlite3.Row | None
     return conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
 
 
+def get_project_by_uid(conn: sqlite3.Connection, uid: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM projects WHERE uid = ?", (uid,)).fetchone()
+
+
 def create_project(
     conn: sqlite3.Connection,
     projects_root: Path,

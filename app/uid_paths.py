@@ -8,9 +8,14 @@ into the id the routes take. An id in the path is refused (404).
 
 import re
 from contextlib import closing
+from contextvars import ContextVar
 
 UID = re.compile(r"[0-9a-f]{32}")
 PATH = re.compile(r"/projects/([^/]+)(/.*)?")
+# The uid this request's path named. _project_or_404() (app/main.py) checks
+# the row it reads still has it: a project deleted and its id given to a new
+# one between this lookup and the route is not found, not the new one.
+asked_uid: ContextVar[str | None] = ContextVar("asked_uid", default=None)
 NOT_FOUND = "Project not found. Links now use the project's uid; open it from the home page.".encode()
 
 
@@ -34,7 +39,12 @@ class UidPaths:
                         return await _not_found(send)
                     path = f"/projects/{project_id}{rest}"
                     scope = dict(scope, path=path, raw_path=path.encode())
-                elif _reads_as_int(segment):
+                    token = asked_uid.set(segment)
+                    try:
+                        return await self.app(scope, receive, _uid_redirects(send, project_id, segment))
+                    finally:
+                        asked_uid.reset(token)
+                if _reads_as_int(segment):
                     return await _not_found(send)
         await self.app(scope, receive, send)
 
@@ -43,6 +53,20 @@ class UidPaths:
         with closing(connect(self.db_path())) as conn:
             row = conn.execute("SELECT id FROM projects WHERE uid = ?", (uid,)).fetchone()
         return row["id"] if row else None
+
+
+def _uid_redirects(send, project_id: int, uid: str):
+    """A redirect Starlette builds from the rewritten path (a trailing slash
+    added or dropped) points at the uid again, not the id."""
+    id_path = re.compile(rb"/projects/%d(?=[/?#]|$)" % project_id)
+
+    async def wrapped(message):
+        if message["type"] == "http.response.start":
+            headers = [(name, id_path.sub(b"/projects/" + uid.encode(), value) if name.lower() == b"location" else value)
+                       for name, value in message.get("headers", [])]
+            message = dict(message, headers=headers)
+        await send(message)
+    return wrapped
 
 
 def _reads_as_int(segment: str) -> bool:

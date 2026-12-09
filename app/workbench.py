@@ -162,7 +162,7 @@ def board(conn: sqlite3.Connection, types: dict[str, dict],
 
 def on_workbench(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
-        "SELECT id, name FROM projects WHERE status = ? ORDER BY name", (WORKBENCH,)
+        "SELECT id, uid, name FROM projects WHERE status = ? ORDER BY name", (WORKBENCH,)
     ).fetchall()
 
 

@@ -6,7 +6,7 @@
   <h2>{{ project.name }} <span class="muted">{{ project.type }}{% if project.status != "active" %} · {{ project.status }}{% endif %}</span></h2>
   <div class="actions">
     {% if play_choices or build_choices %}{% include "_play_menu.html" %}{% endif %}
-    <a class="button quiet" href="/settings?tab=project&amp;project={{ project.id }}" title="Agent tools, delete project">&#9881;</a>
+    <a class="button quiet" href="/settings?tab=project&amp;project={{ project.uid }}" title="Agent tools, delete project">&#9881;</a>
   </div>
   <p class="muted folder"><code>{{ project.path }}</code></p>
 </section>

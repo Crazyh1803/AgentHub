@@ -53,6 +53,7 @@ from app.projects import (
     ensure_standing,
     is_standing,
     get_project,
+    get_project_by_uid,
     import_project,
     list_projects,
     load_types,
@@ -267,12 +268,14 @@ def move_project(
 ) -> HTMLResponse:
     """Move a project to another bucket, then return the board. Onto a full
     Workbench, the board comes back asking which project to swap out."""
-    try:
-        swap_id = int(swap_with) if swap_with.strip() else None
-    except ValueError:
-        raise HTTPException(status_code=400, detail="swap_with must be a project id")
+    swap_id = None
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+        if swap_with.strip():           # a uid, like every project link
+            other = get_project_by_uid(conn, swap_with.strip())
+            if other is None:
+                raise HTTPException(status_code=404, detail="That project is no longer in the hub")
+            swap_id = other["id"]
         if is_standing(load_types(TYPES_DIR).get(project["type"])):
             raise HTTPException(status_code=400, detail="Ideas and Sketchbook are not on the board")
         try:
@@ -811,19 +814,19 @@ def rewrite_sketch(request: Request, project_id: int, prompt: str = Form(""), co
 
 
 @app.post("/projects/{project_id}/sketches/send", response_class=HTMLResponse)
-def send_sketch(project_id: int, image: str = Form(""), target: int = Form(0)) -> HTMLResponse:
+def send_sketch(project_id: int, image: str = Form(""), target: str = Form("")) -> HTMLResponse:
     """Send to project: copy the image and its sidecar into the other
     project's assets/generated/sketchbook/ (never assets/final/)."""
     project = _sketchbook_or_404(project_id)
     sketch = _sketch_or_404(project, image)
     with closing(connect(settings.db_path)) as conn:
-        other = get_project(conn, target)
+        other = get_project_by_uid(conn, target.strip())      # the uid, like every project link
         if (other is None or other["id"] == project_id or not Path(other["path"]).is_dir()
                 or other["watch_only"]):
             return HTMLResponse('<span class="error" role="alert">Pick a project to send it to.</span>')
         copied = sketchbook.send(Path(project["path"]), sketch, Path(other["path"]))
         scan_project(conn, other["id"], Path(other["path"]))
-    return HTMLResponse(f'<span class="muted">Copied to <a href="/projects/{other["id"]}">'
+    return HTMLResponse(f'<span class="muted">Copied to <a href="/projects/{other["uid"]}">'
                         f'{escape(other["name"])}</a>: <code>{escape(copied[0])}</code></span>')
 
 
@@ -2072,14 +2075,14 @@ SETTINGS_TABS = {"general": "General", "agents": "Agents and tools", "tools": "T
 
 
 @app.get("/settings", response_class=HTMLResponse)
-def settings_page(request: Request, tab: str = "general", project: int | None = None,
+def settings_page(request: Request, tab: str = "general", project: str = "",
                   gdrive: str = "") -> HTMLResponse:
     """The hub's settings (v0.4 L3), in tabs: General, Agents and tools, and
     This project (Agent tools, Delete) when opened from a project."""
     row = None
-    if project is not None:
+    if project:                         # the project's uid, like every project link
         with closing(connect(settings.db_path)) as conn:
-            row = get_project(conn, project)
+            row = get_project_by_uid(conn, project)
     tabs = {key: label for key, label in SETTINGS_TABS.items() if key != "project" or row is not None}
     if tab not in tabs:
         tab = "general"
@@ -2318,7 +2321,8 @@ def _sidebar_context(current: int | None) -> dict:
     with closing(connect(settings.db_path)) as conn:
         rows = sidebar_projects(conn)
     return {"sidebar": rows, "sidebar_groups": sidebar_groups(rows, load_types(TYPES_DIR)),
-            "current_project_id": current}
+            "current_project_id": current,
+            "current_project_uid": next((row["uid"] for row in rows if row["id"] == current), None)}
 
 
 def _projects_fragment(request: Request, context: dict) -> HTMLResponse:
@@ -2340,8 +2344,9 @@ def _still_there(conn, project) -> None:
 
 def _project_or_404(conn, project_id: int):
     project = get_project(conn, project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    asked = uid_paths.asked_uid.get()
+    if project is None or (asked is not None and project["uid"] != asked):
+        raise HTTPException(status_code=404, detail="Project not found")    # gone, or its id reused
     return project
 
 

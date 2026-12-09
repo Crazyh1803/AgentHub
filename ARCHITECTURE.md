@@ -1924,9 +1924,13 @@ redirect or phone message writes is `/projects/<uid>[/...]`, and
 A segment FastAPI would read as an int (`5`, `+5`, `5.0`) is refused (404),
 so an old link can't reach a project that took its id; an unknown uid is
 404 too. Literal routes (`POST /projects`, `/projects/import`) pass
-untouched. Not covered: form fields that name another project (the board's
-swap choice, Send to project's target) and the sidebar's `?current=`
-highlight, which check the project themselves or only highlight. Tests: the
+untouched. The asked uid is kept in `uid_paths.asked_uid` (a ContextVar)
+and `_project_or_404()` refuses a row without it, so a project deleted and
+its id reused between the lookup and the route is not acted on. A redirect
+Starlette builds from the rewritten path (trailing slash) is turned back to
+the uid. Forms that name another project (the board's swap choice, Send to
+project's target) and Settings' `?project=` send the uid too; only the
+sidebar's `?current=` highlight still uses the id. Tests: the
 `client` fixture (`UidClient` in `conftest.py`) turns `/projects/<id>` into
 the uid so route tests stay readable, `conftest.link(id)` is a project's
 link as pages write it, and `tests/test_uid_paths.py` uses a plain client.

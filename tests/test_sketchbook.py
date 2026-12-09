@@ -11,7 +11,8 @@ from app.adapters.base import RunResult
 from app.db import connect
 from app.projects import ensure_standing, load_types
 from app.tools.base import ParamError, Tool, parse_params
-from conftest import link
+from conftest import link, uid
+from fastapi.testclient import TestClient
 
 TYPES = load_types(main.TYPES_DIR)
 
@@ -84,14 +85,19 @@ def test_send_to_project_copies_into_generated_never_final(client, settings, boo
     client.post(f"/projects/{book}/sketches", data={"prompt": "a fox", "count": "1"})
     for _ in range(2):
         answer = client.post(f"/projects/{book}/sketches/send",
-                             data={"image": "sketches/pic_101.png", "target": "3"}).text
+                             data={"image": "sketches/pic_101.png", "target": uid(3)}).text
     folder = settings.projects_root / "Farm" / "assets" / "generated" / "sketchbook"
     assert sorted(p.name for p in folder.iterdir()) == ["pic_101.json", "pic_101.png",
                                                         "pic_101_2.json", "pic_101_2.png"]
     assert "assets/generated/sketchbook/pic_101_2.png" in answer
+    copied_to = answer.split('href="')[1].split('"')[0]
+    assert copied_to == link(3) and TestClient(main.app).get(copied_to).status_code == 200
     assert "assets/generated/sketchbook/pic_101.png" in client.get("/projects/3").text   # indexed
     refused = client.post(f"/projects/{book}/sketches/send",
-                          data={"image": "sketches/pic_101.png", "target": str(book)}).text
+                          data={"image": "sketches/pic_101.png", "target": uid(book)}).text
+    assert "Pick a project" in refused
+    refused = client.post(f"/projects/{book}/sketches/send",
+                          data={"image": "sketches/pic_101.png", "target": "3"}).text      # an id, not a uid
     assert "Pick a project" in refused
 
 

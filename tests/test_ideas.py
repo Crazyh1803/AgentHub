@@ -8,7 +8,7 @@ from app import ideas, main
 from app.db import connect
 from app.projects import ensure_standing, load_types
 from app.runs import create_task, list_runs, start_run
-from conftest import link
+from conftest import link, uid
 
 TYPES = load_types(main.TYPES_DIR)
 
@@ -53,7 +53,7 @@ def test_standing_projects_cannot_be_deleted_or_added(client, settings):
     response = client.post(f"/projects/{project_id}/delete", data={"delete_folder": "1"})
     assert "standing project" in response.text
     assert (settings.projects_root / "Ideas").is_dir()
-    assert "Delete project" not in client.get(f"/settings?tab=project&project={project_id}").text
+    assert "Delete project" not in client.get(f"/settings?tab=project&project={uid(project_id)}").text
     assert ">Ideas</option>" not in client.get("/").text
 
 

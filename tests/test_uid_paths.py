@@ -55,3 +55,36 @@ def test_other_project_routes_are_left_alone(client):
     assert raw.post("/projects", data={"name": "MyGame", "type": "game"}).status_code == 200
     assert raw.post("/projects/import", data={"folder": "", "type": "game"}).status_code != 404
     assert raw.get(link(1)).status_code == 200
+
+
+def test_a_project_replaced_after_the_lookup_is_not_acted_on(client, monkeypatch):
+    """The id is looked up, then the project is deleted and a new one takes
+    its id before the route runs: the route must not act on the new one."""
+    from app import uid_paths
+    old = make(client, "Old")
+    client.post("/projects/1/delete", data={})
+    new = make(client, "New")
+    assert new["id"] == old["id"]
+    monkeypatch.setattr(uid_paths.UidPaths, "_id_for", lambda self, uid: old["id"])   # the stale lookup
+    raw = TestClient(main.app)
+    assert raw.post(f"/projects/{old['uid']}/delete", data={"delete_folder": "1"}).status_code == 404
+    assert (main.settings.projects_root / "New").is_dir()
+    assert "New" in raw.get(f"/projects/{new['uid']}").text
+
+
+def test_a_slash_redirect_keeps_the_uid(client):
+    project = make(client)
+    raw = TestClient(main.app, follow_redirects=False)
+    response = raw.get(f"/projects/{project['uid']}/")
+    assert response.status_code == 307
+    assert response.headers["location"].endswith(f"/projects/{project['uid']}")
+
+
+def test_settings_opens_a_project_by_its_uid(client):
+    project = make(client)
+    raw = TestClient(main.app)
+    uid = project["uid"]
+    page = raw.get(f"/settings?tab=project&project={uid}").text
+    assert ">This project</a>" in page and f'hx-post="/projects/{uid}/delete"' in page
+    assert ">This project</a>" not in raw.get(f"/settings?tab=project&project={project['id']}").text
+    assert f'href="/settings?project={uid}"' in raw.get(f"/projects/{uid}").text

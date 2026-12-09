@@ -14,7 +14,7 @@
     <div class="actions">
       {% for option in swap.options %}
       <button type="button" hx-post="/projects/{{ swap.uid }}/bucket" hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button"
-              hx-vals='{"bucket": "workbench", "swap_with": "{{ option.id }}"}'>Swap out {{ option.name }}</button>
+              hx-vals='{"bucket": "workbench", "swap_with": "{{ option.uid }}"}'>Swap out {{ option.name }}</button>
       {% endfor %}
       <button type="button" class="quiet" hx-get="/workbench" hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button">Cancel</button>
     </div>
