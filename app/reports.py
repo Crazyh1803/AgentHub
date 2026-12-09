@@ -268,10 +268,10 @@ _SECRETS = [
     # An HTTP credential: "Authorization: Bearer <token>", "Basic <token>".
     (re.compile(r"(?i)\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=-]{6,}"), rf"\1\2{HIDDEN}"),
     # name = value / name: value for names that hold secrets, also quoted as in
-    # JSON ("password": "x"); the name stays.
-    (re.compile(r"(?i)([\"']?\b(?:[a-z0-9]+[_-])*(?:password|passwd|pwd|secret|token|api[_-]?key"
-                r"|access[_-]?key|private[_-]?key|client[_-]?secret|auth|authorization)\b[\"']?)"
-                r"(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|\S+)"), rf"\1\2{HIDDEN}"),
+    # JSON ("password": "a\"b") or Markdown (`API_KEY` = x); the name stays.
+    (re.compile(r"(?i)([\"'`]?\b(?:[a-z0-9]+[_-])*(?:password|passwd|pwd|secret|token|api[_-]?key"
+                r"|access[_-]?key|private[_-]?key|client[_-]?secret|auth|authorization)\b[\"'`]?)"
+                r"(\s*[:=]\s*)(\"(?:[^\"\\]|\\.)*\"?|'(?:[^'\\]|\\.)*'?|`[^`]*`?|\S+)"), rf"\1\2{HIDDEN}"),
     # Well-known key formats.
     (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}"
                 r"|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"

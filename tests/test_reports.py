@@ -769,3 +769,11 @@ def test_a_settled_plan_s_event_carries_its_summary_to_phone_and_breadcrumb(plan
     _, text = notify.plan_message(settled[0], "https://hub")
     assert "Needs you: play it once" in text
     assert "Next: add a second enemy" in crumbs.plan_text(settled[0], datetime(2026, 12, 9))
+
+
+def test_markdown_and_escaped_json_credentials_never_reach_the_phone(summary_style):
+    reply = ('SUMMARY\nDone: set `API_KEY` = short-secret\nNeeds you: check {"password": "a\\"b c"}\n'
+             'Next: nothing\nEND SUMMARY\n')
+    _, text = notify.run_message(finished(reply), None, "https://hub")
+    assert "Done: set `API_KEY` = [hidden]" in text and 'Needs you: check {"password": [hidden]}' in text
+    assert "short-secret" not in text and "b c" not in text
