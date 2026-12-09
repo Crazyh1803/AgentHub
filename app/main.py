@@ -64,6 +64,7 @@ from app.projects import (
 from app.router import AUTO, load_routing, pick_agent, pick_tool
 from app.runs import (
     QUESTIONS,
+    answering_run,
     any_run_in_progress,
     create_task,
     execute_run,
@@ -2754,6 +2755,7 @@ def _run_context(run_id: int) -> dict:
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
         next_runs = followed_by(conn, run_id) if run is not None else []
+        answered_by = answering_run(conn, run) if run is not None and run["task_status"] == QUESTIONS else None
         limited = run is not None and _limited(run)
         retried = retried_as(conn, run) if limited else None
     if run is None:
@@ -2786,8 +2788,9 @@ def _run_context(run_id: int) -> dict:
         # R2: the agent's own Done / Needs you / Next, shown on top; the rest folds.
         "summary": summary,
         "questions": questions,
-        "is_planner": brief.startswith(planner.HEADING),     # R4: answering plans again
-        "answered_by": run["answered_by"],
+        # R4: answering plans again. None: no brief to tell by.
+        "is_planner": brief.startswith(planner.HEADING) if brief else None,
+        "answered_by": answered_by,
     }
 
 
@@ -2798,8 +2801,9 @@ _answering = threading.Lock()   # one answer per question run, even sent twice
 def answer_questions(background: BackgroundTasks, run_id: int, answers: str = Form(""),
                      project: str = Form("")) -> Response:
     """Answer a run's questions (R3): the same task again, following this run,
-    with the questions and answers in its description. It won't ask again.
-    Sent again (a stale page, a retry), it goes to the run that answered."""
+    with the questions and answers in its description, or (R4) the planner
+    again. It won't ask again. Sent again (a stale page, a retry), it goes to
+    the run that answered. `project` is the page's project uid."""
     if not answers.strip():
         return HTMLResponse("Write your answers first.")
     with _answering:
@@ -2807,25 +2811,29 @@ def answer_questions(background: BackgroundTasks, run_id: int, answers: str = Fo
         run, questions = context["run"], context["questions"]
         if project != run["project_uid"]:       # a run id SQLite gave to another project's run
             return HTMLResponse("This page is out of date: open the run again.")
-        if run["answered_by"] is not None:
-            return Response(headers={"HX-Redirect": f"/runs/{run['answered_by']}"})
+        if context["answered_by"] is not None:
+            return Response(headers={"HX-Redirect": f"/runs/{context['answered_by']}"})
         if not questions:
             return HTMLResponse("This run has no questions to answer.")
+        if context["is_planner"] is None:       # can't tell a plan from a task: don't guess
+            return HTMLResponse("This run's brief can't be read, so it can't be answered here.")
         with closing(connect(settings.db_path)) as conn:
-            project = _project_or_404(conn, run["project_id"])
+            row = _project_or_404(conn, run["project_id"])
+        if row["uid"] != project:               # the project went and its id was given again
+            return HTMLResponse("This page is out of date: open the run again.")
         description = reports.answered(run["description"] or "", questions, answers)
         if context["is_planner"]:       # R4: plan again with the answers
-            new_id, error = start_planner(background, project, description, follows=run_id)
+            new_id, error = start_planner(background, row, description, follows=run_id)
         else:
             # A model picked with a named agent stays; on auto, routing and Quality pick again.
             named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], CAPABILITIES_FILE)
             form = task_form(run["title"], description, run["task_type"], run["asked_agent"],
                              run["model"] if named else "", str(run_id))
-            new_id, plan = _start_task(background, project, form)
+            new_id, plan = _start_task(background, row, form)
             error = plan["error"]
         if new_id is None:      # not started: the form stays for another try
             return HTMLResponse(escape(error))
-        try:        # only guards against a second answer: never let it stop the run
+        try:    # a failed write never stops the run: answering_run() finds it anyway
             with closing(connect(settings.db_path)) as conn:
                 conn.execute("UPDATE runs SET answered_by = ? WHERE id = ?", (new_id, run_id))
                 conn.commit()

@@ -1016,8 +1016,10 @@ every run in Detailed style, keeps the page as it was.
 sender can decide is unclear, the agent changes nothing and replies with a
 `QUESTIONS` ... `END QUESTIONS` block of at most 3. `_may_ask()` decides,
 and `start_run(..., may_ask=)` records it in `runs.may_ask`, so words in the
-task's own text never count. When such a run ends with exit code 0, has
-changed no files and holds a complete block, `_save_result()` sets its task's status to `questions`
+task's own text never count. If such a run holds a complete block but also
+changed files, `_save_result()` fails it (exit code 1, "it asked questions
+but also changed files" in stderr). When it ends with exit code 0 and a
+complete block and changed nothing, `_save_result()` sets its task's status to `questions`
 (`runs.QUESTIONS`) instead of `done`; run lists say "has questions". The
 run page reads them with `reports.parse_questions()`, shows them on top with
 one answer box and folds the rest (questions win over a summary).
@@ -1025,19 +1027,23 @@ one answer box and folds the rest (questions win over a summary).
 `_start_task()`: same title, type and asked agent (the model only with a
 named agent), following the run, with `reports.answered()` adding the
 questions and answers to the description, and sets `runs.answered_by`
-(best effort: a failed write never stops the started run). It holds
-`_answering` throughout, so an answer sent twice (a stale page, a retry)
-goes to the run that answered; one that could not start leaves the form.
-The form carries the project's uid, and an answer whose uid doesn't match
-the run's project (a run id SQLite reused) is refused. A task whose followed run has status `questions` gets no ASK_RULE, so
+(best effort: a failed write never stops the started run, and
+`runs.answering_run()` falls back to the first following run that really
+started). It holds `_answering` throughout, so an answer sent twice (a stale
+page, a retry) goes to the run that answered; one that could not start
+leaves the form. The form carries the project's uid, checked against the
+run's project and again against the project row it loads (ids SQLite
+reused), and an answer is refused when the run's brief can't be read
+(nothing to tell a planner run from a task by). A task whose followed run has status `questions` gets no ASK_RULE, so
 a task asks once. Once answered, the page links the answering run instead
 of the form. Plan steps never ask (their
 briefs don't use `_output_rules()`).
 
 **The planner asks first** *(R4)*: `start_planner()` uses the same
 `_may_ask()`; when it may, `planner.planner_brief(..., ask=)` adds
-`reports.PLAN_ASK_RULE` ("## Before you plan") before the answer format, and
-the run is started with `may_ask`. `plans.save_new_plan(..., may_ask=)` then
+`reports.PLAN_ASK_RULE` ("## Before you plan") before the answer format,
+whose "no other text" then allows the QUESTIONS block, and the run is
+started with `may_ask`. `plans.save_new_plan(..., may_ask=)` then
 takes a complete QUESTIONS block as an answer: no plan file and no
 `Plan error`, so the run ends `questions` as above. A planner run is known by
 its brief starting with `planner.HEADING`; answering it calls

@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 from datetime import datetime, timezone
 
 import pytest
@@ -346,7 +347,7 @@ def test_an_answer_from_another_project_s_page_is_refused(asking_hub, config):
     assert "out of date" in answer.text and len(AskingAgent.briefs) == 1
 
 
-def test_a_run_that_changed_files_is_done_even_with_a_questions_block(asking_hub, config, monkeypatch):
+def test_a_run_that_asked_but_changed_files_fails_and_says_why(asking_hub, config, monkeypatch):
     reports.save("ask_first", "when_unclear", config)
 
     def ask_and_work(self, brief, workdir):
@@ -357,8 +358,10 @@ def test_a_run_that_changed_files_is_done_even_with_a_questions_block(asking_hub
     monkeypatch.setattr(AskingAgent, "run", ask_and_work)
     send(asking_hub)
     with closing(connect(main.settings.db_path)) as conn:
-        assert get_run(conn, 1)["task_status"] == "done"
-    assert "run-questions" not in asking_hub.get("/runs/1").text
+        run = get_run(conn, 1)
+    assert run["task_status"] == "failed" and run["exit_code"] == 1
+    page = asking_hub.get("/runs/1").text
+    assert "run-questions" not in page and "asked questions but also changed files" in page
 
 
 def test_a_failed_link_write_still_starts_the_answer(asking_hub, config, monkeypatch):
@@ -383,6 +386,39 @@ def test_a_failed_link_write_still_starts_the_answer(asking_hub, config, monkeyp
     assert answer.headers["HX-Redirect"] == "/runs/2"
     with closing(real_connect(main.settings.db_path)) as conn:
         assert get_run(conn, 2)["finished_at"] is not None       # it ran: the project isn't left busy
+        assert get_run(conn, 1)["answered_by"] is None
+    again = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. level 3"})
+    assert again.headers["HX-Redirect"] == "/runs/2" and len(AskingAgent.briefs) == 2
+    assert 'Answered: <a href="/runs/2">' in asking_hub.get("/runs/1").text
+
+
+def test_an_answer_whose_run_never_started_doesn_t_count(asking_hub, config, monkeypatch):
+    reports.save("ask_first", "when_unclear", config)
+    send(asking_hub)
+    monkeypatch.setattr(main, "_schedule", lambda background, run_id, *args: main.fail_run(
+        connect(main.settings.db_path), run_id, "no thread") or "The run could not be started (no thread)")
+    assert "could not be started" in asking_hub.post(
+        "/runs/1/answer", data={"project": uid(1), "answers": "1. x"}).text
+    assert 'hx-post="/runs/1/answer"' in asking_hub.get("/runs/1").text
+
+
+def test_an_answer_for_a_project_that_was_replaced_is_refused(asking_hub, config, monkeypatch):
+    reports.save("ask_first", "when_unclear", config)
+    send(asking_hub)
+    real = main._project_or_404
+    monkeypatch.setattr(main, "_project_or_404", lambda conn, pid: dict(real(conn, pid)) | {"uid": "new"})
+    answer = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. x"})
+    assert "out of date" in answer.text and len(AskingAgent.briefs) == 1
+
+
+def test_a_run_whose_brief_is_gone_is_not_answered(asking_hub, config, settings):
+    reports.save("ask_first", "when_unclear", config)
+    send(asking_hub)
+    with closing(connect(settings.db_path)) as conn:
+        folder = get_run(conn, 1)["project_path"]
+    (Path(folder) / "runs" / "1-brief.md").unlink()
+    answer = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. x"})
+    assert "can't be read" in answer.text and len(AskingAgent.briefs) == 1
 
 
 # The planner asks before it plans (R4).
@@ -427,6 +463,7 @@ def test_planner_asks_then_plans_with_the_answers(planning_hub, config, settings
     run_id = make_plan(planning_hub)
     brief = AskingPlanner.briefs[0]
     assert brief.index("## Before you plan") < brief.index("## Answer format")
+    assert "no other text (or, if you ask, only the QUESTIONS block above)." in brief
     page = planning_hub.get(f"/runs/{run_id}").text
     assert "before it writes the plan" in page and "Answer and plan" in page
     assert "Open plan" not in page and "Plan error" not in page
@@ -453,3 +490,18 @@ def test_a_planner_that_was_not_let_ask_still_fails_on_questions(planning_hub, m
     run_id = make_plan(planning_hub)
     page = planning_hub.get(f"/runs/{run_id}").text
     assert "Plan error" in page and "run-questions" not in page
+
+
+def test_a_planner_that_asked_but_changed_files_fails(planning_hub, config, settings, monkeypatch):
+    reports.save("ask_first", "when_unclear", config)
+
+    def ask_and_edit(self, brief, workdir):
+        (workdir / "src" / "oops.txt").write_text("oops\n", encoding="utf-8")
+        now = datetime.now(timezone.utc)
+        return RunResult(agent="claude_code", started_at=now, finished_at=now, duration_s=1.0,
+                         exit_code=0, stdout=ASKING_REPLY, stderr="")
+    monkeypatch.setattr(AskingPlanner, "run", ask_and_edit)
+    run_id = make_plan(planning_hub)
+    with closing(connect(settings.db_path)) as conn:
+        assert get_run(conn, run_id)["task_status"] == "failed"
+    assert "asked questions but also changed files" in planning_hub.get(f"/runs/{run_id}").text

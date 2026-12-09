@@ -149,6 +149,19 @@ def any_run_in_progress(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT 1 FROM runs WHERE finished_at IS NULL LIMIT 1").fetchone() is not None
 
 
+def answering_run(conn: sqlite3.Connection, run: sqlite3.Row) -> int | None:
+    """The run that answered this run's questions (R3): `answered_by`, else
+    (that write failed) the first run following it that really started, not
+    one fail_run() ended before it began."""
+    if run["answered_by"] is not None:
+        return run["answered_by"]
+    row = conn.execute(
+        "SELECT runs.id FROM runs JOIN tasks ON tasks.id = runs.task_id WHERE tasks.follows_run_id = ? "
+        "AND NOT (runs.exit_code = ? AND runs.duration_s IS NULL) ORDER BY runs.id LIMIT 1",
+        (run["id"], EXIT_HUB_ERROR)).fetchone()
+    return row["id"] if row else None
+
+
 def fail_run(conn: sqlite3.Connection, run_id: int, reason: str) -> None:
     """End a run that never started (its job could not be scheduled), so the
     project is not left busy."""
@@ -273,6 +286,11 @@ def _update_state(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult,
 
 
 def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, brief_path: str) -> None:
+    asked = result.exit_code == 0 and run["may_ask"] and reports.parse_questions(result.stdout)
+    if asked and result.files_changed:      # R3/R4: asking means changing nothing
+        result.exit_code = 1
+        result.stderr = (f"{result.stderr}\nHub: it asked questions but also changed files; "
+                         "check the diff, then send it again.").strip()
     conn.execute(
         """
         UPDATE runs SET finished_at = ?, duration_s = ?, exit_code = ?, stdout = ?, stderr = ?,
@@ -287,9 +305,8 @@ def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, 
         ),
     )
     status = "done" if result.exit_code == 0 else "failed"
-    if (status == "done" and run["may_ask"] and not result.files_changed
-            and reports.parse_questions(result.stdout)):
-        status = QUESTIONS      # R3: it asked instead of working (and changed nothing)
+    if status == "done" and asked:
+        status = QUESTIONS      # R3: it asked instead of working
     conn.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, run["task_id"]))
     conn.commit()
 

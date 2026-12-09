@@ -475,7 +475,10 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
         lines += ["", "## Usual choices"]
         for rule in rules:
             lines.append(f"- {', '.join(rule.words)}: {rule.worker}")
+    answer_format = PLAN_FORMAT
     if ask:
         lines += ["", ask]
-    lines += ["", "## Answer format", PLAN_FORMAT]
+        answer_format = PLAN_FORMAT.replace(
+            "no other text.", "no other text (or, if you ask, only the QUESTIONS block above).", 1)
+    lines += ["", "## Answer format", answer_format]
     return "\n".join(lines) + "\n"
