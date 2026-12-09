@@ -268,18 +268,21 @@ def move_project(
 ) -> HTMLResponse:
     """Move a project to another bucket, then return the board. Onto a full
     Workbench, the board comes back asking which project to swap out."""
-    swap_id = None
+    swap_id = swap_uid = None
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         if swap_with.strip():           # a uid, like every project link
             other = get_project_by_uid(conn, swap_with.strip())
             if other is None:
                 raise HTTPException(status_code=404, detail="That project is no longer in the hub")
-            swap_id = other["id"]
+            swap_id, swap_uid = other["id"], other["uid"]
         if is_standing(load_types(TYPES_DIR).get(project["type"])):
             raise HTTPException(status_code=400, detail="Ideas and Sketchbook are not on the board")
         try:
-            workbench.move(conn, project_id, bucket, workbench.load_cap(), swap_id)
+            workbench.move(conn, project_id, bucket, workbench.load_cap(), swap_id,
+                           uid=project["uid"], swap_uid=swap_uid)   # each row checked in the move
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Project not found")
         except workbench.WorkbenchFull:
             swap = {"id": project_id, "uid": project["uid"], "name": project["name"],
                     "options": [dict(r) for r in workbench.on_workbench(conn)]}
@@ -477,9 +480,9 @@ def set_project_cadence(request: Request, project_id: int, days: str = Form(""))
     except ValueError:
         raise HTTPException(status_code=400, detail="days must be a number of days")
     with closing(connect(settings.db_path)) as conn:
-        _project_or_404(conn, project_id)
+        project = _project_or_404(conn, project_id)
         try:
-            workbench.set_cadence(conn, project_id, value, workbench.load_cadences())
+            workbench.set_cadence(conn, project_id, value, workbench.load_cadences(), uid=project["uid"])
         except ValueError as error:
             return _workbench_fragment(request, error=str(error))
         except LookupError:
@@ -491,9 +494,9 @@ def set_project_cadence(request: Request, project_id: int, days: str = Form(""))
 def mark_project_checked(request: Request, project_id: int) -> HTMLResponse:
     """Checked today (W3): the project's check-in interval starts again."""
     with closing(connect(settings.db_path)) as conn:
-        _project_or_404(conn, project_id)
+        project = _project_or_404(conn, project_id)
         try:
-            workbench.mark_checked(conn, project_id)
+            workbench.mark_checked(conn, project_id, uid=project["uid"])
         except LookupError:
             raise HTTPException(status_code=404, detail="Project not found")
     return _workbench_fragment(request)
@@ -508,11 +511,13 @@ def save_project_note(
     Ctrl+Enter). Returns the small "Saved" flash, and for the next action
     a collapsed card's "Next:" line too (out of band; `preview=1`)."""
     with closing(connect(settings.db_path)) as conn:
-        _project_or_404(conn, project_id)
+        project = _project_or_404(conn, project_id)
         try:
-            saved = workbench.save_note(conn, project_id, field, text)
+            saved = workbench.save_note(conn, project_id, field, text, uid=project["uid"])
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error))
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Project not found")
     flash = '<span class="saved" role="status">Saved</span>'
     if field != "next_action" or preview != "1":
         return HTMLResponse(flash)
@@ -2038,8 +2043,8 @@ def pin_project(
 ) -> HTMLResponse:
     """Pin or unpin a project, then return the sidebar."""
     with closing(connect(settings.db_path)) as conn:
-        _project_or_404(conn, project_id)
-        set_pinned(conn, project_id, pinned == "1")
+        project = _project_or_404(conn, project_id)
+        set_pinned(conn, project_id, pinned == "1", uid=project["uid"])
     context = _sidebar_context(int(current) if current.isdigit() else None)
     return templates.TemplateResponse(request, "_sidebar.html", context)
 

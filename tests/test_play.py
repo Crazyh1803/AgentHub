@@ -44,7 +44,7 @@ def test_play_file_refuses_paths_leaving_the_folder(tmp_path):
 
 def test_play_button_shows_only_with_an_index(client, settings):
     client.post("/projects", data={"name": "Tool", "type": "utility"})
-    assert "/projects/1/play/" not in client.get("/projects/1").text
+    assert f"{link(1)}/play/" not in client.get("/projects/1").text and "/play/" not in client.get("/projects/1").text
     folder = make_game(client, settings)
     assert f'href="{link(2)}/play/"' in client.get("/projects/2").text
     (folder / "index.html").unlink()

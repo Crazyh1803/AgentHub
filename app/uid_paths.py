@@ -10,6 +10,8 @@ import re
 from contextlib import closing
 from contextvars import ContextVar
 
+import anyio
+
 UID = re.compile(r"[0-9a-f]{32}")
 PATH = re.compile(r"/projects/([^/]+)(/.*)?")
 # The uid this request's path named. _project_or_404() (app/main.py) checks
@@ -34,7 +36,7 @@ class UidPaths:
             if match is not None:
                 segment, rest = match.group(1), match.group(2) or ""
                 if UID.fullmatch(segment):
-                    project_id = self._id_for(segment)
+                    project_id = await anyio.to_thread.run_sync(self._id_for, segment)   # SQLite may wait
                     if project_id is None:
                         return await _not_found(send)
                     path = f"/projects/{project_id}{rest}"

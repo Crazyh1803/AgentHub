@@ -359,3 +359,23 @@ def test_a_live_card_never_checked_says_so(client, settings):
         conn.execute("UPDATE projects SET check_days = 30 WHERE id = ?", (project,))
         conn.commit()
     assert "Overdue · never checked" in client.get("/workbench").text
+
+
+def test_board_writes_given_a_uid_skip_a_row_that_no_longer_has_it(conn):
+    """A project deleted and its id given to a new one between the route's
+    read and its write: the write names the uid, so the new one is untouched."""
+    a, b = add(conn, "A", "workbench"), add(conn, "B", "parked")
+    stale = "0" * 32
+    with pytest.raises(LookupError):
+        workbench.save_note(conn, a, "next_action", "x", uid=stale)
+    with pytest.raises(LookupError):
+        workbench.mark_checked(conn, a, uid=stale)
+    with pytest.raises(LookupError):
+        workbench.set_cadence(conn, a, 30, (30,), uid=stale)
+    with pytest.raises(LookupError):
+        workbench.move(conn, b, "live", cap=3, uid=stale)
+    with pytest.raises(LookupError):
+        workbench.move(conn, b, "workbench", cap=1, swap_with=a, swap_uid=stale)
+    assert (status(conn, a), status(conn, b)) == ("workbench", "parked")
+    real = conn.execute("SELECT uid FROM projects WHERE id = ?", (a,)).fetchone()["uid"]
+    assert workbench.save_note(conn, a, "next_action", "glue", uid=real) == "glue"

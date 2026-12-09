@@ -83,8 +83,12 @@ def _group_key(label: str) -> str:
     return "-".join("".join(c if c.isalnum() else " " for c in label.lower()).split()) or "other"
 
 
-def set_pinned(conn: sqlite3.Connection, project_id: int, pinned: bool) -> None:
-    conn.execute("UPDATE projects SET pinned = ? WHERE id = ?", (int(pinned), project_id))
+def set_pinned(conn: sqlite3.Connection, project_id: int, pinned: bool, uid: str | None = None) -> None:
+    """With `uid`, only if the row still has it (its id may have been reused)."""
+    if uid is None:
+        conn.execute("UPDATE projects SET pinned = ? WHERE id = ?", (int(pinned), project_id))
+    else:
+        conn.execute("UPDATE projects SET pinned = ? WHERE id = ? AND uid = ?", (int(pinned), project_id, uid))
     conn.commit()
 
 
