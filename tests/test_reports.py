@@ -124,8 +124,14 @@ def test_parse_summary_reads_the_three_parts_through_markdown():
 
 
 def test_parse_summary_takes_the_last_block_and_fills_missing_parts():
-    text = "SUMMARY\nDone: old\nEND SUMMARY\nmore work\n```\nSUMMARY\nDone: new\n```\n"
+    text = "SUMMARY\nDone: old\nEND SUMMARY\nmore work\n```\nSUMMARY\nDone: new\nEND SUMMARY\n```\n"
     assert reports.parse_summary(text) == {"Done": "new", "Needs you": "", "Next": ""}
+
+
+def test_parse_summary_skips_a_block_cut_off_before_its_end():
+    text = "SUMMARY\nDone: whole\nEND SUMMARY\nSUMMARY\nDone: cut off\nand then the log"
+    assert reports.parse_summary(text)["Done"] == "whole"
+    assert reports.parse_summary("SUMMARY\nDone: cut off") is None
 
 
 def test_parse_summary_needs_a_block_with_labels():
@@ -161,13 +167,23 @@ def send(client):
                                                   "type": "code", "agent": "claude_code"})
 
 
-def test_detailed_style_asks_for_no_summary_and_shows_no_fold(summary_hub):
+def test_detailed_style_asks_for_no_summary_and_shows_the_full_page(summary_hub):
     send(summary_hub)
     assert "END SUMMARY" not in SummaryAgent.last_brief
-    page = summary_hub.get("/runs/1").text
-    assert "Run #1: Jump higher" in page
-    assert "Done</dt><dd>the jump is higher" in page     # an old-style run with a block still shows it
-    assert 'id="run-details"' in page
+    page = summary_hub.get("/runs/1").text     # the output has a block, but Detailed wins
+    assert "Run #1: Jump higher" in page and "<h2>Output</h2>" in page
+    assert "run-summary" not in page and 'id="run-details"' not in page
+
+
+def test_a_tool_run_never_gets_the_summary_layout(client, config, monkeypatch):
+    reports.save("style", "summary", config)
+    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(main, "tools", {"faketool": object()})
+    run = {"id": 1, "finished_at": "now", "command": "faketool x", "agent": "faketool",
+           "stdout": AGENT_REPLY, "project_path": "nowhere", "project_id": 1, "files_changed": "[]"}
+    monkeypatch.setattr(main, "get_run", lambda conn, run_id: run)
+    monkeypatch.setattr(main, "followed_by", lambda conn, run_id: [])
+    assert main._run_context(1)["summary"] is None
 
 
 def test_summary_style_asks_for_the_block_and_puts_it_on_top(summary_hub, config):

@@ -2744,10 +2744,14 @@ def _run_context(run_id: int) -> dict:
         brief = brief_file.read_text(encoding="utf-8")
     except OSError:
         brief = ""
+    is_tool = run["agent"] in tools or bool(run["command"])
+    summary = None      # R2: only in Summary style, only an agent's finished run
+    if run["finished_at"] is not None and not is_tool and reports.load(REPORTS_FILE).style == "summary":
+        summary = reports.parse_summary(run["stdout"])
     return {
         "run": run,
         "brief": brief,
-        "is_tool": run["agent"] in tools or bool(run["command"]),
+        "is_tool": is_tool,
         "files_changed": json.loads(run["files_changed"] or "[]"),
         "next_runs": next_runs,
         # Out of usage: send the same task to another agent (Dan, 2026-12-01).
@@ -2758,7 +2762,7 @@ def _run_context(run_id: int) -> dict:
         # Keep polling after this run ends while its pipeline starts the next step.
         "pipeline_running": pipeline.is_active(run["project_id"]),
         # R2: the agent's own Done / Needs you / Next, shown on top; the rest folds.
-        "summary": reports.parse_summary(run["stdout"]) if run["finished_at"] is not None else None,
+        "summary": summary,
     }
 
 

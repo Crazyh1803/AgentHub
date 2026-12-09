@@ -106,17 +106,20 @@ def with_summary(output_rules: str) -> str:
 
 
 def parse_summary(text: str | None) -> dict[str, str] | None:
-    """The last SUMMARY block in a run's output: {"Done", "Needs you", "Next"}
-    (a part the agent left out is ""), or None if there is none. Tolerates
-    markdown around the labels (bullets, bold, a heading)."""
+    """The last complete SUMMARY ... END SUMMARY block in a run's output:
+    {"Done", "Needs you", "Next"} (a part the agent left out is ""), or None
+    if there is none. A block cut off before END SUMMARY doesn't count.
+    Tolerates markdown around the labels (bullets, bold, a heading)."""
     lines = (text or "").splitlines()
     starts = [i for i, line in enumerate(lines) if _START.match(line.strip())]
     for start in reversed(starts):
         parts: dict[str, list[str]] = {}
         current = None
+        closed = False
         for line in lines[start + 1:]:
             stripped = line.strip()
             if _END.match(stripped):
+                closed = True
                 break
             if stripped.startswith("```"):
                 continue
@@ -126,6 +129,6 @@ def parse_summary(text: str | None) -> dict[str, str] | None:
                 parts[current] = [label.group(2).strip().strip("*").strip()]
             elif current and stripped:
                 parts[current].append(stripped)
-        if parts:
+        if parts and closed:
             return {name: " ".join(w for w in parts.get(name, []) if w) for name in LABELS.values()}
     return None

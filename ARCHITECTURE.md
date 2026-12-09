@@ -1001,12 +1001,13 @@ in `main.py` adds `reports.SUMMARY_RULE` to a single task's output rules (not
 Ollama's, which only writes text; plan steps come in R5). The agent ends its
 reply with a `SUMMARY` ... `END SUMMARY` block of `Done:`, `Needs you:` and
 `Next:` lines, so there is no extra call and nothing new is stored:
-`reports.parse_summary()` reads the last such block from the run's stdout
-when the page is drawn, through bullets, bold and a heading. When a finished
-run has one, `_run.html` shows it on top with a Reply button (the existing
+`reports.parse_summary()` reads the last complete block (one cut off before
+`END SUMMARY` doesn't count) from the run's stdout when the page is drawn,
+through bullets, bold and a heading. In Summary style, when an agent's
+finished run has one (never a tool run), `_run.html` shows it on top with a Reply button (the existing
 follow-up), and folds the rest of the page into `<details id="run-details">`.
-A run without one (a tool, an older run, an agent that left it out) keeps
-the page as it was.
+A run without one (a tool, an older run, an agent that left it out), and
+every run in Detailed style, keeps the page as it was.
 
 ### Printer (Moonraker) *(v0.3 step 6)*
 
