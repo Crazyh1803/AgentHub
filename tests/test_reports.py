@@ -64,6 +64,18 @@ def test_save_refuses_a_broken_file_and_leaves_it(tmp_path):
     with pytest.raises(ValueError, match="fix it by hand"):
         reports.save("ask_first", "when_unclear", path)
     assert path.read_text(encoding="utf-8") == "style: [unclosed\n"
+    with pytest.raises(ValueError, match="fix it by hand"):     # a default value too
+        reports.save("ask_first", "off", path)
+    assert path.read_text(encoding="utf-8") == "style: [unclosed\n"
+
+
+def test_the_settings_page_says_when_the_disk_refuses(client, tmp_path, monkeypatch):
+    def refuse(*args):
+        raise PermissionError(13, "Access is denied")
+    monkeypatch.setattr(main, "REPORTS_FILE", tmp_path / "reports.yaml")
+    monkeypatch.setattr(reports, "save", refuse)
+    answer = client.post("/settings/reports", data={"key": "style", "value": "summary"})
+    assert answer.status_code == 200 and "Not saved: Access is denied" in answer.text
 
 
 def test_the_settings_page_says_when_it_could_not_save(client, tmp_path, monkeypatch):

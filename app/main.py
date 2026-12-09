@@ -2260,6 +2260,8 @@ def set_reports(key: str = Form(""), value: str = Form("")) -> HTMLResponse:
         reports.save(key, value, REPORTS_FILE)
     except ValueError as exc:
         return HTMLResponse(f'<span class="error" role="alert">Not saved: {escape(str(exc))}</span>')
+    except OSError as exc:
+        return HTMLResponse(f'<span class="error" role="alert">Not saved: {escape(exc.strerror or str(exc))}</span>')
     return HTMLResponse('<span class="muted">Saved.</span>')
 
 

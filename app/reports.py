@@ -69,7 +69,12 @@ def save(key: str, value: str, path: Path = CONFIG_FILE) -> None:
         text, count = line.subn(f"{key}: {value}", text, count=1)
         if count == 0:
             text = text.rstrip("\n") + ("\n" if text else "") + f"{key}: {value}\n"
-        if getattr(_parse(text), key) != value:
+        try:
+            saved = yaml.safe_load(text)
+        except yaml.YAMLError:
+            saved = None
+        stored = saved.get(key) if isinstance(saved, dict) else None
+        if ("off" if stored is False else stored) != value:
             raise ValueError(f"{path.name} can't be read; fix it by hand, then try again.")
         temporary = path.with_name(path.name + ".tmp")
         temporary.write_text(text, encoding="utf-8", newline="")     # keep LF on Windows
