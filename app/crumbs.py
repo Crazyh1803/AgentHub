@@ -70,8 +70,8 @@ def run_text(run: Mapping, now: datetime | None = None) -> str:
         line += f"\nAsked: {_cut(asked, ASKED_CHARS)}"
     if questions:       # R6: answered on the run's page or from the phone
         line += "".join(f"\n{n}. {_cut(' '.join(q.split()), ASKED_CHARS)}" for n, q in enumerate(questions, 1))
-    elif run.get("exit_code") == 0:
-        line += summary_lines(reports.parse_summary(run.get("stdout")))
+    else:
+        line += summary_lines(reports.run_summary(run))
     return line
 
 

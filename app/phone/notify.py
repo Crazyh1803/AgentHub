@@ -59,7 +59,7 @@ def run_message(run: dict, folder: Path | None, base: str) -> tuple[str, str]:
     if run.get("exit_code") == 0:
         lines = [f"Run {run['id']} finished: {title}", project, f"Agent: {agent}",
                  f"Files changed: {_files(run.get('files_changed'))}",
-                 *_summary_lines(reports.parse_summary(run.get("stdout"))), run_link(base, run["id"])]
+                 *_summary_lines(reports.run_summary(run)), run_link(base, run["id"])]
         return RUN_DONE, _join(lines)
     lines = [f"Run {run['id']} failed (exit code {run.get('exit_code')}): {title}", project,
              f"Agent: {agent}", run_link(base, run["id"])]

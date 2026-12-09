@@ -689,9 +689,24 @@ def test_a_finished_run_s_phone_message_has_its_summary_made_safe(summary_style)
     assert "abc123def456" not in text and "hunter2" not in text
 
 
-def test_detailed_style_keeps_phone_messages_as_they_were():
+def test_detailed_style_keeps_phone_messages_as_they_were(summary_style):
+    summary_style.write_text("style: detailed\n", encoding="utf-8")
     _, text = notify.run_message(finished(SECRET_REPLY), None, "https://hub")
     assert "Done:" not in text and "abc123" not in text
+
+
+def test_redact_hides_json_credentials_and_authorization_headers():
+    assert reports.redact('{"password":"short-secret", "api_key": "k"}') ==         '{"password":[hidden], "api_key": [hidden]}'
+    assert reports.redact("Authorization: Bearer short-token") == "Authorization: [hidden] [hidden]"
+    assert reports.redact("curl -H 'Basic dXNlcjpwYXNz'") == "curl -H 'Basic [hidden]'"
+    assert reports.redact("the token generator works") == "the token generator works"
+
+
+def test_a_tool_run_s_log_never_reaches_the_phone_or_the_breadcrumb(summary_style):
+    tool = finished(SECRET_REPLY, agent="faketool", command="faketool --x")
+    _, text = notify.run_message(tool, None, "https://hub")
+    assert "Done:" not in text
+    assert "Done:" not in crumbs.run_text(tool, datetime(2026, 12, 9))
 
 
 def test_a_run_with_questions_tells_the_phone_and_asks_for_a_reply():
@@ -740,3 +755,17 @@ def test_answers_from_the_phone_start_the_answering_run(asking_hub, config, monk
     new_id, error = hub.answer(shown, 1, "1. level 2")
     assert (new_id, error) == (2, None) and "## Answers\n1. level 2" in AskingAgent.briefs[1]
     assert hub.answer(shown, 1, "1. level 3") == (2, None)          # sent again: the same run
+
+
+def test_a_settled_plan_s_event_carries_its_summary_to_phone_and_breadcrumb(plan_hub, config, settings,
+                                                                          monkeypatch):
+    reports.save("style", "summary", config)
+    monkeypatch.setattr(reports, "CONFIG_FILE", config)
+    seen = []
+    monkeypatch.setattr(plans.events, "emit", lambda event, **data: seen.append((event, data)))
+    plan_id, plan = run_plan(plan_hub, settings)
+    settled = [data for event, data in seen if event == "plan_settled"]
+    assert len(settled) == 1 and settled[0]["report"]["Needs you"] == "play it once"
+    _, text = notify.plan_message(settled[0], "https://hub")
+    assert "Needs you: play it once" in text
+    assert "Next: add a second enemy" in crumbs.plan_text(settled[0], datetime(2026, 12, 9))

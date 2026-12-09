@@ -265,9 +265,13 @@ _SECRETS = [
     (re.compile(r"-----BEGIN [A-Z ]+-----.*?(?:-----END [A-Z ]+-----|$)", re.DOTALL), HIDDEN),
     # Credentials in a URL: scheme://user:password@host
     (re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^\s/:@]+:[^\s/@]+@", re.IGNORECASE), rf"\1{HIDDEN}@"),
-    # name = value / name: value for names that hold secrets; the name stays.
-    (re.compile(r"(?i)\b((?:[a-z0-9]+[_-])*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key"
-                r"|private[_-]?key|client[_-]?secret|auth))\b(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|\S+)"), rf"\1\2{HIDDEN}"),
+    # An HTTP credential: "Authorization: Bearer <token>", "Basic <token>".
+    (re.compile(r"(?i)\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=-]{6,}"), rf"\1\2{HIDDEN}"),
+    # name = value / name: value for names that hold secrets, also quoted as in
+    # JSON ("password": "x"); the name stays.
+    (re.compile(r"(?i)([\"']?\b(?:[a-z0-9]+[_-])*(?:password|passwd|pwd|secret|token|api[_-]?key"
+                r"|access[_-]?key|private[_-]?key|client[_-]?secret|auth|authorization)\b[\"']?)"
+                r"(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|\S+)"), rf"\1\2{HIDDEN}"),
     # Well-known key formats.
     (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}"
                 r"|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
@@ -287,6 +291,14 @@ def redact(text: str) -> str:
         text = pattern.sub(replacement, text)
     return _OPAQUE.sub(lambda m: HIDDEN if re.search(r"[0-9]", m.group()) and re.search(r"[A-Za-z]", m.group())
                        else m.group(), text)
+
+
+def run_summary(run) -> dict[str, str] | None:
+    """A finished run's own SUMMARY block, for an agent's run only: a tool run
+    (it has a command) or a note never counts, whatever its log says."""
+    if run.get("command") or run.get("agent") == "note" or run.get("exit_code") != 0:
+        return None
+    return parse_summary(run.get("stdout"))
 
 
 def phone_line(text: str) -> str:

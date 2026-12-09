@@ -1085,12 +1085,14 @@ ended with exit code 0) and shows it above the plan with a Reply button.
 `report` (the summary run's Done / Needs you / Next, or None) to
 `plan_settled`. In Summary style (`reports.load()`, read at each use):
 - `app/phone/notify.py` adds the Done / Needs you / Next lines to a finished
-  run's message (from its own SUMMARY block) and to a settled plan's (from
+  run's message (from its own SUMMARY block, `reports.run_summary()`: an
+  agent's run only, never a tool run's log or a note) and to a settled plan's (from
   `report`). This is the one exception to "no agent text on the phone" (Dan
   chose it, with a guard): each line is one line, cut to
   `reports.PHONE_LINE_CHARS` (300) and passed through `reports.redact()`,
-  which replaces with `[hidden]` PEM blocks, credentials in URLs, values of
-  password/secret/token/key settings, well-known key formats (sk-, ghp_,
+  which replaces with `[hidden]` PEM blocks, credentials in URLs, `Bearer` /
+  `Basic` credentials, values of password/secret/token/key/authorization
+  settings (quoted keys too, as in JSON), well-known key formats (sk-, ghp_,
   xox, AKIA, AIza, glpat-, hf_, JWTs) and any 32+ character run mixing
   letters and digits. A guard, not a guarantee.
 - A run whose task status is `questions` (any style) sends "Run N has
@@ -1101,8 +1103,11 @@ ended with exit code 0) and shows it above the plan with a Reply button.
   questions" and lists them.
 
 **Answering from the phone** *(R6)*: `commands.QUESTIONS_MESSAGE` matches
-that message; a reply to it (any text, "yes" included) is `Command("answer")`.
-`Chat._answer()` checks the run and its project's uid, then shows "Answer
+that message; a reply to it (any text, "yes" or one starting with "/"
+included) is `Command("answer")`, with the message's Project line.
+`Chat._answer()` checks that the run still has that title, that project and
+status `questions` (a run id SQLite gave again would have to match all
+three) and its project's uid, then shows "Answer
 run N's questions and start it again?" with Start / Cancel, like every
 token-spending command. Start calls `Hub.answer(project, run_id, text)`:
 `phone_hub()`'s `answer()` calls `main.answer_run()`, the same function

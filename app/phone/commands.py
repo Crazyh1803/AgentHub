@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 OVERRIDE = re.compile(r"(?<!\S)(type|agent)=(\S+)")
 RUN_MESSAGE = re.compile(r"^Run (\d+) (?:finished|failed \(exit code -?\d+\)): (.*)$", re.M)
 QUESTIONS_MESSAGE = re.compile(r"^Run (\d+) has questions: (.*)$", re.M)     # R6
+PROJECT_LINE = re.compile(r"^Project: (.*)$", re.M)
 TITLE_CHARS = 80
 
 
@@ -64,16 +65,19 @@ class Command:
     overrides: dict = field(default_factory=dict)
     run_id: int | None = None       # followup, answer: the run replied to
     run_title: str = ""             # followup, answer: its title as the message gave it
+    project_name: str = ""          # answer: the project as the message gave it
 
 
 def parse(text: str, reply_to: str | None = None) -> Command | None:
     """A Command for a message, or None for plain chat. A reply to a "Run N
     finished/failed" message is a follow-up on run N."""
     text = (text or "").strip()
+    asked = QUESTIONS_MESSAGE.match(reply_to) if reply_to is not None else None
+    if asked and text:      # R6: the whole reply is the answers, even "/usr/bin" or "/help"
+        project = PROJECT_LINE.search(reply_to)
+        return Command("answer", text, "", {}, int(asked.group(1)), asked.group(2).strip(),
+                       project.group(1).strip() if project else "")
     if reply_to is not None and not text.startswith("/"):
-        asked = QUESTIONS_MESSAGE.match(reply_to)
-        if asked and text:          # R6: the whole reply is the answers
-            return Command("answer", text, "", {}, int(asked.group(1)), asked.group(2).strip())
         found = RUN_MESSAGE.match(reply_to)
         if found and text:
             first, _, rest = text.partition("\n")

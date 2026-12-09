@@ -187,8 +187,11 @@ class Chat:
     def _answer(self, command: Command) -> None:
         """R6: a reply to "Run N has questions" answers them, after Start."""
         run = self._hub.run(command.run_id)
-        if run is None or run["title"].strip() != command.run_title:
-            self._say(f"Run {command.run_id} is gone, so I can't answer it.")
+        # A run id SQLite gave again would also need the same title, project and questions.
+        if (run is None or run["title"].strip() != command.run_title
+                or (command.project_name and run.get("project_name") != command.project_name)
+                or run.get("task_status") != "questions"):
+            self._say(f"Run {command.run_id} is gone or no longer has questions, so I can't answer it.")
             return
         project = next((p for p in self._hub.projects() if p.id == run["project_id"]), None)
         if project is None or project.uid != run.get("project_uid"):

@@ -587,7 +587,8 @@ def test_answers_are_confirmed_then_sent(talk):
     client, fake, chat = talk
     answered = []
     fake.hub.run = lambda run_id: ({"id": 12, "title": "Add a menu", "project_id": 2, "project_uid": None,
-                                    "task_type": "docs"} if run_id == 12 else None)
+                                    "project_name": "Mediocrity", "task_type": "docs",
+                                    "task_status": "questions"} if run_id == 12 else None)
     fake.hub.answer = lambda project, run_id, text: answered.append((project.id, run_id, text)) or (31, None)
     say(chat, "yes", reply_to="Run 12 has questions: Add a menu")      # "yes" is an answer here
     text = client.sent[-1][1]
@@ -602,4 +603,20 @@ def test_answers_to_a_run_that_is_gone_start_nothing(talk):
     client, fake, chat = talk
     fake.hub.answer = lambda *args: pytest.fail("must not answer")
     say(chat, "1. x", reply_to="Run 77 has questions: Gone")
-    assert client.sent[-1][1] == "Run 77 is gone, so I can't answer it."
+    assert client.sent[-1][1] == "Run 77 is gone or no longer has questions, so I can't answer it."
+
+
+def test_a_reply_starting_with_a_slash_is_still_answers():
+    command = parse("/usr/local/bin is fine", "Run 12 has questions: Add a menu\nProject: Mediocrity")
+    assert (command.name, command.words, command.project_name) ==         ("answer", "/usr/local/bin is fine", "Mediocrity")
+
+
+def test_answers_to_a_run_that_no_longer_matches_start_nothing(talk):
+    client, fake, chat = talk
+    fake.hub.answer = lambda *args: pytest.fail("must not answer")
+    for changed in ({"task_status": "done"}, {"project_name": "Elsewhere"}):
+        fake.hub.run = lambda run_id, changed=changed: {"id": 12, "title": "Add a menu", "project_id": 2,
+                                                        "project_uid": None, "project_name": "Mediocrity",
+                                                        "task_status": "questions"} | changed
+        say(chat, "1. x", reply_to="Run 12 has questions: Add a menu\nProject: Mediocrity")
+        assert client.sent[-1][1].startswith("Run 12 is gone or no longer has questions")
