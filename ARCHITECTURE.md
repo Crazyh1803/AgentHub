@@ -2101,8 +2101,10 @@ When things reload:
 - Board moves answer with `HX-Trigger: parking-changed`, and the Squirrel
   bar with `squirrel-saved, parking-changed`; the bar listens for both.
 - The 10-second refresh skips while any card is open, so a note being typed
-  is never replaced. No refresh runs while a note is still saving, and a
-  card's moves queue behind its note saves (`hx-sync`).
+  is never replaced. `sidebar.js` holds back any new bar (poll, event or
+  pin) while a note in the bar has focus or is saving, and asks for it
+  again once the note is left and saved. A card's moves queue behind its
+  note saves (`hx-sync`).
 - A swap whose other project was deleted answers an error in the card,
   not a 404.
 

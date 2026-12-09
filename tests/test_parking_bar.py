@@ -113,7 +113,7 @@ def test_bar_waits_for_note_saves(client, settings):
     # Moves queue behind the card's note saves; the bar never reloads mid-save.
     assert card.count('hx-sync="closest .side-project:queue all"') == 2 + 3
     bar = client.get("/sidebar").text
-    assert bar.count("[!document.querySelector('#sidebar .note .htmx-request')]") == 2
+    assert "projects-changed from:body, parking-changed from:body" in bar   # sidebar.js holds swaps
     assert 'hx-trigger="toggle[target.open] from:closest details"' in bar
 
 
