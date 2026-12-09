@@ -32,7 +32,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
-from app import crumbs, discover, opener, scanner, uid_paths, watch, workbench
+from app import chat, crumbs, discover, opener, scanner, uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -2776,13 +2776,16 @@ def _run_context(run_id: int) -> dict:
         brief = brief_file.read_text(encoding="utf-8")
     except OSError:
         brief = ""
-    is_tool = run["agent"] in tools or bool(run["command"])
+    is_tool = _is_tool(run)
+    style = reports.load(REPORTS_FILE).style
     summary = questions = None      # R2, R3: only an agent's finished run
     if run["finished_at"] is not None and not is_tool:
         if run["task_status"] == QUESTIONS:     # set only when the hub let it ask, and it did
             questions = reports.parse_questions(run["stdout"])
-        if questions is None and reports.load(REPORTS_FILE).style == "summary":
+        if questions is None and style == "summary":
             summary = reports.parse_summary(run["stdout"])
+    with closing(connect(settings.db_path)) as conn:      # C1: the thread as a chat
+        turns, earlier = chat.thread(conn, run_id, style, _is_tool)
     return {
         "run": run,
         "brief": brief,
@@ -2802,7 +2805,51 @@ def _run_context(run_id: int) -> dict:
         # R4: answering plans again. None: no brief to tell by.
         "is_planner": brief.startswith(planner.HEADING) if brief else None,
         "answered_by": answered_by,
+        "turns": turns,
+        "earlier": earlier,
     }
+
+
+def _is_tool(run) -> bool:
+    """A run the hub did with a tool, not an agent."""
+    return run["agent"] in tools or bool(run["command"])
+
+
+@app.post("/runs/{run_id}/reply", response_class=HTMLResponse)
+def reply(background: BackgroundTasks, run_id: int, message: str = Form(""),
+          project: str = Form("")) -> Response:
+    """The run page's chat bar (C1): the answers if the run asked, else a
+    follow-up started at once. `project` is the page's project uid."""
+    new_id, error = reply_run(background, run_id, project, message)
+    if new_id is None:
+        return HTMLResponse(escape(error))
+    return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
+
+
+def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[int | None, str | None]:
+    """Reply to a run: answer its questions (`answer_run()`), or start a
+    follow-up with the same agent and model (auto if it is resting or was a
+    tool), `message` as its request. (run id, None) or (None, why not)."""
+    if not message.strip():
+        return None, "Write a message first."
+    context = _run_context(run_id)
+    run = context["run"]
+    if project_uid != run["project_uid"]:       # a run id SQLite gave to another project's run
+        return None, "This page is out of date: open the run again."
+    if context["questions"]:
+        return answer_run(background, run_id, project_uid, message)
+    if run["finished_at"] is None:
+        return None, "This run is still going: wait for it to finish."
+    with closing(connect(settings.db_path)) as conn:
+        row = _project_or_404(conn, run["project_id"])
+    if row["uid"] != project_uid:
+        return None, "This page is out of date: open the run again."
+    agent = AUTO if context["is_tool"] or run["agent"] in limits.resting() else run["agent"]
+    model = run["model"] if agent != AUTO and run["model"] in model_choices(agent, CAPABILITIES_FILE) else ""
+    form = task_form("Follow-up: " + run["title"].removeprefix("Follow-up: "), message.strip(),
+                     run["task_type"], agent, model, str(run_id))
+    new_id, plan = _start_task(background, row, form)
+    return new_id, plan["error"]
 
 
 _answering = threading.Lock()   # one answer per question run, even sent twice

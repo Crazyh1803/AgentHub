@@ -72,6 +72,7 @@ agent-hub/
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
     quality.py       # (added, v0.4 step 6b) the speed/quality setting
     reports.py       # (added, R1) report style and Ask first
+    chat.py          # (added, C1) a run's follow-up thread as chat turns
     play.py          # (added, v0.4 W3) which project files the Play button may serve
     launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
@@ -185,6 +186,7 @@ agent-hub/
     autoclose.js     # (added) reports page open/close to the server
     sidebar.js       # (added) collapses the sidebar; remembered in the browser
     dialogs.js       # (added) opens the pop-up forms (<dialog>)
+    chat.js          # (added, C1) the run page's chat bar: Enter sends, the box grows
     tabs.js          # (added, v0.4 L4) [data-tabs] groups; data-remember keeps the last tab
     nudge.js         # (added, 2026-12-03) the task form's tool hint buttons
     gitpanel.js      # (added, GH6 finding) the Git panel: nothing redraws it while an action waits
@@ -1113,6 +1115,25 @@ token-spending command. Start calls `Hub.answer(project, run_id, text)`:
 `phone_hub()`'s `answer()` calls `main.answer_run()`, the same function
 behind `POST /runs/<id>/answer`, so the phone gets the same checks, asks-once
 rule and "already answered" result.
+
+**The run page as a chat** *(C1, Dan 2026-12-09; `.ai/plans/chat-view.md`)*:
+`app/chat.py` `thread(conn, run_id, style, is_tool)` walks `tasks.follows_run_id`
+back within one project (at most `MAX_TURNS` = 20; the page links to the
+earlier part) and makes each run a `Turn`: a "you" bubble (the task's
+description or title, or, for a run that answers another (`runs.answers`), just
+the text under `## Answers`) and an agent bubble (working…, its questions, its
+SUMMARY in Summary style, else its whole output; failures and changed files
+noted; a planner run links its plan). `_run.html` shows the thread first in both
+styles, then the usage-limit retry, then the chat bar; the run's record (and
+its output, when the bubble shows a summary or questions) folds under
+"Details". The bar (`web/chat.js`: Enter sends, Shift+Enter is a new line, the
+box grows) posts to `POST /runs/<id>/reply` (`message`, `project` uid):
+`main.reply_run()` answers waiting questions through `answer_run()`, else
+starts a follow-up at once: title "Follow-up: <title>", the message as its
+description, same type, agent and model (auto, so routing picks, if the agent
+is resting or the run was a tool). The bar is hidden while the run or its
+pipeline is going (the poll would wipe what you type) and once questions are
+answered; a run that has later turns says where the conversation goes on.
 
 ### Printer (Moonraker) *(v0.3 step 6)*
 

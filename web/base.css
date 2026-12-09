@@ -1322,6 +1322,107 @@ form.git-new {
   margin-top: 0.35rem;
 }
 
+/* C1: a run's thread as a chat. */
+.chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bubble {
+  max-width: min(46rem, 90%);
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+
+.bubble.you {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+}
+
+.bubble.agent {
+  align-self: flex-start;
+  border: 1px solid color-mix(in srgb, var(--muted) 45%, transparent);
+  background: var(--bg);
+}
+
+.bubble.failed-turn {
+  border-color: var(--accent);
+}
+
+.bubble .who {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+.bubble .said {
+  white-space: pre-wrap;
+}
+
+.bubble p:last-child,
+.bubble ol:last-child,
+.bubble dl:last-child {
+  margin-bottom: 0;
+}
+
+.chat-summary dt {
+  font-weight: 600;
+}
+
+.chat-summary dd {
+  margin: 0 0 0.5rem;
+}
+
+.chat-output {
+  max-height: 24rem;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  white-space: pre-wrap;
+}
+
+.chat-bar {
+  display: flex;
+  max-width: none;
+  align-items: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border: 1px solid var(--muted);
+  border-radius: calc(var(--radius) * 1.5);
+  background: var(--bg);
+}
+
+.chat-bar:focus-within {
+  border-color: var(--accent);
+}
+
+.chat-bar textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 1.5rem;
+  max-height: 14rem;
+  padding: 0.25rem 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  resize: none;
+}
+
+.chat-hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.85em;
+}
+
 /* Phones (PA3): one column, content first, the projects list behind the
    header's menu button, and wide things scroll in their own box instead of
    the page. Layout only: colours still come from the theme. */
