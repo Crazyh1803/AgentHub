@@ -3487,7 +3487,9 @@ def _prepare_qwen_step(step: dict, folder: Path, assets):
 
 def _plan_page_context(project, plan_id: int) -> dict:
     """The plan page: its steps, what each will cost, and what can be done."""
-    plan = _plan_or_404(project, plan_id)
+    plan, summarizing = plans.read_summarizing(Path(project["path"]), plan_id, project["id"])
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Plan not found")
     settings_quality = quality.load(QUALITY_FILE)
     position = settings_quality.pick(plan.get("quality"))
     costs = {}
@@ -3539,7 +3541,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "plan": plan,
         "summary": summary,
         # Settled, its summary still being written (and not left over from a restart).
-        "summarizing": bool(plan.get("summarizing")) and plans.is_active(project["id"]),
+        "summarizing": summarizing,
         "costs": costs,
         "installs": _install_offers(plan),
         "declined": plan.get("declined", []),

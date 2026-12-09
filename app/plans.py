@@ -64,6 +64,15 @@ def plan_path(folder: Path, plan_id: int) -> Path:
     return folder / "runs" / f"{plan_id}-plan.json"
 
 
+def read_summarizing(folder: Path, plan_id: int, project_id: int) -> tuple[dict | None, bool]:
+    """The plan and whether its summary is still being written (R5), read
+    together under the lock, so a page never sees the plan from before the
+    summary was saved and the project's claim from after."""
+    with _lock:
+        plan = read_plan(folder, plan_id, project_id)
+        return plan, bool(plan and plan.get("summarizing")) and project_id in _active
+
+
 def read_plan(folder: Path, plan_id: int, project_id: int | None = None) -> dict | None:
     """The plan, or None. A plan left `running` by a hub restart (its project
     is not active) reads as `attention`, its running step as failed."""

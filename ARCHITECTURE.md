@@ -1065,9 +1065,10 @@ polling ("writing its summary…") while that is set and the project is still
 claimed (`plans.is_active()`), so a restart mid-summary never polls forever.
 Running or retrying a plan drops `summary_run` and `summarizing`.
 `main._summarize_plan()` returns None in Detailed style or with no agent
-that has `read_only_args` (Claude Code: `--restricted --strict-mcp-config
---tools ""`; Codex: `--sandbox read-only`; others: none), since the steps'
-output is in its brief. Otherwise it runs that agent with those args only
+that has `read_only_args` (only Claude Code: `--restricted
+--strict-mcp-config --tools ""`, no tools and no MCP servers; Codex's
+read-only sandbox still loads its configured MCP servers, so it has none),
+since the steps' output is in its brief. Otherwise it runs that agent with those args only
 (no agent tools, no access grants), routes a `docs` step, uses the planner's model
 (`planner.yaml` `models`), and runs a task "Plan <id>: summary" following the
 plan's last run, whose brief (`reports.plan_summary_brief()`) lists each step

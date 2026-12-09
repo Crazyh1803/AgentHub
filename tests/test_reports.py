@@ -636,6 +636,13 @@ def test_the_plan_page_polls_while_its_summary_is_written(plan_hub, settings, mo
     plans.write_plan(folder, plan_id, plan)
     page = plan_hub.get(f"/projects/1/plans/{plan_id}").text      # the hub restarted mid-summary
     assert "writing its summary" not in page and f"plans/{plan_id}/status" not in page
-    monkeypatch.setattr(plans, "is_active", lambda project_id: True)
+    monkeypatch.setattr(plans, "_active", {1})       # the summary is being written
     page = plan_hub.get(f"/projects/1/plans/{plan_id}").text
     assert "writing its summary" in page and 'hx-trigger="every 2s"' in page
+
+
+def test_read_only_runs_have_no_tools_and_no_mcp_servers():
+    from app.adapters.claude_code import ClaudeCode
+    from app.adapters.codex import Codex
+    assert ClaudeCode.read_only_args[-2:] == ["--tools", ""] and "--strict-mcp-config" in ClaudeCode.read_only_args
+    assert Codex.read_only_args is None         # its read-only sandbox still loads MCP servers
