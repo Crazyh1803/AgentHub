@@ -1,0 +1,63 @@
+"""Report style and Ask first (R1)."""
+
+import pytest
+
+from app import main, reports
+
+CONFIG = """\
+# keep me
+style: detailed   # a comment that stays
+ask_first: off
+"""
+
+
+@pytest.fixture
+def config(tmp_path):
+    path = tmp_path / "reports.yaml"
+    path.write_text(CONFIG, encoding="utf-8")
+    return path
+
+
+def test_defaults_for_a_missing_broken_or_odd_file(tmp_path):
+    assert reports.load(tmp_path / "nope.yaml") == reports.Reports("detailed", "off")
+    broken = tmp_path / "broken.yaml"
+    broken.write_text("style: [unclosed", encoding="utf-8")
+    assert reports.load(broken) == reports.Reports("detailed", "off")
+    odd = tmp_path / "odd.yaml"
+    odd.write_text("style: loud\nask_first: always\n", encoding="utf-8")
+    assert reports.load(odd) == reports.Reports("detailed", "off")
+
+
+def test_a_bare_off_reads_as_off(config):
+    assert reports.load(config).ask_first == "off"
+
+
+def test_save_keeps_comments_and_other_lines(config):
+    reports.save("style", "summary", config)
+    reports.save("ask_first", "when_unclear", config)
+    text = config.read_text(encoding="utf-8")
+    assert text == "# keep me\nstyle: summary   # a comment that stays\nask_first: when_unclear\n"
+    assert reports.load(config) == reports.Reports("summary", "when_unclear")
+
+
+def test_save_adds_a_missing_line_and_refuses_unknowns(tmp_path):
+    path = tmp_path / "reports.yaml"
+    reports.save("ask_first", "when_unclear", path)
+    assert reports.load(path).ask_first == "when_unclear"
+    with pytest.raises(ValueError):
+        reports.save("style", "loud", path)
+    with pytest.raises(ValueError):
+        reports.save("colour", "summary", path)
+
+
+def test_the_settings_page_saves_both(client, config, monkeypatch):
+    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    page = client.get("/settings").text
+    assert 'hx-post="/settings/reports"' in page
+    assert client.post("/settings/reports", data={"key": "style", "value": "summary"}).status_code == 200
+    assert client.post("/settings/reports", data={"key": "ask_first", "value": "when_unclear"}).status_code == 200
+    assert reports.load(config) == reports.Reports("summary", "when_unclear")
+    assert client.post("/settings/reports", data={"key": "style", "value": "loud"}).status_code == 400
+    page = client.get("/settings").text
+    assert '<option value="summary" selected>' in page
+    assert '<option value="when_unclear" selected>' in page

@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
+from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
 from app import crumbs, discover, opener, scanner, uid_paths, watch, workbench
 from app.phone import bot as phone_bot
@@ -89,6 +89,7 @@ TYPES_DIR = ROOT / "types"
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
 ROUTING_FILE = ROOT / "config" / "routing.yaml"
 QUALITY_FILE = quality.CONFIG_FILE      # v0.4 step 6b
+REPORTS_FILE = reports.CONFIG_FILE      # R1
 PLAN_THREAD_RUNS = 2    # an agent step of a plan sees the plan's last two runs
 THREAD_RUNS = 3     # how many earlier runs a follow-up's brief includes
 
@@ -2142,7 +2143,7 @@ def settings_page(request: Request, tab: str = "general", project: str = "",
     if tab == "tools":
         context |= _inventory_context()
     if tab == "general":
-        context |= _scan_roots_context()
+        context |= _scan_roots_context() | {"reports": reports.load(REPORTS_FILE)}
     if tab == "project" and not row["watch_only"]:
         context |= _agent_tools_context(row)
         context["standing"] = is_standing(load_types(TYPES_DIR).get(row["type"]))
@@ -2248,6 +2249,16 @@ def set_quality(position: str = Form("")) -> Response:
         raise HTTPException(status_code=400, detail="Unknown quality position")
     quality.save_default(position, QUALITY_FILE)
     return Response(status_code=204)
+
+
+@app.post("/settings/reports", response_class=HTMLResponse)
+def set_reports(key: str = Form(""), value: str = Form("")) -> HTMLResponse:
+    """Save Report style or Ask first (R1) from Settings > General."""
+    try:
+        reports.save(key, value, REPORTS_FILE)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Unknown report setting")
+    return HTMLResponse('<span class="muted">Saved.</span>')
 
 
 @app.post("/window/open")

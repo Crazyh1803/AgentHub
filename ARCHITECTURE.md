@@ -71,6 +71,7 @@ agent-hub/
     research.py      # (added, 2026-12-04, G4) the web-research run's brief and its locked-down Claude Code
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
     quality.py       # (added, v0.4 step 6b) the speed/quality setting
+    reports.py       # (added, R1) report style and Ask first
     play.py          # (added, v0.4 W3) which project files the Play button may serve
     launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
@@ -135,6 +136,7 @@ agent-hub/
     gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
+    reports.yaml     # (added, R1) style: detailed|summary, ask_first: off|when_unclear
     workbench.yaml   # (added, W1 2026-12-08) how many projects the Workbench holds (cap); W3: check-in intervals offered; W5: scan_roots
     access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
     recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
@@ -152,6 +154,7 @@ agent-hub/
       _squirrel.html, _checkin.html           # (added, W2/W3) the Squirrel bar, a Live card's check-in
       _folder_health.html                     # (added, W4) a card's folder line and open-in buttons
       _discover.html, _scan_roots.html, _watch_only.html  # (added, W5) the drawer, Settings' roots, a watched folder's page
+      _reports.html    # (added, R1) Settings > General: Report style and Ask first
       project.html   # one project: title bar, What next? (plan or task), tabs Plans/Run log/Assets (L4)/Git (GH1)
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
@@ -975,6 +978,23 @@ position has `models` (agent -> model) and `tools` (tool -> parameters).
 - Shipped values: res 512/1024/1536, tris 2000/5000/15000, tex
   512/1024/2048, sprite size 64/128/256; Claude Code haiku/sonnet/opus.
   Only res 1024 and tris 5000 / tex 1024 have been tried for real.
+
+### Reports and questions *(R1, Dan 2026-12-09)*
+
+`app/reports.py`, `config/reports.yaml` (read at each use), from
+`.ai/plans/conversational-reports.md`. Two values, changed in Settings >
+General (`_reports.html`, `POST /settings/reports` with `key` and `value`;
+comments kept, written beside the file and swapped in):
+- `style`: `detailed` (default, the run page as it was) or `summary` (the
+  agent's own note, *Done* / *Needs you* / *Next*, on top, the details
+  folded underneath; a plan gets one note when it settles).
+- `ask_first`: `off` (default) or `when_unclear` (before a task or a plan's
+  planner run, an agent may answer with at most 3 questions instead of
+  starting; a plan's steps never ask).
+
+A missing or unknown value is the default; a bare YAML `off` (read as
+false) is `off`. R1 only stores the choice: R2-R6 make runs, plans, the
+phone and the breadcrumb follow it.
 
 ### Printer (Moonraker) *(v0.3 step 6)*
 
