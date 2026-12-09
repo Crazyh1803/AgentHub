@@ -81,6 +81,7 @@ agent-hub/
     opener.py        # (added, W4) open a project's folder in Files, VS Code or a terminal
     watch.py         # (added, W5) watch-only projects: add, Make it a hub project, the POST guard
     discover.py      # (added, W5) the Discover drawer: folders under the scan roots, unmapped GitHub repos
+    uid_paths.py     # (added, 2026-12-09) project links name the uid; turns it into the id before routing
     gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
     gitops.py        # (added, GH1) local git for the Git panel: branches, merge into main (GH2)
     github.py        # (added, GH3) GitHub through gh: link or create the repo, push, pull, secret guard
@@ -145,7 +146,8 @@ agent-hub/
       base.html      # the page shell every page extends
       index.html     # home page: the workbench board (W1), the add-project forms, then recent runs
       _workbench.html, _workbench_notes.html  # (added, W1) the board and a card's notes
-      _parking_ideas.html, _next_line.html    # (added, W2/W1) the Parking lot's ideas, a collapsed card's Next line
+      _parking_ideas.html, _next_line.html    # (added, W2/W1) the open ideas (under Ideas in the bar since B1), a collapsed card's Next line
+      _bar_item.html, _bar_card.html, _bar_swap.html  # (added, B1) a project in the bar, its opened card, the swap question
       _squirrel.html, _checkin.html           # (added, W2/W3) the Squirrel bar, a Live card's check-in
       _folder_health.html                     # (added, W4) a card's folder line and open-in buttons
       _discover.html, _scan_roots.html, _watch_only.html  # (added, W5) the drawer, Settings' roots, a watched folder's page
@@ -171,7 +173,7 @@ agent-hub/
       _run.html      # the run's details; reloads itself every 2 s while running
       _run_status.html # running / done / failed text
       _usage.html    # (added, v0.2) usage strip under the header, with the gauge data
-      _sidebar.html  # (added) projects sidebar on every page; htmx refreshes it
+      _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
     gauges/          # (added, v0.2) gauge styles: gauges.js (loader), dial.js, terminal.js
     vendor/
       htmx.min.js    # (added) htmx 2.0.4, vendored, no build step
@@ -1915,6 +1917,25 @@ address; `main.hub_url()` returns the value in memory, and saving it needs
 no restart. `app/phone/links.py` builds page links from it and returns None
 when it is empty.
 
+**Project links by uid (2026-12-09).** SQLite may give a deleted project's
+id to the next new one; the uid never is. So every project link a page,
+redirect or phone message writes is `/projects/<uid>[/...]`, and
+`app/uid_paths.py`, ASGI middleware outside `watch.Guard`, rewrites it to
+`/projects/<id>[/...]` before routing: the routes keep `project_id: int`.
+A segment FastAPI would read as an int (`5`, `+5`, `5.0`) is refused (404),
+so an old link can't reach a project that took its id; an unknown uid is
+404 too. Literal routes (`POST /projects`, `/projects/import`) pass
+untouched. The asked uid is kept in `uid_paths.asked_uid` (a ContextVar)
+and `_project_or_404()` refuses a row without it, so a project deleted and
+its id reused between the lookup and the route is not acted on. A redirect
+Starlette builds from the rewritten path (trailing slash) is turned back to
+the uid. Forms that name another project (the board's swap choice, Send to
+project's target) and Settings' `?project=` send the uid too; only the
+sidebar's `?current=` highlight still uses the id. Tests: the
+`client` fixture (`UidClient` in `conftest.py`) turns `/projects/<id>` into
+the uid so route tests stay readable, `conftest.link(id)` is a project's
+link as pages write it, and `tests/test_uid_paths.py` uses a plain client.
+
 **Same-origin check (PA2).** `app/same_origin.py` is ASGI middleware with
 two checks, before any route runs:
 - **Host:** any request whose Host is not a loopback name (any port) or
@@ -2045,6 +2066,54 @@ beside the content (above it in windows narrower than 48rem).
 - The collapse button shrinks it to a strip of initials and dots. The choice
   is a class on `<html>`, kept in the browser's `localStorage` (not the
   database); `base.html` applies it before the page draws.
+
+### The bar is the Parking lot *(B1, Dan 2026-12-09)*
+
+The sidebar is now the Parking lot; the board keeps only Workbench and Live
+(`workbench.ON_BOARD`). `workbench.bar()` sorts the sidebar's rows (which
+now carry `status`):
+
+- Standing projects (Ideas, Sketchbook) first, with no group heading.
+- Parked projects, grouped by type exactly as above (`sidebar_groups()`).
+- On ice, one last group (key `on-ice`, closable like the others).
+- Workbench and Live projects are not in the bar.
+
+Each project still looks as before. Its name is the `<summary>` of a
+`<details class="side-project">`; each opening loads `GET /projects/<uid>/bar`
+(`_bar_card.html`) fresh, so a failed load is tried again:
+
+- First an **Open project** link.
+- Then the card's notes (`_workbench_notes.html` with `sync` = `closest
+  .side-project` and `note_ids` = `bar-`, since there is no `#workbench`).
+- Then the folder line and the move buttons.
+- The Ideas project opens into its newest open ideas (`PARKING_IDEAS`); the
+  Sketchbook opens into its link alone.
+
+Moves from the bar post `place=bar` to `POST /projects/<uid>/bucket`:
+
+- Success answers empty with `HX-Trigger: projects-changed`, so the bar and
+  the board both reload.
+- A full Workbench answers `_bar_swap.html` into the card's result line.
+- A refused move answers its error there too.
+
+When things reload:
+
+- Board moves answer with `HX-Trigger: parking-changed`, and the Squirrel
+  bar with `squirrel-saved, parking-changed`; the bar listens for both.
+- The 10-second refresh skips while any card is open, so a note being typed
+  is never replaced. `sidebar.js` holds back any new bar (poll, event or
+  pin) while a note in the bar has focus or is saving, and asks for it
+  again once the note is left and saved. A card's moves queue behind its
+  note saves (`hx-sync`).
+- A swap whose other project was deleted answers an error in the card,
+  not a 404.
+
+How the bar is drawn:
+
+- It widens to `--sidebar-open-width` (default 20rem) while a card is open.
+- Opening a project from the collapsed strip shows the bar in full without
+  changing the saved choice.
+- The phone menu button reads "Parking lot".
 
 *(added)* (Since W1 the home page opens with the Workbench board; see that
 section. What follows is below it.) With the sidebar listing the projects, the home page no longer has

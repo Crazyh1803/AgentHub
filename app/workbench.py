@@ -20,13 +20,14 @@ from pathlib import Path
 
 import yaml
 
-from app.projects import is_standing
+from app.projects import is_standing, sidebar_groups
 from app.settings import ROOT
 
 CONFIG_FILE = ROOT / "config" / "workbench.yaml"
 
-# (key stored in projects.status, label). The board shows them in this order.
-# Parked is the Parking lot: it also lists open ideas (W2, main.py).
+# (key stored in projects.status, label), in this order on a card's move buttons.
+# The board shows Workbench and Live (ON_BOARD); Parked and On ice live in
+# the project bar on the left (B1, bar() below), which also holds the ideas.
 BUCKETS = (
     ("workbench", "Workbench"),
     ("parked", "Parking lot"),
@@ -37,6 +38,9 @@ KEYS = tuple(key for key, _ in BUCKETS)
 LABELS = dict(BUCKETS)
 WORKBENCH = "workbench"
 UNSORTED = "parked"        # where a project with any other status shows
+ICE = "ice"
+ON_BOARD = ("workbench", "live")
+ICE_GROUP = {"key": "on-ice", "label": "On ice"}
 
 DEFAULT_CAP = 3
 NOTE_LIMITS = {"next_action": 200, "breadcrumb": 2000}
@@ -101,25 +105,34 @@ def due(check_days: int | None, checked_at: str | None, now: datetime) -> dict |
     return {"state": state, "days_left": check_days - elapsed, "never": False}
 
 
+def _row(project_id: int, uid: str | None) -> tuple[str, tuple]:
+    """WHERE for one project: with `uid`, only if the row still has it (a
+    project deleted and its id given to a new one is not found)."""
+    return ("id = ? AND uid = ?", (project_id, uid)) if uid is not None else ("id = ?", (project_id,))
+
+
 def set_cadence(conn: sqlite3.Connection, project_id: int, days: int | None,
-                cadences: tuple[int, ...], now: datetime | None = None) -> None:
+                cadences: tuple[int, ...], now: datetime | None = None, uid: str | None = None) -> None:
     """Give a project a check-in interval (one of `cadences`), or none. The
     first interval starts the clock now, so a new one is not overdue at once."""
     if days is not None and days not in cadences:
         raise ValueError("Pick one of the intervals offered.")
     start = None if days is None else _stamp(now or _now())     # clearing starts no clock
+    where, args = _row(project_id, uid)
     cursor = conn.execute(
-        "UPDATE projects SET check_days = ?, checked_at = COALESCE(checked_at, ?) WHERE id = ?",
-        (days, start, project_id))
+        f"UPDATE projects SET check_days = ?, checked_at = COALESCE(checked_at, ?) WHERE {where}",
+        (days, start, *args))
     if cursor.rowcount == 0:
         raise LookupError("Project not found")
     conn.commit()
 
 
-def mark_checked(conn: sqlite3.Connection, project_id: int, now: datetime | None = None) -> None:
+def mark_checked(conn: sqlite3.Connection, project_id: int, now: datetime | None = None,
+                 uid: str | None = None) -> None:
     """Checked today: the interval starts again."""
-    cursor = conn.execute("UPDATE projects SET checked_at = ? WHERE id = ?",
-                          (_stamp(now or _now()), project_id))
+    where, args = _row(project_id, uid)
+    cursor = conn.execute(f"UPDATE projects SET checked_at = ? WHERE {where}",
+                          (_stamp(now or _now()), *args))
     if cursor.rowcount == 0:
         raise LookupError("Project not found")
     conn.commit()
@@ -138,7 +151,7 @@ def board(conn: sqlite3.Connection, types: dict[str, dict],
     now = now or _now()
     rows = conn.execute(
         """
-        SELECT p.id, p.name, p.type, p.status, p.next_action, p.breadcrumb,
+        SELECT p.id, p.uid, p.name, p.type, p.status, p.next_action, p.breadcrumb,
                p.check_days, p.checked_at, p.watch_only,
                (SELECT t.status FROM tasks t WHERE t.project_id = p.id
                 ORDER BY t.id DESC LIMIT 1) AS state,
@@ -160,24 +173,45 @@ def board(conn: sqlite3.Connection, types: dict[str, dict],
     return list(columns.values())
 
 
+def bar(rows, types: dict[str, dict]) -> dict:
+    """The project bar (B1, Dan 2026-12-09): the Parking lot. `rows` come
+    from sidebar_projects(). Standing projects (Ideas, Sketchbook) sit on
+    top; Parked projects are grouped by type as before; On ice is one last
+    group. Workbench and Live projects are on the board, not here."""
+    standing, parked, ice = [], [], []
+    for row in rows:
+        if is_standing(types.get(row["type"])):
+            standing.append(row)
+        elif bucket_of(row["status"]) == UNSORTED:
+            parked.append(row)
+        elif row["status"] == ICE:
+            ice.append(row)
+    groups = sidebar_groups(parked, types)
+    if ice:
+        groups.append(ICE_GROUP | {"items": ice})
+    return {"standing": standing, "groups": groups}
+
+
 def on_workbench(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
-        "SELECT id, name FROM projects WHERE status = ? ORDER BY name", (WORKBENCH,)
+        "SELECT id, uid, name FROM projects WHERE status = ? ORDER BY name", (WORKBENCH,)
     ).fetchall()
 
 
 def move(conn: sqlite3.Connection, project_id: int, bucket: str, cap: int,
-         swap_with: int | None = None) -> None:
+         swap_with: int | None = None, uid: str | None = None, swap_uid: str | None = None) -> None:
     """Put a project in `bucket`. Moving onto a full Workbench raises
     WorkbenchFull unless `swap_with` names a Workbench project, which then
-    takes the moving project's old place."""
+    takes the moving project's old place. With `uid` / `swap_uid`, each row
+    must still have it, checked inside the transaction."""
     if bucket not in KEYS:
         raise ValueError(f"Not a bucket: {bucket}")
     if conn.in_transaction:
         conn.commit()
     conn.execute("BEGIN IMMEDIATE")      # no other move reads the same free slot
     try:
-        row = conn.execute("SELECT status FROM projects WHERE id = ?", (project_id,)).fetchone()
+        where, args = _row(project_id, uid)
+        row = conn.execute(f"SELECT status FROM projects WHERE {where}", args).fetchone()
         if row is None:
             raise LookupError("Project not found")
         old = bucket_of(row["status"])
@@ -187,6 +221,9 @@ def move(conn: sqlite3.Connection, project_id: int, bucket: str, cap: int,
                 if swap_with is not None:
                     if swap_with not in current:
                         raise ValueError("That project is not on the Workbench.")
+                    where, args = _row(swap_with, swap_uid)
+                    if conn.execute(f"SELECT 1 FROM projects WHERE {where}", args).fetchone() is None:
+                        raise LookupError("Project not found")
                     conn.execute("UPDATE projects SET status = ? WHERE id = ?", (old, swap_with))
                 elif len(current) >= cap:
                     raise WorkbenchFull(f"The Workbench holds {cap}. Pick one to swap out.")
@@ -197,7 +234,8 @@ def move(conn: sqlite3.Connection, project_id: int, bucket: str, cap: int,
         raise
 
 
-def save_note(conn: sqlite3.Connection, project_id: int, field: str, text: str) -> str:
+def save_note(conn: sqlite3.Connection, project_id: int, field: str, text: str,
+              uid: str | None = None) -> str:
     """Save Dan's next action or breadcrumb. Returns the text as saved
     (trimmed, cut to the field's limit; the next action is one line)."""
     if field not in NOTE_LIMITS:
@@ -206,7 +244,8 @@ def save_note(conn: sqlite3.Connection, project_id: int, field: str, text: str) 
     if field == "next_action":
         text = " ".join(text.split())
     text = text[:NOTE_LIMITS[field]]
-    cursor = conn.execute(f"UPDATE projects SET {field} = ? WHERE id = ?", (text, project_id))
+    where, args = _row(project_id, uid)
+    cursor = conn.execute(f"UPDATE projects SET {field} = ? WHERE {where}", (text, *args))
     if cursor.rowcount == 0:
         raise LookupError("Project not found")
     conn.commit()

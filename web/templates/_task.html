@@ -4,7 +4,7 @@
   <p class="thread">
     Following up on <a href="/runs/{{ form.follows }}">run #{{ form.follows }}: {{ form.follows_title }}</a>.
     The brief includes what earlier runs in this thread were asked, changed and reported.
-    <a href="/projects/{{ project.id }}#task">Start a new task instead</a>
+    <a href="/projects/{{ project.uid }}#task">Start a new task instead</a>
   </p>
   {% if form.spent_agent %}
   <p class="muted">{{ form.spent_agent }} is resting after hitting its usage limit, so the agent is set to auto.</p>
@@ -14,7 +14,7 @@
   {% if error %}
   <p class="error" role="alert">{{ error }}{% if route and route.skipped %} ({{ route.skipped|join("; ") }}){% endif %}</p>
   {% endif %}
-  <form hx-post="/projects/{{ project.id }}/brief" hx-target="#task" hx-swap="outerHTML">
+  <form hx-post="/projects/{{ project.uid }}/brief" hx-target="#task" hx-swap="outerHTML">
     <input type="hidden" name="follows_run_id" value="{{ form.follows or '' }}">
     <label>
       Title
@@ -65,12 +65,12 @@
     </label>
     <div class="actions">
       {% if rewrite %}
-      <button type="button" hx-post="/projects/{{ project.id }}/tool-params" hx-disabled-elt="this"
+      <button type="button" hx-post="/projects/{{ project.uid }}/tool-params" hx-disabled-elt="this"
               hx-on::before-request="this.textContent = 'Asking Qwen…'"
               title="Qwen runs on this computer; it costs no tokens">Rewrite with Qwen</button>
       {% endif %}
       <button type="submit" class="quiet">Preview brief</button>
-      <button type="button" hx-post="/projects/{{ project.id }}/tasks" hx-disabled-elt="this">Send to agent</button>
+      <button type="button" hx-post="/projects/{{ project.uid }}/tasks" hx-disabled-elt="this">Send to agent</button>
     </div>
   </form>
   {% if nudge %}

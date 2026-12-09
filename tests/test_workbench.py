@@ -4,6 +4,7 @@ import pytest
 
 from app import main, workbench
 from app.db import connect, init_db
+from conftest import link, uid
 
 TYPES = {"game": {"name": "game"}, "ideas": {"name": "ideas", "standing": True}}
 
@@ -98,7 +99,7 @@ def test_home_page_shows_the_board_with_the_new_project_parked(client):
     page = client.get("/").text
     assert 'id="workbench"' in page
     assert "0/3" in page
-    assert "To Workbench" in page
+    assert '<span class="side-name">MyGame</span>' in page      # parked: in the project bar
 
 
 def test_full_workbench_asks_which_project_to_swap_out(client, settings, cap_two):
@@ -108,7 +109,7 @@ def test_full_workbench_asks_which_project_to_swap_out(client, settings, cap_two
     board = client.post(f"/projects/{ids[2]}/bucket", data={"bucket": "workbench"}).text
     assert "Which one makes room for <strong>C</strong>" in board
     assert "Swap out A" in board and "Swap out B" in board
-    client.post(f"/projects/{ids[2]}/bucket", data={"bucket": "workbench", "swap_with": str(ids[1])})
+    client.post(f"/projects/{ids[2]}/bucket", data={"bucket": "workbench", "swap_with": uid(ids[1])})
     with closing(connect(settings.db_path)) as conn:
         assert (status(conn, ids[2]), status(conn, ids[1])) == ("workbench", "parked")
 
@@ -120,7 +121,7 @@ def test_note_route_saves_and_refuses_other_fields(client, settings):
     assert "Saved" in response.text
     assert client.post(f"/projects/{project}/note", data={"field": "path", "text": "x"}).status_code == 400
     assert client.post("/projects/999/note", data={"field": "breadcrumb", "text": "x"}).status_code == 404
-    assert 'value="Glue base"' in client.get("/").text
+    assert 'value="Glue base"' in client.get(f"/projects/{project}/bar").text
 
 
 def test_bucket_route_refuses_standing_projects_and_bad_swap_ids(client, settings):
@@ -129,7 +130,9 @@ def test_bucket_route_refuses_standing_projects_and_bad_swap_ids(client, setting
         project = add(conn, "A")
     assert client.post(f"/projects/{ideas}/bucket", data={"bucket": "workbench"}).status_code == 400
     response = client.post(f"/projects/{project}/bucket", data={"bucket": "workbench", "swap_with": "²"})
-    assert response.status_code == 400
+    assert response.status_code == 404
+    response = client.post(f"/projects/{project}/bucket", data={"bucket": "workbench", "swap_with": str(ideas)})
+    assert response.status_code == 404          # the swap names a uid, never an id
 
 
 def test_imported_projects_start_parked_even_on_an_old_database(client, settings, tmp_path):
@@ -208,11 +211,9 @@ def ideas_project(settings):
 def test_squirrel_bar_parks_an_idea_in_the_parking_lot(client, settings):
     project = ideas_project(settings)
     response = client.post("/squirrel", data={"text": "Whiplash Shift racer"})
-    board = response.text
-    assert f'href="/projects/{project}#idea-' in board and "Whiplash Shift racer" in board
-    assert "0 projects · 1 ideas" in board
-    assert response.headers["HX-Trigger"] == "squirrel-saved"
-    assert "Whiplash Shift racer" in client.get("/").text
+    assert response.headers["HX-Trigger"] == "squirrel-saved, parking-changed"
+    card = client.get(f"/projects/{project}/bar").text       # under Ideas in the project bar
+    assert f'href="{link(project)}#idea-' in card and "Whiplash Shift racer" in card
 
 
 def test_squirrel_bar_errors_keep_the_text(client, settings):
@@ -228,9 +229,9 @@ def test_parking_lot_shows_the_newest_ideas_and_links_to_the_rest(client, settin
     project = ideas_project(settings)
     for n in range(3):
         client.post("/squirrel", data={"text": f"Idea {n}"})
-    board = client.get("/workbench").text
-    assert "Idea 2" in board and "Idea 1" in board and "Idea 0" not in board
-    assert f'<a href="/projects/{project}">All 3 ideas</a>' in board
+    card = client.get(f"/projects/{project}/bar").text
+    assert "Idea 2" in card and "Idea 1" in card and "Idea 0" not in card
+    assert f'<a href="{link(project)}">All 3 ideas</a>' in card
 
 
 def test_a_captured_idea_is_never_taken_for_a_retry(conn):
@@ -356,3 +357,23 @@ def test_a_live_card_never_checked_says_so(client, settings):
         conn.execute("UPDATE projects SET check_days = 30 WHERE id = ?", (project,))
         conn.commit()
     assert "Overdue · never checked" in client.get("/workbench").text
+
+
+def test_board_writes_given_a_uid_skip_a_row_that_no_longer_has_it(conn):
+    """A project deleted and its id given to a new one between the route's
+    read and its write: the write names the uid, so the new one is untouched."""
+    a, b = add(conn, "A", "workbench"), add(conn, "B", "parked")
+    stale = "0" * 32
+    with pytest.raises(LookupError):
+        workbench.save_note(conn, a, "next_action", "x", uid=stale)
+    with pytest.raises(LookupError):
+        workbench.mark_checked(conn, a, uid=stale)
+    with pytest.raises(LookupError):
+        workbench.set_cadence(conn, a, 30, (30,), uid=stale)
+    with pytest.raises(LookupError):
+        workbench.move(conn, b, "live", cap=3, uid=stale)
+    with pytest.raises(LookupError):
+        workbench.move(conn, b, "workbench", cap=1, swap_with=a, swap_uid=stale)
+    assert (status(conn, a), status(conn, b)) == ("workbench", "parked")
+    real = conn.execute("SELECT uid FROM projects WHERE id = ?", (a,)).fetchone()["uid"]
+    assert workbench.save_note(conn, a, "next_action", "glue", uid=real) == "glue"

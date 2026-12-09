@@ -1,51 +1,41 @@
-<nav id="sidebar" class="sidebar" aria-label="Projects"
+<nav id="sidebar" class="sidebar" aria-label="Parking lot"
      hx-get="/sidebar{% if current_project_id %}?current={{ current_project_id }}{% endif %}"
-     hx-trigger="every 10s [document.visibilityState === 'visible'], projects-changed from:body"
+     hx-trigger="every 10s [document.visibilityState === 'visible' && !document.querySelector('#sidebar .side-project[open]')], projects-changed from:body, parking-changed from:body"
      hx-swap="outerHTML">
+  {# The project bar is the Parking lot (B1): Ideas and the Sketchbook on top,
+     Parked projects by type, then On ice. Workbench and Live are on the board.
+     A click opens a project in place; the 10-second refresh waits while one is open,
+     and sidebar.js holds back any new bar while a note is being typed or saved. #}
   <div class="sidebar-head">
-    <a class="sidebar-title" href="/">Projects</a>
+    <a class="sidebar-title" href="/">Parking lot</a>
     <a class="sidebar-add" href="/#new-project" title="New project" aria-label="New project"></a>
     <button type="button" class="sidebar-toggle" onclick="toggleSidebar()"
-            aria-controls="sidebar-list" aria-label="Collapse or expand the projects sidebar"
+            aria-controls="sidebar-list" aria-label="Collapse or expand the project bar"
             title="Collapse or expand"></button>
   </div>
-  {% if sidebar %}
+  {% if bar.standing or bar.groups %}
   {# Each group is open unless this browser closed it (cookie set by sidebar.js),
      so the 10-second refresh keeps a closed group closed. #}
   {% set closed = (request.cookies.get("agenthub_sidebar_closed") or "").split(".") %}
   <div id="sidebar-list" class="sidebar-groups">
-    {% for group in sidebar_groups %}
+    {% if bar.standing %}
+    <ul class="sidebar-list sidebar-standing">
+      {% for item in bar.standing %}{% include "_bar_item.html" %}{% endfor %}
+    </ul>
+    {% endif %}
+    {% for group in bar.groups %}
     <details class="sidebar-group" data-group="{{ group.key }}"{% if group.key not in closed %} open{% endif %}>
       <summary class="sidebar-group-head">
         <span class="sidebar-group-label">{{ group.label }}</span>
         <span class="sidebar-group-count muted">{{ group["items"]|length }}</span>
       </summary>
       <ul class="sidebar-list">
-        {% for item in group["items"] %}
-        <li class="sidebar-item{% if item.id == current_project_id %} current{% endif %}{% if item.pinned %} pinned{% endif %}">
-          <a href="/projects/{{ item.id }}" title="{{ item.name }}"
-             {% if item.id == current_project_id %}aria-current="page"{% endif %}>
-            <span class="side-initial" aria-hidden="true">{{ item.name[:1] }}</span>
-            <span class="side-name">{{ item.name }}</span>
-            {% if item.state in ("running", "failed") %}
-            <span class="dot {{ item.state }}" role="img"
-                  aria-label="{{ 'Run in progress' if item.state == 'running' else 'Last run failed' }}"
-                  title="{{ 'Run in progress' if item.state == 'running' else 'Last run failed' }}"></span>
-            {% endif %}
-          </a>
-          <button type="button" class="pin{% if item.pinned %} on{% endif %}"
-                  hx-post="/projects/{{ item.id }}/pin" hx-target="#sidebar" hx-swap="outerHTML"
-                  hx-vals='{"pinned": "{{ 0 if item.pinned else 1 }}", "current": "{{ current_project_id or '' }}"}'
-                  aria-pressed="{{ 'true' if item.pinned else 'false' }}"
-                  aria-label="{{ 'Unpin' if item.pinned else 'Pin' }} {{ item.name }}"
-                  title="{{ 'Unpin' if item.pinned else 'Pin to the top of its group' }}"></button>
-        </li>
-        {% endfor %}
+        {% for item in group["items"] %}{% include "_bar_item.html" %}{% endfor %}
       </ul>
     </details>
     {% endfor %}
   </div>
   {% else %}
-  <p id="sidebar-list" class="sidebar-empty muted">No projects yet.</p>
+  <p id="sidebar-list" class="sidebar-empty muted">Nothing parked.</p>
   {% endif %}
 </nav>

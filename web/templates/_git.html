@@ -1,6 +1,6 @@
 {# The project's Git panel (GH1): branches; GH2: merge into main; GH3: GitHub. Every action swaps this section;
    while the project is busy it redraws itself every 5 s until the work ends. #}
-<section id="git" class="panel"{% if busy %} hx-get="/projects/{{ project.id }}/git" hx-trigger="every 5s [!document.querySelector('#git .htmx-request')]" hx-swap="outerHTML"{% endif %}>
+<section id="git" class="panel"{% if busy %} hx-get="/projects/{{ project.uid }}/git" hx-trigger="every 5s [!document.querySelector('#git .htmx-request')]" hx-swap="outerHTML"{% endif %}>
   <h2>Git</h2>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {% if notice %}<p aria-live="polite">{{ notice }}</p>{% endif %}
@@ -26,12 +26,12 @@
           <button type="button" class="quiet" disabled title="Not on a branch: create a new branch first; the changes come along">Switch</button>
           {% elif git.changes %}
           <button type="button" class="quiet" {% if busy %}disabled{% endif %}
-                  hx-post="/projects/{{ project.id }}/git/switch" hx-vals='{"name": {{ b.name|tojson }}, "save": "1", "from": {{ git.branch|tojson }}}'
+                  hx-post="/projects/{{ project.uid }}/git/switch" hx-vals='{"name": {{ b.name|tojson }}, "save": "1", "from": {{ git.branch|tojson }}}'
                   hx-target="#git" hx-swap="outerHTML"
                   hx-confirm="Commit the {{ git.changes }} uncommitted change(s) on {{ git.branch }}, then switch to {{ b.name }}?">Save changes and switch</button>
           {% else %}
           <button type="button" class="quiet" {% if busy %}disabled{% endif %}
-                  hx-post="/projects/{{ project.id }}/git/switch" hx-vals='{"name": {{ b.name|tojson }}}'
+                  hx-post="/projects/{{ project.uid }}/git/switch" hx-vals='{"name": {{ b.name|tojson }}}'
                   hx-target="#git" hx-swap="outerHTML">Switch</button>
           {% endif %}
           {% endif %}
@@ -40,7 +40,7 @@
           {% if not b.default and not b.in_default and git.default %}
           <button type="button" class="quiet" {% if busy or git.changes %}disabled{% endif %}
                   {% if git.changes %}title="Commit or save the uncommitted changes first"{% endif %}
-                  hx-post="/projects/{{ project.id }}/git/merge" hx-vals='{"name": {{ b.name|tojson }}}'
+                  hx-post="/projects/{{ project.uid }}/git/merge" hx-vals='{"name": {{ b.name|tojson }}}'
                   hx-target="#git" hx-swap="outerHTML"
                   hx-confirm="Merge {{ b.name }} into {{ git.default }}? The hub checks out {{ git.default }} and makes one merge commit; on a conflict it undoes the merge.">Merge into {{ git.default }}</button>
           {% endif %}
@@ -49,7 +49,7 @@
           {% if not b.current and not b.default %}
           <button type="button" class="quiet" {% if busy or not b.merged %}disabled{% endif %}
                   {% if not b.merged %}title="Not merged into {{ git.default or 'the default branch' }} yet"{% endif %}
-                  hx-post="/projects/{{ project.id }}/git/delete" hx-vals='{"name": {{ b.name|tojson }}}'
+                  hx-post="/projects/{{ project.uid }}/git/delete" hx-vals='{"name": {{ b.name|tojson }}}'
                   hx-target="#git" hx-swap="outerHTML" hx-confirm="Delete the branch {{ b.name }}? Its work is already merged.">Delete</button>
           {% endif %}
         </td>
@@ -57,7 +57,7 @@
       {% endfor %}
     </tbody>
   </table>
-  <form class="git-new" hx-post="/projects/{{ project.id }}/git/branch" hx-target="#git" hx-swap="outerHTML">
+  <form class="git-new" hx-post="/projects/{{ project.uid }}/git/branch" hx-target="#git" hx-swap="outerHTML">
     <label class="inline">New branch <input name="name" placeholder="feature/menu" required {% if busy %}disabled{% endif %}></label>
     <button type="submit" {% if busy %}disabled{% endif %}>Create and switch</button>
   </form>
@@ -74,33 +74,33 @@
   </p>
   <p class="git-remote">
     <button type="button" {% if busy or not git.branch %}disabled{% endif %}
-            hx-post="/projects/{{ project.id }}/git/push" hx-target="#git" hx-swap="outerHTML" data-working hx-disabled-elt="this">Push {{ git.branch or "" }}</button>
+            hx-post="/projects/{{ project.uid }}/git/push" hx-target="#git" hx-swap="outerHTML" data-working hx-disabled-elt="this">Push {{ git.branch or "" }}</button>
     <button type="button" class="quiet" {% if busy or not git.branch %}disabled{% endif %}
-            hx-post="/projects/{{ project.id }}/git/pull" hx-target="#git" hx-swap="outerHTML" data-working hx-disabled-elt="this">Pull</button>
+            hx-post="/projects/{{ project.uid }}/git/pull" hx-target="#git" hx-swap="outerHTML" data-working hx-disabled-elt="this">Pull</button>
     {% if remote.ahead and remote.behind %}
     <button type="button" class="quiet" {% if busy or git.changes %}disabled{% endif %}
             {% if git.changes %}title="Commit or save the uncommitted changes first"{% endif %}
-            hx-post="/projects/{{ project.id }}/git/merge-remote" hx-target="#git" hx-swap="outerHTML" data-working hx-disabled-elt="this"
+            hx-post="/projects/{{ project.uid }}/git/merge-remote" hx-target="#git" hx-swap="outerHTML" data-working hx-disabled-elt="this"
             hx-confirm="Merge GitHub's {{ git.branch }} into yours? On a conflict the hub undoes the merge and lists the files.">Merge GitHub changes</button>
     {% endif %}
   </p>
   {% if remote.web_url %}
   {# GH5: asks GitHub, so it loads on its own; not again on every 5 s redraw while busy #}
-  <section id="pulls" {% if not busy %}hx-get="/projects/{{ project.id }}/git/prs" hx-trigger="load" hx-swap="outerHTML"{% endif %}>
+  <section id="pulls" {% if not busy %}hx-get="/projects/{{ project.uid }}/git/prs" hx-trigger="load" hx-swap="outerHTML"{% endif %}>
     <h3>Pull requests</h3>
-    {% if busy %}<button type="button" class="quiet" hx-get="/projects/{{ project.id }}/git/prs" hx-target="#pulls" hx-swap="outerHTML" data-working hx-disabled-elt="this">Show pull requests</button>
+    {% if busy %}<button type="button" class="quiet" hx-get="/projects/{{ project.uid }}/git/prs" hx-target="#pulls" hx-swap="outerHTML" data-working hx-disabled-elt="this">Show pull requests</button>
     {% else %}<p class="muted">Asking GitHub...</p>{% endif %}
   </section>
   {% endif %}
   {% else %}
   <p class="muted">Not linked to GitHub. Making a repo needs the GitHub CLI signed in (Settings, Agents and tools).</p>
-  <form class="git-new" hx-post="/projects/{{ project.id }}/git/github/create" hx-target="#git" hx-swap="outerHTML" data-working hx-disabled-elt="find button[type=submit]"
+  <form class="git-new" hx-post="/projects/{{ project.uid }}/git/github/create" hx-target="#git" hx-swap="outerHTML" data-working hx-disabled-elt="find button[type=submit]"
         hx-confirm="Make a GitHub repo for this project and push {{ git.branch or 'this branch' }} to it?">
     <label class="inline">Repo name <input name="name" value="{{ repo_name }}" required {% if busy %}disabled{% endif %}></label>
     <label class="inline"><input type="checkbox" name="public" value="1" {% if github_public %}checked{% endif %} {% if busy %}disabled{% endif %}> Public</label>
     <button type="submit" {% if busy or not git.branch %}disabled{% endif %}>Create GitHub repo</button>
   </form>
-  <form class="git-new" hx-post="/projects/{{ project.id }}/git/github/link" hx-target="#git" hx-swap="outerHTML" data-working hx-disabled-elt="find button[type=submit]">
+  <form class="git-new" hx-post="/projects/{{ project.uid }}/git/github/link" hx-target="#git" hx-swap="outerHTML" data-working hx-disabled-elt="find button[type=submit]">
     <label class="inline">Or link an existing repo <input name="url" placeholder="https://github.com/you/my-game.git" required {% if busy %}disabled{% endif %}></label>
     <button type="submit" class="quiet" {% if busy %}disabled{% endif %}>Link</button>
   </form>

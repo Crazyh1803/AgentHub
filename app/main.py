@@ -32,7 +32,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
-from app import discover, opener, scanner, watch, workbench
+from app import discover, opener, scanner, uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -53,11 +53,11 @@ from app.projects import (
     ensure_standing,
     is_standing,
     get_project,
+    get_project_by_uid,
     import_project,
     list_projects,
     load_types,
     set_pinned,
-    sidebar_groups,
     sidebar_projects,
 )
 from app.router import AUTO, load_routing, pick_agent, pick_tool
@@ -179,6 +179,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
 app.add_middleware(watch.Guard, db_path=lambda: settings.db_path,   # W5: watched folders stay untouched
                    routes=lambda: app.routes)
+app.add_middleware(uid_paths.UidPaths, db_path=lambda: settings.db_path)   # links name the uid; outside the guard
 app.add_middleware(instance.CountPosts)     # a quit waits for run starts in flight
 app.add_middleware(same_origin.SameOrigin, hub_url=lambda: hub_url())   # no other sites (PA2)
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
@@ -195,16 +196,24 @@ def index(request: Request) -> HTMLResponse:
     return _page(request, "index.html", context)
 
 
-PARKING_IDEAS = 8       # W2: the newest open ideas shown in the Parking lot
+PARKING_IDEAS = 8       # W2: the newest open ideas, under Ideas in the project bar
 
 
 def _workbench_context(conn, swap: dict | None = None, error: str | None = None,
                        squirrel_error: str | None = None) -> dict:
-    """The board's columns; `swap` is a project waiting to come onto a full
-    Workbench, shown with the Workbench projects it could swap with. The
-    Parked column (the Parking lot) also lists the Ideas project's open ideas."""
+    """The board's columns, Workbench and Live; `swap` is a project waiting
+    to come onto a full Workbench, shown with the Workbench projects it could
+    swap with. Parked and On ice are in the project bar (B1)."""
     cap = workbench.load_cap()
-    columns = workbench.board(conn, load_types(TYPES_DIR))
+    columns = [c for c in workbench.board(conn, load_types(TYPES_DIR))
+               if c["key"] in workbench.ON_BOARD]
+    return {"columns": columns, "cap": cap, "buckets": workbench.BUCKETS,
+            "on_workbench": len(columns[0]["items"]), "swap": swap, "board_error": error,
+            "squirrel_error": squirrel_error, "cadences": workbench.load_cadences()}
+
+
+def _bar_ideas(conn) -> dict:
+    """The Ideas project's newest open ideas, for its card in the project bar."""
     ideas_project = _ideas_project(conn)
     open_ideas = []
     if ideas_project is not None:
@@ -213,11 +222,8 @@ def _workbench_context(conn, swap: dict | None = None, error: str | None = None,
             "JOIN tasks ON tasks.id = runs.task_id WHERE tasks.project_id = ?",
             (ideas_project["id"],)).fetchall()
         open_ideas = ideas.open_ideas(ideas.threads(heads), ideas.promoted(Path(ideas_project["path"])))
-    return {"columns": columns, "cap": cap, "buckets": workbench.BUCKETS,
-            "on_workbench": len(columns[0]["items"]), "swap": swap, "board_error": error,
-            "ideas_project": ideas_project, "parking_ideas": open_ideas[:PARKING_IDEAS],
-            "ideas_count": len(open_ideas), "squirrel_error": squirrel_error,
-            "cadences": workbench.load_cadences()}
+    return {"ideas_project": ideas_project, "parking_ideas": open_ideas[:PARKING_IDEAS],
+            "ideas_count": len(open_ideas)}
 
 
 def _ideas_project(conn):
@@ -228,7 +234,7 @@ def _ideas_project(conn):
 @app.post("/squirrel", response_class=HTMLResponse)
 def squirrel(request: Request, text: str = Form("")) -> HTMLResponse:
     """The Squirrel bar (W2): save a quick idea into the Ideas project with
-    no agent call, then return the board with it in the Parking lot."""
+    no agent call, then return the board; the project bar shows it under Ideas."""
     with closing(connect(settings.db_path)) as conn:
         ideas_project = _ideas_project(conn)
         error = None
@@ -242,16 +248,21 @@ def squirrel(request: Request, text: str = Form("")) -> HTMLResponse:
         context = _workbench_context(conn, squirrel_error=error)
     response = templates.TemplateResponse(request, "_workbench.html", context)
     if not error:
-        response.headers["HX-Trigger"] = "squirrel-saved"     # the bar clears its draft
+        # The Squirrel bar clears its draft; the project bar shows the new idea.
+        response.headers["HX-Trigger"] = "squirrel-saved, parking-changed"
     return response
 
 
 def _workbench_fragment(request: Request, swap: dict | None = None,
-                        error: str | None = None) -> HTMLResponse:
-    """The board alone, for htmx swaps."""
+                        error: str | None = None, moved: bool = False) -> HTMLResponse:
+    """The board alone, for htmx swaps. After a move the project bar reloads
+    too, since a project may have gone to the Parking lot or On ice."""
     with closing(connect(settings.db_path)) as conn:
         context = _workbench_context(conn, swap, error)
-    return templates.TemplateResponse(request, "_workbench.html", context)
+    response = templates.TemplateResponse(request, "_workbench.html", context)
+    if moved:
+        response.headers["HX-Trigger"] = "parking-changed"
+    return response
 
 
 @app.get("/workbench", response_class=HTMLResponse)
@@ -262,27 +273,63 @@ def workbench_board(request: Request) -> HTMLResponse:
 
 @app.post("/projects/{project_id}/bucket", response_class=HTMLResponse)
 def move_project(
-    request: Request, project_id: int, bucket: str = Form(...), swap_with: str = Form("")
+    request: Request, project_id: int, bucket: str = Form(...), swap_with: str = Form(""),
+    place: str = Form(""),
 ) -> HTMLResponse:
     """Move a project to another bucket, then return the board. Onto a full
-    Workbench, the board comes back asking which project to swap out."""
-    try:
-        swap_id = int(swap_with) if swap_with.strip() else None
-    except ValueError:
-        raise HTTPException(status_code=400, detail="swap_with must be a project id")
+    Workbench, the board comes back asking which project to swap out. From
+    the project bar (`place=bar`) the answer is small instead: nothing, and
+    an event that reloads the bar and the board, or the swap question, or
+    the error, for the card's own result line."""
+    from_bar = place == "bar"
+    swap_id = swap_uid = None
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+        if swap_with.strip():           # a uid, like every project link
+            other = get_project_by_uid(conn, swap_with.strip())
+            if other is None:
+                if from_bar:        # the card shows why its swap question went stale
+                    return HTMLResponse('<span class="error" role="alert">That project is no longer '
+                                        'in the hub. Open the card again to see the Workbench now.</span>')
+                raise HTTPException(status_code=404, detail="That project is no longer in the hub")
+            swap_id, swap_uid = other["id"], other["uid"]
         if is_standing(load_types(TYPES_DIR).get(project["type"])):
             raise HTTPException(status_code=400, detail="Ideas and Sketchbook are not on the board")
         try:
-            workbench.move(conn, project_id, bucket, workbench.load_cap(), swap_id)
+            workbench.move(conn, project_id, bucket, workbench.load_cap(), swap_id,
+                           uid=project["uid"], swap_uid=swap_uid)   # each row checked in the move
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Project not found")
         except workbench.WorkbenchFull:
-            swap = {"id": project_id, "name": project["name"],
+            swap = {"id": project_id, "uid": project["uid"], "name": project["name"],
                     "options": [dict(r) for r in workbench.on_workbench(conn)]}
+            if from_bar:
+                return templates.TemplateResponse(request, "_bar_swap.html", {"swap": swap})
             return _workbench_fragment(request, swap=swap)
         except ValueError as error:
+            if from_bar:
+                return HTMLResponse(f'<span class="error" role="alert">{escape(str(error))}</span>')
             return _workbench_fragment(request, error=str(error))
-    return _workbench_fragment(request)
+    if from_bar:
+        return HTMLResponse("", headers={"HX-Trigger": "projects-changed"})
+    return _workbench_fragment(request, moved=True)
+
+
+@app.get("/projects/{project_id}/bar", response_class=HTMLResponse)
+def bar_card(request: Request, project_id: int) -> HTMLResponse:
+    """A project opened in the project bar (B1): the Open project link, then
+    its notes, folder line and move buttons. The Ideas project opens into
+    its newest open ideas instead; the Sketchbook into its link alone."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        context = {"project": project, "item": dict(project), "standing": False,
+                   "buckets": workbench.BUCKETS, "cap": workbench.load_cap(),
+                   "on_workbench": len(workbench.on_workbench(conn))}
+        if is_standing(load_types(TYPES_DIR).get(project["type"])):
+            context["standing"] = True
+            if project["type"] == IDEAS_TYPE:
+                context |= _bar_ideas(conn)
+    return templates.TemplateResponse(request, "_bar_card.html", context)
 
 
 @app.get("/projects/{project_id}/health", response_class=HTMLResponse)
@@ -462,7 +509,7 @@ def adopt_project(request: Request, project_id: int, type: str = Form("")) -> Re
             if claimed:
                 with _admission:
                     _claimed.discard(project_id)
-    return Response(headers={"HX-Redirect": f"/projects/{project_id}"})
+    return Response(headers={"HX-Redirect": f"/projects/{project['uid']}"})
 
 
 @app.post("/projects/{project_id}/cadence", response_class=HTMLResponse)
@@ -473,9 +520,9 @@ def set_project_cadence(request: Request, project_id: int, days: str = Form(""))
     except ValueError:
         raise HTTPException(status_code=400, detail="days must be a number of days")
     with closing(connect(settings.db_path)) as conn:
-        _project_or_404(conn, project_id)
+        project = _project_or_404(conn, project_id)
         try:
-            workbench.set_cadence(conn, project_id, value, workbench.load_cadences())
+            workbench.set_cadence(conn, project_id, value, workbench.load_cadences(), uid=project["uid"])
         except ValueError as error:
             return _workbench_fragment(request, error=str(error))
         except LookupError:
@@ -487,9 +534,9 @@ def set_project_cadence(request: Request, project_id: int, days: str = Form(""))
 def mark_project_checked(request: Request, project_id: int) -> HTMLResponse:
     """Checked today (W3): the project's check-in interval starts again."""
     with closing(connect(settings.db_path)) as conn:
-        _project_or_404(conn, project_id)
+        project = _project_or_404(conn, project_id)
         try:
-            workbench.mark_checked(conn, project_id)
+            workbench.mark_checked(conn, project_id, uid=project["uid"])
         except LookupError:
             raise HTTPException(status_code=404, detail="Project not found")
     return _workbench_fragment(request)
@@ -504,11 +551,13 @@ def save_project_note(
     Ctrl+Enter). Returns the small "Saved" flash, and for the next action
     a collapsed card's "Next:" line too (out of band; `preview=1`)."""
     with closing(connect(settings.db_path)) as conn:
-        _project_or_404(conn, project_id)
+        project = _project_or_404(conn, project_id)
         try:
-            saved = workbench.save_note(conn, project_id, field, text)
+            saved = workbench.save_note(conn, project_id, field, text, uid=project["uid"])
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error))
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Project not found")
     flash = '<span class="saved" role="status">Saved</span>'
     if field != "next_action" or preview != "1":
         return HTMLResponse(flash)
@@ -550,7 +599,7 @@ def new_project(
             project_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
             scan_project(conn, project_id, folder)
             form = {}
-            created = {"id": project_id, "name": name.strip()}
+            created = {"id": project_id, "uid": get_project(conn, project_id)["uid"], "name": name.strip()}
         except ProjectError as exc:
             error = str(exc)
         context = _projects_context(conn, form=form, error=error)
@@ -585,7 +634,8 @@ def add_existing_folder(
             project_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
             scan_project(conn, project_id, path)
             import_form = {}
-            created = {"id": project_id, "name": get_project(conn, project_id)["name"]}
+            created = {"id": project_id, "uid": get_project(conn, project_id)["uid"],
+                       "name": get_project(conn, project_id)["name"]}
         except ProjectError as exc:
             import_error = str(exc)
         context = _projects_context(conn) | {"import_form": import_form, "import_error": import_error}
@@ -712,17 +762,18 @@ def promote_idea(request: Request, project_id: int, root: int, name: str = Form(
             folder = create_project(conn, settings.projects_root, types[type], name, goal,
                                     files={"notes/idea.md": ideas.transcript(thread)})
             new_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            new_uid = conn.execute("SELECT uid FROM projects WHERE id = ?", (new_id,)).fetchone()[0]
             scan_project(conn, new_id, folder)
         except ProjectError as exc:
             return _promote_response(request, project, thread, form, str(exc))
     ideas.mark_promoted(Path(project["path"]), root, name.strip())
-    return Response(headers={"HX-Redirect": f"/projects/{new_id}?from_idea=1"})
+    return Response(headers={"HX-Redirect": f"/projects/{new_uid}?from_idea=1"})
 
 
 def _ideas_context(conn, project) -> dict:
-    """The Ideas page: its threads, and which became projects (name -> id)."""
+    """The Ideas page: its threads, and which became projects (name -> uid)."""
     made = ideas.promoted(Path(project["path"]))
-    ids = {row["name"]: row["id"] for row in list_projects(conn)}
+    ids = {row["name"]: row["uid"] for row in list_projects(conn)}
     return {"idea_threads": ideas.threads(list_runs(conn, project["id"])),
             "promoted": {root: (name, ids.get(name)) for root, name in made.items()},
             "qwen_up": health.get("ollama", False)}
@@ -808,19 +859,19 @@ def rewrite_sketch(request: Request, project_id: int, prompt: str = Form(""), co
 
 
 @app.post("/projects/{project_id}/sketches/send", response_class=HTMLResponse)
-def send_sketch(project_id: int, image: str = Form(""), target: int = Form(0)) -> HTMLResponse:
+def send_sketch(project_id: int, image: str = Form(""), target: str = Form("")) -> HTMLResponse:
     """Send to project: copy the image and its sidecar into the other
     project's assets/generated/sketchbook/ (never assets/final/)."""
     project = _sketchbook_or_404(project_id)
     sketch = _sketch_or_404(project, image)
     with closing(connect(settings.db_path)) as conn:
-        other = get_project(conn, target)
+        other = get_project_by_uid(conn, target.strip())      # the uid, like every project link
         if (other is None or other["id"] == project_id or not Path(other["path"]).is_dir()
                 or other["watch_only"]):
             return HTMLResponse('<span class="error" role="alert">Pick a project to send it to.</span>')
         copied = sketchbook.send(Path(project["path"]), sketch, Path(other["path"]))
         scan_project(conn, other["id"], Path(other["path"]))
-    return HTMLResponse(f'<span class="muted">Copied to <a href="/projects/{other["id"]}">'
+    return HTMLResponse(f'<span class="muted">Copied to <a href="/projects/{other["uid"]}">'
                         f'{escape(other["name"])}</a>: <code>{escape(copied[0])}</code></span>')
 
 
@@ -983,7 +1034,7 @@ def _play_choices(project) -> list:
     signing_problem = getattr(tools.get("android_build"), "signing_problem", None)
     android = callable(signing_problem)
     problem = signing_problem(folder) if android and launch.has_android(folder) else ""
-    return launch.choices(folder, project["id"], launch.godot_program(CAPABILITIES_FILE),
+    return launch.choices(folder, project["uid"], launch.godot_program(CAPABILITIES_FILE),
                           android_tool=android, aab_problem=problem)
 
 
@@ -1771,7 +1822,7 @@ def run_outputs(request: Request, run_id: int) -> HTMLResponse:
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     found = outputs.outputs(Path(run["project_path"]), json.loads(run["files_changed"] or "[]"))
-    context = {"outputs": found, "run": run, "base": f"/projects/{run['project_id']}/play/"}
+    context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/"}
     return templates.TemplateResponse(request, "_outputs.html", context)
 
 
@@ -2032,8 +2083,8 @@ def pin_project(
 ) -> HTMLResponse:
     """Pin or unpin a project, then return the sidebar."""
     with closing(connect(settings.db_path)) as conn:
-        _project_or_404(conn, project_id)
-        set_pinned(conn, project_id, pinned == "1")
+        project = _project_or_404(conn, project_id)
+        set_pinned(conn, project_id, pinned == "1", uid=project["uid"])
     context = _sidebar_context(int(current) if current.isdigit() else None)
     return templates.TemplateResponse(request, "_sidebar.html", context)
 
@@ -2069,14 +2120,14 @@ SETTINGS_TABS = {"general": "General", "agents": "Agents and tools", "tools": "T
 
 
 @app.get("/settings", response_class=HTMLResponse)
-def settings_page(request: Request, tab: str = "general", project: int | None = None,
+def settings_page(request: Request, tab: str = "general", project: str = "",
                   gdrive: str = "") -> HTMLResponse:
     """The hub's settings (v0.4 L3), in tabs: General, Agents and tools, and
     This project (Agent tools, Delete) when opened from a project."""
     row = None
-    if project is not None:
+    if project:                         # the project's uid, like every project link
         with closing(connect(settings.db_path)) as conn:
-            row = get_project(conn, project)
+            row = get_project_by_uid(conn, project)
     tabs = {key: label for key, label in SETTINGS_TABS.items() if key != "project" or row is not None}
     if tab not in tabs:
         tab = "general"
@@ -2314,8 +2365,9 @@ def _page(request: Request, template: str, context: dict) -> HTMLResponse:
 def _sidebar_context(current: int | None) -> dict:
     with closing(connect(settings.db_path)) as conn:
         rows = sidebar_projects(conn)
-    return {"sidebar": rows, "sidebar_groups": sidebar_groups(rows, load_types(TYPES_DIR)),
-            "current_project_id": current}
+    return {"sidebar": rows, "bar": workbench.bar(rows, load_types(TYPES_DIR)),
+            "current_project_id": current,
+            "current_project_uid": next((row["uid"] for row in rows if row["id"] == current), None)}
 
 
 def _projects_fragment(request: Request, context: dict) -> HTMLResponse:
@@ -2337,8 +2389,9 @@ def _still_there(conn, project) -> None:
 
 def _project_or_404(conn, project_id: int):
     project = get_project(conn, project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    asked = uid_paths.asked_uid.get()
+    if project is None or (asked is not None and project["uid"] != asked):
+        raise HTTPException(status_code=404, detail="Project not found")    # gone, or its id reused
     return project
 
 

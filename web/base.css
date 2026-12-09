@@ -558,6 +558,65 @@ table.files td {
   text-decoration: underline;
 }
 
+/* The project bar (B1): a project's name opens its card in place. */
+.sidebar-item {
+  align-items: flex-start;
+}
+
+.side-project {
+  flex: 1;
+  min-width: 0;
+}
+
+.side-project > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.side-project > summary::-webkit-details-marker {
+  display: none;
+}
+
+.side-project > summary:hover .side-name,
+.side-project[open] > summary .side-name {
+  text-decoration: underline;
+}
+
+.side-card {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.25rem 0.5rem 0.75rem;
+  font-size: 0.9em;
+}
+
+.side-card p {
+  margin: 0;
+}
+
+.side-card .move {
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.sidebar .side-card button {
+  padding: 0.2rem 0.45rem;
+  border: 1px solid var(--sidebar-border, var(--muted));
+}
+
+.sidebar-standing {
+  margin-bottom: 0.5rem;
+}
+
+/* A card needs room for its notes: the bar widens while one is open.
+   Themes can set --sidebar-open-width. Narrow screens keep the full width. */
+.sidebar:has(.side-project[open]) {
+  flex-basis: var(--sidebar-open-width, 20rem);
+}
+
 .side-name {
   flex: 1;
   overflow: hidden;
@@ -640,6 +699,11 @@ table.files td {
   display: inline;
 }
 
+.sidebar-collapsed .side-card {
+  display: none;
+}
+
+.sidebar-collapsed .side-project > summary,
 .sidebar-collapsed .sidebar-item > a {
   justify-content: center;
   padding: 0.35rem 0;
@@ -661,7 +725,8 @@ table.files td {
   }
 
   .sidebar,
-  .sidebar-collapsed .sidebar {
+  .sidebar-collapsed .sidebar,
+  .sidebar:has(.side-project[open]) {
     position: static;
     flex-basis: auto;
     max-height: none;

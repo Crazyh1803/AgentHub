@@ -1,3 +1,4 @@
+import re
 import sys
 from contextlib import closing
 from datetime import datetime, timezone
@@ -97,7 +98,40 @@ def client(settings, git_identity, monkeypatch):
     monkeypatch.setattr(main, "health", {"claude_code": True, "codex": False})
     # No usage readings (never stale), so routing never depends on this machine's logs.
     monkeypatch.setattr(main, "_usage", {"at": float("inf"), "readings": {}})
-    return TestClient(main.app)
+    return UidClient(main.app, settings.db_path)
+
+
+def uid(project_id: int) -> str:
+    with closing(connect(main.settings.db_path)) as conn:
+        return conn.execute("SELECT uid FROM projects WHERE id = ?", (project_id,)).fetchone()["uid"]
+
+
+def link(project_id: int) -> str:
+    """A project's link as pages now write it: /projects/<uid> (app/uid_paths.py)."""
+    return f"/projects/{uid(project_id)}"
+
+
+class UidClient(TestClient):
+    """Project links name the uid (app/uid_paths.py). The route tests were
+    written with ids, so this client turns /projects/<id> into that project's
+    uid before sending; an id with no project stays an id (and gets 404).
+    tests/test_uid_paths.py tests the real links with a plain TestClient."""
+
+    ID_PATH = re.compile(r"(/projects/)(\d+)(?=/|\?|#|$)")
+
+    def __init__(self, app, db_path):
+        super().__init__(app)
+        self.db_path = db_path
+
+    def request(self, method, url, *args, **kwargs):
+        if isinstance(url, str) and url.startswith("/projects/"):
+            url = self.ID_PATH.sub(self._uid, url, count=1)
+        return super().request(method, url, *args, **kwargs)
+
+    def _uid(self, match):
+        with closing(connect(self.db_path)) as conn:
+            row = conn.execute("SELECT uid FROM projects WHERE id = ?", (int(match.group(2)),)).fetchone()
+        return match.group(1) + (row["uid"] if row else match.group(2))
 
 
 @pytest.fixture(autouse=True)

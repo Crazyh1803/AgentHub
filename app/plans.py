@@ -416,8 +416,9 @@ def _announce(db_path: Path, project_id: int, plan_id: int, plan: dict) -> None:
     if plan["status"] not in (DONE, ATTENTION):
         return
     with closing(connect(db_path)) as conn:
-        row = conn.execute("SELECT name FROM projects WHERE id = ?", (project_id,)).fetchone()
+        row = conn.execute("SELECT name, uid FROM projects WHERE id = ?", (project_id,)).fetchone()
     events.emit("plan_settled", project_id=project_id, project_name=row["name"] if row else "",
+                project_uid=row["uid"] if row else None,
                 plan_id=plan_id, status=plan["status"], summary=summary(plan))
 
 

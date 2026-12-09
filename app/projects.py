@@ -42,11 +42,12 @@ def list_projects(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 def sidebar_projects(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """Projects for the sidebar: pinned first, then the most recently active.
 
-    Each row has `id`, `name`, `type`, `pinned` and `state`: the status of the
-    project's latest task (pending, running, done, failed), or None."""
+    Each row has `id`, `uid`, `name`, `type`, `status` (its board bucket),
+    `pinned` and `state`: the status of the project's latest task (pending,
+    running, done, failed), or None."""
     return conn.execute(
         """
-        SELECT p.id, p.name, p.type, p.pinned,
+        SELECT p.id, p.uid, p.name, p.type, p.status, p.pinned,
                (SELECT t.status FROM tasks t WHERE t.project_id = p.id
                 ORDER BY t.id DESC LIMIT 1) AS state,
                COALESCE((SELECT MAX(t.created_at) FROM tasks t WHERE t.project_id = p.id),
@@ -83,13 +84,21 @@ def _group_key(label: str) -> str:
     return "-".join("".join(c if c.isalnum() else " " for c in label.lower()).split()) or "other"
 
 
-def set_pinned(conn: sqlite3.Connection, project_id: int, pinned: bool) -> None:
-    conn.execute("UPDATE projects SET pinned = ? WHERE id = ?", (int(pinned), project_id))
+def set_pinned(conn: sqlite3.Connection, project_id: int, pinned: bool, uid: str | None = None) -> None:
+    """With `uid`, only if the row still has it (its id may have been reused)."""
+    if uid is None:
+        conn.execute("UPDATE projects SET pinned = ? WHERE id = ?", (int(pinned), project_id))
+    else:
+        conn.execute("UPDATE projects SET pinned = ? WHERE id = ? AND uid = ?", (int(pinned), project_id, uid))
     conn.commit()
 
 
 def get_project(conn: sqlite3.Connection, project_id: int) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+
+
+def get_project_by_uid(conn: sqlite3.Connection, uid: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM projects WHERE uid = ?", (uid,)).fetchone()
 
 
 def create_project(

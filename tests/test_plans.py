@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 import pytest
 import yaml
-from conftest import FakeAgent, FakeTool
+from conftest import FakeAgent, FakeTool, link
 
 from app import events, limits, main, planner, plans
 from app.phone import notify
@@ -181,7 +181,7 @@ def test_make_plan_runs_a_cheap_agent_and_links_the_plan(hub, settings):
     assert 'value="Crop sprites"' in page
     assert "uses tokens:" in page and "no tokens" in page
     assert "Approve and run" in page
-    assert f'href="/projects/1/plans/{plan_id}"' in hub.get("/projects/1").text
+    assert f'href="{link(1)}/plans/{plan_id}"' in hub.get("/projects/1").text
     with closing(connect(settings.db_path)) as conn:
         assert get_run(conn, plan_id)["title"] == "Plan: A farming game"
 
@@ -446,7 +446,7 @@ def test_a_step_that_ran_can_show_what_it_made(hub, settings):
     assert 'class="quiet show-toggle"' in page
     shown = hub.get(f"/runs/{qwen_run}/outputs").text
     assert "notes/items.md" in shown and "- wheat" in shown
-    assert 'href="/projects/1/play/notes/items.md"' in shown
+    assert f'href="{link(1)}/play/notes/items.md"' in shown
     assert "runs/" not in shown.replace(f"/runs/{qwen_run}", "")     # its run record isn't listed
     assert hub.get("/runs/999/outputs").status_code == 404
 
@@ -645,7 +645,7 @@ def _needs_plan(client):
 
 def test_a_needs_step_with_a_free_fit_gets_an_install_button_and_why_not_automatic(installer_hub):
     plan_id, page = _needs_plan(installer_hub)
-    assert f'hx-post="/projects/1/plans/{plan_id}/install/wan21-t2v-1.3b"' in page
+    assert f'hx-post="{link(1)}/plans/{plan_id}/install/wan21-t2v-1.3b"' in page
     assert "Install wan21-t2v-1.3b (free, 10 GB, Apache-2.0)" in page
     assert "Not automatic: automatic installs are off" in page
     assert "its catalog entry isn&#39;t checked yet" in page

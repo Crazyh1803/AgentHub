@@ -4,7 +4,7 @@
   {% if error %}
   <p class="error" role="alert">{{ error }}</p>
   {% endif %}
-  <form hx-post="/projects/{{ project.id }}/delete" hx-target="#delete" hx-swap="outerHTML"
+  <form hx-post="/projects/{{ project.uid }}/delete" hx-target="#delete" hx-swap="outerHTML"
         hx-confirm="Delete {{ project.name }} from the hub?">
     {% if project.watch_only %}
     <p class="muted">A watched folder: the hub only forgets it. <code>{{ project.path }}</code> stays as it is.</p>

@@ -5,7 +5,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 import pytest
-from conftest import FakeAgent, FakeTool
+from conftest import FakeAgent, FakeTool, link, uid
 
 from app import main
 from app.adapters.base import RunResult
@@ -47,7 +47,7 @@ def test_new_project_form_creates_and_lists_the_project(client, settings):
 
 def test_project_page_lists_the_assets_indexed_at_creation(client):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
-    assert 'href="/projects/1"' in client.get("/").text
+    assert f'href="{link(1)}"' in client.get("/").text
 
     page = client.get("/projects/1").text
     assert "MyGame" in page
@@ -104,7 +104,7 @@ def test_new_project_form_shows_errors_and_keeps_input(client):
 def test_project_page_has_the_brief_preview_form(client):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     page = client.get("/projects/1").text
-    assert 'hx-post="/projects/1/brief"' in page
+    assert f'hx-post="{link(1)}/brief"' in page
     assert ">codex</option>" in page
 
 
@@ -284,7 +284,7 @@ def test_times_are_shown_in_local_time():
 
 def test_deleting_a_project_from_its_settings(client, settings):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
-    assert 'hx-post="/projects/1/delete"' in client.get("/settings?tab=project&project=1").text
+    assert f'hx-post="{link(1)}/delete"' in client.get(f"/settings?tab=project&project={uid(1)}").text
     response = client.post("/projects/1/delete", data={})
     assert response.headers["HX-Redirect"] == "/"
     assert client.get("/projects/1").status_code == 404
@@ -383,7 +383,7 @@ def test_on_fallback_the_other_agent_uses_its_own_default(client, model_config, 
 def test_follow_up_from_a_run_page_carries_the_thread(client, fake_agent, settings):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     client.post("/projects/1/tasks", data={"title": "Say hello", "type": "docs", "agent": "claude_code"})
-    assert 'href="/projects/1?follow=1#task"' in client.get("/runs/1").text
+    assert f'href="{link(1)}?follow=1#task"' in client.get("/runs/1").text
 
     page = client.get("/projects/1", params={"follow": 1}).text
     assert "Following up on" in page
@@ -563,7 +563,7 @@ def test_home_lists_recent_runs_from_every_project_newest_first(client, settings
     page = client.get("/").text
     assert "Recent runs" in page
     assert page.index("Write the docs") < page.index("Fix the jump")
-    assert '<a href="/projects/2">Beta</a>' in page
+    assert f'<a href="{link(2)}">Beta</a>' in page
     assert "<th>Folder</th>" not in page     # the old projects table is gone
 
 
@@ -582,7 +582,7 @@ def test_home_without_runs_points_to_the_sidebar(client):
 
 def test_creating_a_project_links_to_it(client):
     response = client.post("/projects", data={"name": "MyGame", "type": "game"})
-    assert 'Added <a href="/projects/1">MyGame</a>' in response.text
+    assert f'Added <a href="{link(1)}">MyGame</a>' in response.text
 
 
 def test_home_shows_only_the_last_ten_runs(client, settings):
@@ -676,7 +676,7 @@ def test_a_tool_not_allowed_for_the_hub_or_missing_never_falls_back(client, fake
 def test_agent_tools_are_off_until_turned_on(client, fake_agent, settings):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     folder = settings.projects_root / "MyGame"
-    assert "<strong>Off.</strong>" in client.get("/settings?tab=project&project=1").text
+    assert "<strong>Off.</strong>" in client.get(f"/settings?tab=project&project={uid(1)}").text
     client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
     assert type(fake_agent).last_run_args == []
     assert not (folder / ".mcp.json").exists()
@@ -737,18 +737,18 @@ def test_settings_tabs_and_this_project_only_from_a_project(client):
     assert "This project" not in page
     assert "This project" not in client.get("/settings?tab=project&project=99").text
     client.post("/projects", data={"name": "MyGame", "type": "game"})
-    page = client.get("/settings?tab=project&project=1").text
+    page = client.get(f"/settings?tab=project&project={uid(1)}").text
     assert ">This project</a>" in page
     assert "Agent tools" in page and "Delete project" in page
-    assert 'hx-post="/projects/1/agent-tools"' in page and 'hx-post="/projects/1/delete"' in page
-    assert 'href="/settings?project=1"' in client.get("/projects/1").text     # the header's gear
+    assert f'hx-post="{link(1)}/agent-tools"' in page and f'hx-post="{link(1)}/delete"' in page
+    assert f'href="/settings?project={uid(1)}"' in client.get("/projects/1").text     # the header's gear
 
 
 def test_the_project_page_leaves_agent_tools_and_delete_to_settings(client):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     page = client.get("/projects/1").text
     assert 'id="agent-tools"' not in page and 'id="delete"' not in page
-    assert 'href="/settings?tab=project&amp;project=1"' in page
+    assert f'href="/settings?tab=project&amp;project={uid(1)}"' in page
 
 
 def test_close_with_browser_is_saved_for_the_next_start(client):
@@ -767,7 +767,7 @@ def test_what_next_starts_on_make_a_plan_and_the_tabs_count_their_items(client):
     page = client.get("/projects/1").text
     assert 'data-tab="plan" aria-selected="true"' in page
     assert '<div data-panel="task" hidden>' in page
-    assert 'hx-post="/projects/1/plans"' in page and 'hx-post="/projects/1/brief"' in page
+    assert f'hx-post="{link(1)}/plans"' in page and f'hx-post="{link(1)}/brief"' in page
     for tab in ("plans", "runs", "assets"):
         assert f'data-tab="{tab}"' in page
     assert 'data-remember="agenthub.projectTab"' in page

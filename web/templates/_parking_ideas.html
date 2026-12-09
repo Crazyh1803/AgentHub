@@ -1,12 +1,12 @@
-{# The Parking lot's open ideas (W2): the newest few, each linking to its thread on the Ideas page. #}
+{# The open ideas under Ideas in the project bar (W2, B1): the newest few, each linking to its thread. #}
 {% if ideas_project and parking_ideas %}
 <ul class="parking-ideas">
   {% for thread in parking_ideas %}
-  <li><a href="/projects/{{ ideas_project.id }}#idea-{{ thread.root }}">{{ thread.title }}</a>
+  <li><a href="/projects/{{ ideas_project.uid }}#idea-{{ thread.root }}">{{ thread.title }}</a>
     <span class="muted">idea{% if thread.runs|length > 1 %} · {{ thread.runs|length }} messages{% endif %}</span></li>
   {% endfor %}
 </ul>
 {% if ideas_count > parking_ideas|length %}
-<p><a href="/projects/{{ ideas_project.id }}">All {{ ideas_count }} ideas</a></p>
+<p><a href="/projects/{{ ideas_project.uid }}">All {{ ideas_count }} ideas</a></p>
 {% endif %}
 {% endif %}

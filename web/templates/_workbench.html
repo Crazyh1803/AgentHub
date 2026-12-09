@@ -1,4 +1,5 @@
-{# The workbench board (W1): Workbench on the left, the other buckets beside it. #}
+{# The workbench board (W1): Workbench on the left, Live beside it. Parked and
+   On ice are in the project bar on the left of every page (B1). #}
 <section id="workbench" hx-get="/workbench" hx-trigger="projects-changed from:body" hx-swap="outerHTML">
   <div class="row">
     <h2>Workbench <span class="muted">{{ on_workbench }}/{{ cap }}</span></h2>
@@ -13,8 +14,8 @@
       <span class="muted">It goes where {{ swap.name }} was.</span></p>
     <div class="actions">
       {% for option in swap.options %}
-      <button type="button" hx-post="/projects/{{ swap.id }}/bucket" hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button"
-              hx-vals='{"bucket": "workbench", "swap_with": "{{ option.id }}"}'>Swap out {{ option.name }}</button>
+      <button type="button" hx-post="/projects/{{ swap.uid }}/bucket" hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button"
+              hx-vals='{"bucket": "workbench", "swap_with": "{{ option.uid }}"}'>Swap out {{ option.name }}</button>
       {% endfor %}
       <button type="button" class="quiet" hx-get="/workbench" hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button">Cancel</button>
     </div>
@@ -25,9 +26,7 @@
     {% for column in columns %}
     {% if loop.first %}<div class="bucket bucket-workbench">{% elif loop.index == 2 %}<div class="bucket-side">{% endif %}
       <section class="bucket-col" aria-labelledby="bucket-{{ column.key }}">
-        {% if column.key == "parked" %}<h3 id="bucket-parked">{{ column.label }} <span class="muted">{{ column["items"]|length }} projects · {{ ideas_count }} ideas</span></h3>
-        {% include "_parking_ideas.html" %}
-        {% elif column.key == "live" %}
+        {% if column.key == "live" %}
         {% set overdue = column["items"]|selectattr("due")|map(attribute="due.state")|select("equalto", "overdue")|list|length %}
         <h3 id="bucket-live">{{ column.label }} <span class="muted">{{ column["items"]|length }}{% if overdue %} · <span class="checkin overdue">{{ overdue }} overdue</span>{% endif %}</span></h3>
         {% elif not loop.first %}<h3 id="bucket-{{ column.key }}">{{ column.label }} <span class="muted">{{ column["items"]|length }}</span></h3>
@@ -35,7 +34,7 @@
         {% for item in column["items"] %}
         <article class="card panel">
           <div class="row">
-            <a href="/projects/{{ item.id }}"><strong>{{ item.name }}</strong></a>
+            <a href="/projects/{{ item.uid }}"><strong>{{ item.name }}</strong></a>
             <span class="muted">{{ item.type }}{% if item.watch_only %} · <span title="The hub only watches this folder">watched</span>{% endif %}
               {% if item.state in ("running", "failed") %}
               <span class="dot {{ item.state }}" role="img"
@@ -53,12 +52,12 @@
             {% include "_workbench_notes.html" %}
           </details>
           {% endif %}
-          <div class="folder-health" hx-get="/projects/{{ item.id }}/health" hx-trigger="load"
+          <div class="folder-health" hx-get="/projects/{{ item.uid }}/health" hx-trigger="load"
                hx-target="this" hx-swap="outerHTML"><p class="muted">Looking at the folder…</p></div>
           {% if column.key == "live" %}{% include "_checkin.html" %}{% endif %}
           <div class="actions move">
             {% for key, label in buckets if key != column.key %}
-            <button type="button" class="quiet" hx-post="/projects/{{ item.id }}/bucket"
+            <button type="button" class="quiet" hx-post="/projects/{{ item.uid }}/bucket"
                     hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button" hx-sync="#workbench:queue all" hx-vals='{"bucket": "{{ key }}"}'>
               {% if key == "workbench" and on_workbench >= cap %}Swap onto {{ label }}{% else %}To {{ label }}{% endif %}
             </button>
@@ -66,7 +65,7 @@
           </div>
         </article>
         {% else %}
-        <p class="muted">{% if column.key == "workbench" %}Nothing on the Workbench. Bring up to {{ cap }} projects here from the other lists.{% else %}None.{% endif %}</p>
+        <p class="muted">{% if column.key == "workbench" %}Nothing on the Workbench. Bring up to {{ cap }} projects here from the Parking lot on the left.{% else %}None.{% endif %}</p>
         {% endfor %}
       </section>
     {% if loop.first or loop.last %}</div>{% endif %}

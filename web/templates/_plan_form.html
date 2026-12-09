@@ -4,7 +4,7 @@
   {% if plan_error %}
   <p class="error" role="alert">{{ plan_error }}</p>
   {% endif %}
-  <form hx-post="/projects/{{ project.id }}/plans" hx-target="#plan-form" hx-swap="outerHTML">
+  <form hx-post="/projects/{{ project.uid }}/plans" hx-target="#plan-form" hx-swap="outerHTML">
     <label>
       What to build
       <textarea name="description" rows="5" placeholder="e.g. a top-down farming game with 5 crops, a shop and a day/night cycle">{{ plan_description }}</textarea>

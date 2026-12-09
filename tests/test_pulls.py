@@ -9,6 +9,7 @@ import pytest
 from app import github, pulls
 from app.github import GitHubError
 from app.gitops import GitError
+from conftest import link
 
 
 def git(folder, *args):
@@ -231,7 +232,7 @@ def test_panel_loads_pull_requests_only_for_a_github_repo(client, settings):
     folder = settings.projects_root / "MyGame"
     assert 'id="pulls"' not in client.get("/projects/1/git").text
     git(folder, "remote", "add", "origin", "https://github.com/me/game.git")
-    assert 'hx-get="/projects/1/git/prs"' in client.get("/projects/1/git").text
+    assert f'hx-get="{link(1)}/git/prs"' in client.get("/projects/1/git").text
 
 
 def test_pulls_section_lists_and_offers_open(client, settings, gh, monkeypatch):

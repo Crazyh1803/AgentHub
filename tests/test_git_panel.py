@@ -2,7 +2,7 @@ import subprocess
 import threading
 
 import pytest
-from conftest import FakeAgent
+from conftest import FakeAgent, link
 
 from app import main
 
@@ -27,7 +27,7 @@ def test_project_page_has_a_git_tab(client, settings):
     make_project(client, settings)
     page = client.get("/projects/1")
     assert 'data-tab="git"' in page.text
-    assert 'hx-get="/projects/1/git"' in page.text
+    assert f'hx-get="{link(1)}/git"' in page.text
 
 
 def test_panel_shows_the_branch(client, settings):
@@ -261,7 +261,7 @@ def test_panel_offers_create_and_link_when_not_linked(client, settings):
     make_project(client, settings)
     panel = client.get("/projects/1/git")
     assert "Not linked to GitHub" in panel.text
-    assert 'hx-post="/projects/1/git/github/create"' in panel.text
+    assert f'hx-post="{link(1)}/git/github/create"' in panel.text
     assert 'value="MyGame"' in panel.text
     assert 'name="public"' in panel.text and "checked" not in panel.text.split('name="public"')[1][:40]
 
@@ -307,7 +307,7 @@ def test_pull_is_offered_before_the_first_fetch(client, settings, tmp_path):
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
     git(folder, "remote", "add", "origin", str(bare))
     panel = client.get("/projects/1/git").text
-    pull = panel.split('hx-post="/projects/1/git/pull"')[0].rsplit("<button", 1)[1]
+    pull = panel.split(f'hx-post="{link(1)}/git/pull"')[0].rsplit("<button", 1)[1]
     assert "disabled" not in pull
 
 
@@ -315,12 +315,12 @@ def test_slow_github_buttons_say_they_are_working(client, settings):
     folder = make_project(client, settings)
     panel = client.get("/projects/1/git").text
     for form in ("git/github/create", "git/github/link"):
-        tag = panel.split(f'hx-post="/projects/1/{form}"')[1].split(">")[0]
+        tag = panel.split(f'hx-post="{link(1)}/{form}"')[1].split(">")[0]
         assert "data-working" in tag and 'hx-disabled-elt="find button[type=submit]"' in tag
     git(folder, "remote", "add", "origin", "https://github.com/me/game.git")
     panel = client.get("/projects/1/git").text
     for action in ("git/push", "git/pull"):
-        tag = panel.split(f'hx-post="/projects/1/{action}"')[1].split(">")[0]
+        tag = panel.split(f'hx-post="{link(1)}/{action}"')[1].split(">")[0]
         assert "data-working" in tag and 'hx-disabled-elt="this"' in tag
     assert "data-working" in client.get("/").text.split('hx-post="/projects"')[1].split(">")[0]
 
@@ -331,7 +331,7 @@ def test_open_pull_request_says_it_is_working(client, settings, monkeypatch):
     git(settings.projects_root / "MyGame", "branch", "feature/x")
     monkeypatch.setattr(pulls, "list_prs", lambda folder: [])
     page = client.get("/projects/1/git/prs").text
-    tag = page.split('hx-post="/projects/1/git/prs/open"')[1].split(">")[0]
+    tag = page.split(f'hx-post="{link(1)}/git/prs/open"')[1].split(">")[0]
     assert "data-working" in tag and 'hx-disabled-elt="find button[type=submit]"' in tag
 
 

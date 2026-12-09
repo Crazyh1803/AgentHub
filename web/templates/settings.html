@@ -6,11 +6,11 @@
   <h2>Settings{% if project %} <span class="muted">· {{ project.name }}</span>{% endif %}</h2>
   <nav class="tabs" aria-label="Settings">
     {% for key, label in tabs.items() %}
-    <a href="/settings?tab={{ key }}{% if project %}&amp;project={{ project.id }}{% endif %}"
+    <a href="/settings?tab={{ key }}{% if project %}&amp;project={{ project.uid }}{% endif %}"
        {% if key == tab %}class="current" aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
-  {% if project %}<p><a href="/projects/{{ project.id }}">Back to {{ project.name }}</a></p>{% endif %}
+  {% if project %}<p><a href="/projects/{{ project.uid }}">Back to {{ project.name }}</a></p>{% endif %}
 </section>
 
 {% if tab == "general" %}

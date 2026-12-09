@@ -1,5 +1,5 @@
 {# The printer's live state (v0.3 step 6), read-only; polls itself. #}
-<section id="printer" class="panel" hx-get="/projects/{{ project.id }}/printer" hx-trigger="{{ 'load delay:10s' if printer is defined else 'load' }}" hx-swap="outerHTML">
+<section id="printer" class="panel" hx-get="/projects/{{ project.uid }}/printer" hx-trigger="{{ 'load delay:10s' if printer is defined else 'load' }}" hx-swap="outerHTML">
   <h2>Printer</h2>
   {% if printer is not defined %}
   <p class="muted">Asking the printer...</p>
