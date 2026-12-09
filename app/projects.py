@@ -46,7 +46,7 @@ def sidebar_projects(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     project's latest task (pending, running, done, failed), or None."""
     return conn.execute(
         """
-        SELECT p.id, p.name, p.type, p.pinned,
+        SELECT p.id, p.uid, p.name, p.type, p.pinned,
                (SELECT t.status FROM tasks t WHERE t.project_id = p.id
                 ORDER BY t.id DESC LIMIT 1) AS state,
                COALESCE((SELECT MAX(t.created_at) FROM tasks t WHERE t.project_id = p.id),

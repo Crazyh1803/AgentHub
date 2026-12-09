@@ -11,9 +11,9 @@
       {% elif pipeline_running and run.finished_at is not none %}
       <dt>Next</dt><dd class="muted">the pipeline is starting the next step…</dd>
       {% endif %}
-      <dt>Project</dt><dd><a href="/projects/{{ run.project_id }}">{{ run.project_name }}</a></dd>
+      <dt>Project</dt><dd><a href="/projects/{{ run.project_uid }}">{{ run.project_name }}</a></dd>
       {% if plan_id %}
-      <dt>Plan</dt><dd><a class="button" href="/projects/{{ run.project_id }}/plans/{{ plan_id }}">Open plan #{{ plan_id }}</a> <span class="muted">Check the steps, then approve.</span></dd>
+      <dt>Plan</dt><dd><a class="button" href="/projects/{{ run.project_uid }}/plans/{{ plan_id }}">Open plan #{{ plan_id }}</a> <span class="muted">Check the steps, then approve.</span></dd>
       {% endif %}
       <dt>Status</dt><dd>{% include "_run_status.html" %}</dd>
       {% if is_tool %}
@@ -37,7 +37,7 @@
         {% if retried %}It was sent again as <a href="/runs/{{ retried.id }}">run #{{ retried.id }}</a> ({{ retried.agent }}).
         {% elif not retry_agents %}No other agent is available right now.{% endif %}</p>
       {% if retry_agents %}
-      <form hx-post="/projects/{{ run.project_id }}/tasks" hx-target="#retry-result" hx-swap="innerHTML">
+      <form hx-post="/projects/{{ run.project_uid }}/tasks" hx-target="#retry-result" hx-swap="innerHTML">
         <input type="hidden" name="title" value="{{ run.title }}">
         <input type="hidden" name="description" value="{{ run.description }}">
         <input type="hidden" name="type" value="{{ run.task_type }}">
@@ -51,7 +51,7 @@
     </div>
     {% endif %}
     {% if run.finished_at is not none %}
-    <p><a class="button" href="/projects/{{ run.project_id }}?follow={{ run.id }}#task">Follow up</a>
+    <p><a class="button" href="/projects/{{ run.project_uid }}?follow={{ run.id }}#task">Follow up</a>
       <span class="muted">Refine this result in a new task that carries this thread.</span></p>
     {% endif %}
   </section>

@@ -13,7 +13,7 @@
       <span class="muted">It goes where {{ swap.name }} was.</span></p>
     <div class="actions">
       {% for option in swap.options %}
-      <button type="button" hx-post="/projects/{{ swap.id }}/bucket" hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button"
+      <button type="button" hx-post="/projects/{{ swap.uid }}/bucket" hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button"
               hx-vals='{"bucket": "workbench", "swap_with": "{{ option.id }}"}'>Swap out {{ option.name }}</button>
       {% endfor %}
       <button type="button" class="quiet" hx-get="/workbench" hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button">Cancel</button>
@@ -35,7 +35,7 @@
         {% for item in column["items"] %}
         <article class="card panel">
           <div class="row">
-            <a href="/projects/{{ item.id }}"><strong>{{ item.name }}</strong></a>
+            <a href="/projects/{{ item.uid }}"><strong>{{ item.name }}</strong></a>
             <span class="muted">{{ item.type }}{% if item.watch_only %} · <span title="The hub only watches this folder">watched</span>{% endif %}
               {% if item.state in ("running", "failed") %}
               <span class="dot {{ item.state }}" role="img"
@@ -53,12 +53,12 @@
             {% include "_workbench_notes.html" %}
           </details>
           {% endif %}
-          <div class="folder-health" hx-get="/projects/{{ item.id }}/health" hx-trigger="load"
+          <div class="folder-health" hx-get="/projects/{{ item.uid }}/health" hx-trigger="load"
                hx-target="this" hx-swap="outerHTML"><p class="muted">Looking at the folder…</p></div>
           {% if column.key == "live" %}{% include "_checkin.html" %}{% endif %}
           <div class="actions move">
             {% for key, label in buckets if key != column.key %}
-            <button type="button" class="quiet" hx-post="/projects/{{ item.id }}/bucket"
+            <button type="button" class="quiet" hx-post="/projects/{{ item.uid }}/bucket"
                     hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button" hx-sync="#workbench:queue all" hx-vals='{"bucket": "{{ key }}"}'>
               {% if key == "workbench" and on_workbench >= cap %}Swap onto {{ label }}{% else %}To {{ label }}{% endif %}
             </button>

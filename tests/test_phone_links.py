@@ -6,11 +6,13 @@ from app.settings import clean_hub_url, load_settings, save_hub_url
 
 
 def test_links_need_a_hub_url():
-    assert run_link("", 7) is None and plan_link("", 1, 2) is None and project_link("", 1) is None
+    assert run_link("", 7) is None and plan_link("", "ab" * 16, 2) is None and project_link("", "ab" * 16) is None
     base = "https://laptop.example.ts.net"
     assert run_link(base, 7) == "https://laptop.example.ts.net/runs/7"
-    assert plan_link(base + "/", 1, 2) == "https://laptop.example.ts.net/projects/1/plans/2"
-    assert project_link(base, 3) == "https://laptop.example.ts.net/projects/3"
+    uid = "ab" * 16
+    assert plan_link(base + "/", uid, 2) == f"https://laptop.example.ts.net/projects/{uid}/plans/2"
+    assert project_link(base, uid) == f"https://laptop.example.ts.net/projects/{uid}"
+    assert plan_link(base, None, 2) is None      # no uid, no link
 
 
 def test_clean_hub_url_takes_an_address_only():

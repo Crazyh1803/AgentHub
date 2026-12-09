@@ -36,8 +36,11 @@ class FakeClient:
         return self._updates.pop(0) if self._updates else []
 
 
+UID = "abababababababababababababababab"
+
+
 def run_row(**over):
-    row = {"id": 7, "title": "Add a README", "agent": "claude", "project_id": 2,
+    row = {"id": 7, "title": "Add a README", "agent": "claude", "project_id": 2, "project_uid": UID,
            "project_name": "Sketchbook", "exit_code": 0,
            "files_changed": json.dumps(["README.md", "runs/7.md", "STATE.md"]),
            "stdout": "", "stderr": ""}
@@ -77,13 +80,13 @@ def test_planner_run_with_a_draft_asks_for_approval(tmp_path):
     kind, text = notify.run_message(run_row(title="Plan: a todo app"), tmp_path, BASE)
     assert kind == notify.APPROVAL
     assert text.startswith("Plan ready for your approval: a todo app")
-    assert f"{BASE}/projects/2/plans/7" in text
+    assert f"{BASE}/projects/{UID}/plans/7" in text
 
 
 def test_plan_messages():
-    data = {"project_id": 2, "project_name": "Sketchbook", "plan_id": 9, "summary": "a todo app"}
+    data = {"project_id": 2, "project_uid": UID, "project_name": "Sketchbook", "plan_id": 9, "summary": "a todo app"}
     kind, text = notify.plan_message(data | {"status": "attention"}, BASE)
-    assert kind == notify.APPROVAL and "Plan 9 needs you" in text and f"{BASE}/projects/2/plans/9" in text
+    assert kind == notify.APPROVAL and "Plan 9 needs you" in text and f"{BASE}/projects/{UID}/plans/9" in text
     assert notify.plan_message(data | {"status": "done"}, BASE)[0] == notify.RUN_DONE
     assert notify.plan_message(data | {"status": "stopped"}, BASE) is None
 

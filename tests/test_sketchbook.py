@@ -11,6 +11,7 @@ from app.adapters.base import RunResult
 from app.db import connect
 from app.projects import ensure_standing, load_types
 from app.tools.base import ParamError, Tool, parse_params
+from conftest import link
 
 TYPES = load_types(main.TYPES_DIR)
 
@@ -64,7 +65,7 @@ def test_drawing_runs_comfyui_into_sketches_and_fills_the_gallery(client, settin
 
     page = client.get(f"/projects/{book}").text
     assert "New sketch" in page and "Make a plan" not in page
-    assert f'src="/projects/{book}/play/sketches/pic_101.png"' in page
+    assert f'src="{link(book)}/play/sketches/pic_101.png"' in page
     assert ">Farm</option>" in page                         # a Send to project choice
     assert ">Ideas</option>" not in page                    # never another standing project
     assert client.get(f"/projects/{book}/play/sketches/pic_101.png").content == b"png"

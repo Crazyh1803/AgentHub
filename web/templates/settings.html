@@ -10,7 +10,7 @@
        {% if key == tab %}class="current" aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
-  {% if project %}<p><a href="/projects/{{ project.id }}">Back to {{ project.name }}</a></p>{% endif %}
+  {% if project %}<p><a href="/projects/{{ project.uid }}">Back to {{ project.name }}</a></p>{% endif %}
 </section>
 
 {% if tab == "general" %}

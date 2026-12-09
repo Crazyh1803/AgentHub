@@ -7,7 +7,7 @@
     {% elif choice.url %}
     <a href="{{ choice.url }}" target="_blank" rel="noopener">{{ choice.label }}</a>
     {% else %}
-    <button type="button" class="quiet" hx-post="/projects/{{ project.id }}/launch" hx-vals='{"key": {{ choice.key|tojson }}}'
+    <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/launch" hx-vals='{"key": {{ choice.key|tojson }}}'
             hx-target="#play-status" hx-swap="innerHTML">{{ choice.label }}</button>
     {% endif %}
   </li>

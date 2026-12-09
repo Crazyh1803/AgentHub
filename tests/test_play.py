@@ -1,6 +1,7 @@
 """v0.4 W3: the Play button and the game convention."""
 from app.packer import build_brief
 from app.play import play_file
+from conftest import link
 
 
 def make_game(client, settings):
@@ -45,7 +46,7 @@ def test_play_button_shows_only_with_an_index(client, settings):
     client.post("/projects", data={"name": "Tool", "type": "utility"})
     assert "/projects/1/play/" not in client.get("/projects/1").text
     folder = make_game(client, settings)
-    assert 'href="/projects/2/play/"' in client.get("/projects/2").text
+    assert f'href="{link(2)}/play/"' in client.get("/projects/2").text
     (folder / "index.html").unlink()
     assert "Play</summary>" not in client.get("/projects/2").text
 

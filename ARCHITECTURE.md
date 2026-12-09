@@ -81,6 +81,7 @@ agent-hub/
     opener.py        # (added, W4) open a project's folder in Files, VS Code or a terminal
     watch.py         # (added, W5) watch-only projects: add, Make it a hub project, the POST guard
     discover.py      # (added, W5) the Discover drawer: folders under the scan roots, unmapped GitHub repos
+    uid_paths.py     # (added, 2026-12-09) project links name the uid; turns it into the id before routing
     gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
     gitops.py        # (added, GH1) local git for the Git panel: branches, merge into main (GH2)
     github.py        # (added, GH3) GitHub through gh: link or create the repo, push, pull, secret guard
@@ -1914,6 +1915,21 @@ through the same functions as the web forms, never through its own copy:
 address; `main.hub_url()` returns the value in memory, and saving it needs
 no restart. `app/phone/links.py` builds page links from it and returns None
 when it is empty.
+
+**Project links by uid (2026-12-09).** SQLite may give a deleted project's
+id to the next new one; the uid never is. So every project link a page,
+redirect or phone message writes is `/projects/<uid>[/...]`, and
+`app/uid_paths.py`, ASGI middleware outside `watch.Guard`, rewrites it to
+`/projects/<id>[/...]` before routing: the routes keep `project_id: int`.
+A segment FastAPI would read as an int (`5`, `+5`, `5.0`) is refused (404),
+so an old link can't reach a project that took its id; an unknown uid is
+404 too. Literal routes (`POST /projects`, `/projects/import`) pass
+untouched. Not covered: form fields that name another project (the board's
+swap choice, Send to project's target) and the sidebar's `?current=`
+highlight, which check the project themselves or only highlight. Tests: the
+`client` fixture (`UidClient` in `conftest.py`) turns `/projects/<id>` into
+the uid so route tests stay readable, `conftest.link(id)` is a project's
+link as pages write it, and `tests/test_uid_paths.py` uses a plain client.
 
 **Same-origin check (PA2).** `app/same_origin.py` is ASGI middleware with
 two checks, before any route runs:

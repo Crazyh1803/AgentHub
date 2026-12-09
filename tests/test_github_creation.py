@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import github
+from conftest import link
 
 HTMX = {"HX-Request": "true"}
 
@@ -71,7 +72,7 @@ def test_a_github_failure_keeps_the_project(client, settings, monkeypatch):
     assert "No GitHub repo was made" in response.text and "Create GitHub repo" in response.text
     assert (settings.projects_root / "Kept" / ".git").exists()
     panel = client.get("/projects/1/git").text
-    assert 'hx-post="/projects/1/git/github/create"' in panel
+    assert f'hx-post="{link(1)}/git/github/create"' in panel
 
 
 def test_import_with_github(client, tmp_path, hub, fake_gh, git_identity):

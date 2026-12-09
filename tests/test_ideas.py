@@ -8,6 +8,7 @@ from app import ideas, main
 from app.db import connect
 from app.projects import ensure_standing, load_types
 from app.runs import create_task, list_runs, start_run
+from conftest import link
 
 TYPES = load_types(main.TYPES_DIR)
 
@@ -83,7 +84,9 @@ def test_make_this_a_project(client, settings):
 
     response = client.post(f"/projects/{project_id}/ideas/{first}/promote",
                            data={"name": "Cozy fishing game", "type": "game", "goal": "A cozy fishing game"})
-    new_id = int(response.headers["HX-Redirect"].split("/")[2].split("?")[0])
+    with closing(connect(settings.db_path)) as conn:
+        new_id = conn.execute("SELECT id FROM projects WHERE name = ?", ("Cozy fishing game",)).fetchone()["id"]
+    assert response.headers["HX-Redirect"] == f"{link(new_id)}?from_idea=1"
     assert response.headers["HX-Redirect"].endswith("?from_idea=1")
 
     folder = settings.projects_root / "Cozy fishing game"
@@ -97,7 +100,7 @@ def test_make_this_a_project(client, settings):
     assert "The discussion that led here is in notes/idea.md." in page
 
     ideas_page = client.get(f"/projects/{project_id}").text
-    assert f'href="/projects/{new_id}">Cozy fishing game</a>' in ideas_page
+    assert f'href="{link(new_id)}">Cozy fishing game</a>' in ideas_page
     assert f"/ideas/{first}/promote" not in ideas_page
 
 

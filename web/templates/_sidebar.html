@@ -23,7 +23,7 @@
       <ul class="sidebar-list">
         {% for item in group["items"] %}
         <li class="sidebar-item{% if item.id == current_project_id %} current{% endif %}{% if item.pinned %} pinned{% endif %}">
-          <a href="/projects/{{ item.id }}" title="{{ item.name }}"
+          <a href="/projects/{{ item.uid }}" title="{{ item.name }}"
              {% if item.id == current_project_id %}aria-current="page"{% endif %}>
             <span class="side-initial" aria-hidden="true">{{ item.name[:1] }}</span>
             <span class="side-name">{{ item.name }}</span>
@@ -34,7 +34,7 @@
             {% endif %}
           </a>
           <button type="button" class="pin{% if item.pinned %} on{% endif %}"
-                  hx-post="/projects/{{ item.id }}/pin" hx-target="#sidebar" hx-swap="outerHTML"
+                  hx-post="/projects/{{ item.uid }}/pin" hx-target="#sidebar" hx-swap="outerHTML"
                   hx-vals='{"pinned": "{{ 0 if item.pinned else 1 }}", "current": "{{ current_project_id or '' }}"}'
                   aria-pressed="{{ 'true' if item.pinned else 'false' }}"
                   aria-label="{{ 'Unpin' if item.pinned else 'Pin' }} {{ item.name }}"

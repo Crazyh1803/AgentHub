@@ -11,7 +11,7 @@
       {% for run in recent %}
       <tr>
         <td><a href="/runs/{{ run.id }}">#{{ run.id }}</a></td>
-        <td><a href="/projects/{{ run.project_id }}">{{ run.project_name }}</a></td>
+        <td><a href="/projects/{{ run.project_uid }}">{{ run.project_name }}</a></td>
         <td>{% if run.follows_run_id %}<span class="muted" title="Follows run #{{ run.follows_run_id }}">↳ #{{ run.follows_run_id }}</span> {% endif %}{{ run.title }}</td>
         <td>{{ run.agent }}{% if run.model %} <span class="muted">· {{ run.model }}</span>{% endif %}</td>
         <td>{% include "_run_status.html" %}</td>

@@ -41,7 +41,7 @@ def run_message(run: dict, folder: Path | None, base: str) -> tuple[str, str]:
     if run.get("exit_code") == 0 and _is_draft(folder, run["id"]):
         # The planner's run: its id is the plan's id (app/plans.py).
         lines = [f"Plan ready for your approval: {title.removeprefix('Plan: ')}", project,
-                 f"Planned by: {agent}", plan_link(base, run["project_id"], run["id"])]
+                 f"Planned by: {agent}", plan_link(base, run.get("project_uid"), run["id"])]
         return APPROVAL, _join(lines)
     if run.get("exit_code") == 0:
         lines = [f"Run {run['id']} finished: {title}", project, f"Agent: {agent}",
@@ -55,7 +55,7 @@ def run_message(run: dict, folder: Path | None, base: str) -> tuple[str, str]:
 def plan_message(data: dict, base: str) -> tuple[str, str] | None:
     plan_id, status = data["plan_id"], data.get("status")
     project = f"Project: {data.get('project_name') or data.get('project_id')}"
-    link = plan_link(base, data["project_id"], plan_id)
+    link = plan_link(base, data.get("project_uid"), plan_id)
     if status == "done":
         return RUN_DONE, _join([f"Plan {plan_id} done: {data.get('summary', '')}", project, link])
     if status == "attention":

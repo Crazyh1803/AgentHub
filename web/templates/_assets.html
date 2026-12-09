@@ -27,7 +27,7 @@
 <section id="assets" class="panel">
   <div class="row">
     <h2>Assets</h2>
-    <button hx-post="/projects/{{ project.id }}/rescan" hx-target="#assets" hx-swap="outerHTML">Rescan</button>
+    <button hx-post="/projects/{{ project.uid }}/rescan" hx-target="#assets" hx-swap="outerHTML">Rescan</button>
   </div>
   {% if error %}
   <p class="error" role="alert">{{ error }}</p>
@@ -35,7 +35,7 @@
   {% if uploaded %}
   <p class="muted">Saved {% for path in uploaded %}<code>{{ path }}</code>{{ ", " if not loop.last }}{% endfor %}.</p>
   {% endif %}
-  <form class="upload" hx-post="/projects/{{ project.id }}/upload" hx-target="#assets"
+  <form class="upload" hx-post="/projects/{{ project.uid }}/upload" hx-target="#assets"
         hx-swap="outerHTML" hx-encoding="multipart/form-data" hx-disabled-elt="find button">
     <label>
       Add files

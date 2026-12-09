@@ -138,7 +138,7 @@ def board(conn: sqlite3.Connection, types: dict[str, dict],
     now = now or _now()
     rows = conn.execute(
         """
-        SELECT p.id, p.name, p.type, p.status, p.next_action, p.breadcrumb,
+        SELECT p.id, p.uid, p.name, p.type, p.status, p.next_action, p.breadcrumb,
                p.check_days, p.checked_at, p.watch_only,
                (SELECT t.status FROM tasks t WHERE t.project_id = p.id
                 ORDER BY t.id DESC LIMIT 1) AS state,

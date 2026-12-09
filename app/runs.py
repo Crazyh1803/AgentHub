@@ -59,7 +59,7 @@ def start_run(conn: sqlite3.Connection, task_id: int, agent: str, model: str | N
 RUN_QUERY = """
 SELECT runs.*, tasks.title, tasks.description, tasks.type AS task_type,
        tasks.agent AS asked_agent, tasks.project_id, tasks.follows_run_id,
-       projects.name AS project_name, projects.path AS project_path
+       projects.name AS project_name, projects.path AS project_path, projects.uid AS project_uid
 FROM runs
 JOIN tasks ON tasks.id = runs.task_id
 JOIN projects ON projects.id = tasks.project_id

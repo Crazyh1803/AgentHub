@@ -5,7 +5,7 @@
   {% if pipeline_error %}
   <p class="error" role="alert">{{ pipeline_error }}</p>
   {% endif %}
-  <form hx-post="/projects/{{ project.id }}/pipeline" hx-target="#pipeline" hx-swap="outerHTML">
+  <form hx-post="/projects/{{ project.uid }}/pipeline" hx-target="#pipeline" hx-swap="outerHTML">
     <label>
       Title
       <input type="text" name="title" value="{{ pipeline_form.title or 'Print pipeline' }}">

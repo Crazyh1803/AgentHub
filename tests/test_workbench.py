@@ -4,6 +4,7 @@ import pytest
 
 from app import main, workbench
 from app.db import connect, init_db
+from conftest import link
 
 TYPES = {"game": {"name": "game"}, "ideas": {"name": "ideas", "standing": True}}
 
@@ -209,7 +210,7 @@ def test_squirrel_bar_parks_an_idea_in_the_parking_lot(client, settings):
     project = ideas_project(settings)
     response = client.post("/squirrel", data={"text": "Whiplash Shift racer"})
     board = response.text
-    assert f'href="/projects/{project}#idea-' in board and "Whiplash Shift racer" in board
+    assert f'href="{link(project)}#idea-' in board and "Whiplash Shift racer" in board
     assert "0 projects · 1 ideas" in board
     assert response.headers["HX-Trigger"] == "squirrel-saved"
     assert "Whiplash Shift racer" in client.get("/").text
@@ -230,7 +231,7 @@ def test_parking_lot_shows_the_newest_ideas_and_links_to_the_rest(client, settin
         client.post("/squirrel", data={"text": f"Idea {n}"})
     board = client.get("/workbench").text
     assert "Idea 2" in board and "Idea 1" in board and "Idea 0" not in board
-    assert f'<a href="/projects/{project}">All 3 ideas</a>' in board
+    assert f'<a href="{link(project)}">All 3 ideas</a>' in board
 
 
 def test_a_captured_idea_is_never_taken_for_a_retry(conn):

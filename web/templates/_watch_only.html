@@ -8,7 +8,7 @@
     <code>runs/</code>, and a git repo if there is none), commits only those files, and keeps the card's
     bucket and notes. Commit or stash work in progress first: each run starts by committing everything.</p>
   {% if adopt_error %}<p class="error" role="alert">{{ adopt_error }}</p>{% endif %}
-  <form hx-post="/projects/{{ project.id }}/adopt" hx-target="#adopt" hx-swap="outerHTML" data-working hx-disabled-elt="find button[type=submit]">
+  <form hx-post="/projects/{{ project.uid }}/adopt" hx-target="#adopt" hx-swap="outerHTML" data-working hx-disabled-elt="find button[type=submit]">
     <label>
       Type
       <select name="type" required>

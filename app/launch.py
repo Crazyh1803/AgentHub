@@ -56,14 +56,14 @@ def godot_program(capabilities_file: Path) -> str | None:
     return shutil.which("godot")
 
 
-def choices(folder: Path, project_id: int, godot: str | None,
+def choices(folder: Path, project_uid: str, godot: str | None,
             android_tool: bool = False, aab_problem: str = "") -> list[Choice]:
     """What the Play menu offers for this folder, in menu order. The Android
     builds need the android_build tool; aab_problem says why signing can't
     work yet (empty: it can)."""
     found = []
     if (folder / "index.html").is_file():
-        found.append(Choice("browser", "In the browser", url=f"/projects/{project_id}/play/"))
+        found.append(Choice("browser", "In the browser", url=f"/projects/{project_uid}/play/"))
     if (folder / "project.godot").is_file():
         problem = "" if godot else ("Godot was not found: set godot.executable in "
                                     "config/capabilities.yaml, then restart the hub")
@@ -71,7 +71,7 @@ def choices(folder: Path, project_id: int, godot: str | None,
         found.append(Choice("godot_editor", "Open in the Godot editor", problem=problem))
     for rel in builds(folder):
         if rel.endswith(".html"):
-            found.append(Choice(f"build:{rel}", f"Web build: {rel}", url=f"/projects/{project_id}/play/{rel}"))
+            found.append(Choice(f"build:{rel}", f"Web build: {rel}", url=f"/projects/{project_uid}/play/{rel}"))
         else:
             found.append(Choice(f"build:{rel}", f"Build: {rel}"))
     if android_tool and has_android(folder):

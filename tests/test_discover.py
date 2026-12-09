@@ -8,6 +8,8 @@ import pytest
 from app import discover, github, main, watch
 from app.db import connect, init_db
 from app.projects import ProjectError, delete_project
+from conftest import link
+from fastapi.testclient import TestClient
 
 GAME = {"name": "game", "label": "Game", "folders": ["src"]}
 
@@ -159,8 +161,8 @@ def test_adopt_route_makes_a_hub_project(client, settings, tmp_path):
     assert client.post("/projects/999/adopt", data={"type": "game"}).status_code == 404
     other, _ = watched(settings, tmp_path, "Other")
     assert "Pick a project type." in client.post(f"/projects/{other}/adopt", data={"type": "ideas"}).text
-    new_id = int(response.headers["HX-Redirect"].rsplit("/", 1)[1])
-    assert "already a hub project" in client.post(f"/projects/{new_id}/adopt", data={"type": "game"}).text
+    assert response.headers["HX-Redirect"] == link(project)      # the same card, by its uid
+    assert "already a hub project" in client.post(f"/projects/{project}/adopt", data={"type": "game"}).text
 
 
 # Discovery.
@@ -281,10 +283,13 @@ def test_settings_adds_and_removes_scan_roots(client, one_root, tmp_path):
 def test_the_guard_sees_every_spelling_of_a_project_id(client, settings, tmp_path):
     project, folder = watched(settings, tmp_path)
     (folder / "index.html").write_text("<p>repo page</p>", encoding="utf-8")
+    raw = TestClient(main.app)          # no id-to-uid help: the real links
+    assert raw.get(f"{link(project)}/play/index.html").status_code == 409
+    assert raw.post(f"{link(project)}/tasks", data={"title": "x"}).status_code == 409
+    # Any spelling of the id is refused before routing (app/uid_paths.py).
     for spelling in (f"{project}", f"0{project}", f"+{project}", f"%2B{project}", f"%20{project}", f"{project}.0"):
-        response = client.get(f"/projects/{spelling}/play/index.html")
-        assert response.status_code == 409, spelling
-        assert client.post(f"/projects/{spelling}/tasks", data={"title": "x"}).status_code == 409, spelling
+        assert raw.get(f"/projects/{spelling}/play/index.html").status_code == 404, spelling
+        assert raw.post(f"/projects/{spelling}/tasks", data={"title": "x"}).status_code == 404, spelling
 
 
 def test_saving_roots_replaces_a_block_list_whole(tmp_path):

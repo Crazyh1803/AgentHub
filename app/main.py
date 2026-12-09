@@ -32,7 +32,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
-from app import discover, opener, scanner, watch, workbench
+from app import discover, opener, scanner, uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -179,6 +179,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
 app.add_middleware(watch.Guard, db_path=lambda: settings.db_path,   # W5: watched folders stay untouched
                    routes=lambda: app.routes)
+app.add_middleware(uid_paths.UidPaths, db_path=lambda: settings.db_path)   # links name the uid; outside the guard
 app.add_middleware(instance.CountPosts)     # a quit waits for run starts in flight
 app.add_middleware(same_origin.SameOrigin, hub_url=lambda: hub_url())   # no other sites (PA2)
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
@@ -277,7 +278,7 @@ def move_project(
         try:
             workbench.move(conn, project_id, bucket, workbench.load_cap(), swap_id)
         except workbench.WorkbenchFull:
-            swap = {"id": project_id, "name": project["name"],
+            swap = {"id": project_id, "uid": project["uid"], "name": project["name"],
                     "options": [dict(r) for r in workbench.on_workbench(conn)]}
             return _workbench_fragment(request, swap=swap)
         except ValueError as error:
@@ -462,7 +463,7 @@ def adopt_project(request: Request, project_id: int, type: str = Form("")) -> Re
             if claimed:
                 with _admission:
                     _claimed.discard(project_id)
-    return Response(headers={"HX-Redirect": f"/projects/{project_id}"})
+    return Response(headers={"HX-Redirect": f"/projects/{project['uid']}"})
 
 
 @app.post("/projects/{project_id}/cadence", response_class=HTMLResponse)
@@ -550,7 +551,7 @@ def new_project(
             project_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
             scan_project(conn, project_id, folder)
             form = {}
-            created = {"id": project_id, "name": name.strip()}
+            created = {"id": project_id, "uid": get_project(conn, project_id)["uid"], "name": name.strip()}
         except ProjectError as exc:
             error = str(exc)
         context = _projects_context(conn, form=form, error=error)
@@ -585,7 +586,8 @@ def add_existing_folder(
             project_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
             scan_project(conn, project_id, path)
             import_form = {}
-            created = {"id": project_id, "name": get_project(conn, project_id)["name"]}
+            created = {"id": project_id, "uid": get_project(conn, project_id)["uid"],
+                       "name": get_project(conn, project_id)["name"]}
         except ProjectError as exc:
             import_error = str(exc)
         context = _projects_context(conn) | {"import_form": import_form, "import_error": import_error}
@@ -712,17 +714,18 @@ def promote_idea(request: Request, project_id: int, root: int, name: str = Form(
             folder = create_project(conn, settings.projects_root, types[type], name, goal,
                                     files={"notes/idea.md": ideas.transcript(thread)})
             new_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            new_uid = conn.execute("SELECT uid FROM projects WHERE id = ?", (new_id,)).fetchone()[0]
             scan_project(conn, new_id, folder)
         except ProjectError as exc:
             return _promote_response(request, project, thread, form, str(exc))
     ideas.mark_promoted(Path(project["path"]), root, name.strip())
-    return Response(headers={"HX-Redirect": f"/projects/{new_id}?from_idea=1"})
+    return Response(headers={"HX-Redirect": f"/projects/{new_uid}?from_idea=1"})
 
 
 def _ideas_context(conn, project) -> dict:
-    """The Ideas page: its threads, and which became projects (name -> id)."""
+    """The Ideas page: its threads, and which became projects (name -> uid)."""
     made = ideas.promoted(Path(project["path"]))
-    ids = {row["name"]: row["id"] for row in list_projects(conn)}
+    ids = {row["name"]: row["uid"] for row in list_projects(conn)}
     return {"idea_threads": ideas.threads(list_runs(conn, project["id"])),
             "promoted": {root: (name, ids.get(name)) for root, name in made.items()},
             "qwen_up": health.get("ollama", False)}
@@ -983,7 +986,7 @@ def _play_choices(project) -> list:
     signing_problem = getattr(tools.get("android_build"), "signing_problem", None)
     android = callable(signing_problem)
     problem = signing_problem(folder) if android and launch.has_android(folder) else ""
-    return launch.choices(folder, project["id"], launch.godot_program(CAPABILITIES_FILE),
+    return launch.choices(folder, project["uid"], launch.godot_program(CAPABILITIES_FILE),
                           android_tool=android, aab_problem=problem)
 
 
@@ -1771,7 +1774,7 @@ def run_outputs(request: Request, run_id: int) -> HTMLResponse:
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     found = outputs.outputs(Path(run["project_path"]), json.loads(run["files_changed"] or "[]"))
-    context = {"outputs": found, "run": run, "base": f"/projects/{run['project_id']}/play/"}
+    context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/"}
     return templates.TemplateResponse(request, "_outputs.html", context)
 
 

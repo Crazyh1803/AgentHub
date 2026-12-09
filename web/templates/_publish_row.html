@@ -5,9 +5,9 @@
 
   <div class="post-media">
     {% for m in post.media %}
-    {% set url = "/projects/" ~ project.id ~ "/play/" ~ post.rel ~ "/" ~ m.file %}
+    {% set url = "/projects/" ~ project.uid ~ "/play/" ~ post.rel ~ "/" ~ m.file %}
     {% if m.video %}
-    <video src="{{ url }}" controls preload="metadata"{% if post.cover %} poster="/projects/{{ project.id }}/play/{{ post.rel }}/{{ post.cover }}"{% endif %}></video>
+    <video src="{{ url }}" controls preload="metadata"{% if post.cover %} poster="/projects/{{ project.uid }}/play/{{ post.rel }}/{{ post.cover }}"{% endif %}></video>
     {% else %}
     <a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="{{ m.file }}" loading="lazy"></a>
     {% endif %}
@@ -40,7 +40,7 @@
   </details>
 
   {% if post.can_schedule %}
-  <form class="actions" hx-post="/projects/{{ project.id }}/posts/{{ post.name }}/schedule"
+  <form class="actions" hx-post="/projects/{{ project.uid }}/posts/{{ post.name }}/schedule"
         hx-target="#post-{{ post.name }}" hx-swap="outerHTML"
         hx-confirm="Schedule {{ post.name }} for {{ post.time }} on {{ post.to_send|join(', ') }}? Its media is shared on Google Drive and sent to Metricool, set to publish automatically.">
     <input type="hidden" name="digest" value="{{ post.digest }}">
