@@ -33,23 +33,26 @@ def start(db_path: Path) -> Callable[[], None]:
 def on_event(db_path: Path, event: str, data: Mapping, now: datetime | None = None) -> None:
     if event == "run_finished":
         run = data.get("run") or {}
-        project_id, text = run.get("project_id"), run_text(run, now)
+        project_id, uid, text = run.get("project_id"), run.get("project_uid"), run_text(run, now)
         folder = data.get("folder") or _path(run.get("project_path"))
     elif event == "plan_settled":
-        project_id, text = data.get("project_id"), plan_text(data, now)
+        project_id, uid, text = data.get("project_id"), data.get("project_uid"), plan_text(data, now)
         folder = None
     else:
         return
     if project_id is None:
         return
     with closing(connect(db_path)) as conn:
+        if uid is not None and conn.execute("SELECT 1 FROM projects WHERE id = ? AND uid = ?",
+                                            (project_id, uid)).fetchone() is None:
+            return      # deleted meanwhile, maybe with its id reused: not this project
         if folder is None:
             folder = _project_folder(conn, project_id)
         upcoming = next_line(folder)
         if upcoming:
             text += f"\nNext (STATE.md): {upcoming}"
         try:
-            workbench.save_note(conn, project_id, "breadcrumb", text)
+            workbench.save_note(conn, project_id, "breadcrumb", text, uid=uid)
         except LookupError:      # the project was deleted meanwhile
             pass
 
@@ -78,7 +81,7 @@ def next_line(folder: Path | None) -> str:
     if folder is None:
         return ""
     try:
-        text = (Path(folder) / state.FILE).read_text(encoding="utf-8")
+        text = (Path(folder) / state.FILE).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
     inside = False

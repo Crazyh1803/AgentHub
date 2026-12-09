@@ -103,3 +103,18 @@ def test_long_text_is_cut_to_the_note_limit(hub):
                                          "folder": None}, now=NOW)
     text = crumb(db)
     assert len(text) < 400 and text.count("…") == 2
+
+
+def test_a_project_whose_id_was_reused_keeps_its_note(hub):
+    db, _ = hub
+    crumbs.on_event(db, "run_finished", {"run": run(project_uid="0" * 32), "folder": None})
+    crumbs.on_event(db, "plan_settled", {"project_id": 1, "project_uid": "0" * 32, "plan_id": 1,
+                                         "status": "done", "summary": "x"})
+    assert crumb(db) == "Dan wrote this"
+
+
+def test_a_state_file_that_is_not_utf8_still_gives_a_breadcrumb(hub):
+    db, folder = hub
+    (folder / "STATE.md").write_bytes(b"## Next\n- caf\xe9 run\n")
+    crumbs.on_event(db, "run_finished", {"run": run(), "folder": folder}, now=NOW)
+    assert crumb(db).endswith("Next (STATE.md): caf� run")
