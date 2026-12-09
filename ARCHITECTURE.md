@@ -77,6 +77,7 @@ agent-hub/
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
+    crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
     opener.py        # (added, W4) open a project's folder in Files, VS Code or a terminal
     watch.py         # (added, W5) watch-only projects: add, Make it a hub project, the POST guard
@@ -241,7 +242,7 @@ run in progress cannot be deleted.
 
 | Table | Columns |
 | --- | --- |
-| `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`), `check_days` (W3: check-in interval in days, NULL: none), `checked_at` (W3: last check, UTC), `watch_only` (W5: 0/1, a folder the hub only watches) |
+| `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`; since 2026-12-09 also written by `app/crumbs.py` after each run or plan), `check_days` (W3: check-in interval in days, NULL: none), `checked_at` (W3: last check, UTC), `watch_only` (W5: 0/1, a folder the hub only watches) |
 | `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
 | `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `command` (tool runs: the command line the hub ran; NULL for agents) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
@@ -2145,6 +2146,15 @@ the notes are project columns.
   `POST /projects/<id>/note` (`field`, `text`), which returns a fading
   "Saved". Workbench cards show them open, other cards behind Notes. These are
   Dan's words; STATE.md's Next stays the agents' section.
+- **Auto breadcrumb** *(2026-12-09)*: `app/crumbs.py` listens on
+  `app/events.py` (started and stopped in the lifespan). On `run_finished`
+  and `plan_settled` it replaces the breadcrumb, Dan's own text included (his
+  choice: the newest wins), with one line, "9 Dec, run 333: <title> (agent,
+  done|failed)." plus "Asked: <description>" when it differs from the title,
+  or "9 Dec, plan 308 done|needs you: <summary>", and then "Next (STATE.md):
+  <first line under `## Next`>" when there is one. No tokens. A plan's steps
+  are not announced, so a whole plan writes once, when it settles. Dan can
+  type over it as before.
 - **Squirrel bar** *(W2)*: one line at the top of the board. `POST /squirrel`
   (`text`) calls `ideas.capture()`, which saves the idea in the standing Ideas
   project as a new thread with no agent call: a `docs` task with status `done`
