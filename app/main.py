@@ -2762,7 +2762,7 @@ def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: P
             scan_project(conn, project_id, folder)
 
 
-def _run_context(run_id: int) -> dict:
+def _run_context(run_id: int, with_thread: bool = True) -> dict:
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
         next_runs = followed_by(conn, run_id) if run is not None else []
@@ -2784,8 +2784,10 @@ def _run_context(run_id: int) -> dict:
             questions = reports.parse_questions(run["stdout"])
         if questions is None and style == "summary":
             summary = reports.parse_summary(run["stdout"])
-    with closing(connect(settings.db_path)) as conn:      # C1: the thread as a chat
-        turns, earlier = chat.thread(conn, run_id, style, _is_tool)
+    turns, earlier = [], None
+    if with_thread:     # C1: the thread as a chat (the page and its poll only)
+        with closing(connect(settings.db_path)) as conn:
+            turns, earlier = chat.thread(conn, run_id, style, _is_tool)
     return {
         "run": run,
         "brief": brief,
@@ -2807,6 +2809,8 @@ def _run_context(run_id: int) -> dict:
         "answered_by": answered_by,
         "turns": turns,
         "earlier": earlier,
+        # W2: a captured idea goes to an agent only by the Ideas page's own button.
+        "can_reply": run["agent"] != ideas.NOTE_AGENT,
     }
 
 
@@ -2832,10 +2836,12 @@ def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[
     tool), `message` as its request. (run id, None) or (None, why not)."""
     if not message.strip():
         return None, "Write a message first."
-    context = _run_context(run_id)
+    context = _run_context(run_id, with_thread=False)
     run = context["run"]
     if project_uid != run["project_uid"]:       # a run id SQLite gave to another project's run
         return None, "This page is out of date: open the run again."
+    if not context["can_reply"]:
+        return None, "This is a captured idea: use Give to agent on the Ideas page."
     if context["questions"]:
         return answer_run(background, run_id, project_uid, message)
     if run["finished_at"] is None:
@@ -2876,7 +2882,7 @@ def answer_run(background, run_id: int, project_uid: str, answers: str) -> tuple
     if not answers.strip():
         return None, "Write your answers first."
     with _answering:
-        context = _run_context(run_id)
+        context = _run_context(run_id, with_thread=False)
         run, questions = context["run"], context["questions"]
         if project_uid != run["project_uid"]:       # a run id SQLite gave to another project's run
             return None, "This page is out of date: open the run again."

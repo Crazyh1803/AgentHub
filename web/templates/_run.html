@@ -56,7 +56,7 @@
     {% elif next_runs %}
     <p class="muted">This conversation goes on in {% for next in next_runs %}<a href="/runs/{{ next.id }}">run #{{ next.id }}</a>{{ ", " if not loop.last }}{% endfor %}. A reply here starts another branch.</p>
     {% endif %}
-    {% if run.finished_at is not none and not pipeline_running and not answered_by %}
+    {% if run.finished_at is not none and not pipeline_running and not answered_by and can_reply %}
     <form class="chat-bar" hx-post="/runs/{{ run.id }}/reply" hx-target="#reply-result" hx-swap="innerHTML">
       <input type="hidden" name="project" value="{{ run.project_uid }}">
       <textarea name="message" rows="1" required aria-label="Your reply"

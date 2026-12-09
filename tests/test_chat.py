@@ -21,11 +21,14 @@ def reply(client, run_id, message, project=None):
 
 
 def test_send_starts_a_follow_up_with_the_same_agent_and_model(summary_hub):
-    send(summary_hub)
+    summary_hub.post("/projects/1/tasks", data={"title": "Jump higher", "description": "", "type": "code",
+                                                "agent": "claude_code", "model": "haiku"})
+    assert run_row(1)["model"] == "haiku"
     sent = reply(summary_hub, 1, "Make it twice as high")
     assert sent.headers["HX-Redirect"] == "/runs/2"
     run = run_row(2)
     assert (run["follows_run_id"], run["agent"], run["asked_agent"]) == (1, "claude_code", "claude_code")
+    assert run["model"] == "haiku"
     assert (run["title"], run["description"]) == ("Follow-up: Jump higher", "Make it twice as high")
     reply(summary_hub, 2, "And faster")
     assert run_row(3)["title"] == "Follow-up: Jump higher"         # no "Follow-up: Follow-up:"
@@ -100,3 +103,25 @@ def test_a_long_thread_links_to_its_earlier_part(summary_hub, monkeypatch):
     page = summary_hub.get("/runs/3").text
     assert '<a href="/runs/1">Earlier in this conversation</a>' in page and ">more</div>" in page
     assert ">Jump higher</div>" not in page
+
+
+def test_answers_keep_a_heading_of_their_own(asking_hub, config):
+    reports.save("ask_first", "when_unclear", config)
+    asking_hub.post("/projects/1/tasks", data={"title": "Add an enemy", "description": "", "type": "code",
+                                               "agent": "claude_code"})
+    answers = "Some notes first\n\n## Answers\n1. level 2"
+    reply(asking_hub, 1, answers)
+    with closing(connect(main.settings.db_path)) as conn:
+        turns, _ = chat.thread(conn, 2, "summary", lambda run: False)
+    assert (turns[-1].you, turns[-1].answered) == (answers, True)
+
+
+def test_a_captured_idea_takes_no_reply(summary_hub):
+    with closing(connect(main.settings.db_path)) as conn:
+        run_id = start_run(conn, create_task(conn, 1, "An idea", "Grow plants", "docs", "note"), "note")
+        conn.execute("UPDATE runs SET finished_at = started_at, exit_code = 0, duration_s = 0 WHERE id = ?",
+                     (run_id,))
+        conn.commit()
+    assert 'class="chat-bar"' not in summary_hub.get(f"/runs/{run_id}").text
+    assert "Give to agent" in reply(summary_hub, run_id, "do it").text
+    assert run_row(run_id + 1) is None
