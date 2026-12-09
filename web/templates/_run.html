@@ -1,5 +1,21 @@
 {# While the run (or its pipeline) is going this section reloads itself every 2 seconds. #}
 <div id="run" {% if run.finished_at is none or pipeline_running %}hx-get="/runs/{{ run.id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {% if summary %}
+  {# R2, Report style Summary: the agent's own note on top, the run's record folded below. #}
+  <section class="panel run-summary">
+    <h2>Run #{{ run.id }}: {{ run.title }}</h2>
+    <p class="muted">{{ run.agent }} · {{ "done" if run.exit_code == 0 else "failed (exit code " ~ run.exit_code ~ ")" }}</p>
+    <dl>
+      {% for name, text in summary.items() %}
+      <dt>{{ name }}</dt><dd>{{ text or "nothing said" }}</dd>
+      {% endfor %}
+    </dl>
+    <p><a class="button" href="/projects/{{ run.project_uid }}?follow={{ run.id }}#task">Reply</a>
+      <span class="muted">Answer or ask for more in a new task that carries this thread.</span></p>
+  </section>
+  <details id="run-details">
+    <summary>Details: output, diff and the brief</summary>
+  {% endif %}
   <section class="panel">
     <h2>Run #{{ run.id }}: {{ run.title }}</h2>
     <dl>
@@ -79,4 +95,5 @@
     <h2>{{ "Parameters" if is_tool else "Brief sent" }}</h2>
     <pre class="block">{{ brief or "(not written yet)" }}</pre>
   </section>
+  {% if summary %}</details>{% endif %}
 </div>

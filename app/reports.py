@@ -7,8 +7,9 @@
 - `ask_first`: `off` or `when_unclear` (an agent may come back with at most
   three questions before it starts a task or writes a plan).
 
-Settings > General changes them. This step only stores the choice; later
-steps read it. Deleting this module means removing its calls in main.py.
+Settings > General changes them. With `summary`, a single task's brief asks
+for a SUMMARY block (R2) and the run page shows it on top. Deleting this
+module means removing its calls in main.py.
 """
 
 import os
@@ -79,3 +80,52 @@ def save(key: str, value: str, path: Path = CONFIG_FILE) -> None:
         temporary = path.with_name(path.name + ".tmp")
         temporary.write_text(text, encoding="utf-8", newline="")     # keep LF on Windows
         os.replace(temporary, path)
+
+
+# --- the summary a run ends with (R2) -------------------------------------------
+
+LABELS = {"done": "Done", "needs you": "Needs you", "next": "Next"}
+
+SUMMARY_RULE = """\
+- Then end your reply with this block, in plain words for the person who sent the
+  task (no code, a line or two each; write "nothing" when there is none):
+  SUMMARY
+  Done: what you did and what it changed.
+  Needs you: anything they must do, decide or check.
+  Next: what you recommend doing next.
+  END SUMMARY"""
+
+_START = re.compile(r"^\W*summary\W*$", re.IGNORECASE)
+_END = re.compile(r"^\W*end summary\W*$", re.IGNORECASE)
+_LABEL = re.compile(r"^[\s\-*>#]*(done|needs you|next)\W*?:\**\s*(.*)$", re.IGNORECASE)
+
+
+def with_summary(output_rules: str) -> str:
+    """The brief's output rules with the summary block asked for."""
+    return f"{output_rules.rstrip()}\n{SUMMARY_RULE}"
+
+
+def parse_summary(text: str | None) -> dict[str, str] | None:
+    """The last SUMMARY block in a run's output: {"Done", "Needs you", "Next"}
+    (a part the agent left out is ""), or None if there is none. Tolerates
+    markdown around the labels (bullets, bold, a heading)."""
+    lines = (text or "").splitlines()
+    starts = [i for i, line in enumerate(lines) if _START.match(line.strip())]
+    for start in reversed(starts):
+        parts: dict[str, list[str]] = {}
+        current = None
+        for line in lines[start + 1:]:
+            stripped = line.strip()
+            if _END.match(stripped):
+                break
+            if stripped.startswith("```"):
+                continue
+            label = _LABEL.match(stripped)
+            if label:
+                current = LABELS[label.group(1).lower()]
+                parts[current] = [label.group(2).strip().strip("*").strip()]
+            elif current and stripped:
+                parts[current].append(stripped)
+        if parts:
+            return {name: " ".join(w for w in parts.get(name, []) if w) for name in LABELS.values()}
+    return None

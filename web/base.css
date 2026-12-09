@@ -1001,7 +1001,8 @@ nav.tabs button[aria-selected="true"] {
   margin: 0 0 0.5rem;
 }
 
-#plan-details summary {
+#plan-details summary,
+#run-details > summary {
   cursor: pointer;
   color: var(--muted);
 }

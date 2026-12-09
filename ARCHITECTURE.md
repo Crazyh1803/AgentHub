@@ -993,8 +993,20 @@ comments kept, written beside the file and swapped in):
   starting; a plan's steps never ask).
 
 A missing or unknown value is the default; a bare YAML `off` (read as
-false) is `off`. R1 only stores the choice: R2-R6 make runs, plans, the
-phone and the breadcrumb follow it.
+false) is `off`. R3-R6 make questions, plans, the phone and the breadcrumb
+follow it.
+
+**Summary on a single task** *(R2)*: with `style: summary`, `_output_rules()`
+in `main.py` adds `reports.SUMMARY_RULE` to a single task's output rules (not
+Ollama's, which only writes text; plan steps come in R5). The agent ends its
+reply with a `SUMMARY` ... `END SUMMARY` block of `Done:`, `Needs you:` and
+`Next:` lines, so there is no extra call and nothing new is stored:
+`reports.parse_summary()` reads the last such block from the run's stdout
+when the page is drawn, through bullets, bold and a heading. When a finished
+run has one, `_run.html` shows it on top with a Reply button (the existing
+follow-up), and folds the rest of the page into `<details id="run-details">`.
+A run without one (a tool, an older run, an agent that left it out) keeps
+the page as it was.
 
 ### Printer (Moonraker) *(v0.3 step 6)*
 

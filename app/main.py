@@ -2577,10 +2577,19 @@ def _plan_task(conn, project, form: dict) -> dict:
         list_assets(conn, project["id"]),
         budget_for(route.agent, CAPABILITIES_FILE),
         thread_for(conn, followed["id"], THREAD_RUNS) if followed is not None else (),
-        adapters[route.agent].output_rules or OUTPUT_RULES,
+        _output_rules(route.agent),
         project_type.get("checklist") if route.agent != "ollama" else (),     # Ollama only writes text
     )
     return plan | {"brief": brief, "model": model, "model_notes": notes}
+
+
+def _output_rules(agent: str) -> str:
+    """A single task's output rules: the agent's own, plus the SUMMARY block
+    when Report style is Summary (R2). Never for Ollama: it only writes text."""
+    rules = adapters[agent].output_rules or OUTPUT_RULES
+    if agent != "ollama" and reports.load(REPORTS_FILE).style == "summary":
+        rules = reports.with_summary(rules)
+    return rules
 
 
 def _plan_tool(form: dict, folder: Path, position: str) -> dict:
@@ -2748,6 +2757,8 @@ def _run_context(run_id: int) -> dict:
         "plan_id": run_id if plans.plan_path(Path(run["project_path"]), run_id).is_file() else None,
         # Keep polling after this run ends while its pipeline starts the next step.
         "pipeline_running": pipeline.is_active(run["project_id"]),
+        # R2: the agent's own Done / Needs you / Next, shown on top; the rest folds.
+        "summary": reports.parse_summary(run["stdout"]) if run["finished_at"] is not None else None,
     }
 
 

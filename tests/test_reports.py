@@ -1,8 +1,12 @@
-"""Report style and Ask first (R1)."""
+"""Report style and Ask first (R1); the summary a run ends with (R2)."""
+
+from datetime import datetime, timezone
 
 import pytest
+from conftest import FakeAgent
 
 from app import main, reports
+from app.adapters.base import RunResult
 
 CONFIG = """\
 # keep me
@@ -97,3 +101,91 @@ def test_the_settings_page_saves_both(client, config, monkeypatch):
     page = client.get("/settings").text
     assert '<option value="summary" selected>' in page
     assert '<option value="when_unclear" selected>' in page
+
+
+# The summary a run ends with (R2).
+AGENT_REPLY = """\
+I raised the jump.
+
+## Summary
+- **Done:** the jump is higher
+  and a little faster.
+- **Needs you**: try it on the phone
+Next: add a jump sound
+END SUMMARY
+"""
+
+
+def test_parse_summary_reads_the_three_parts_through_markdown():
+    assert reports.parse_summary(AGENT_REPLY) == {
+        "Done": "the jump is higher and a little faster.",
+        "Needs you": "try it on the phone",
+        "Next": "add a jump sound"}
+
+
+def test_parse_summary_takes_the_last_block_and_fills_missing_parts():
+    text = "SUMMARY\nDone: old\nEND SUMMARY\nmore work\n```\nSUMMARY\nDone: new\n```\n"
+    assert reports.parse_summary(text) == {"Done": "new", "Needs you": "", "Next": ""}
+
+
+def test_parse_summary_needs_a_block_with_labels():
+    assert reports.parse_summary(None) is None
+    assert reports.parse_summary("all done") is None
+    assert reports.parse_summary("## Summary\nI changed two files.") is None
+
+
+def test_with_summary_adds_the_block_to_the_rules():
+    rules = reports.with_summary("- Finish with a short report.\n")
+    assert rules.startswith("- Finish with a short report.\n- Then end your reply")
+    assert "SUMMARY\n" in rules and rules.endswith("END SUMMARY")
+
+
+class SummaryAgent(FakeAgent):
+    def run(self, brief, workdir):
+        type(self).last_brief = brief
+        now = datetime.now(timezone.utc)
+        return RunResult(agent="claude_code", started_at=now, finished_at=now, duration_s=1.0,
+                         exit_code=0, stdout=AGENT_REPLY, stderr="")
+
+
+@pytest.fixture
+def summary_hub(client, config, monkeypatch):
+    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(main, "adapters", {"claude_code": SummaryAgent(), "codex": SummaryAgent()})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    return client
+
+
+def send(client):
+    return client.post("/projects/1/tasks", data={"title": "Jump higher", "description": "",
+                                                  "type": "code", "agent": "claude_code"})
+
+
+def test_detailed_style_asks_for_no_summary_and_shows_no_fold(summary_hub):
+    send(summary_hub)
+    assert "END SUMMARY" not in SummaryAgent.last_brief
+    page = summary_hub.get("/runs/1").text
+    assert "Run #1: Jump higher" in page
+    assert "Done</dt><dd>the jump is higher" in page     # an old-style run with a block still shows it
+    assert 'id="run-details"' in page
+
+
+def test_summary_style_asks_for_the_block_and_puts_it_on_top(summary_hub, config):
+    reports.save("style", "summary", config)
+    send(summary_hub)
+    assert "END SUMMARY" in SummaryAgent.last_brief
+    page = summary_hub.get("/runs/1").text
+    assert page.index('class="panel run-summary"') < page.index('id="run-details"') < page.index("<h2>Output</h2>")
+    assert "Needs you</dt><dd>try it on the phone" in page
+    assert "?follow=1#task\">Reply</a>" in page
+
+
+def test_a_run_without_a_block_keeps_the_old_page(client, config, monkeypatch):
+    reports.save("style", "summary", config)
+    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(main, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    send(client)
+    page = client.get("/runs/1").text
+    assert "run-summary" not in page and 'id="run-details"' not in page
+    assert "<h2>Output</h2>" in page
