@@ -35,10 +35,11 @@ class Reports:
     ask_first: str = "off"
 
 
-def load(path: Path = CONFIG_FILE) -> Reports:
-    """The saved choice; the default for anything missing or unknown."""
+def load(path: Path | None = None) -> Reports:
+    """The saved choice; the default for anything missing or unknown.
+    `path`: CONFIG_FILE when None, looked up at each call."""
     try:
-        return _parse(path.read_text(encoding="utf-8"))
+        return _parse((path or CONFIG_FILE).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         return Reports()
 
@@ -253,3 +254,42 @@ def step_report(stdout: str | None) -> str:
         return "\n".join(f"{name}: {text}" for name, text in found.items() if text)
     text = (stdout or "").strip()
     return text if len(text) <= STEP_REPORT_CHARS else "…" + text[-STEP_REPORT_CHARS:]
+
+
+# --- what leaves the hub: phone messages (R6) --------------------------------------
+
+HIDDEN = "[hidden]"
+PHONE_LINE_CHARS = 300      # one summary line or question in a phone message
+_SECRETS = [
+    # A PEM block (private keys, certificates).
+    (re.compile(r"-----BEGIN [A-Z ]+-----.*?(?:-----END [A-Z ]+-----|$)", re.DOTALL), HIDDEN),
+    # Credentials in a URL: scheme://user:password@host
+    (re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^\s/:@]+:[^\s/@]+@", re.IGNORECASE), rf"\1{HIDDEN}@"),
+    # name = value / name: value for names that hold secrets; the name stays.
+    (re.compile(r"(?i)\b((?:[a-z0-9]+[_-])*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key"
+                r"|private[_-]?key|client[_-]?secret|auth))\b(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|\S+)"), rf"\1\2{HIDDEN}"),
+    # Well-known key formats.
+    (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}"
+                r"|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
+                r"|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{20,}"
+                r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,})"), HIDDEN),
+]
+# Any other long run of letters and digits mixed (a key, a token, a hash).
+_OPAQUE = re.compile(r"[A-Za-z0-9+/_=-]{32,}")
+
+
+def redact(text: str) -> str:
+    """`text` with anything that looks like a secret replaced by [hidden]:
+    PEM blocks, credentials in URLs, values of password/token/key settings,
+    well-known key formats, and long mixed letter-and-digit strings. A guard,
+    not a guarantee: it errs on hiding."""
+    for pattern, replacement in _SECRETS:
+        text = pattern.sub(replacement, text)
+    return _OPAQUE.sub(lambda m: HIDDEN if re.search(r"[0-9]", m.group()) and re.search(r"[A-Za-z]", m.group())
+                       else m.group(), text)
+
+
+def phone_line(text: str) -> str:
+    """One line of agent-written text, safe to send: one line, redacted, cut."""
+    line = redact(" ".join((text or "").split()))
+    return line if len(line) <= PHONE_LINE_CHARS else line[:PHONE_LINE_CHARS - 1].rstrip() + "…"

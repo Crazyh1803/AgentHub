@@ -997,7 +997,7 @@ comments kept, written beside the file and swapped in):
   starting; a plan's steps never ask).
 
 A missing or unknown value is the default; a bare YAML `off` (read as
-false) is `off`. R6 makes the phone and the breadcrumb follow it.
+false) is `off`.
 
 **Summary on a single task** *(R2)*: with `style: summary`, `_output_rules()`
 in `main.py` adds `reports.SUMMARY_RULE` to a single task's output rules (not
@@ -1080,6 +1080,34 @@ is printed and returns None (a summary run already recorded is ended with
 project busy. The plan page, in
 Summary style, parses that run's output (only a run of this project that
 ended with exit code 0) and shows it above the plan with a Reply button.
+
+**Phone and breadcrumb** *(R6, Dan 2026-12-09)*: `plans._announce()` adds
+`report` (the summary run's Done / Needs you / Next, or None) to
+`plan_settled`. In Summary style (`reports.load()`, read at each use):
+- `app/phone/notify.py` adds the Done / Needs you / Next lines to a finished
+  run's message (from its own SUMMARY block) and to a settled plan's (from
+  `report`). This is the one exception to "no agent text on the phone" (Dan
+  chose it, with a guard): each line is one line, cut to
+  `reports.PHONE_LINE_CHARS` (300) and passed through `reports.redact()`,
+  which replaces with `[hidden]` PEM blocks, credentials in URLs, values of
+  password/secret/token/key settings, well-known key formats (sk-, ghp_,
+  xox, AKIA, AIza, glpat-, hf_, JWTs) and any 32+ character run mixing
+  letters and digits. A guard, not a guarantee.
+- A run whose task status is `questions` (any style) sends "Run N has
+  questions: <title>", its questions made safe the same way, and "Reply to
+  this message with your answers." (kind `approval_waiting`).
+- `app/crumbs.py` adds the same lines to the breadcrumb (local, so not
+  redacted, each cut to 200 characters); a run with questions says "has
+  questions" and lists them.
+
+**Answering from the phone** *(R6)*: `commands.QUESTIONS_MESSAGE` matches
+that message; a reply to it (any text, "yes" included) is `Command("answer")`.
+`Chat._answer()` checks the run and its project's uid, then shows "Answer
+run N's questions and start it again?" with Start / Cancel, like every
+token-spending command. Start calls `Hub.answer(project, run_id, text)`:
+`phone_hub()`'s `answer()` calls `main.answer_run()`, the same function
+behind `POST /runs/<id>/answer`, so the phone gets the same checks, asks-once
+rule and "already answered" result.
 
 ### Printer (Moonraker) *(v0.3 step 6)*
 
@@ -2081,7 +2109,8 @@ code calls `emit()` and nothing happens unless someone listens.
   Python's view of the Windows list alone can't verify Telegram's chain.
 - `notify.py`: an event to `(kind, text)`, then a queue and a sender
   thread (one retry). Text is title, project, agent, exit code, file names
-  and a `hub_url` link: never output, stderr or reports. A finished
+  and a `hub_url` link: never output, stderr or reports (except, since R6,
+  summary lines and questions, made safe: see Reports and questions). A finished
   planner run whose plan file is a draft reads "Plan ready for your
   approval" with the plan link.
 - `bot.py`: `config/telegram.local.yaml` (git-ignored; copy

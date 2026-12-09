@@ -573,3 +573,33 @@ def test_an_open_question_stays_answerable_after_many_others(talk):
         say(chat, "no")
     say(chat, "yes", reply_id=keep_id)
     assert [form["title"] for _, form in hub.started] == ["Keep me"]
+
+
+# --- answering a run's questions (R6) -----------------------------------------
+
+def test_a_reply_to_a_questions_message_is_its_answers():
+    command = parse("1. level 2\n2. yes", "Run 12 has questions: Add a menu\nProject: Mediocrity")
+    assert (command.name, command.run_id, command.run_title, command.words) == \
+        ("answer", 12, "Add a menu", "1. level 2\n2. yes")
+
+
+def test_answers_are_confirmed_then_sent(talk):
+    client, fake, chat = talk
+    answered = []
+    fake.hub.run = lambda run_id: ({"id": 12, "title": "Add a menu", "project_id": 2, "project_uid": None,
+                                    "task_type": "docs"} if run_id == 12 else None)
+    fake.hub.answer = lambda project, run_id, text: answered.append((project.id, run_id, text)) or (31, None)
+    say(chat, "yes", reply_to="Run 12 has questions: Add a menu")      # "yes" is an answer here
+    text = client.sent[-1][1]
+    assert text.startswith("Answer run 12's questions and start it again?") and "Answers: yes" in text
+    assert answered == []                                               # nothing before Start
+    say(chat, "yes")                                                    # confirms
+    assert answered == [(2, 12, "yes")]
+    assert "Started run 31, answering run 12." in (client.edits[-1][1] if client.edits else client.sent[-1][1])
+
+
+def test_answers_to_a_run_that_is_gone_start_nothing(talk):
+    client, fake, chat = talk
+    fake.hub.answer = lambda *args: pytest.fail("must not answer")
+    say(chat, "1. x", reply_to="Run 77 has questions: Gone")
+    assert client.sent[-1][1] == "Run 77 is gone, so I can't answer it."

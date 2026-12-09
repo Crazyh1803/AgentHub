@@ -7,9 +7,10 @@ from datetime import datetime, timezone
 import pytest
 from conftest import FakeAgent, link, uid
 
-from app import main, planner, plans, reports
+from app import crumbs, main, planner, plans, reports
 from app.adapters.base import RunResult
 from app.db import connect
+from app.phone import notify
 from app.runs import get_run
 
 CONFIG = """\
@@ -411,7 +412,7 @@ def test_a_run_whose_brief_is_gone_is_not_answered(asking_hub, config, settings)
         folder = get_run(conn, 1)["project_path"]
     (Path(folder) / "runs" / "1-brief.md").unlink()
     answer = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. x"})
-    assert "can't be read" in answer.text and len(AskingAgent.briefs) == 1
+    assert "be read, so it can" in answer.text and len(AskingAgent.briefs) == 1
 
 
 # The planner asks before it plans (R4).
@@ -646,3 +647,96 @@ def test_read_only_runs_have_no_tools_and_no_mcp_servers():
     from app.adapters.codex import Codex
     assert ClaudeCode.read_only_args[-2:] == ["--tools", ""] and "--strict-mcp-config" in ClaudeCode.read_only_args
     assert Codex.read_only_args is None         # its read-only sandbox still loads MCP servers
+
+
+# Phone messages and the breadcrumb (R6).
+SECRET_REPLY = ("Done.\n\nSUMMARY\nDone: wired the store with API_KEY=abc123def456 and "
+                "https://bob:hunter2@db.example.com/x\nNeeds you: rotate sk-ant-api03-abcdefghijklmnopqrst\n"
+                "Next: " + "word " * 100 + "\nEND SUMMARY\n")
+
+
+@pytest.fixture
+def summary_style(tmp_path, monkeypatch):
+    path = tmp_path / "reports.yaml"
+    path.write_text("style: summary\n", encoding="utf-8")
+    monkeypatch.setattr(reports, "CONFIG_FILE", path)
+    return path
+
+
+def finished(stdout, **extra):
+    return {"id": 12, "title": "Add a store", "agent": "claude_code", "exit_code": 0,
+            "project_name": "Shop", "project_id": 1, "project_uid": "u1", "files_changed": "[]",
+            "stdout": stdout, "task_status": "done", "description": ""} | extra
+
+
+def test_redact_hides_secret_shapes_and_keeps_ordinary_words():
+    text = reports.redact("API_KEY=abc123 password: \"a b\" https://u:p@h.io sk-ant-abcdefghijklmn "
+                          "AKIAABCDEFGHIJKLMNOP 3f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a the auth flow works")
+    assert text == ("API_KEY=[hidden] password: [hidden] https://[hidden]@h.io [hidden] "
+                    "[hidden] [hidden] the auth flow works")
+    assert reports.redact("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY----- ok") == "[hidden] ok"
+    assert reports.redact("see src/game/enemy_controller_with_long_name.gd") == \
+        "see src/game/enemy_controller_with_long_name.gd"
+
+
+def test_a_finished_run_s_phone_message_has_its_summary_made_safe(summary_style):
+    kind, text = notify.run_message(finished(SECRET_REPLY), None, "https://hub")
+    assert kind == notify.RUN_DONE and text.startswith("Run 12 finished: Add a store")
+    assert "Done: wired the store with API_KEY=[hidden] and https://[hidden]@db.example.com/x" in text
+    assert "Needs you: rotate [hidden]" in text
+    next_line = next(line for line in text.splitlines() if line.startswith("Next: "))
+    assert len(next_line) <= len("Next: ") + reports.PHONE_LINE_CHARS and next_line.endswith("…")
+    assert "abc123def456" not in text and "hunter2" not in text
+
+
+def test_detailed_style_keeps_phone_messages_as_they_were():
+    _, text = notify.run_message(finished(SECRET_REPLY), None, "https://hub")
+    assert "Done:" not in text and "abc123" not in text
+
+
+def test_a_run_with_questions_tells_the_phone_and_asks_for_a_reply():
+    run = finished(ASKING_REPLY, task_status="questions")
+    kind, text = notify.run_message(run, None, "https://hub")
+    assert kind == notify.APPROVAL
+    assert text.splitlines()[0] == "Run 12 has questions: Add a store"
+    assert "1. Which level gets the new enemy?" in text and notify.QUESTIONS_HINT in text
+
+
+def test_a_settled_plan_s_phone_message_and_breadcrumb_carry_its_summary(summary_style):
+    report = {"Done": "the enemy is in", "Needs you": "token: abc123xyz", "Next": "a second enemy"}
+    data = {"plan_id": 8, "status": "done", "summary": "Add an enemy", "project_name": "MyGame",
+            "project_id": 1, "project_uid": "u1", "report": report}
+    _, text = notify.plan_message(data, "https://hub")
+    assert "Done: the enemy is in" in text and "Needs you: token: [hidden]" in text
+    crumb = crumbs.plan_text(data, datetime(2026, 12, 9))
+    assert crumb.startswith("9 Dec, plan 8 done: Add an enemy\nDone: the enemy is in")
+    assert crumb.endswith("Next: a second enemy")
+
+
+def test_the_breadcrumb_has_the_summary_or_the_questions(summary_style):
+    crumb = crumbs.run_text(finished(STEP_REPLY), datetime(2026, 12, 9))
+    assert crumb == ("9 Dec, run 12: Add a store (claude_code, done).\nDone: an enemy that chases you"
+                     "\nNeeds you: nothing\nNext: tune its speed")
+    asked = crumbs.run_text(finished(ASKING_REPLY, task_status="questions"), datetime(2026, 12, 9))
+    assert asked.startswith("9 Dec, run 12: Add a store (claude_code, has questions).\n1. Which level")
+    summary_style.write_text("style: detailed\n", encoding="utf-8")
+    assert crumbs.run_text(finished(STEP_REPLY), datetime(2026, 12, 9)) == \
+        "9 Dec, run 12: Add a store (claude_code, done)."
+
+
+class InPlace:
+    """`add_task()` that runs the job at once, so a test sees its result."""
+
+    def add_task(self, fn, *args):
+        fn(*args)
+
+
+def test_answers_from_the_phone_start_the_answering_run(asking_hub, config, monkeypatch):
+    monkeypatch.setattr(main, "_Threads", InPlace)
+    reports.save("ask_first", "when_unclear", config)
+    send(asking_hub)
+    hub = main.phone_hub()
+    shown = next(p for p in hub.projects() if p.id == 1)
+    new_id, error = hub.answer(shown, 1, "1. level 2")
+    assert (new_id, error) == (2, None) and "## Answers\n1. level 2" in AskingAgent.briefs[1]
+    assert hub.answer(shown, 1, "1. level 3") == (2, None)          # sent again: the same run

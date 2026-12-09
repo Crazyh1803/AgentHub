@@ -1,7 +1,7 @@
 {# Settings > General: how tasks and plans report back (R1). Saved to config/reports.yaml. #}
 <section id="reports" class="panel settings-general">
   <h2>Reports and questions</h2>
-  <p class="muted">Saved at once, no restart. Both work for tasks and plans; the phone and the board's breadcrumb are still being built.</p>
+  <p class="muted">Saved at once, no restart. They apply to tasks, plans, phone messages and the board's breadcrumb. Phone messages hide anything that looks like a key or password.</p>
   <label>Report style <span class="muted">(Detailed: the full run page. Summary: what was done, what it needs from you and what's next, with the details folded underneath)</span>
     <select name="value" hx-post="/settings/reports" hx-vals='{"key": "style"}' hx-trigger="change"
             hx-target="#reports-status">

@@ -11,7 +11,8 @@ Typed answers work too, for chat apps that don't show Telegram's buttons
 (Beeper, Dan 2026-12-08): "yes" / "no", or a number for a choice. Sent as a
 reply to a question, they answer that question; otherwise only the latest.
 They do exactly what its buttons do. A reply to a run message stays a
-follow-up, whatever it says.
+follow-up, whatever it says, and a reply to a "Run N has questions" message
+is its answers (R6), shown with Start / Cancel like any other run.
 
 Start checks again before it starts: if routing would now pick another
 agent than the one shown, it asks again instead (review 2026-12-08). The
@@ -43,7 +44,7 @@ CHOICE_HINT = "\n\nReply with a number, or no to cancel."
 
 @dataclass
 class Pending:
-    kind: str                       # task or plan
+    kind: str                       # task, plan or answer (R6: words holds the answers)
     project: Project | None
     words: str                      # the title (task) or goal (plan), first line
     body: str
@@ -69,7 +70,8 @@ class Chat:
         from_bot = bool((replied.get("from") or {}).get("is_bot"))
         reply_to = replied.get("text") if from_bot else None
         try:
-            to_run = reply_to is not None and commands.RUN_MESSAGE.match(reply_to)
+            to_run = reply_to is not None and (commands.RUN_MESSAGE.match(reply_to)
+                                               or commands.QUESTIONS_MESSAGE.match(reply_to))
             question = replied.get("message_id") if from_bot else None
             if not to_run and self._typed_answer(msg.get("text") or "", question):
                 return
@@ -126,6 +128,8 @@ class Chat:
             self._ask(command)
         elif command.name == "followup":
             self._follow_up(command)
+        elif command.name == "answer":
+            self._answer(command)
 
     def _runs(self, words: str) -> None:
         project_id = None
@@ -180,6 +184,18 @@ class Chat:
         self._confirm(Pending("task", project, command.words, command.body, overrides,
                               follows=run["id"]))
 
+    def _answer(self, command: Command) -> None:
+        """R6: a reply to "Run N has questions" answers them, after Start."""
+        run = self._hub.run(command.run_id)
+        if run is None or run["title"].strip() != command.run_title:
+            self._say(f"Run {command.run_id} is gone, so I can't answer it.")
+            return
+        project = next((p for p in self._hub.projects() if p.id == run["project_id"]), None)
+        if project is None or project.uid != run.get("project_uid"):
+            self._say("That project is gone.")
+            return
+        self._confirm(Pending("answer", project, command.words, "", {}, follows=run["id"]))
+
     def _confirm(self, pending: Pending, message_id: int | None = None, token: str | None = None) -> None:
         """Show what would start, with Start / Cancel; or why it can't."""
         text, agent, error = self._preview(pending)
@@ -196,6 +212,12 @@ class Chat:
     def _preview(self, pending: Pending) -> tuple[str, str | None, str | None]:
         """(text, agent, error)."""
         project = pending.project
+        if pending.kind == "answer":        # routing happens when it starts, as on the run page
+            if self._hub.answer is None:
+                return "", None, "this hub can't take answers from the phone."
+            short = pending.words if len(pending.words) <= 300 else pending.words[:299] + "…"
+            return (f"Answer run {pending.follows}'s questions and start it again?\n"
+                    f"Project: {project.name}\nAnswers: {short}"), None, None
         if pending.kind == "plan":
             goal = "\n".join(part for part in (pending.words, pending.body) if part)
             if not goal:
@@ -271,6 +293,12 @@ class Chat:
 
     def _start(self, pending: Pending) -> str:
         base = self._hub_url()
+        if pending.kind == "answer":
+            run_id, error = self._hub.answer(pending.project, pending.follows, pending.words)
+            if error:
+                return f"Not started: {error}"
+            return "\n".join(part for part in (f"Started run {run_id}, answering run {pending.follows}.",
+                                               run_link(base, run_id)) if part)
         if pending.kind == "plan":
             goal = "\n".join(part for part in (pending.words, pending.body) if part)
             run_id, error = self._hub.start_plan(pending.project, goal, pending.agent)

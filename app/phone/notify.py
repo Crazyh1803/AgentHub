@@ -4,6 +4,9 @@
 (app/events.py) into (kind, text). Messages hold only titles, status, agent,
 exit code, file names and a hub link: never output, stderr, reports or file
 contents (review 2026-12-08: truncation does not keep secrets out).
+The one exception (R6, Dan 2026-12-09): the agent's own SUMMARY lines (in
+Summary style) and its questions, each one line, cut short and passed
+through `reports.redact()`, which hides anything that looks like a secret.
 
 `Notifier` is the event listener. It queues the text and a thread of its own
 sends it, so a slow or broken Telegram never holds up a run.
@@ -17,6 +20,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from app import reports
 from app.phone.links import plan_link, run_link
 from app.plans import DRAFT, plan_path
 from app.phone.telegram import TelegramError
@@ -35,9 +39,18 @@ def message(event: str, data: dict, base: str) -> tuple[str, str] | None:
     return None
 
 
+QUESTIONS_HINT = "Reply to this message with your answers."
+
+
 def run_message(run: dict, folder: Path | None, base: str) -> tuple[str, str]:
     title, agent = run.get("title") or "", run.get("agent") or "?"
     project = f"Project: {run.get('project_name') or run.get('project_id')}"
+    questions = reports.parse_questions(run.get("stdout")) if run.get("task_status") == "questions" else None
+    if questions:       # R3/R4: it asked before starting; a reply answers
+        lines = [f"Run {run['id']} has questions: {title}", project, f"Agent: {agent}",
+                 *(f"{n}. {reports.phone_line(q)}" for n, q in enumerate(questions, 1)),
+                 QUESTIONS_HINT, run_link(base, run["id"])]
+        return APPROVAL, _join(lines)
     if run.get("exit_code") == 0 and _is_draft(folder, run["id"]):
         # The planner's run: its id is the plan's id (app/plans.py).
         lines = [f"Plan ready for your approval: {title.removeprefix('Plan: ')}", project,
@@ -45,7 +58,8 @@ def run_message(run: dict, folder: Path | None, base: str) -> tuple[str, str]:
         return APPROVAL, _join(lines)
     if run.get("exit_code") == 0:
         lines = [f"Run {run['id']} finished: {title}", project, f"Agent: {agent}",
-                 f"Files changed: {_files(run.get('files_changed'))}", run_link(base, run["id"])]
+                 f"Files changed: {_files(run.get('files_changed'))}",
+                 *_summary_lines(reports.parse_summary(run.get("stdout"))), run_link(base, run["id"])]
         return RUN_DONE, _join(lines)
     lines = [f"Run {run['id']} failed (exit code {run.get('exit_code')}): {title}", project,
              f"Agent: {agent}", run_link(base, run["id"])]
@@ -56,12 +70,20 @@ def plan_message(data: dict, base: str) -> tuple[str, str] | None:
     plan_id, status = data["plan_id"], data.get("status")
     project = f"Project: {data.get('project_name') or data.get('project_id')}"
     link = plan_link(base, data.get("project_uid"), plan_id)
+    report = _summary_lines(data.get("report"))
     if status == "done":
-        return RUN_DONE, _join([f"Plan {plan_id} done: {data.get('summary', '')}", project, link])
+        return RUN_DONE, _join([f"Plan {plan_id} done: {data.get('summary', '')}", project, *report, link])
     if status == "attention":
         return APPROVAL, _join([f"Plan {plan_id} needs you: a step failed or could not run.",
-                                data.get("summary", ""), project, link])
+                                data.get("summary", ""), project, *report, link])
     return None
+
+
+def _summary_lines(summary: dict | None) -> list[str]:
+    """R6: Done / Needs you / Next, in Summary style only, each line made safe."""
+    if not summary or reports.load().style != "summary":
+        return []
+    return [f"{name}: {reports.phone_line(text)}" for name, text in summary.items() if text]
 
 
 def _is_draft(folder: Path | None, plan_id: int) -> bool:

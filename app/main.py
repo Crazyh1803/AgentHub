@@ -1563,8 +1563,18 @@ def phone_hub() -> PhoneHub:
             row = get_run(conn, run_id)
         return dict(row) if row is not None else None
 
+    def answer(shown: PhoneProject, run_id: int, answers: str):
+        """R6: answer a run's questions from the phone, as its page would."""
+        found = project(shown)
+        if found is None:
+            return None, PROJECT_GONE
+        try:
+            return answer_run(_Threads(), run_id, found["uid"], answers)
+        except HTTPException:
+            return None, f"run {run_id} is gone."
+
     return PhoneHub(projects, preview_task, start_task, preview_plan, start_plan, status, runs, run,
-                    task_form)
+                    task_form, answer)
 
 
 @app.get("/projects/{project_id}/plans/{plan_id}", response_class=HTMLResponse)
@@ -2801,40 +2811,47 @@ _answering = threading.Lock()   # one answer per question run, even sent twice
 @app.post("/runs/{run_id}/answer", response_class=HTMLResponse)
 def answer_questions(background: BackgroundTasks, run_id: int, answers: str = Form(""),
                      project: str = Form("")) -> Response:
-    """Answer a run's questions (R3): the same task again, following this run,
-    with the questions and answers in its description, or (R4) the planner
-    again. It won't ask again. Sent again (a stale page, a retry), it goes to
-    the run that answered. `project` is the page's project uid."""
+    """Answer a run's questions from its page (R3). `project` is the page's
+    project uid. Sent again (a stale page, a retry), it goes to the run that
+    answered."""
+    new_id, error = answer_run(background, run_id, project, answers)
+    if new_id is None:
+        return HTMLResponse(escape(error))
+    return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
+
+
+def answer_run(background, run_id: int, project_uid: str, answers: str) -> tuple[int | None, str | None]:
+    """Answer a run's questions: the same task again, following this run,
+    with the questions and answers in its description (R3), or the planner
+    again (R4). It won't ask again. (run id, None): the answering run, new or
+    the one that already answered; (None, why not). Shared by the run page
+    and the phone bot (R6). Raises HTTPException(404) if the run is gone."""
     if not answers.strip():
-        return HTMLResponse("Write your answers first.")
+        return None, "Write your answers first."
     with _answering:
         context = _run_context(run_id)
         run, questions = context["run"], context["questions"]
-        if project != run["project_uid"]:       # a run id SQLite gave to another project's run
-            return HTMLResponse("This page is out of date: open the run again.")
+        if project_uid != run["project_uid"]:       # a run id SQLite gave to another project's run
+            return None, "This page is out of date: open the run again."
         if context["answered_by"] is not None:
-            return Response(headers={"HX-Redirect": f"/runs/{context['answered_by']}"})
+            return context["answered_by"], None
         if not questions:
-            return HTMLResponse("This run has no questions to answer.")
+            return None, "This run has no questions to answer."
         if context["is_planner"] is None:       # can't tell a plan from a task: don't guess
-            return HTMLResponse("This run's brief can't be read, so it can't be answered here.")
+            return None, "This run's brief can't be read, so it can't be answered here."
         with closing(connect(settings.db_path)) as conn:
             row = _project_or_404(conn, run["project_id"])
-        if row["uid"] != project:               # the project went and its id was given again
-            return HTMLResponse("This page is out of date: open the run again.")
+        if row["uid"] != project_uid:           # the project went and its id was given again
+            return None, "This page is out of date: open the run again."
         description = reports.answered(run["description"] or "", questions, answers)
         if context["is_planner"]:       # R4: plan again with the answers
-            new_id, error = start_planner(background, row, description, answers=run_id)
-        else:
-            # A model picked with a named agent stays; on auto, routing and Quality pick again.
-            named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], CAPABILITIES_FILE)
-            form = task_form(run["title"], description, run["task_type"], run["asked_agent"],
-                             run["model"] if named else "", str(run_id))
-            new_id, plan = _start_task(background, row, form, answers=run_id)
-            error = plan["error"]
-        if new_id is None:      # not started: the form stays for another try
-            return HTMLResponse(escape(error))
-    return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
+            return start_planner(background, row, description, answers=run_id)
+        # A model picked with a named agent stays; on auto, routing and Quality pick again.
+        named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], CAPABILITIES_FILE)
+        form = task_form(run["title"], description, run["task_type"], run["asked_agent"],
+                         run["model"] if named else "", str(run_id))
+        new_id, plan = _start_task(background, row, form, answers=run_id)
+        return new_id, plan["error"]
 
 
 def _limited(run) -> bool:

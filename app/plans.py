@@ -443,11 +443,15 @@ def _announce(db_path: Path, project_id: int, plan_id: int, plan: dict) -> None:
     """A `plan_settled` event (app/events.py) for a plan that is done or needs Dan."""
     if plan["status"] not in (DONE, ATTENTION):
         return
+    report = None       # R5/R6: the plan's summary run, as {"Done", "Needs you", "Next"}
     with closing(connect(db_path)) as conn:
         row = conn.execute("SELECT name, uid FROM projects WHERE id = ?", (project_id,)).fetchone()
+        run = get_run(conn, plan["summary_run"]) if plan.get("summary_run") else None
+    if run is not None and run["project_id"] == project_id and run["exit_code"] == 0:
+        report = reports.parse_summary(run["stdout"])
     events.emit("plan_settled", project_id=project_id, project_name=row["name"] if row else "",
                 project_uid=row["uid"] if row else None,
-                plan_id=plan_id, status=plan["status"], summary=summary(plan))
+                plan_id=plan_id, status=plan["status"], summary=summary(plan), report=report)
 
 
 def set_declined(folder: Path, plan_id: int, project_id: int, capability: str, declined: bool) -> str | None:
