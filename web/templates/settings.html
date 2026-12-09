@@ -51,6 +51,7 @@
   <p id="hub-url-status" aria-live="polite"></p>
   <p class="muted">Folders and the rest are in <code>config/settings.yaml</code>; restart the hub after editing it.</p>
 </section>
+{% include "_scan_roots.html" %}
 {% elif tab == "agents" %}
 <section class="panel">
   <h2>Agents and tools</h2>
@@ -87,7 +88,7 @@
   {% include "_inventory.html" %}
 </section>
 {% elif tab == "project" %}
-{% include "_agent_tools.html" %}
+{% if not project.watch_only %}{% include "_agent_tools.html" %}{% endif %}
 {% if not standing %}{% include "_delete.html" %}{% endif %}
 {% endif %}
 {% endblock %}

@@ -1,0 +1,48 @@
+{# The discovery drawer's contents (W5), loaded when the drawer opens: GET /discover. #}
+<div id="discover-body">
+  {% if discover_error %}<p class="error" role="alert">{{ discover_error }}</p>{% endif %}
+  {% if discover_added %}<p class="saved" role="status">Added {{ discover_added }}.</p>{% endif %}
+
+  <h3>Folders not on the board <span class="muted">{{ found_folders|length }}</span></h3>
+  <p class="muted">Straight under {{ roots|join(", ") }} (<a href="/settings">change in Settings</a>).
+    Watch adds it to the board and writes nothing into the folder.</p>
+  {% if not found_folders %}<p class="muted">None: every folder there is on the board.</p>{% endif %}
+  {% for f in found_folders %}
+  <form class="found" hx-post="/discover/watch" hx-target="#discover-body" hx-swap="outerHTML"
+        hx-disabled-elt="find button">
+    <input type="hidden" name="path" value="{{ f.path }}">
+    <div class="found-name"><strong>{{ f.name }}</strong>
+      <span class="muted"><code>{{ f.path }}</code>{% if f.slug %} · github.com/{{ f.slug }}{% endif %}</span></div>
+    <input type="hidden" name="name" value="{{ f.name }}">
+    <label><span class="visually-hidden">Type for {{ f.name }}</span>
+      <select name="type">{% for t in types %}<option value="{{ t.name }}" {% if t.name == f.type %}selected{% endif %}>{{ t.label }}</option>{% endfor %}</select></label>
+    <label><span class="visually-hidden">Bucket for {{ f.name }}</span>
+      <select name="bucket">{% for key, label in bucket_choices %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+    <button type="submit" class="quiet">Watch</button>
+  </form>
+  {% endfor %}
+
+  <h3>GitHub repos not here <span class="muted">{{ found_repos|length }}</span></h3>
+  {% if repo_error %}
+  <p class="muted">GitHub could not be asked: {{ repo_error }}</p>
+  {% elif not found_repos %}
+  <p class="muted">None: every repo has a folder here.</p>
+  {% endif %}
+  {% for r in found_repos %}
+  <form class="found" hx-post="/discover/clone" hx-target="#discover-body" hx-swap="outerHTML"
+        hx-disabled-elt="find button" data-working>
+    <input type="hidden" name="slug" value="{{ r.slug }}">
+    <div class="found-name"><a href="{{ r.url }}" target="_blank" rel="noopener"><strong>{{ r.slug }}</strong></a>
+      <span class="muted">{% if r.private %}private · {% endif %}pushed {{ r.pushed_at[:10] }}{% if r.description %} · {{ r.description }}{% endif %}</span></div>
+    <label><span class="visually-hidden">Clone {{ r.slug }} into</span>
+      <select name="root">{% for root in roots %}<option value="{{ root }}">{{ root }}</option>{% endfor %}</select></label>
+    <label><span class="visually-hidden">Type for {{ r.slug }}</span>
+      <select name="type">{% for t in types %}<option value="{{ t.name }}">{{ t.label }}</option>{% endfor %}</select></label>
+    <label><span class="visually-hidden">Bucket for {{ r.slug }}</span>
+      <select name="bucket">{% for key, label in bucket_choices %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+    <button type="submit" class="quiet">Clone and watch</button>
+    <button type="button" class="quiet" hx-post="/discover/idea" hx-vals='{"slug": "{{ r.slug }}"}'
+            hx-target="#discover-body" hx-swap="outerHTML">Park as idea</button>
+  </form>
+  {% endfor %}
+</div>

@@ -1,0 +1,20 @@
+{# Settings > General: the folders the discovery drawer looks in (W5). Saved to config/workbench.yaml. #}
+<section id="scan-roots" class="panel">
+  <h2>Workbench: folders to look in</h2>
+  <p class="muted">The home page's Discover drawer lists the folders straight under these that
+    aren't on the board yet. Saved at once, no restart.</p>
+  {% if scan_roots_error %}<p class="error" role="alert">{{ scan_roots_error }}</p>{% endif %}
+  <ul class="scan-roots">
+    {% for root in scan_roots %}
+    <li><code>{{ root }}</code>
+      <button type="button" class="quiet" hx-post="/settings/scan-roots/remove" hx-vals='{"root": {{ root|tojson|forceescape }}}'
+              hx-target="#scan-roots" hx-swap="outerHTML">Remove</button></li>
+    {% else %}
+    <li class="muted">None yet.</li>
+    {% endfor %}
+  </ul>
+  <form class="inline" hx-post="/settings/scan-roots/add" hx-target="#scan-roots" hx-swap="outerHTML">
+    <label>Add a folder <input type="text" name="root" placeholder="D:\Projects" required></label>
+    <button type="submit">Add</button>
+  </form>
+</section>

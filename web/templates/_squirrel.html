@@ -1,0 +1,11 @@
+{# The Squirrel bar (W2). Outside #workbench, so a board refresh never clears a draft;
+   it is cleared only after the idea is saved (the squirrel-saved event). #}
+<form class="squirrel" hx-post="/squirrel" hx-target="#workbench" hx-swap="outerHTML"
+      hx-on:squirrel-saved="this.reset()">
+  <label for="squirrel-text">Squirrel <span class="muted">— park a sudden idea and get back to work</span></label>
+  <div class="squirrel-row">
+    <input type="text" id="squirrel-text" name="text" maxlength="4000" required
+           placeholder="Got a shiny new idea? Type it and press Enter">
+    <button type="submit">Park it</button>
+  </div>
+</form>

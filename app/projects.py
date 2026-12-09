@@ -143,8 +143,8 @@ def create_project(
         _git(git, folder, "commit", "-m", f"hub: create project {name}")
 
         conn.execute(
-            "INSERT INTO projects (name, type, path, created_at, uid) VALUES (?, ?, ?, ?, ?)",
-            (name, project_type["name"], str(folder), created_at, uuid.uuid4().hex),
+            "INSERT INTO projects (name, type, status, path, created_at, uid) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, project_type["name"], "parked", str(folder), created_at, uuid.uuid4().hex),
         )
         conn.commit()
     except Exception:
@@ -194,12 +194,17 @@ def import_project(
     folder_text: str,
     name: str = "",
     goal: str = "",
+    adopt_id: int | None = None,
 ) -> Path:
     """Add a folder that already exists as a project. Returns the folder.
 
     Only what is missing is added: project.yaml, decisions.md, notes/,
     assets/, runs/, and a git repo if there is none. Nothing that exists is
     changed, and the commit holds only the files the hub added.
+
+    `adopt_id` (W5, app/watch.py): the folder is that watch-only project.
+    Its row is updated in place (same id, uid and card) instead of a new one,
+    and a new repo commits only the hub's files, never what was there.
     """
     folder = Path(folder_text.strip().strip('"').strip()).expanduser()
     if not folder_text.strip() or not folder.is_absolute():
@@ -210,7 +215,7 @@ def import_project(
     name = (name.strip() or folder.name).strip()
     if not 0 < len(name) <= 63 or not name.isprintable():
         raise ProjectError("Give the project a name of 63 characters at most.")
-    projects = list_projects(conn)
+    projects = [row for row in list_projects(conn) if row["id"] != adopt_id]
     for row in projects:
         if Path(row["path"]).resolve() == folder:
             raise ProjectError(f"That folder is already the project '{row['name']}'.")
@@ -225,6 +230,11 @@ def import_project(
         creationflags=NO_WINDOW,
     )
     has_repo = top.returncode == 0
+    if not has_repo and (folder / ".git").exists():
+        raise ProjectError(
+            f"{folder} has a .git that git can't read (a damaged repo?). Fix or move it first; "
+            "the hub won't start a new repo over it."
+        )
     if has_repo and Path(top.stdout.strip()).resolve() != folder:
         raise ProjectError(
             f"That folder is inside the git repo at {Path(top.stdout.strip())}. "
@@ -255,7 +265,13 @@ def import_project(
         if not (folder / state.FILE).exists():
             added.append(state.ensure(folder))
 
-        if not has_repo:
+        if not has_repo and adopt_id is not None:
+            paths = [path.relative_to(folder).as_posix() for path in added]
+            _git(git, folder, "init")
+            added.append(folder / ".git")
+            _git(git, folder, "add", "--", *paths)
+            _git(git, folder, "commit", "-m", f"hub: add project files for {name}", "--", *paths)
+        elif not has_repo:
             _git(git, folder, "init")
             added.append(folder / ".git")
             _git(git, folder, "add", "-A")
@@ -266,12 +282,20 @@ def import_project(
             # Commit only these paths, never work the user had staged.
             _git(git, folder, "commit", "-m", f"hub: add project files for {name}", "--", *paths)
 
-        conn.execute(
-            "INSERT INTO projects (name, type, path, created_at, uid) VALUES (?, ?, ?, ?, ?)",
-            (name, project_type["name"], str(folder), created_at, uuid.uuid4().hex),
-        )
+        if adopt_id is not None:
+            changed = conn.execute(
+                "UPDATE projects SET name = ?, type = ?, watch_only = 0 WHERE id = ? AND watch_only = 1",
+                (name, project_type["name"], adopt_id)).rowcount
+            if changed != 1:
+                raise ProjectError("That folder is no longer a watched project.")
+        else:
+            conn.execute(
+                "INSERT INTO projects (name, type, status, path, created_at, uid) VALUES (?, ?, ?, ?, ?, ?)",
+                (name, project_type["name"], "parked", str(folder), created_at, uuid.uuid4().hex),
+            )
         conn.commit()
     except Exception:
+        conn.rollback()
         if has_repo and added:      # unstage what was added, best effort
             subprocess.run(
                 [git, "reset", "-q", "--", *[p.relative_to(folder).as_posix() for p in added]],
@@ -298,6 +322,8 @@ def delete_project(
     if project is None:
         raise ProjectError("That project does not exist.")
     folder = Path(project["path"])
+    if remove_folder and project["watch_only"]:
+        raise ProjectError("This folder is only watched: the hub never deletes it.")
     if remove_folder and folder.exists():
         if not folder.resolve().is_relative_to(projects_root.resolve()):
             raise ProjectError(

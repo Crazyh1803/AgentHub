@@ -32,6 +32,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
+from app import discover, opener, scanner, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -176,6 +177,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
+app.add_middleware(watch.Guard, db_path=lambda: settings.db_path,   # W5: watched folders stay untouched
+                   routes=lambda: app.routes)
 app.add_middleware(instance.CountPosts)     # a quit waits for run starts in flight
 app.add_middleware(same_origin.SameOrigin, hub_url=lambda: hub_url())   # no other sites (PA2)
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
@@ -184,10 +187,334 @@ app.mount("/themes", StaticFiles(directory=THEMES_DIR), name="themes")
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request) -> HTMLResponse:
-    """Home: the latest runs across all projects, then the forms to add one."""
+    """Home: the workbench board, the forms to add a project, then the
+    latest runs across all projects."""
     with closing(connect(settings.db_path)) as conn:
-        context = _projects_context(conn) | {"recent": recent_runs(conn)}
+        context = (_projects_context(conn) | {"recent": recent_runs(conn)}
+                   | _workbench_context(conn))
     return _page(request, "index.html", context)
+
+
+PARKING_IDEAS = 8       # W2: the newest open ideas shown in the Parking lot
+
+
+def _workbench_context(conn, swap: dict | None = None, error: str | None = None,
+                       squirrel_error: str | None = None) -> dict:
+    """The board's columns; `swap` is a project waiting to come onto a full
+    Workbench, shown with the Workbench projects it could swap with. The
+    Parked column (the Parking lot) also lists the Ideas project's open ideas."""
+    cap = workbench.load_cap()
+    columns = workbench.board(conn, load_types(TYPES_DIR))
+    ideas_project = _ideas_project(conn)
+    open_ideas = []
+    if ideas_project is not None:
+        heads = conn.execute(
+            "SELECT runs.id, tasks.title, tasks.follows_run_id FROM runs "
+            "JOIN tasks ON tasks.id = runs.task_id WHERE tasks.project_id = ?",
+            (ideas_project["id"],)).fetchall()
+        open_ideas = ideas.open_ideas(ideas.threads(heads), ideas.promoted(Path(ideas_project["path"])))
+    return {"columns": columns, "cap": cap, "buckets": workbench.BUCKETS,
+            "on_workbench": len(columns[0]["items"]), "swap": swap, "board_error": error,
+            "ideas_project": ideas_project, "parking_ideas": open_ideas[:PARKING_IDEAS],
+            "ideas_count": len(open_ideas), "squirrel_error": squirrel_error,
+            "cadences": workbench.load_cadences()}
+
+
+def _ideas_project(conn):
+    return conn.execute("SELECT * FROM projects WHERE type = ? ORDER BY id LIMIT 1",
+                        (IDEAS_TYPE,)).fetchone()
+
+
+@app.post("/squirrel", response_class=HTMLResponse)
+def squirrel(request: Request, text: str = Form("")) -> HTMLResponse:
+    """The Squirrel bar (W2): save a quick idea into the Ideas project with
+    no agent call, then return the board with it in the Parking lot."""
+    with closing(connect(settings.db_path)) as conn:
+        ideas_project = _ideas_project(conn)
+        error = None
+        if ideas_project is None:
+            error = "There is no Ideas project; restart the hub to create it."
+        else:
+            try:
+                ideas.capture(conn, ideas_project["id"], text)
+            except ValueError as exc:
+                error = str(exc)
+        context = _workbench_context(conn, squirrel_error=error)
+    response = templates.TemplateResponse(request, "_workbench.html", context)
+    if not error:
+        response.headers["HX-Trigger"] = "squirrel-saved"     # the bar clears its draft
+    return response
+
+
+def _workbench_fragment(request: Request, swap: dict | None = None,
+                        error: str | None = None) -> HTMLResponse:
+    """The board alone, for htmx swaps."""
+    with closing(connect(settings.db_path)) as conn:
+        context = _workbench_context(conn, swap, error)
+    return templates.TemplateResponse(request, "_workbench.html", context)
+
+
+@app.get("/workbench", response_class=HTMLResponse)
+def workbench_board(request: Request) -> HTMLResponse:
+    """The board alone; it reloads itself when a project is added."""
+    return _workbench_fragment(request)
+
+
+@app.post("/projects/{project_id}/bucket", response_class=HTMLResponse)
+def move_project(
+    request: Request, project_id: int, bucket: str = Form(...), swap_with: str = Form("")
+) -> HTMLResponse:
+    """Move a project to another bucket, then return the board. Onto a full
+    Workbench, the board comes back asking which project to swap out."""
+    try:
+        swap_id = int(swap_with) if swap_with.strip() else None
+    except ValueError:
+        raise HTTPException(status_code=400, detail="swap_with must be a project id")
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        if is_standing(load_types(TYPES_DIR).get(project["type"])):
+            raise HTTPException(status_code=400, detail="Ideas and Sketchbook are not on the board")
+        try:
+            workbench.move(conn, project_id, bucket, workbench.load_cap(), swap_id)
+        except workbench.WorkbenchFull:
+            swap = {"id": project_id, "name": project["name"],
+                    "options": [dict(r) for r in workbench.on_workbench(conn)]}
+            return _workbench_fragment(request, swap=swap)
+        except ValueError as error:
+            return _workbench_fragment(request, error=str(error))
+    return _workbench_fragment(request)
+
+
+@app.get("/projects/{project_id}/health", response_class=HTMLResponse)
+def folder_health(request: Request, project_id: int, fresh: str = "") -> HTMLResponse:
+    """A card's folder line (W4): last change, kinds of work, git state,
+    and the open-in buttons. Each card loads its own after the board."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if fresh:
+        scanner.forget(Path(project["path"]))
+    found = scanner.health(Path(project["path"]))
+    context = {"project": project, "found": found, "changed": scanner.ago(found["changed_at"]),
+               "open_targets": opener.TARGETS, "can_open": opener.available()}
+    return templates.TemplateResponse(request, "_folder_health.html", context)
+
+
+@app.post("/projects/{project_id}/open", response_class=HTMLResponse)
+def open_project_folder(project_id: int, target: str = Form(...)) -> HTMLResponse:
+    """Open the project's own folder in Files, VS Code or a terminal (W4)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if target not in opener.TARGETS:
+        raise HTTPException(status_code=400, detail="Unknown target")
+    try:
+        opener.open_folder(Path(project["path"]), target)
+    except opener.OpenError as error:
+        return HTMLResponse(f'<span class="error" role="alert">{escape(str(error))}</span>')
+    return HTMLResponse(f'<span class="saved" role="status">Opened in {opener.TARGETS[target]}</span>')
+
+
+WATCH_ONLY_ERROR = "This project is watch-only: make it a hub project first (on its page)."
+BUCKET_CHOICES = [(k, label) for k, label in workbench.BUCKETS if k != workbench.WORKBENCH]
+
+
+# --- Discovery drawer and scan roots (W5) ----------------------------------------
+
+def _discover_context(conn, error: str | None = None, added: str | None = None) -> dict:
+    """Folders under the scan roots that aren't projects, and GitHub repos
+    nothing here points at (gh is asked each time the drawer opens)."""
+    roots = discover.load_roots()
+    rows = list_projects(conn)
+    found = discover.folders(roots, [row["path"] for row in rows])
+    known = {s for s in (discover.origin_slug(Path(row["path"])) for row in rows) if s}
+    known |= {f["slug"] for f in found if f["slug"]}
+    repos, repo_error = [], None
+    try:
+        repos = discover.unmapped(discover.repos(github.config()["owner"]), known)
+    except github.GitHubError as exc:
+        repo_error = str(exc)
+    types = addable_types(load_types(TYPES_DIR))
+    for item in found:
+        item["type"] = ideas.guess_type(item["name"], load_types(TYPES_DIR))
+    return {"found_folders": found, "found_repos": repos, "repo_error": repo_error,
+            "roots": roots, "types": types, "bucket_choices": BUCKET_CHOICES,
+            "discover_error": error, "discover_added": added}
+
+
+def _discover_fragment(request: Request, error: str | None = None, added: str | None = None,
+                       changed: bool = False) -> HTMLResponse:
+    with closing(connect(settings.db_path)) as conn:
+        context = _discover_context(conn, error, added)
+    response = templates.TemplateResponse(request, "_discover.html", context)
+    if changed:
+        response.headers["HX-Trigger"] = "projects-changed"     # the board and the sidebar reload
+    return response
+
+
+@app.get("/discover", response_class=HTMLResponse)
+def discover_drawer(request: Request) -> HTMLResponse:
+    return _discover_fragment(request)
+
+
+def _bucket_or_parked(bucket: str) -> str:
+    return bucket if bucket in dict(BUCKET_CHOICES) else "parked"
+
+
+@app.post("/discover/watch", response_class=HTMLResponse)
+def discover_watch(request: Request, path: str = Form(""), name: str = Form(""),
+                   type: str = Form(""), bucket: str = Form("parked")) -> HTMLResponse:
+    """Watch a folder the drawer found. Only a folder it offers: the path
+    must be one of the found folders."""
+    with closing(connect(settings.db_path)) as conn:
+        offered = {f["path"] for f in discover.folders(discover.load_roots(),
+                                                       [row["path"] for row in list_projects(conn)])}
+        if path not in offered:
+            return _discover_fragment(request, error="That folder is not one the drawer offers.")
+        if type not in {t["name"] for t in addable_types(load_types(TYPES_DIR))}:
+            return _discover_fragment(request, error="Pick a project type.")
+        try:
+            watch.add(conn, path, name, type, _bucket_or_parked(bucket))
+        except ProjectError as exc:
+            return _discover_fragment(request, error=str(exc))
+    return _discover_fragment(request, added=name or Path(path).name, changed=True)
+
+
+@app.post("/discover/clone", response_class=HTMLResponse)
+def discover_clone(request: Request, slug: str = Form(""), root: str = Form(""),
+                   type: str = Form(""), bucket: str = Form("parked")) -> HTMLResponse:
+    """Clone a GitHub repo into a scan root and watch it."""
+    if root not in discover.load_roots():
+        return _discover_fragment(request, error="Pick one of the scan roots.")
+    if type not in {t["name"] for t in addable_types(load_types(TYPES_DIR))}:
+        return _discover_fragment(request, error="Pick a project type.")
+    try:
+        folder = discover.clone(slug, root)
+    except (ValueError, github.GitHubError) as exc:
+        return _discover_fragment(request, error=str(exc))
+    with closing(connect(settings.db_path)) as conn:
+        try:
+            watch.add(conn, str(folder), folder.name, type, _bucket_or_parked(bucket))
+        except ProjectError as exc:
+            return _discover_fragment(request, error=f"Cloned to {folder}, but: {exc}")
+    return _discover_fragment(request, added=folder.name, changed=True)
+
+
+@app.post("/discover/idea", response_class=HTMLResponse)
+def discover_idea(request: Request, slug: str = Form("")) -> HTMLResponse:
+    """Park a repo as an idea (no clone): one line in the Parking lot."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", slug):
+        return _discover_fragment(request, error="Not a repo name.")
+    with closing(connect(settings.db_path)) as conn:
+        ideas_project = _ideas_project(conn)
+        if ideas_project is None:
+            return _discover_fragment(request, error="There is no Ideas project; restart the hub.")
+        ideas.capture(conn, ideas_project["id"], f"GitHub: {slug}\nhttps://github.com/{slug}")
+    return _discover_fragment(request, added=f"{slug} (as an idea)", changed=True)
+
+
+def _scan_roots_context(error: str | None = None) -> dict:
+    return {"scan_roots": discover.load_roots(), "scan_roots_error": error}
+
+
+@app.post("/settings/scan-roots/add", response_class=HTMLResponse)
+def add_scan_root(request: Request, root: str = Form("")) -> HTMLResponse:
+    def add(roots: list[str]) -> list[str]:
+        cleaned = discover.check_root(root)
+        if any(discover.resolved(r) == discover.resolved(cleaned) for r in roots):
+            raise ValueError("That folder is already in the list.")
+        return [*roots, cleaned]
+    try:
+        discover.change_roots(add)
+        error = None
+    except ValueError as exc:
+        error = str(exc)
+    return templates.TemplateResponse(request, "_scan_roots.html", _scan_roots_context(error))
+
+
+@app.post("/settings/scan-roots/remove", response_class=HTMLResponse)
+def remove_scan_root(request: Request, root: str = Form("")) -> HTMLResponse:
+    discover.change_roots(lambda roots: [r for r in roots if r != root])
+    return templates.TemplateResponse(request, "_scan_roots.html", _scan_roots_context())
+
+
+@app.post("/projects/{project_id}/adopt")
+def adopt_project(request: Request, project_id: int, type: str = Form("")) -> Response:
+    """Make it a hub project (W5): import the watched folder, keep its card."""
+    types = load_types(TYPES_DIR)
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        chosen = types.get(type)
+        with _admission:        # one adoption (or removal) of a project at a time
+            _still_there(conn, project)     # the same project (uid), not one that took its id
+            claimed = project_id not in _claimed
+            if claimed:
+                _claimed.add(project_id)
+        try:
+            if not claimed:
+                raise ProjectError("Something else is changing this project. Try again in a moment.")
+            if chosen is None or is_standing(chosen):
+                raise ProjectError("Pick a project type.")
+            watch.adopt(conn, project_id, chosen)
+            scan_project(conn, project_id, Path(project["path"]))
+        except ProjectError as exc:
+            context = {"project": project, "adopt_types": addable_types(types), "adopt_error": str(exc)}
+            return templates.TemplateResponse(request, "_watch_only.html", context)
+        finally:
+            if claimed:
+                with _admission:
+                    _claimed.discard(project_id)
+    return Response(headers={"HX-Redirect": f"/projects/{project_id}"})
+
+
+@app.post("/projects/{project_id}/cadence", response_class=HTMLResponse)
+def set_project_cadence(request: Request, project_id: int, days: str = Form("")) -> HTMLResponse:
+    """A Live card's check-in interval (W3): days, or empty for none. Returns the board."""
+    try:
+        value = int(days) if days.strip() else None
+    except ValueError:
+        raise HTTPException(status_code=400, detail="days must be a number of days")
+    with closing(connect(settings.db_path)) as conn:
+        _project_or_404(conn, project_id)
+        try:
+            workbench.set_cadence(conn, project_id, value, workbench.load_cadences())
+        except ValueError as error:
+            return _workbench_fragment(request, error=str(error))
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Project not found")
+    return _workbench_fragment(request)
+
+
+@app.post("/projects/{project_id}/checked", response_class=HTMLResponse)
+def mark_project_checked(request: Request, project_id: int) -> HTMLResponse:
+    """Checked today (W3): the project's check-in interval starts again."""
+    with closing(connect(settings.db_path)) as conn:
+        _project_or_404(conn, project_id)
+        try:
+            workbench.mark_checked(conn, project_id)
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Project not found")
+    return _workbench_fragment(request)
+
+
+@app.post("/projects/{project_id}/note", response_class=HTMLResponse)
+def save_project_note(
+    request: Request, project_id: int, field: str = Form(...), text: str = Form(""),
+    preview: str = Form("0"),
+) -> HTMLResponse:
+    """Save a card's next action or breadcrumb as Dan types (on blur or
+    Ctrl+Enter). Returns the small "Saved" flash, and for the next action
+    a collapsed card's "Next:" line too (out of band; `preview=1`)."""
+    with closing(connect(settings.db_path)) as conn:
+        _project_or_404(conn, project_id)
+        try:
+            saved = workbench.save_note(conn, project_id, field, text)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error))
+    flash = '<span class="saved" role="status">Saved</span>'
+    if field != "next_action" or preview != "1":
+        return HTMLResponse(flash)
+    line = templates.get_template("_next_line.html").render(
+        item={"id": project_id, "next_action": saved}, oob=True)
+    return HTMLResponse(flash + line)
 
 
 @app.get("/runs/recent", response_class=HTMLResponse)
@@ -307,6 +634,11 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
     with the project's goal."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
+        if project["watch_only"]:       # W5: no tasks, plans or tools; only Make it a hub project
+            context = {"project": project, "current_project_id": project_id,
+                       "adopt_types": addable_types(load_types(TYPES_DIR)),
+                       "adopt_error": None}
+            return _page(request, "project.html", context)
         form = {}
         followed, _ = _followed_run(conn, project_id, str(follow or ""))
         if followed is not None:
@@ -483,7 +815,8 @@ def send_sketch(project_id: int, image: str = Form(""), target: int = Form(0)) -
     sketch = _sketch_or_404(project, image)
     with closing(connect(settings.db_path)) as conn:
         other = get_project(conn, target)
-        if other is None or other["id"] == project_id or not Path(other["path"]).is_dir():
+        if (other is None or other["id"] == project_id or not Path(other["path"]).is_dir()
+                or other["watch_only"]):
             return HTMLResponse('<span class="error" role="alert">Pick a project to send it to.</span>')
         copied = sketchbook.send(Path(project["path"]), sketch, Path(other["path"]))
         scan_project(conn, other["id"], Path(other["path"]))
@@ -507,7 +840,7 @@ def _draw(request, background, project, form: dict, prompt: str, count: int,
 
 def _sketchbook_context(conn, project) -> dict:
     others = [row for row in list_projects(conn)
-              if not is_standing(load_types(TYPES_DIR).get(row["type"]))]
+              if not is_standing(load_types(TYPES_DIR).get(row["type"])) and not row["watch_only"]]
     return {"sketches": sketchbook.gallery(Path(project["path"])),
             "sketch_form": {"count": 1}, "sketch_error": None,
             "send_targets": sorted(others, key=lambda row: row["name"].lower()),
@@ -891,6 +1224,8 @@ def _start_task(background: BackgroundTasks, project, form: dict,
     title, description = form["title"], form["description"]
     with closing(connect(settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
+        if not plan["error"] and watch.is_watch_only(get_project(conn, project_id)):
+            plan["error"] = WATCH_ONLY_ERROR
         if not plan["error"] and _busy(conn, project_id):
             plan["error"] = BUSY_ERROR
         chosen = plan["route"].agent if plan["route"] is not None else form["agent"]
@@ -1015,7 +1350,9 @@ def start_planner(background, project, description: str,
         folder = Path(project["path"])
         config = planner.load_config()
         error = route = None
-        if not description.strip():
+        if watch.is_watch_only(get_project(conn, project_id)):
+            error = WATCH_ONLY_ERROR
+        elif not description.strip():
             error = "Describe what to build first."
         elif not folder.is_dir():
             error = f"The project folder is missing: {folder}"
@@ -1086,7 +1423,8 @@ def phone_hub() -> PhoneHub:
 
     def projects() -> list:
         with closing(connect(settings.db_path)) as conn:
-            return [PhoneProject(row["id"], row["name"], row["uid"], row["path"]) for row in list_projects(conn)]
+            return [PhoneProject(row["id"], row["name"], row["uid"], row["path"])
+                    for row in list_projects(conn) if not row["watch_only"]]     # W5: nothing to run there
 
     def installer_only(form: dict) -> str | None:
         if not getattr(tools.get(form["agent"]), "in_plans", True):
@@ -1750,7 +2088,9 @@ def settings_page(request: Request, tab: str = "general", project: int | None = 
                     "gdrive_client_file": drive().client_file, "gdrive_folder": drive().folder}
     if tab == "tools":
         context |= _inventory_context()
-    if tab == "project":
+    if tab == "general":
+        context |= _scan_roots_context()
+    if tab == "project" and not row["watch_only"]:
         context |= _agent_tools_context(row)
         context["standing"] = is_standing(load_types(TYPES_DIR).get(row["type"]))
     return _page(request, "settings.html", context)

@@ -11,7 +11,9 @@
   <p class="muted folder"><code>{{ project.path }}</code></p>
 </section>
 
-{% if idea_threads is defined %}
+{% if project.watch_only %}
+{% include "_watch_only.html" %}
+{% elif idea_threads is defined %}
 {% include "_ideas.html" %}
 {% elif sketches is defined %}
 {% include "_sketchbook.html" %}

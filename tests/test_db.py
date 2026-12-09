@@ -46,7 +46,7 @@ def test_defaults(conn):
     task_id = add_task(conn, add_project(conn))
     project = conn.execute("SELECT * FROM projects").fetchone()
     task = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-    assert project["status"] == "active"
+    assert project["status"] == "parked"
     assert (task["agent"], task["status"]) == ("auto", "pending")
 
 
@@ -192,3 +192,5 @@ def test_projects_from_before_the_uid_column_get_one(tmp_path):
     with closing(connect(db)) as conn:
         init_db(conn)
         assert len(conn.execute("SELECT uid FROM projects").fetchone()[0]) == 32
+        # Workbench (W1): the old default status is moved to the Parked bucket.
+        assert conn.execute("SELECT status FROM projects").fetchone()[0] == "parked"

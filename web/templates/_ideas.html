@@ -40,6 +40,7 @@
     <p>Became a project:
       {% if made[1] %}<a href="/projects/{{ made[1] }}">{{ made[0] }}</a>{% else %}{{ made[0] }} <span class="muted">(no longer in the hub)</span>{% endif %}</p>
     {% endif %}
+    {% if thread.runs|length == 1 and last.agent == "note" and last.description %}<div class="idea-reply mine">{{ last.description }}</div>{% endif %}
     {% if last.stdout %}<div class="idea-reply">{{ last.stdout }}</div>{% endif %}
     {% if thread.runs|length > 1 %}
     <details>
