@@ -509,12 +509,15 @@ PLAN_SUMMARY = "SUMMARY\nDone: the enemy is in\nNeeds you: play it once\nNext: a
 class AllRounder(FakeAgent):
     """Plans, works on a step, or sums up a plan, by what its brief asks."""
     briefs = []
+    read_only_args = ["--read-only"]
+    summary_args = None
 
     def run(self, brief, workdir):
         type(self).briefs.append(brief)
         if brief.startswith(planner.HEADING):
             stdout = PLAN_JSON
         elif brief.startswith("# Sum up a finished plan"):
+            type(self).summary_args = list(self.run_args)
             stdout = PLAN_SUMMARY
         else:
             (workdir / "src" / f"step{len(type(self).briefs)}.txt").write_text("x\n", encoding="utf-8")
@@ -527,6 +530,7 @@ class AllRounder(FakeAgent):
 @pytest.fixture
 def plan_hub(client, config, monkeypatch):
     AllRounder.briefs = []
+    AllRounder.summary_args = None
     monkeypatch.setattr(main, "REPORTS_FILE", config)
     monkeypatch.setattr(main, "adapters", {"claude_code": AllRounder(), "codex": AllRounder()})
     monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True})
@@ -557,6 +561,8 @@ def test_summary_style_sums_up_the_settled_plan_once(plan_hub, config, settings)
     summary_briefs = [b for b in AllRounder.briefs if b.startswith("# Sum up")]
     assert len(summary_briefs) == 1
     assert "Done: an enemy that chases you" in summary_briefs[0]          # the steps' own summaries
+    assert AllRounder.summary_args == ["--read-only"]       # it can't change anything
+    assert "summarizing" not in plan
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, plan["summary_run"])
     assert run["title"] == f"Plan {plan_id}: summary" and run["follows_run_id"] == plan["last_run_id"]
@@ -582,3 +588,54 @@ def test_a_summary_that_fails_never_stops_the_plan_settling(plan_hub, config, se
 def test_step_report_prefers_the_step_s_summary():
     assert reports.step_report(STEP_REPLY) == "Done: an enemy that chases you\nNeeds you: nothing\nNext: tune its speed"
     assert reports.step_report("x" * 2000) == "…" + "x" * reports.STEP_REPORT_CHARS
+
+
+def test_no_agent_with_a_read_only_mode_means_no_summary(plan_hub, config, settings, monkeypatch):
+    reports.save("style", "summary", config)
+    monkeypatch.setattr(AllRounder, "read_only_args", None)
+    plan_id, plan = run_plan(plan_hub, settings)
+    assert plan["status"] == "done" and "summary_run" not in plan
+    assert not any(b.startswith("# Sum up") for b in AllRounder.briefs)
+
+
+def test_a_summary_that_fails_after_its_run_began_leaves_nothing_busy(plan_hub, config, settings, monkeypatch):
+    reports.save("style", "summary", config)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("the run broke")
+    real = main.execute_run
+    monkeypatch.setattr(main, "execute_run", lambda db, run_id, adapter, brief, *a, **k: (
+        broken() if brief.startswith("# Sum up") else real(db, run_id, adapter, brief, *a, **k)))
+    plan_id, plan = run_plan(plan_hub, settings)
+    assert plan["status"] == "done" and "summary_run" not in plan and "summarizing" not in plan
+    with closing(connect(settings.db_path)) as conn:
+        summary = conn.execute("SELECT runs.* FROM runs JOIN tasks ON tasks.id = runs.task_id "
+                               "WHERE tasks.title = ?", (f"Plan {plan_id}: summary",)).fetchone()
+        assert summary["finished_at"] is not None and summary["exit_code"] == 125
+        assert not main.project_is_busy(conn, 1)
+
+
+def test_running_a_plan_again_drops_its_old_summary(plan_hub, config, settings, monkeypatch):
+    reports.save("style", "summary", config)
+    plan_id, plan = run_plan(plan_hub, settings)
+    folder = next(settings.projects_root.glob("*"))
+    plan["status"] = plans.ATTENTION
+    plan["steps"][0]["status"] = plans.FAILED
+    plans.write_plan(folder, plan_id, plan)
+    monkeypatch.setattr(main, "_summarize_plan", lambda *args: None)     # the new summary fails
+    plan_hub.post(f"/projects/1/plans/{plan_id}/steps/1/retry")
+    again = plans.read_plan(folder, plan_id, 1)
+    assert again["status"] == "done" and "summary_run" not in again
+    assert "run-summary" not in plan_hub.get(f"/projects/1/plans/{plan_id}").text
+
+
+def test_the_plan_page_polls_while_its_summary_is_written(plan_hub, settings, monkeypatch):
+    plan_id, plan = run_plan(plan_hub, settings)
+    folder = next(settings.projects_root.glob("*"))
+    plan["summarizing"] = True
+    plans.write_plan(folder, plan_id, plan)
+    page = plan_hub.get(f"/projects/1/plans/{plan_id}").text      # the hub restarted mid-summary
+    assert "writing its summary" not in page and f"plans/{plan_id}/status" not in page
+    monkeypatch.setattr(plans, "is_active", lambda project_id: True)
+    page = plan_hub.get(f"/projects/1/plans/{plan_id}").text
+    assert "writing its summary" in page and 'hx-trigger="every 2s"' in page

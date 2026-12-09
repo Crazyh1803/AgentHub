@@ -60,6 +60,10 @@ class Adapter:
     # One more rule this agent always gets, also in prompts the packer doesn't
     # build (the planner's). Codex: don't start a browser (Dan, 2026-12-06).
     extra_rule: str | None = None
+    # Flags for a run that may only read its brief and reply: no edits, no
+    # commands, no tools (R5's plan summary). None: this CLI has no such mode,
+    # so it never gets that kind of run.
+    read_only_args: list[str] | None = None
 
     def command_args(self) -> list[str]:
         """Everything after the executable for a run."""

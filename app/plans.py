@@ -364,6 +364,8 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                 step = next_step(plan) if plan["status"] == RUNNING else None
                 if step is None:
                     settle(plan)
+                    if summarize is not None and plan["status"] in (DONE, ATTENTION):
+                        plan["summarizing"] = True      # the plan page keeps polling meanwhile
                     write_plan(folder, plan_id, plan)
                     break           # settled: summary and announcement below
                 try:
@@ -414,13 +416,14 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                         saved["status"] = "done" if ok else FAILED
                 write_plan(folder, plan_id, plan)
         # Settled. Outside the lock: a summary run takes a while.
-        if summarize is not None and plan["status"] in (DONE, ATTENTION):
+        if plan.get("summarizing"):
             summary_run = summarize(plan)
-            if summary_run is not None:
-                with _lock:
-                    plan = read_plan(folder, plan_id) or plan
+            with _lock:
+                plan = read_plan(folder, plan_id) or plan
+                plan.pop("summarizing", None)
+                if summary_run is not None:
                     plan["summary_run"] = summary_run
-                    write_plan(folder, plan_id, plan)
+                write_plan(folder, plan_id, plan)
         _announce(db_path, project_id, plan_id, plan)
     finally:
         with _lock:

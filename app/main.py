@@ -3286,6 +3286,8 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
         if not plans.claim(project["id"]):
             return "This project is already running a plan."
     plan["status"] = plans.RUNNING
+    plan.pop("summary_run", None)       # R5: a run again gets its own summary, or none
+    plan.pop("summarizing", None)
     if single is not None:
         plan["single"] = single
     if not plans.start_unchanged(folder, plan_id, project["id"], plan):
@@ -3303,10 +3305,14 @@ def _summarize_plan(project, folder: Path, plan_id: int, plan: dict) -> int | No
     up a settled plan from its steps' reports. Its run id, or None (Detailed
     style, no agent, or anything going wrong: the plan page then shows the
     steps as before). Never raises; runs on the plan's own thread."""
+    run_id = None
     try:
         if reports.load(REPORTS_FILE).style != "summary":
             return None
-        route = _route_agent_step(project, "docs")
+        # The steps' output is in the brief: only an agent that can run with
+        # no way to change anything may read it.
+        no_read_only = {name for name, adapter in adapters.items() if adapter.read_only_args is None}
+        route = _route_agent_step(project, "docs", no_read_only)
         if route.agent is None:
             return None
         config = planner.load_config()
@@ -3324,15 +3330,24 @@ def _summarize_plan(project, folder: Path, plan_id: int, plan: dict) -> int | No
             if adapters[route.agent].extra_rule:
                 brief = "\n\n".join([brief, adapters[route.agent].extra_rule])
             adapter = copy.copy(adapters[route.agent])
+            adapter.run_args = list(adapter.read_only_args)
             adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
             adapter.model = model
             task_id = create_task(conn, project["id"], f"Plan {plan_id}: summary", plans.summary(plan),
                                   "docs", AUTO, plan.get("last_run_id"))
             run_id = start_run(conn, task_id, route.agent, model)
-        execute_run(settings.db_path, run_id, adapter, brief, folder, f"sums up plan {plan_id}; {route.reason}",
-                    announce=False)
+        execute_run(settings.db_path, run_id, adapter, brief, folder,
+                    f"sums up plan {plan_id}, read-only; {route.reason}", announce=False)
         return run_id
-    except Exception:       # a summary is a nicety: never let it stop the plan settling
+    except Exception as exc:    # a summary is a nicety: never let it stop the plan settling
+        print(f"Agent Hub: plan {plan_id}'s summary failed: {exc}", file=sys.stderr)
+        if run_id is not None:      # recorded but never finished: don't leave the project busy
+            try:
+                with closing(connect(settings.db_path)) as conn:
+                    if get_run(conn, run_id)["finished_at"] is None:
+                        fail_run(conn, run_id, f"the plan summary failed ({exc})")
+            except Exception:
+                pass
         return None
 
 
@@ -3523,6 +3538,8 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "plan_id": plan_id,
         "plan": plan,
         "summary": summary,
+        # Settled, its summary still being written (and not left over from a restart).
+        "summarizing": bool(plan.get("summarizing")) and plans.is_active(project["id"]),
         "costs": costs,
         "installs": _install_offers(plan),
         "declined": plan.get("declined", []),

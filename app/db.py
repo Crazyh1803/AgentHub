@@ -75,6 +75,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     """Create any missing tables. Safe to run on every startup."""
     conn.executescript(SCHEMA)
     _add_missing_columns(conn)
+    conn.execute("CREATE INDEX IF NOT EXISTS runs_answers ON runs(answers)")    # R3's lookup
     _give_projects_uids(conn)
     # Workbench home (W1): the old 'active' status means "not sorted yet".
     conn.execute("UPDATE projects SET status = 'parked' WHERE status = 'active'")

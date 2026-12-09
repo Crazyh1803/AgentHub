@@ -21,6 +21,7 @@ class Codex(Adapter):
     # workspace-write lets it edit files inside the project folder, sandboxed.
     # (--full-auto meant the same but was removed from codex-cli by 0.166.)
     run_args = ["exec", "--sandbox", "workspace-write"]
+    read_only_args = ["exec", "--sandbox", "read-only"]     # it may read, never write
     # The trailing "-" tells `codex exec` to read the prompt from stdin; it
     # comes after any --model flag.
     stdin_args = ["-"]

@@ -16,7 +16,7 @@
    to edit it in a draft, to read its input once approved. #}
 {% set running = plan.status == "running" %}
 {% set draft = plan.status == "draft" %}
-<div id="plan" {% if running %}hx-get="/projects/{{ project.uid }}/plans/{{ plan_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<div id="plan" {% if running or summarizing %}hx-get="/projects/{{ project.uid }}/plans/{{ plan_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
 {% if summary %}
 {# R5, Report style Summary: one note for the whole plan, written when it settled. #}
 <section class="panel run-summary">
@@ -36,6 +36,7 @@
   {# v0.4 L5: the one line and the status show; the rest folds under Details. #}
   <h2>Plan #{{ plan_id }}: {{ plan|plan_summary }}</h2>
   <p class="plan-status">
+    {% if summarizing %}<span class="muted">writing its summary…</span> {% endif %}
     {% if plan.status == "attention" %}<span class="failed">needs attention: a step failed</span>{% elif running and plan.single %}draft, running step {{ plan.single }}…{% elif running %}running…{% else %}{{ plan.status }}{% endif %}
     <span class="muted">· <a href="/projects/{{ project.uid }}">{{ project.name }}</a></span>
   </p>
