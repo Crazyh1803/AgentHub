@@ -237,6 +237,9 @@ One SQLite file at `db_path`, created on startup by `app/db.py` (plain
 and added to an older database at startup. Timestamps are ISO 8601 text in UTC; pages
 show them in the computer's local time (the `local_time` template filter).
 
+*(R3)* `runs.may_ask` (the hub let the run ask first) and `runs.answered_by`
+(the run that answered its questions); a task's status may be `questions`.
+
 Deleting a project (`POST /projects/<id>/delete`, `delete_project()`)
 removes its row, and the foreign keys remove its tasks, runs and assets. The
 folder stays on disk unless the "also delete the folder" box is ticked, and
@@ -1011,17 +1014,22 @@ every run in Detailed style, keeps the page as it was.
 **Questions before a single task** *(R3)*: with `ask_first: when_unclear`,
 `_output_rules()` also puts `reports.ASK_RULE` first: if something only the
 sender can decide is unclear, the agent changes nothing and replies with a
-`QUESTIONS` ... `END QUESTIONS` block of at most 3. Nothing new is stored:
-`_run_context()` reads them with `reports.parse_questions()` only when the
-run's brief file holds `reports.ASK_MARK` (so a block an agent writes
-unasked is just output), and only for an agent's finished run. The run page
-then shows them on top with one answer box and folds the rest (questions win
-over a summary). `POST /runs/<id>/answer` (`answers`) starts the same task
-again through `_start_task()`: same title, type and asked agent (the model
-only with a named agent), following the run, with `reports.answered()`
-adding the questions and answers to the description. A task whose followed
-run asked gets no ASK_RULE, so a task asks once. Once answered, the page
-links the answering run instead of the form. Plan steps never ask (their
+`QUESTIONS` ... `END QUESTIONS` block of at most 3. `_may_ask()` decides,
+and `start_run(..., may_ask=)` records it in `runs.may_ask`, so words in the
+task's own text never count. When such a run ends with exit code 0 and a
+complete block, `_save_result()` sets its task's status to `questions`
+(`runs.QUESTIONS`) instead of `done`; run lists say "has questions". The
+run page reads them with `reports.parse_questions()`, shows them on top with
+one answer box and folds the rest (questions win over a summary).
+`POST /runs/<id>/answer` (`answers`) starts the same task again through
+`_start_task()`: same title, type and asked agent (the model only with a
+named agent), following the run, with `reports.answered()` adding the
+questions and answers to the description, and sets `runs.answered_by`. It
+holds `_answering` throughout, so an answer sent twice (a stale page, a
+retry) goes to the run that answered; one that could not start leaves the
+form. A task whose followed run has status `questions` gets no ASK_RULE, so
+a task asks once. Once answered, the page links the answering run instead
+of the form. Plan steps never ask (their
 briefs don't use `_output_rules()`); the planner asks in R4.
 
 ### Printer (Moonraker) *(v0.3 step 6)*

@@ -99,6 +99,10 @@ ADDED_COLUMNS = [
     ("projects", "checked_at", "TEXT"),
     # Workbench (W5): 1 = a folder the board only watches (app/watch.py).
     ("projects", "watch_only", "INTEGER NOT NULL DEFAULT 0"),
+    # Ask first (R3): 1 = the hub let this run ask before starting; the run
+    # that answered its questions.
+    ("runs", "may_ask", "INTEGER NOT NULL DEFAULT 0"),
+    ("runs", "answered_by", "INTEGER REFERENCES runs(id) ON DELETE SET NULL"),
 ]
 
 

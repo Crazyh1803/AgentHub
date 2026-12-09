@@ -62,6 +62,7 @@ from app.projects import (
 )
 from app.router import AUTO, load_routing, pick_agent, pick_tool
 from app.runs import (
+    QUESTIONS,
     any_run_in_progress,
     create_task,
     execute_run,
@@ -1300,7 +1301,7 @@ def _start_task(background: BackgroundTasks, project, form: dict,
             if _busy(conn, project_id):
                 return None, plan | {"error": BUSY_ERROR}
             task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
-            run_id = start_run(conn, task_id, route.agent, plan["model"])
+            run_id = start_run(conn, task_id, route.agent, plan["model"], plan.get("may_ask", False))
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     try:
         adapter = _prepared(runner, route.agent, plan["model"], project)
@@ -2570,6 +2571,7 @@ def _plan_task(conn, project, form: dict) -> dict:
     model, notes, error = _pick_model(form, route)
     if error:
         return plan | {"error": error}
+    may_ask = _may_ask(route.agent, followed)
     brief = build_brief(
         form["title"],
         form["description"],
@@ -2577,27 +2579,29 @@ def _plan_task(conn, project, form: dict) -> dict:
         list_assets(conn, project["id"]),
         budget_for(route.agent, CAPABILITIES_FILE),
         thread_for(conn, followed["id"], THREAD_RUNS) if followed is not None else (),
-        _output_rules(route.agent, followed),
+        _output_rules(route.agent, may_ask),
         project_type.get("checklist") if route.agent != "ollama" else (),     # Ollama only writes text
     )
-    return plan | {"brief": brief, "model": model, "model_notes": notes}
+    return plan | {"brief": brief, "model": model, "model_notes": notes, "may_ask": may_ask}
 
 
-def _output_rules(agent: str, followed=None) -> str:
+def _may_ask(agent: str, followed=None) -> bool:
+    """Ask first is When unclear (R3), the agent can work (not Ollama), and
+    this is not the answer to the followed run's questions: a task asks once."""
+    return (agent != "ollama" and reports.load(REPORTS_FILE).ask_first == "when_unclear"
+            and not (followed is not None and followed["task_status"] == QUESTIONS))
+
+
+def _output_rules(agent: str, may_ask: bool = False) -> str:
     """A single task's output rules: the agent's own, plus the SUMMARY block
-    when Report style is Summary (R2), plus leave to ask first when Ask first
-    is When unclear (R3), except in the answer to its own questions: a task
-    asks once. Never for Ollama: it only writes text."""
+    when Report style is Summary (R2), plus leave to ask first (R3). Never
+    for Ollama: it only writes text."""
     rules = adapters[agent].output_rules or OUTPUT_RULES
     if agent == "ollama":
         return rules
-    choice = reports.load(REPORTS_FILE)
-    if choice.style == "summary":
+    if reports.load(REPORTS_FILE).style == "summary":
         rules = reports.with_summary(rules)
-    if choice.ask_first == "when_unclear" and not (
-            followed is not None and reports.parse_questions(followed["stdout"])):
-        rules = reports.with_ask(rules)
-    return rules
+    return reports.with_ask(rules) if may_ask else rules
 
 
 def _plan_tool(form: dict, folder: Path, position: str) -> dict:
@@ -2755,7 +2759,7 @@ def _run_context(run_id: int) -> dict:
     is_tool = run["agent"] in tools or bool(run["command"])
     summary = questions = None      # R2, R3: only an agent's finished run
     if run["finished_at"] is not None and not is_tool:
-        if reports.ASK_MARK in brief:       # only when its brief let it ask
+        if run["task_status"] == QUESTIONS:     # set only when the hub let it ask, and it did
             questions = reports.parse_questions(run["stdout"])
         if questions is None and reports.load(REPORTS_FILE).style == "summary":
             summary = reports.parse_summary(run["stdout"])
@@ -2775,29 +2779,39 @@ def _run_context(run_id: int) -> dict:
         # R2: the agent's own Done / Needs you / Next, shown on top; the rest folds.
         "summary": summary,
         "questions": questions,
-        "answered_by": next((r for r in next_runs if r["title"] == run["title"]), None) if questions else None,
+        "answered_by": run["answered_by"],
     }
+
+
+_answering = threading.Lock()   # one answer per question run, even sent twice
 
 
 @app.post("/runs/{run_id}/answer", response_class=HTMLResponse)
 def answer_questions(background: BackgroundTasks, run_id: int, answers: str = Form("")) -> Response:
     """Answer a run's questions (R3): the same task again, following this run,
-    with the questions and answers in its description. It won't ask again."""
-    context = _run_context(run_id)
-    run, questions = context["run"], context["questions"]
-    if not questions:
-        return HTMLResponse("This run has no questions to answer.")
+    with the questions and answers in its description. It won't ask again.
+    Sent again (a stale page, a retry), it goes to the run that answered."""
     if not answers.strip():
         return HTMLResponse("Write your answers first.")
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, run["project_id"])
-    # A model picked with a named agent stays; on auto, routing and Quality pick again.
-    named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], CAPABILITIES_FILE)
-    form = task_form(run["title"], reports.answered(run["description"] or "", questions, answers),
-                     run["task_type"], run["asked_agent"], run["model"] if named else "", str(run_id))
-    new_id, plan = _start_task(background, project, form)
-    if new_id is None:
-        return HTMLResponse(escape(plan["error"]))
+    with _answering:
+        context = _run_context(run_id)
+        run, questions = context["run"], context["questions"]
+        if run["answered_by"] is not None:
+            return Response(headers={"HX-Redirect": f"/runs/{run['answered_by']}"})
+        if not questions:
+            return HTMLResponse("This run has no questions to answer.")
+        with closing(connect(settings.db_path)) as conn:
+            project = _project_or_404(conn, run["project_id"])
+        # A model picked with a named agent stays; on auto, routing and Quality pick again.
+        named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], CAPABILITIES_FILE)
+        form = task_form(run["title"], reports.answered(run["description"] or "", questions, answers),
+                         run["task_type"], run["asked_agent"], run["model"] if named else "", str(run_id))
+        new_id, plan = _start_task(background, project, form)
+        if new_id is None:      # not started: the form stays for another try
+            return HTMLResponse(escape(plan["error"]))
+        with closing(connect(settings.db_path)) as conn:
+            conn.execute("UPDATE runs SET answered_by = ? WHERE id = ?", (new_id, run_id))
+            conn.commit()
     return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
 
 

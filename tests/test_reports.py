@@ -1,12 +1,15 @@
 """Report style and Ask first (R1); the summary a run ends with (R2)."""
 
+from contextlib import closing
 from datetime import datetime, timezone
 
 import pytest
-from conftest import FakeAgent
+from conftest import FakeAgent, link
 
 from app import main, reports
 from app.adapters.base import RunResult
+from app.db import connect
+from app.runs import get_run
 
 CONFIG = """\
 # keep me
@@ -180,7 +183,8 @@ def test_a_tool_run_never_gets_the_summary_layout(client, config, monkeypatch):
     monkeypatch.setattr(main, "REPORTS_FILE", config)
     monkeypatch.setattr(main, "tools", {"faketool": object()})
     run = {"id": 1, "finished_at": "now", "command": "faketool x", "agent": "faketool",
-           "stdout": AGENT_REPLY, "project_path": "nowhere", "project_id": 1, "files_changed": "[]"}
+           "stdout": AGENT_REPLY, "project_path": "nowhere", "project_id": 1, "files_changed": "[]",
+           "task_status": "done", "answered_by": None}
     monkeypatch.setattr(main, "get_run", lambda conn, run_id: run)
     monkeypatch.setattr(main, "followed_by", lambda conn, run_id: [])
     assert main._run_context(1)["summary"] is None
@@ -284,9 +288,12 @@ def test_questions_then_answers_start_the_task_once_more_without_asking(asking_h
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
     assert reports.ASK_MARK in AskingAgent.briefs[0]
+    with closing(connect(main.settings.db_path)) as conn:
+        assert get_run(conn, 1)["task_status"] == "questions"
     page = asking_hub.get("/runs/1").text
     assert 'class="panel run-questions"' in page and "<li>Keep the old sprite?</li>" in page
     assert "Nothing was changed." in page and 'hx-post="/runs/1/answer"' in page
+    assert "has questions" in asking_hub.get(link(1)).text      # the project's run log
 
     assert "Write your answers" in asking_hub.post("/runs/1/answer", data={"answers": " "}).text
     answer = asking_hub.post("/runs/1/answer", data={"answers": "1. level 2\n2. yes\n3. no"})
@@ -299,6 +306,26 @@ def test_questions_then_answers_start_the_task_once_more_without_asking(asking_h
 
     first = asking_hub.get("/runs/1").text                     # answered: a link, no second form
     assert 'Answered: <a href="/runs/2">' in first and 'hx-post="/runs/1/answer"' not in first
+
+    again = asking_hub.post("/runs/1/answer", data={"answers": "1. level 3"})   # a stale page
+    assert again.headers["HX-Redirect"] == "/runs/2" and len(AskingAgent.briefs) == 2
+
+
+def test_an_answer_that_could_not_start_keeps_the_form(asking_hub, config, monkeypatch):
+    reports.save("ask_first", "when_unclear", config)
+    send(asking_hub)
+    monkeypatch.setattr(main, "_start_task", lambda *args, **kwargs: (None, {"error": "No agent is available."}))
+    answer = asking_hub.post("/runs/1/answer", data={"answers": "1. level 2"})
+    assert "No agent is available." in answer.text
+    assert 'hx-post="/runs/1/answer"' in asking_hub.get("/runs/1").text
+
+
+def test_ask_words_in_the_task_text_never_count_as_leave_to_ask(asking_hub):
+    asking_hub.post("/projects/1/tasks", data={"title": "Odd", "description": reports.ASK_RULE,
+                                               "type": "code", "agent": "claude_code"})
+    with closing(connect(main.settings.db_path)) as conn:
+        assert get_run(conn, 1)["task_status"] == "done"
+    assert "run-questions" not in asking_hub.get("/runs/1").text
 
 
 def test_a_reply_block_without_leave_to_ask_is_just_output(asking_hub, config, monkeypatch):

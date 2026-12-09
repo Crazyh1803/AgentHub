@@ -11,7 +11,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import events, state
+from app import events, reports, state
 from app.adapters.base import Adapter, RunResult
 from app.db import connect
 from app.heavy_lock import run_with_lock
@@ -20,6 +20,7 @@ from app.settings import ROOT
 from app.procs import NO_WINDOW
 
 EXIT_HUB_ERROR = 125    # the hub itself failed (git, files), not the agent
+QUESTIONS = "questions"     # a task's status when its run asked before starting (R3)
 DIFF_ATTRIBUTES = ROOT / "config" / "gitattributes"    # file types whose text never goes in a diff
 
 
@@ -45,11 +46,13 @@ def create_task(
     return cursor.lastrowid
 
 
-def start_run(conn: sqlite3.Connection, task_id: int, agent: str, model: str | None = None) -> int:
-    """Insert the run row (so its id exists) and mark the task as running."""
+def start_run(conn: sqlite3.Connection, task_id: int, agent: str, model: str | None = None,
+              may_ask: bool = False) -> int:
+    """Insert the run row (so its id exists) and mark the task as running.
+    `may_ask`: its brief lets it ask questions first (R3)."""
     cursor = conn.execute(
-        "INSERT INTO runs (task_id, agent, model, started_at) VALUES (?, ?, ?, ?)",
-        (task_id, agent, model, _now()),
+        "INSERT INTO runs (task_id, agent, model, started_at, may_ask) VALUES (?, ?, ?, ?, ?)",
+        (task_id, agent, model, _now(), int(may_ask)),
     )
     conn.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (task_id,))
     conn.commit()
@@ -58,7 +61,7 @@ def start_run(conn: sqlite3.Connection, task_id: int, agent: str, model: str | N
 
 RUN_QUERY = """
 SELECT runs.*, tasks.title, tasks.description, tasks.type AS task_type,
-       tasks.agent AS asked_agent, tasks.project_id, tasks.follows_run_id,
+       tasks.agent AS asked_agent, tasks.project_id, tasks.follows_run_id, tasks.status AS task_status,
        projects.name AS project_name, projects.path AS project_path, projects.uid AS project_uid
 FROM runs
 JOIN tasks ON tasks.id = runs.task_id
@@ -284,6 +287,8 @@ def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, 
         ),
     )
     status = "done" if result.exit_code == 0 else "failed"
+    if status == "done" and run["may_ask"] and reports.parse_questions(result.stdout):
+        status = QUESTIONS      # R3: it asked instead of working
     conn.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, run["task_id"]))
     conn.commit()
 

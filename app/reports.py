@@ -141,7 +141,7 @@ def parse_summary(text: str | None) -> dict[str, str] | None:
 # --- questions before a task starts (R3) -----------------------------------------
 
 MAX_QUESTIONS = 3
-ASK_MARK = "do not start: reply only with a QUESTIONS block"     # how a page knows the brief asked
+ASK_MARK = "do not start: reply only with a QUESTIONS block"
 
 ASK_RULE = f"""\
 - Before you change anything: if something you need to decide is genuinely unclear

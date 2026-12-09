@@ -10,7 +10,7 @@
       {% for question in questions %}<li>{{ question }}</li>{% endfor %}
     </ol>
     {% if answered_by %}
-    <p>Answered: <a href="/runs/{{ answered_by.id }}">run #{{ answered_by.id }}</a></p>
+    <p>Answered: <a href="/runs/{{ answered_by }}">run #{{ answered_by }}</a></p>
     {% else %}
     <form hx-post="/runs/{{ run.id }}/answer" hx-target="#answer-result" hx-swap="innerHTML">
       <label>Your answers
