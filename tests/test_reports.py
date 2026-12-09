@@ -205,3 +205,14 @@ def test_a_run_without_a_block_keeps_the_old_page(client, config, monkeypatch):
     page = client.get("/runs/1").text
     assert "run-summary" not in page and 'id="run-details"' not in page
     assert "<h2>Output</h2>" in page
+
+
+def test_parse_summary_never_borrows_a_later_end_or_takes_an_empty_block():
+    assert reports.parse_summary("SUMMARY\nDone: unfinished\nSUMMARY\nEND SUMMARY") is None
+    assert reports.parse_summary("SUMMARY\nDone:\nNeeds you:\nNext:\nEND SUMMARY") is None
+
+
+def test_a_file_with_bad_bytes_reads_as_the_defaults(tmp_path):
+    path = tmp_path / "reports.yaml"
+    path.write_bytes(b"style: \xff\xfe summary\n")
+    assert reports.load(path) == reports.Reports("detailed", "off")

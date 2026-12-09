@@ -38,7 +38,7 @@ def load(path: Path = CONFIG_FILE) -> Reports:
     """The saved choice; the default for anything missing or unknown."""
     try:
         return _parse(path.read_text(encoding="utf-8"))
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return Reports()
 
 
@@ -121,6 +121,8 @@ def parse_summary(text: str | None) -> dict[str, str] | None:
             if _END.match(stripped):
                 closed = True
                 break
+            if _START.match(stripped):      # another block began: this one was never closed
+                break
             if stripped.startswith("```"):
                 continue
             label = _LABEL.match(stripped)
@@ -129,6 +131,7 @@ def parse_summary(text: str | None) -> dict[str, str] | None:
                 parts[current] = [label.group(2).strip().strip("*").strip()]
             elif current and stripped:
                 parts[current].append(stripped)
-        if parts and closed:
-            return {name: " ".join(w for w in parts.get(name, []) if w) for name in LABELS.values()}
+        found = {name: " ".join(w for w in parts.get(name, []) if w) for name in LABELS.values()}
+        if closed and any(found.values()):
+            return found
     return None
