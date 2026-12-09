@@ -383,3 +383,73 @@ def test_a_failed_link_write_still_starts_the_answer(asking_hub, config, monkeyp
     assert answer.headers["HX-Redirect"] == "/runs/2"
     with closing(real_connect(main.settings.db_path)) as conn:
         assert get_run(conn, 2)["finished_at"] is not None       # it ran: the project isn't left busy
+
+
+# The planner asks before it plans (R4).
+
+PLAN_JSON = '[{"title": "Enemy code", "worker": "agent", "task_type": "code"}]'
+
+
+class AskingPlanner(FakeAgent):
+    """Asks when its brief lets it, else answers with a one-step plan."""
+    briefs = []
+
+    def run(self, brief, workdir):
+        type(self).briefs.append(brief)
+        now = datetime.now(timezone.utc)
+        stdout = ASKING_REPLY if reports.ASK_MARK in brief else PLAN_JSON
+        return RunResult(agent="claude_code", started_at=now, finished_at=now, duration_s=1.0,
+                         exit_code=0, stdout=stdout, stderr="")
+
+
+@pytest.fixture
+def planning_hub(client, config, monkeypatch):
+    AskingPlanner.briefs = []
+    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(main, "adapters", {"claude_code": AskingPlanner(), "codex": FakeAgent()})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    return client
+
+
+def make_plan(client):
+    response = client.post("/projects/1/plans", data={"description": "Add an enemy\nthat chases you"})
+    return int(response.headers["HX-Redirect"].rsplit("/", 1)[1])
+
+
+def test_planner_ask_first_off_plans_at_once(planning_hub):
+    run_id = make_plan(planning_hub)
+    assert reports.ASK_MARK not in AskingPlanner.briefs[0]
+    assert f"Open plan #{run_id}" in planning_hub.get(f"/runs/{run_id}").text
+
+
+def test_planner_asks_then_plans_with_the_answers(planning_hub, config, settings):
+    reports.save("ask_first", "when_unclear", config)
+    run_id = make_plan(planning_hub)
+    brief = AskingPlanner.briefs[0]
+    assert brief.index("## Before you plan") < brief.index("## Answer format")
+    page = planning_hub.get(f"/runs/{run_id}").text
+    assert "before it writes the plan" in page and "Answer and plan" in page
+    assert "Open plan" not in page and "Plan error" not in page
+    with closing(connect(settings.db_path)) as conn:
+        asked = get_run(conn, run_id)
+    assert asked["task_status"] == "questions" and asked["exit_code"] == 0
+
+    answer = planning_hub.post(f"/runs/{run_id}/answer", data={"project": uid(1), "answers": "1. level 2"})
+    new_id = int(answer.headers["HX-Redirect"].rsplit("/", 1)[1])
+    second = AskingPlanner.briefs[1]
+    assert reports.ASK_MARK not in second                     # it asks once
+    assert "## Answers\n1. level 2" in second
+    with closing(connect(settings.db_path)) as conn:
+        planned = get_run(conn, new_id)
+    assert planned["title"] == "Plan: Add an enemy" and planned["follows_run_id"] == run_id
+    assert f"Open plan #{new_id}" in planning_hub.get(f"/runs/{new_id}").text
+    assert 'Answered: <a href="/runs/' in planning_hub.get(f"/runs/{run_id}").text
+
+
+def test_a_planner_that_was_not_let_ask_still_fails_on_questions(planning_hub, monkeypatch):
+    monkeypatch.setattr(AskingPlanner, "run", lambda self, brief, workdir: RunResult(
+        agent="claude_code", started_at=datetime.now(timezone.utc), finished_at=datetime.now(timezone.utc),
+        duration_s=1.0, exit_code=0, stdout=ASKING_REPLY, stderr=""))
+    run_id = make_plan(planning_hub)
+    page = planning_hub.get(f"/runs/{run_id}").text
+    assert "Plan error" in page and "run-questions" not in page

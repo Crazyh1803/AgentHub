@@ -40,7 +40,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import events, limits
+from app import events, limits, reports
 from app.adapters.base import RunResult
 from app.db import connect
 from app.planner import DROPPED, NO_WORKER, PlanError, Step, check_plan, parse_plan
@@ -210,10 +210,14 @@ class AfterRun:
 
 
 def save_new_plan(result: RunResult, workdir: Path, plan_id: int, description: str,
-                  planned_by: dict, check: Callable[[list[dict]], list[Step]]) -> None:
+                  planned_by: dict, check: Callable[[list[dict]], list[Step]],
+                  may_ask: bool = False) -> None:
     """After the planner's run: parse and check its answer and write the plan
-    file. An answer that can't be used fails the run, with why in stderr."""
+    file. An answer that can't be used fails the run, with why in stderr.
+    A planner that was let ask and did (R4) writes no plan and doesn't fail."""
     if result.exit_code != 0:
+        return
+    if may_ask and reports.parse_questions(result.stdout):
         return
     try:
         steps = check(parse_plan(result.stdout or ""))

@@ -1396,17 +1396,21 @@ ROUTE_CHANGED = "Routing changed since you confirmed:"
 
 
 def start_planner(background, project, description: str,
-                  expect_agent: str | None = None) -> tuple[int | None, str | None]:
+                  expect_agent: str | None = None, follows: int | None = None) -> tuple[int | None, str | None]:
     """Start a planner run for `description`: (run id, None), or (None, why not).
     Shared by the Plan form and the phone bot (PA1). `background` is anything
     with FastAPI's `add_task(fn, *args)`. Raises HTTPException(404) if the
-    project was deleted or moved meanwhile."""
+    project was deleted or moved meanwhile. `follows`: the planner run whose
+    questions this answers (R4); then it may not ask again."""
     project_id = project["id"]
     with closing(connect(settings.db_path)) as conn:
         folder = Path(project["path"])
         config = planner.load_config()
         error = route = None
-        if watch.is_watch_only(get_project(conn, project_id)):
+        followed, error = _followed_run(conn, project_id, str(follows or ""))
+        if error:
+            pass
+        elif watch.is_watch_only(get_project(conn, project_id)):
             error = WATCH_ONLY_ERROR
         elif not description.strip():
             error = "Describe what to build first."
@@ -1426,10 +1430,12 @@ def start_planner(background, project, description: str,
         if model not in model_choices(route.agent, CAPABILITIES_FILE):
             model = run_model(route.agent, CAPABILITIES_FILE)
         project_type = load_types(TYPES_DIR).get(project["type"], {})
+        may_ask = _may_ask(route.agent, followed)
         brief = planner.planner_brief(
             description, dict(project), _plan_workers(project_type),
             config.rules_for(project["type"]), config.max_steps,
-            [asset["path"] for asset in list_assets(conn, project_id)][:60], list(config.capabilities))
+            [asset["path"] for asset in list_assets(conn, project_id)][:60], list(config.capabilities),
+            reports.PLAN_ASK_RULE if may_ask else "")
         if adapters[route.agent].extra_rule:        # the planner's prompt skips the output rules
             brief = "\n\n".join([brief, adapters[route.agent].extra_rule])
         first_line = description.strip().splitlines()[0][:60]
@@ -1442,11 +1448,11 @@ def start_planner(background, project, description: str,
             if _busy(conn, project_id):
                 return None, BUSY_ERROR
             task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
-                                  config.task_type, AUTO)
-            run_id = start_run(conn, task_id, route.agent, model)
+                                  config.task_type, AUTO, follows if followed is not None else None)
+            run_id = start_run(conn, task_id, route.agent, model, may_ask)
     planned_by = {"agent": route.agent, "model": model, "run_id": run_id}
     planner_run = plans.AfterRun(adapter, lambda result, workdir: plans.save_new_plan(
-        result, workdir, run_id, description, planned_by, _plan_checker(project)))
+        result, workdir, run_id, description, planned_by, _plan_checker(project), may_ask))
     note = "; ".join(["writes a plan", route.reason, *route.skipped])
     error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, planner_run, brief,
                       folder, note)
@@ -2780,6 +2786,7 @@ def _run_context(run_id: int) -> dict:
         # R2: the agent's own Done / Needs you / Next, shown on top; the rest folds.
         "summary": summary,
         "questions": questions,
+        "is_planner": brief.startswith(planner.HEADING),     # R4: answering plans again
         "answered_by": run["answered_by"],
     }
 
@@ -2806,13 +2813,18 @@ def answer_questions(background: BackgroundTasks, run_id: int, answers: str = Fo
             return HTMLResponse("This run has no questions to answer.")
         with closing(connect(settings.db_path)) as conn:
             project = _project_or_404(conn, run["project_id"])
-        # A model picked with a named agent stays; on auto, routing and Quality pick again.
-        named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], CAPABILITIES_FILE)
-        form = task_form(run["title"], reports.answered(run["description"] or "", questions, answers),
-                         run["task_type"], run["asked_agent"], run["model"] if named else "", str(run_id))
-        new_id, plan = _start_task(background, project, form)
+        description = reports.answered(run["description"] or "", questions, answers)
+        if context["is_planner"]:       # R4: plan again with the answers
+            new_id, error = start_planner(background, project, description, follows=run_id)
+        else:
+            # A model picked with a named agent stays; on auto, routing and Quality pick again.
+            named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], CAPABILITIES_FILE)
+            form = task_form(run["title"], description, run["task_type"], run["asked_agent"],
+                             run["model"] if named else "", str(run_id))
+            new_id, plan = _start_task(background, project, form)
+            error = plan["error"]
         if new_id is None:      # not started: the form stays for another try
-            return HTMLResponse(escape(plan["error"]))
+            return HTMLResponse(escape(error))
         try:        # only guards against a second answer: never let it stop the run
             with closing(connect(settings.db_path)) as conn:
                 conn.execute("UPDATE runs SET answered_by = ? WHERE id = ?", (new_id, run_id))

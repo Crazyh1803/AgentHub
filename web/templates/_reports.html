@@ -1,7 +1,7 @@
 {# Settings > General: how tasks and plans report back (R1). Saved to config/reports.yaml. #}
 <section id="reports" class="panel settings-general">
   <h2>Reports and questions</h2>
-  <p class="muted">Saved at once, no restart. Both work for single tasks; plans, the phone and the breadcrumb are still being built.</p>
+  <p class="muted">Saved at once, no restart. Summary works for single tasks; Ask first for tasks and plans. Plan summaries, the phone and the breadcrumb are still being built.</p>
   <label>Report style <span class="muted">(Detailed: the full run page. Summary: what was done, what it needs from you and what's next, with the details folded underneath)</span>
     <select name="value" hx-post="/settings/reports" hx-vals='{"key": "style"}' hx-trigger="change"
             hx-target="#reports-status">

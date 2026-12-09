@@ -4,7 +4,7 @@
   {# R3, Ask first: the agent asked before starting; the answers start the task again. #}
   <section class="panel run-questions">
     <h2>Run #{{ run.id }}: {{ run.title }}</h2>
-    <p>{{ run.agent }} has questions before it starts.
+    <p>{{ run.agent }} has questions before it {{ "writes the plan" if is_planner else "starts" }}.
       {% if files_changed %}<span class="failed">It changed files anyway: {{ files_changed|join(", ") }}.</span>{% else %}Nothing was changed.{% endif %}</p>
     <ol>
       {% for question in questions %}<li>{{ question }}</li>{% endfor %}
@@ -17,8 +17,8 @@
       <label>Your answers
         <textarea name="answers" rows="5" required placeholder="1. ...&#10;2. ..."></textarea>
       </label>
-      <button type="submit">Answer and start</button>
-      <span class="muted">The task runs again with your answers. It won't ask a second time.</span>
+      <button type="submit">{{ "Answer and plan" if is_planner else "Answer and start" }}</button>
+      <span class="muted">{{ "The plan is written" if is_planner else "The task runs again" }} with your answers. It won't ask a second time.</span>
     </form>
     <p id="answer-result" class="error" role="alert"></p>
     {% endif %}

@@ -996,7 +996,7 @@ comments kept, written beside the file and swapped in):
   starting; a plan's steps never ask).
 
 A missing or unknown value is the default; a bare YAML `off` (read as
-false) is `off`. R4-R6 make plans, the phone and the breadcrumb follow it.
+false) is `off`. R5-R6 make plan summaries, the phone and the breadcrumb follow it.
 
 **Summary on a single task** *(R2)*: with `style: summary`, `_output_rules()`
 in `main.py` adds `reports.SUMMARY_RULE` to a single task's output rules (not
@@ -1032,7 +1032,20 @@ The form carries the project's uid, and an answer whose uid doesn't match
 the run's project (a run id SQLite reused) is refused. A task whose followed run has status `questions` gets no ASK_RULE, so
 a task asks once. Once answered, the page links the answering run instead
 of the form. Plan steps never ask (their
-briefs don't use `_output_rules()`); the planner asks in R4.
+briefs don't use `_output_rules()`).
+
+**The planner asks first** *(R4)*: `start_planner()` uses the same
+`_may_ask()`; when it may, `planner.planner_brief(..., ask=)` adds
+`reports.PLAN_ASK_RULE` ("## Before you plan") before the answer format, and
+the run is started with `may_ask`. `plans.save_new_plan(..., may_ask=)` then
+takes a complete QUESTIONS block as an answer: no plan file and no
+`Plan error`, so the run ends `questions` as above. A planner run is known by
+its brief starting with `planner.HEADING`; answering it calls
+`start_planner(..., follows=<run>)` with the answered description, so the
+new planner run follows the asking one, may not ask again, and keeps the
+title `Plan: <first line>`. A planner not let ask that answers with
+questions still fails with `Plan error`, as before. The phone can't answer
+yet (R6).
 
 ### Printer (Moonraker) *(v0.3 step 6)*
 

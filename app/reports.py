@@ -156,6 +156,16 @@ _Q_END = re.compile(r"^\W*end questions\W*$", re.IGNORECASE)
 _Q_ITEM = re.compile(r"^(?:\d+[.)]|[-*])\s+(.*)$")
 
 
+PLAN_ASK_RULE = f"""\
+## Before you plan
+If something only the owner can decide is genuinely unclear (what is wanted, a choice
+that changes the plan), {ASK_MARK} of at most {MAX_QUESTIONS} short questions instead of
+the JSON. Otherwise write the plan and don't ask.
+QUESTIONS
+1. ...
+END QUESTIONS"""
+
+
 def with_ask(output_rules: str) -> str:
     """The brief's output rules with leave to ask first."""
     return f"{ASK_RULE}\n{output_rules.rstrip()}"
