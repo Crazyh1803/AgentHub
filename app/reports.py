@@ -36,8 +36,15 @@ class Reports:
 def load(path: Path = CONFIG_FILE) -> Reports:
     """The saved choice; the default for anything missing or unknown."""
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
+        return _parse(path.read_text(encoding="utf-8"))
+    except OSError:
+        return Reports()
+
+
+def _parse(text: str) -> Reports:
+    try:
+        raw = yaml.safe_load(text) or {}
+    except yaml.YAMLError:
         raw = {}
     if not isinstance(raw, dict):
         raw = {}
@@ -57,9 +64,13 @@ def save(key: str, value: str, path: Path = CONFIG_FILE) -> None:
         raise ValueError(f"Unknown setting {key}: {value}")
     with _lock:
         text = path.read_text(encoding="utf-8") if path.is_file() else ""
-        text, count = re.subn(rf"(?m)^{key}:[ \t]*[^\s#]*", f"{key}: {value}", text, count=1)
+        # The whole value, up to a comment or the line's end.
+        line = re.compile(rf"(?m)^{key}:[ \t]*[^\n#]*?(?=[ \t]*(?:#|$))")
+        text, count = line.subn(f"{key}: {value}", text, count=1)
         if count == 0:
             text = text.rstrip("\n") + ("\n" if text else "") + f"{key}: {value}\n"
+        if getattr(_parse(text), key) != value:
+            raise ValueError(f"{path.name} can't be read; fix it by hand, then try again.")
         temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(text, encoding="utf-8")
+        temporary.write_text(text, encoding="utf-8", newline="")     # keep LF on Windows
         os.replace(temporary, path)

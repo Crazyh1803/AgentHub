@@ -50,6 +50,30 @@ def test_save_adds_a_missing_line_and_refuses_unknowns(tmp_path):
         reports.save("colour", "summary", path)
 
 
+def test_save_replaces_a_quoted_value_whole(tmp_path):
+    path = tmp_path / "reports.yaml"
+    path.write_text('style: "needs review"   # note\nask_first: "off"\n', encoding="utf-8")
+    reports.save("style", "summary", path)
+    assert path.read_text(encoding="utf-8") == 'style: summary   # note\nask_first: "off"\n'
+    assert reports.load(path) == reports.Reports("summary", "off")
+
+
+def test_save_refuses_a_broken_file_and_leaves_it(tmp_path):
+    path = tmp_path / "reports.yaml"
+    path.write_text("style: [unclosed\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="fix it by hand"):
+        reports.save("ask_first", "when_unclear", path)
+    assert path.read_text(encoding="utf-8") == "style: [unclosed\n"
+
+
+def test_the_settings_page_says_when_it_could_not_save(client, tmp_path, monkeypatch):
+    path = tmp_path / "reports.yaml"
+    path.write_text("style: [unclosed\n", encoding="utf-8")
+    monkeypatch.setattr(main, "REPORTS_FILE", path)
+    answer = client.post("/settings/reports", data={"key": "ask_first", "value": "when_unclear"})
+    assert answer.status_code == 200 and "Not saved" in answer.text
+
+
 def test_the_settings_page_saves_both(client, config, monkeypatch):
     monkeypatch.setattr(main, "REPORTS_FILE", config)
     page = client.get("/settings").text

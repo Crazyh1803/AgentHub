@@ -2254,10 +2254,12 @@ def set_quality(position: str = Form("")) -> Response:
 @app.post("/settings/reports", response_class=HTMLResponse)
 def set_reports(key: str = Form(""), value: str = Form("")) -> HTMLResponse:
     """Save Report style or Ask first (R1) from Settings > General."""
+    if value not in {"style": reports.STYLES, "ask_first": reports.ASK_FIRST}.get(key, ()):
+        raise HTTPException(status_code=400, detail="Unknown report setting")
     try:
         reports.save(key, value, REPORTS_FILE)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Unknown report setting")
+    except ValueError as exc:
+        return HTMLResponse(f'<span class="error" role="alert">Not saved: {escape(str(exc))}</span>')
     return HTMLResponse('<span class="muted">Saved.</span>')
 
 
