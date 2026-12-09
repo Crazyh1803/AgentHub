@@ -2854,7 +2854,8 @@ def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[
     model = run["model"] if agent != AUTO and run["model"] in model_choices(agent, CAPABILITIES_FILE) else ""
     form = task_form("Follow-up: " + run["title"].removeprefix("Follow-up: "), message.strip(),
                      run["task_type"], agent, model, str(run_id))
-    new_id, plan = _start_task(background, row, form)
+    # The bar names the agent: never send it to another one quietly.
+    new_id, plan = _start_task(background, row, form, expect_agent=None if agent == AUTO else agent)
     return new_id, plan["error"]
 
 

@@ -13,6 +13,7 @@
     if (!box.matches || !box.matches(".chat-bar textarea")) return;
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     event.preventDefault();
-    if (box.value.trim()) box.form.requestSubmit();
+    // A second Enter while the first is on its way does nothing (hx-sync drops it too).
+    if (box.value.trim() && !box.form.classList.contains("htmx-request")) box.form.requestSubmit();
   });
 })();

@@ -125,3 +125,10 @@ def test_a_captured_idea_takes_no_reply(summary_hub):
     assert 'class="chat-bar"' not in summary_hub.get(f"/runs/{run_id}").text
     assert "Give to agent" in reply(summary_hub, run_id, "do it").text
     assert run_row(run_id + 1) is None
+
+
+def test_a_reply_never_goes_to_another_agent_quietly(summary_hub, monkeypatch):
+    send(summary_hub)
+    monkeypatch.setattr(main, "adapters", {"codex": main.adapters["codex"]})   # claude_code gone
+    answer = reply(summary_hub, 1, "again")
+    assert run_row(2) is None and answer.text
