@@ -216,3 +216,96 @@ def test_a_file_with_bad_bytes_reads_as_the_defaults(tmp_path):
     path = tmp_path / "reports.yaml"
     path.write_bytes(b"style: \xff\xfe summary\n")
     assert reports.load(path) == reports.Reports("detailed", "off")
+
+
+# Questions before a task starts (R3).
+
+ASKING_REPLY = """\
+Before I start:
+
+QUESTIONS
+1. **Which level** gets the new enemy?
+2) Keep the old
+   sprite?
+- Should it shoot?
+4. A fourth one
+END QUESTIONS
+"""
+
+
+def test_parse_questions_reads_numbered_bulleted_and_wrapped_items_up_to_three():
+    assert reports.parse_questions(ASKING_REPLY) == [
+        "Which level gets the new enemy?", "Keep the old sprite?", "Should it shoot?"]
+
+
+def test_parse_questions_needs_a_closed_block():
+    assert reports.parse_questions(None) is None
+    assert reports.parse_questions("QUESTIONS\n1. cut off") is None
+    assert reports.parse_questions("QUESTIONS\n1. a\nQUESTIONS\nEND QUESTIONS") is None
+    assert reports.parse_questions("QUESTIONS\nEND QUESTIONS") is None
+
+
+def test_answered_puts_the_questions_and_answers_in_the_description():
+    text = reports.answered("Add an enemy", ["Which level?"], " 1. level 2 \n")
+    assert text.startswith("Add an enemy\n\n## You asked, before starting\n1. Which level?")
+    assert "## Answers\n1. level 2\n" in text and text.endswith("go ahead with the work.")
+
+
+class AskingAgent(FakeAgent):
+    """Asks when its brief lets it, else does the work."""
+    briefs = []
+
+    def run(self, brief, workdir):
+        type(self).briefs.append(brief)
+        asking = reports.ASK_MARK in brief
+        if not asking:
+            (workdir / "src" / "enemy.txt").write_text("enemy\n", encoding="utf-8")
+        now = datetime.now(timezone.utc)
+        return RunResult(agent="claude_code", started_at=now, finished_at=now, duration_s=1.0,
+                         exit_code=0, stdout=ASKING_REPLY if asking else "Added it.", stderr="")
+
+
+@pytest.fixture
+def asking_hub(client, config, monkeypatch):
+    AskingAgent.briefs = []
+    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(main, "adapters", {"claude_code": AskingAgent(), "codex": AskingAgent()})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    return client
+
+
+def test_ask_first_off_never_lets_it_ask(asking_hub):
+    send(asking_hub)
+    assert reports.ASK_MARK not in AskingAgent.briefs[0]
+    assert "run-questions" not in asking_hub.get("/runs/1").text
+
+
+def test_questions_then_answers_start_the_task_once_more_without_asking(asking_hub, config):
+    reports.save("ask_first", "when_unclear", config)
+    send(asking_hub)
+    assert reports.ASK_MARK in AskingAgent.briefs[0]
+    page = asking_hub.get("/runs/1").text
+    assert 'class="panel run-questions"' in page and "<li>Keep the old sprite?</li>" in page
+    assert "Nothing was changed." in page and 'hx-post="/runs/1/answer"' in page
+
+    assert "Write your answers" in asking_hub.post("/runs/1/answer", data={"answers": " "}).text
+    answer = asking_hub.post("/runs/1/answer", data={"answers": "1. level 2\n2. yes\n3. no"})
+    assert answer.headers["HX-Redirect"] == "/runs/2"
+    brief = AskingAgent.briefs[1]
+    assert reports.ASK_MARK not in brief                       # it asks once
+    assert "## Answers\n1. level 2" in brief
+    page = asking_hub.get("/runs/2").text
+    assert "run-questions" not in page and "src/enemy.txt" in page
+
+    first = asking_hub.get("/runs/1").text                     # answered: a link, no second form
+    assert 'Answered: <a href="/runs/2">' in first and 'hx-post="/runs/1/answer"' not in first
+
+
+def test_a_reply_block_without_leave_to_ask_is_just_output(asking_hub, config, monkeypatch):
+    monkeypatch.setattr(main, "adapters", {"claude_code": SummaryAgent(), "codex": SummaryAgent()})
+    monkeypatch.setattr(SummaryAgent, "run", lambda self, brief, workdir: RunResult(
+        agent="claude_code", started_at=datetime.now(timezone.utc), finished_at=datetime.now(timezone.utc),
+        duration_s=1.0, exit_code=0, stdout=ASKING_REPLY, stderr=""))
+    send(asking_hub)
+    assert "run-questions" not in asking_hub.get("/runs/1").text
+    assert "no questions" in asking_hub.post("/runs/1/answer", data={"answers": "x"}).text

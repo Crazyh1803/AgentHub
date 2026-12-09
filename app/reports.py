@@ -8,8 +8,9 @@
   three questions before it starts a task or writes a plan).
 
 Settings > General changes them. With `summary`, a single task's brief asks
-for a SUMMARY block (R2) and the run page shows it on top. Deleting this
-module means removing its calls in main.py.
+for a SUMMARY block (R2) and the run page shows it on top. With
+`when_unclear`, it may answer with a QUESTIONS block instead (R3), answered
+from the run page. Deleting this module means removing its calls in main.py.
 """
 
 import os
@@ -135,3 +136,63 @@ def parse_summary(text: str | None) -> dict[str, str] | None:
         if closed and any(found.values()):
             return found
     return None
+
+
+# --- questions before a task starts (R3) -----------------------------------------
+
+MAX_QUESTIONS = 3
+ASK_MARK = "do not start: reply only with a QUESTIONS block"     # how a page knows the brief asked
+
+ASK_RULE = f"""\
+- Before you change anything: if something you need to decide is genuinely unclear
+  (what is wanted, a choice only the sender can make), {ASK_MARK} of at most
+  {MAX_QUESTIONS} short questions, and change no files. Otherwise do the work and don't ask.
+  QUESTIONS
+  1. ...
+  END QUESTIONS"""
+
+_Q_START = re.compile(r"^\W*questions\W*$", re.IGNORECASE)
+_Q_END = re.compile(r"^\W*end questions\W*$", re.IGNORECASE)
+_Q_ITEM = re.compile(r"^(?:\d+[.)]|[-*])\s+(.*)$")
+
+
+def with_ask(output_rules: str) -> str:
+    """The brief's output rules with leave to ask first."""
+    return f"{ASK_RULE}\n{output_rules.rstrip()}"
+
+
+def parse_questions(text: str | None) -> list[str] | None:
+    """The questions in the last complete QUESTIONS ... END QUESTIONS block of
+    a run's output (at most MAX_QUESTIONS), or None if there is none."""
+    lines = (text or "").splitlines()
+    starts = [i for i, line in enumerate(lines) if _Q_START.match(line.strip())]
+    for start in reversed(starts):
+        questions: list[str] = []
+        closed = False
+        for line in lines[start + 1:]:
+            stripped = line.replace("**", "").strip()
+            if _Q_END.match(stripped):
+                closed = True
+                break
+            if _Q_START.match(stripped):        # another block began: this one was never closed
+                break
+            if not stripped or stripped.startswith("```"):
+                continue
+            item = _Q_ITEM.match(stripped)
+            if item:
+                questions.append(item.group(1).strip())
+            elif questions:
+                questions[-1] = f"{questions[-1]} {stripped}"
+            else:
+                questions.append(stripped)
+        questions = [q for q in questions if q]
+        if closed and questions:
+            return questions[:MAX_QUESTIONS]
+    return None
+
+
+def answered(description: str, questions: list[str], answers: str) -> str:
+    """A task's description with the questions it raised and the answers."""
+    asked = "\n".join(f"{n}. {q}" for n, q in enumerate(questions, 1))
+    return (f"{description.rstrip()}\n\n## You asked, before starting\n{asked}\n\n"
+            f"## Answers\n{answers.strip()}\n\nDon't ask again: go ahead with the work.").lstrip()

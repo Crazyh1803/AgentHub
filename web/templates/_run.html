@@ -1,6 +1,30 @@
 {# While the run (or its pipeline) is going this section reloads itself every 2 seconds. #}
 <div id="run" {% if run.finished_at is none or pipeline_running %}hx-get="/runs/{{ run.id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
-  {% if summary %}
+  {% if questions %}
+  {# R3, Ask first: the agent asked before starting; the answers start the task again. #}
+  <section class="panel run-questions">
+    <h2>Run #{{ run.id }}: {{ run.title }}</h2>
+    <p>{{ run.agent }} has questions before it starts.
+      {% if files_changed %}<span class="failed">It changed files anyway: {{ files_changed|join(", ") }}.</span>{% else %}Nothing was changed.{% endif %}</p>
+    <ol>
+      {% for question in questions %}<li>{{ question }}</li>{% endfor %}
+    </ol>
+    {% if answered_by %}
+    <p>Answered: <a href="/runs/{{ answered_by.id }}">run #{{ answered_by.id }}</a></p>
+    {% else %}
+    <form hx-post="/runs/{{ run.id }}/answer" hx-target="#answer-result" hx-swap="innerHTML">
+      <label>Your answers
+        <textarea name="answers" rows="5" required placeholder="1. ...&#10;2. ..."></textarea>
+      </label>
+      <button type="submit">Answer and start</button>
+      <span class="muted">The task runs again with your answers. It won't ask a second time.</span>
+    </form>
+    <p id="answer-result" class="error" role="alert"></p>
+    {% endif %}
+  </section>
+  <details id="run-details">
+    <summary>Details: output and the brief</summary>
+  {% elif summary %}
   {# R2, Report style Summary: the agent's own note on top, the run's record folded below. #}
   <section class="panel run-summary">
     <h2>Run #{{ run.id }}: {{ run.title }}</h2>
@@ -95,5 +119,5 @@
     <h2>{{ "Parameters" if is_tool else "Brief sent" }}</h2>
     <pre class="block">{{ brief or "(not written yet)" }}</pre>
   </section>
-  {% if summary %}</details>{% endif %}
+  {% if summary or questions %}</details>{% endif %}
 </div>

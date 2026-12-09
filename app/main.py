@@ -2577,18 +2577,26 @@ def _plan_task(conn, project, form: dict) -> dict:
         list_assets(conn, project["id"]),
         budget_for(route.agent, CAPABILITIES_FILE),
         thread_for(conn, followed["id"], THREAD_RUNS) if followed is not None else (),
-        _output_rules(route.agent),
+        _output_rules(route.agent, followed),
         project_type.get("checklist") if route.agent != "ollama" else (),     # Ollama only writes text
     )
     return plan | {"brief": brief, "model": model, "model_notes": notes}
 
 
-def _output_rules(agent: str) -> str:
+def _output_rules(agent: str, followed=None) -> str:
     """A single task's output rules: the agent's own, plus the SUMMARY block
-    when Report style is Summary (R2). Never for Ollama: it only writes text."""
+    when Report style is Summary (R2), plus leave to ask first when Ask first
+    is When unclear (R3), except in the answer to its own questions: a task
+    asks once. Never for Ollama: it only writes text."""
     rules = adapters[agent].output_rules or OUTPUT_RULES
-    if agent != "ollama" and reports.load(REPORTS_FILE).style == "summary":
+    if agent == "ollama":
+        return rules
+    choice = reports.load(REPORTS_FILE)
+    if choice.style == "summary":
         rules = reports.with_summary(rules)
+    if choice.ask_first == "when_unclear" and not (
+            followed is not None and reports.parse_questions(followed["stdout"])):
+        rules = reports.with_ask(rules)
     return rules
 
 
@@ -2745,9 +2753,12 @@ def _run_context(run_id: int) -> dict:
     except OSError:
         brief = ""
     is_tool = run["agent"] in tools or bool(run["command"])
-    summary = None      # R2: only in Summary style, only an agent's finished run
-    if run["finished_at"] is not None and not is_tool and reports.load(REPORTS_FILE).style == "summary":
-        summary = reports.parse_summary(run["stdout"])
+    summary = questions = None      # R2, R3: only an agent's finished run
+    if run["finished_at"] is not None and not is_tool:
+        if reports.ASK_MARK in brief:       # only when its brief let it ask
+            questions = reports.parse_questions(run["stdout"])
+        if questions is None and reports.load(REPORTS_FILE).style == "summary":
+            summary = reports.parse_summary(run["stdout"])
     return {
         "run": run,
         "brief": brief,
@@ -2763,7 +2774,31 @@ def _run_context(run_id: int) -> dict:
         "pipeline_running": pipeline.is_active(run["project_id"]),
         # R2: the agent's own Done / Needs you / Next, shown on top; the rest folds.
         "summary": summary,
+        "questions": questions,
+        "answered_by": next((r for r in next_runs if r["title"] == run["title"]), None) if questions else None,
     }
+
+
+@app.post("/runs/{run_id}/answer", response_class=HTMLResponse)
+def answer_questions(background: BackgroundTasks, run_id: int, answers: str = Form("")) -> Response:
+    """Answer a run's questions (R3): the same task again, following this run,
+    with the questions and answers in its description. It won't ask again."""
+    context = _run_context(run_id)
+    run, questions = context["run"], context["questions"]
+    if not questions:
+        return HTMLResponse("This run has no questions to answer.")
+    if not answers.strip():
+        return HTMLResponse("Write your answers first.")
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, run["project_id"])
+    # A model picked with a named agent stays; on auto, routing and Quality pick again.
+    named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], CAPABILITIES_FILE)
+    form = task_form(run["title"], reports.answered(run["description"] or "", questions, answers),
+                     run["task_type"], run["asked_agent"], run["model"] if named else "", str(run_id))
+    new_id, plan = _start_task(background, project, form)
+    if new_id is None:
+        return HTMLResponse(escape(plan["error"]))
+    return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
 
 
 def _limited(run) -> bool:

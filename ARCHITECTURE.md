@@ -993,8 +993,7 @@ comments kept, written beside the file and swapped in):
   starting; a plan's steps never ask).
 
 A missing or unknown value is the default; a bare YAML `off` (read as
-false) is `off`. R3-R6 make questions, plans, the phone and the breadcrumb
-follow it.
+false) is `off`. R4-R6 make plans, the phone and the breadcrumb follow it.
 
 **Summary on a single task** *(R2)*: with `style: summary`, `_output_rules()`
 in `main.py` adds `reports.SUMMARY_RULE` to a single task's output rules (not
@@ -1008,6 +1007,22 @@ finished run has one (never a tool run), `_run.html` shows it on top with a Repl
 follow-up), and folds the rest of the page into `<details id="run-details">`.
 A run without one (a tool, an older run, an agent that left it out), and
 every run in Detailed style, keeps the page as it was.
+
+**Questions before a single task** *(R3)*: with `ask_first: when_unclear`,
+`_output_rules()` also puts `reports.ASK_RULE` first: if something only the
+sender can decide is unclear, the agent changes nothing and replies with a
+`QUESTIONS` ... `END QUESTIONS` block of at most 3. Nothing new is stored:
+`_run_context()` reads them with `reports.parse_questions()` only when the
+run's brief file holds `reports.ASK_MARK` (so a block an agent writes
+unasked is just output), and only for an agent's finished run. The run page
+then shows them on top with one answer box and folds the rest (questions win
+over a summary). `POST /runs/<id>/answer` (`answers`) starts the same task
+again through `_start_task()`: same title, type and asked agent (the model
+only with a named agent), following the run, with `reports.answered()`
+adding the questions and answers to the description. A task whose followed
+run asked gets no ASK_RULE, so a task asks once. Once answered, the page
+links the answering run instead of the form. Plan steps never ask (their
+briefs don't use `_output_rules()`); the planner asks in R4.
 
 ### Printer (Moonraker) *(v0.3 step 6)*
 
