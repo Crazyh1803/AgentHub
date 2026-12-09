@@ -1,0 +1,12 @@
+{# The project bar's swap question (B1): the Workbench is full. #}
+<div class="swap" role="alert">
+  <p>The Workbench holds {{ swap.options|length }}. Which one makes room for <strong>{{ swap.name }}</strong>?
+    <span class="muted">It goes where {{ swap.name }} was.</span></p>
+  <div class="actions move">
+    {% for option in swap.options %}
+    <button type="button" hx-post="/projects/{{ swap.uid }}/bucket" hx-target="closest .bar-result"
+            hx-swap="innerHTML" hx-disabled-elt="this"
+            hx-vals='{"bucket": "workbench", "swap_with": "{{ option.uid }}", "place": "bar"}'>Swap out {{ option.name }}</button>
+    {% endfor %}
+  </div>
+</div>

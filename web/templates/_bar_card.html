@@ -1,0 +1,24 @@
+{# A project opened in the project bar (B1), from GET /projects/<id>/bar. #}
+<p><a href="/projects/{{ project.uid }}"><strong>Open project</strong></a>
+  <span class="muted">{{ project.type }}{% if project.watch_only %} · <span title="The hub only watches this folder">watched</span>{% endif %}</span></p>
+{% if standing %}
+{% if ideas_project %}
+{% include "_parking_ideas.html" %}
+{% if not parking_ideas %}<p class="muted">No open ideas.</p>{% endif %}
+{% endif %}
+{% else %}
+{% set sync = "closest .side-project" %}{% set note_ids = "bar-" %}
+{% include "_workbench_notes.html" %}
+<div class="folder-health" hx-get="/projects/{{ project.uid }}/health" hx-trigger="load"
+     hx-target="this" hx-swap="outerHTML"><p class="muted">Looking at the folder…</p></div>
+<div class="actions move">
+  {% for key, label in buckets if key != (project.status if project.status in ("workbench", "ice", "live") else "parked") %}
+  <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/bucket"
+          hx-vals='{"bucket": "{{ key }}", "place": "bar"}' hx-target="#bar-result-{{ project.id }}"
+          hx-swap="innerHTML" hx-disabled-elt="this">
+    {% if key == "workbench" and on_workbench >= cap %}Swap onto {{ label }}{% else %}To {{ label }}{% endif %}
+  </button>
+  {% endfor %}
+</div>
+<div id="bar-result-{{ project.id }}" class="bar-result"></div>
+{% endif %}

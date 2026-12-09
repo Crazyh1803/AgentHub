@@ -99,7 +99,7 @@ def test_home_page_shows_the_board_with_the_new_project_parked(client):
     page = client.get("/").text
     assert 'id="workbench"' in page
     assert "0/3" in page
-    assert "To Workbench" in page
+    assert '<span class="side-name">MyGame</span>' in page      # parked: in the project bar
 
 
 def test_full_workbench_asks_which_project_to_swap_out(client, settings, cap_two):
@@ -121,7 +121,7 @@ def test_note_route_saves_and_refuses_other_fields(client, settings):
     assert "Saved" in response.text
     assert client.post(f"/projects/{project}/note", data={"field": "path", "text": "x"}).status_code == 400
     assert client.post("/projects/999/note", data={"field": "breadcrumb", "text": "x"}).status_code == 404
-    assert 'value="Glue base"' in client.get("/").text
+    assert 'value="Glue base"' in client.get(f"/projects/{project}/bar").text
 
 
 def test_bucket_route_refuses_standing_projects_and_bad_swap_ids(client, settings):
@@ -211,11 +211,9 @@ def ideas_project(settings):
 def test_squirrel_bar_parks_an_idea_in_the_parking_lot(client, settings):
     project = ideas_project(settings)
     response = client.post("/squirrel", data={"text": "Whiplash Shift racer"})
-    board = response.text
-    assert f'href="{link(project)}#idea-' in board and "Whiplash Shift racer" in board
-    assert "0 projects · 1 ideas" in board
-    assert response.headers["HX-Trigger"] == "squirrel-saved"
-    assert "Whiplash Shift racer" in client.get("/").text
+    assert response.headers["HX-Trigger"] == "squirrel-saved, parking-changed"
+    card = client.get(f"/projects/{project}/bar").text       # under Ideas in the project bar
+    assert f'href="{link(project)}#idea-' in card and "Whiplash Shift racer" in card
 
 
 def test_squirrel_bar_errors_keep_the_text(client, settings):
@@ -231,9 +229,9 @@ def test_parking_lot_shows_the_newest_ideas_and_links_to_the_rest(client, settin
     project = ideas_project(settings)
     for n in range(3):
         client.post("/squirrel", data={"text": f"Idea {n}"})
-    board = client.get("/workbench").text
-    assert "Idea 2" in board and "Idea 1" in board and "Idea 0" not in board
-    assert f'<a href="{link(project)}">All 3 ideas</a>' in board
+    card = client.get(f"/projects/{project}/bar").text
+    assert "Idea 2" in card and "Idea 1" in card and "Idea 0" not in card
+    assert f'<a href="{link(project)}">All 3 ideas</a>' in card
 
 
 def test_a_captured_idea_is_never_taken_for_a_retry(conn):

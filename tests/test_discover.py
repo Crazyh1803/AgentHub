@@ -250,7 +250,8 @@ def test_drawer_lists_and_watches_a_found_folder(client, one_root):
                                                     "type": "game", "bucket": "ice"})
     assert response.headers["HX-Trigger"] == "projects-changed"
     assert "Added Printer Mod." in response.text
-    assert "watched" in client.get("/workbench").text
+    bar = client.get("/sidebar").text          # On ice is in the project bar (B1)
+    assert 'data-group="on-ice"' in bar and "Printer Mod" in bar
 
 
 def test_drawer_watches_only_folders_it_offers(client, one_root, tmp_path):

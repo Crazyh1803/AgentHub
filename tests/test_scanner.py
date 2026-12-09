@@ -170,7 +170,8 @@ def test_open_route_opens_only_the_projects_folder(client, settings, tmp_path, s
 
 def test_board_cards_load_their_folder_line(client, settings, tmp_path):
     project = add_project(settings, tmp_path)
-    assert f'hx-get="{link(project)}/health" hx-trigger="load"' in client.get("/workbench").text
+    # A new project is parked: its folder line loads in its project-bar card (B1).
+    assert f'hx-get="{link(project)}/health" hx-trigger="load"' in client.get(f"{link(project)}/bar").text
 
 
 # W4 review fixes.

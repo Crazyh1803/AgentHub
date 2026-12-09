@@ -46,7 +46,16 @@
 
   // "toggle" doesn't bubble, so listen while it travels down.
   document.addEventListener("toggle", function (event) {
-    if (!event.target.classList || !event.target.classList.contains("sidebar-group")) return;
+    var list = event.target.classList;
+    if (!list) return;
+    // A project opened from the collapsed strip (B1): show the bar in full,
+    // without changing the saved choice, so its card has room.
+    if (list.contains("side-project") && event.target.open && collapsed()) {
+      document.documentElement.classList.remove("sidebar-collapsed");
+      syncButton();
+      return;
+    }
+    if (!list.contains("sidebar-group")) return;
     document.cookie = GROUPS + "=" + closedGroups().join(".") +
       "; path=/; max-age=31536000; SameSite=Lax";
   }, true);

@@ -58,7 +58,6 @@ from app.projects import (
     list_projects,
     load_types,
     set_pinned,
-    sidebar_groups,
     sidebar_projects,
 )
 from app.router import AUTO, load_routing, pick_agent, pick_tool
@@ -197,16 +196,24 @@ def index(request: Request) -> HTMLResponse:
     return _page(request, "index.html", context)
 
 
-PARKING_IDEAS = 8       # W2: the newest open ideas shown in the Parking lot
+PARKING_IDEAS = 8       # W2: the newest open ideas, under Ideas in the project bar
 
 
 def _workbench_context(conn, swap: dict | None = None, error: str | None = None,
                        squirrel_error: str | None = None) -> dict:
-    """The board's columns; `swap` is a project waiting to come onto a full
-    Workbench, shown with the Workbench projects it could swap with. The
-    Parked column (the Parking lot) also lists the Ideas project's open ideas."""
+    """The board's columns, Workbench and Live; `swap` is a project waiting
+    to come onto a full Workbench, shown with the Workbench projects it could
+    swap with. Parked and On ice are in the project bar (B1)."""
     cap = workbench.load_cap()
-    columns = workbench.board(conn, load_types(TYPES_DIR))
+    columns = [c for c in workbench.board(conn, load_types(TYPES_DIR))
+               if c["key"] in workbench.ON_BOARD]
+    return {"columns": columns, "cap": cap, "buckets": workbench.BUCKETS,
+            "on_workbench": len(columns[0]["items"]), "swap": swap, "board_error": error,
+            "squirrel_error": squirrel_error, "cadences": workbench.load_cadences()}
+
+
+def _bar_ideas(conn) -> dict:
+    """The Ideas project's newest open ideas, for its card in the project bar."""
     ideas_project = _ideas_project(conn)
     open_ideas = []
     if ideas_project is not None:
@@ -215,11 +222,8 @@ def _workbench_context(conn, swap: dict | None = None, error: str | None = None,
             "JOIN tasks ON tasks.id = runs.task_id WHERE tasks.project_id = ?",
             (ideas_project["id"],)).fetchall()
         open_ideas = ideas.open_ideas(ideas.threads(heads), ideas.promoted(Path(ideas_project["path"])))
-    return {"columns": columns, "cap": cap, "buckets": workbench.BUCKETS,
-            "on_workbench": len(columns[0]["items"]), "swap": swap, "board_error": error,
-            "ideas_project": ideas_project, "parking_ideas": open_ideas[:PARKING_IDEAS],
-            "ideas_count": len(open_ideas), "squirrel_error": squirrel_error,
-            "cadences": workbench.load_cadences()}
+    return {"ideas_project": ideas_project, "parking_ideas": open_ideas[:PARKING_IDEAS],
+            "ideas_count": len(open_ideas)}
 
 
 def _ideas_project(conn):
@@ -230,7 +234,7 @@ def _ideas_project(conn):
 @app.post("/squirrel", response_class=HTMLResponse)
 def squirrel(request: Request, text: str = Form("")) -> HTMLResponse:
     """The Squirrel bar (W2): save a quick idea into the Ideas project with
-    no agent call, then return the board with it in the Parking lot."""
+    no agent call, then return the board; the project bar shows it under Ideas."""
     with closing(connect(settings.db_path)) as conn:
         ideas_project = _ideas_project(conn)
         error = None
@@ -244,16 +248,21 @@ def squirrel(request: Request, text: str = Form("")) -> HTMLResponse:
         context = _workbench_context(conn, squirrel_error=error)
     response = templates.TemplateResponse(request, "_workbench.html", context)
     if not error:
-        response.headers["HX-Trigger"] = "squirrel-saved"     # the bar clears its draft
+        # The Squirrel bar clears its draft; the project bar shows the new idea.
+        response.headers["HX-Trigger"] = "squirrel-saved, parking-changed"
     return response
 
 
 def _workbench_fragment(request: Request, swap: dict | None = None,
-                        error: str | None = None) -> HTMLResponse:
-    """The board alone, for htmx swaps."""
+                        error: str | None = None, moved: bool = False) -> HTMLResponse:
+    """The board alone, for htmx swaps. After a move the project bar reloads
+    too, since a project may have gone to the Parking lot or On ice."""
     with closing(connect(settings.db_path)) as conn:
         context = _workbench_context(conn, swap, error)
-    return templates.TemplateResponse(request, "_workbench.html", context)
+    response = templates.TemplateResponse(request, "_workbench.html", context)
+    if moved:
+        response.headers["HX-Trigger"] = "parking-changed"
+    return response
 
 
 @app.get("/workbench", response_class=HTMLResponse)
@@ -264,10 +273,15 @@ def workbench_board(request: Request) -> HTMLResponse:
 
 @app.post("/projects/{project_id}/bucket", response_class=HTMLResponse)
 def move_project(
-    request: Request, project_id: int, bucket: str = Form(...), swap_with: str = Form("")
+    request: Request, project_id: int, bucket: str = Form(...), swap_with: str = Form(""),
+    place: str = Form(""),
 ) -> HTMLResponse:
     """Move a project to another bucket, then return the board. Onto a full
-    Workbench, the board comes back asking which project to swap out."""
+    Workbench, the board comes back asking which project to swap out. From
+    the project bar (`place=bar`) the answer is small instead: nothing, and
+    an event that reloads the bar and the board, or the swap question, or
+    the error, for the card's own result line."""
+    from_bar = place == "bar"
     swap_id = swap_uid = None
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
@@ -286,10 +300,33 @@ def move_project(
         except workbench.WorkbenchFull:
             swap = {"id": project_id, "uid": project["uid"], "name": project["name"],
                     "options": [dict(r) for r in workbench.on_workbench(conn)]}
+            if from_bar:
+                return templates.TemplateResponse(request, "_bar_swap.html", {"swap": swap})
             return _workbench_fragment(request, swap=swap)
         except ValueError as error:
+            if from_bar:
+                return HTMLResponse(f'<span class="error" role="alert">{escape(str(error))}</span>')
             return _workbench_fragment(request, error=str(error))
-    return _workbench_fragment(request)
+    if from_bar:
+        return HTMLResponse("", headers={"HX-Trigger": "projects-changed"})
+    return _workbench_fragment(request, moved=True)
+
+
+@app.get("/projects/{project_id}/bar", response_class=HTMLResponse)
+def bar_card(request: Request, project_id: int) -> HTMLResponse:
+    """A project opened in the project bar (B1): the Open project link, then
+    its notes, folder line and move buttons. The Ideas project opens into
+    its newest open ideas instead; the Sketchbook into its link alone."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        context = {"project": project, "item": dict(project), "standing": False,
+                   "buckets": workbench.BUCKETS, "cap": workbench.load_cap(),
+                   "on_workbench": len(workbench.on_workbench(conn))}
+        if is_standing(load_types(TYPES_DIR).get(project["type"])):
+            context["standing"] = True
+            if project["type"] == IDEAS_TYPE:
+                context |= _bar_ideas(conn)
+    return templates.TemplateResponse(request, "_bar_card.html", context)
 
 
 @app.get("/projects/{project_id}/health", response_class=HTMLResponse)
@@ -2325,7 +2362,7 @@ def _page(request: Request, template: str, context: dict) -> HTMLResponse:
 def _sidebar_context(current: int | None) -> dict:
     with closing(connect(settings.db_path)) as conn:
         rows = sidebar_projects(conn)
-    return {"sidebar": rows, "sidebar_groups": sidebar_groups(rows, load_types(TYPES_DIR)),
+    return {"sidebar": rows, "bar": workbench.bar(rows, load_types(TYPES_DIR)),
             "current_project_id": current,
             "current_project_uid": next((row["uid"] for row in rows if row["id"] == current), None)}
 

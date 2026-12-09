@@ -42,11 +42,12 @@ def list_projects(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 def sidebar_projects(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """Projects for the sidebar: pinned first, then the most recently active.
 
-    Each row has `id`, `name`, `type`, `pinned` and `state`: the status of the
-    project's latest task (pending, running, done, failed), or None."""
+    Each row has `id`, `uid`, `name`, `type`, `status` (its board bucket),
+    `pinned` and `state`: the status of the project's latest task (pending,
+    running, done, failed), or None."""
     return conn.execute(
         """
-        SELECT p.id, p.uid, p.name, p.type, p.pinned,
+        SELECT p.id, p.uid, p.name, p.type, p.status, p.pinned,
                (SELECT t.status FROM tasks t WHERE t.project_id = p.id
                 ORDER BY t.id DESC LIMIT 1) AS state,
                COALESCE((SELECT MAX(t.created_at) FROM tasks t WHERE t.project_id = p.id),

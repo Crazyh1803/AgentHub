@@ -20,13 +20,14 @@ from pathlib import Path
 
 import yaml
 
-from app.projects import is_standing
+from app.projects import is_standing, sidebar_groups
 from app.settings import ROOT
 
 CONFIG_FILE = ROOT / "config" / "workbench.yaml"
 
-# (key stored in projects.status, label). The board shows them in this order.
-# Parked is the Parking lot: it also lists open ideas (W2, main.py).
+# (key stored in projects.status, label), in this order on a card's move buttons.
+# The board shows Workbench and Live (ON_BOARD); Parked and On ice live in
+# the project bar on the left (B1, bar() below), which also holds the ideas.
 BUCKETS = (
     ("workbench", "Workbench"),
     ("parked", "Parking lot"),
@@ -37,6 +38,9 @@ KEYS = tuple(key for key, _ in BUCKETS)
 LABELS = dict(BUCKETS)
 WORKBENCH = "workbench"
 UNSORTED = "parked"        # where a project with any other status shows
+ICE = "ice"
+ON_BOARD = ("workbench", "live")
+ICE_GROUP = {"key": "on-ice", "label": "On ice"}
 
 DEFAULT_CAP = 3
 NOTE_LIMITS = {"next_action": 200, "breadcrumb": 2000}
@@ -167,6 +171,25 @@ def board(conn: sqlite3.Connection, types: dict[str, dict],
     live = columns[LIVE]["items"]
     live.sort(key=lambda i: (i["due"] is None, i["due"]["days_left"] if i["due"] else 0))
     return list(columns.values())
+
+
+def bar(rows, types: dict[str, dict]) -> dict:
+    """The project bar (B1, Dan 2026-12-09): the Parking lot. `rows` come
+    from sidebar_projects(). Standing projects (Ideas, Sketchbook) sit on
+    top; Parked projects are grouped by type as before; On ice is one last
+    group. Workbench and Live projects are on the board, not here."""
+    standing, parked, ice = [], [], []
+    for row in rows:
+        if is_standing(types.get(row["type"])):
+            standing.append(row)
+        elif bucket_of(row["status"]) == UNSORTED:
+            parked.append(row)
+        elif row["status"] == ICE:
+            ice.append(row)
+    groups = sidebar_groups(parked, types)
+    if ice:
+        groups.append(ICE_GROUP | {"items": ice})
+    return {"standing": standing, "groups": groups}
 
 
 def on_workbench(conn: sqlite3.Connection) -> list[sqlite3.Row]:
