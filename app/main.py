@@ -32,7 +32,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
-from app import discover, opener, scanner, uid_paths, watch, workbench
+from app import crumbs, discover, opener, scanner, uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -171,7 +171,9 @@ async def lifespan(app: FastAPI):
     if settings.close_with_browser:
         watch_browser()
     stop_phone = phone_bot.start(lambda: hub_url(), hub=phone_hub())   # only with config/telegram.local.yaml (PA4-5)
+    stop_crumbs = crumbs.start(settings.db_path)     # breadcrumbs after runs and plans
     yield
+    stop_crumbs()
     if stop_phone:
         stop_phone()
 
