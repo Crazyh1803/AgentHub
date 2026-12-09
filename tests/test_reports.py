@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import pytest
 from conftest import FakeAgent, link, uid
 
-from app import main, reports
+from app import main, planner, plans, reports
 from app.adapters.base import RunResult
 from app.db import connect
 from app.runs import get_run
@@ -498,3 +498,87 @@ def test_a_planner_that_asked_but_changed_files_fails(planning_hub, config, sett
     with closing(connect(settings.db_path)) as conn:
         assert get_run(conn, run_id)["task_status"] == "failed"
     assert "asked questions but also changed files" in planning_hub.get(f"/runs/{run_id}").text
+
+
+# One summary for a whole plan (R5).
+
+STEP_REPLY = "Wrote the enemy.\n\nSUMMARY\nDone: an enemy that chases you\nNeeds you: nothing\nNext: tune its speed\nEND SUMMARY\n"
+PLAN_SUMMARY = "SUMMARY\nDone: the enemy is in\nNeeds you: play it once\nNext: add a second enemy\nEND SUMMARY\n"
+
+
+class AllRounder(FakeAgent):
+    """Plans, works on a step, or sums up a plan, by what its brief asks."""
+    briefs = []
+
+    def run(self, brief, workdir):
+        type(self).briefs.append(brief)
+        if brief.startswith(planner.HEADING):
+            stdout = PLAN_JSON
+        elif brief.startswith("# Sum up a finished plan"):
+            stdout = PLAN_SUMMARY
+        else:
+            (workdir / "src" / f"step{len(type(self).briefs)}.txt").write_text("x\n", encoding="utf-8")
+            stdout = STEP_REPLY
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1.0,
+                         exit_code=0, stdout=stdout, stderr="")
+
+
+@pytest.fixture
+def plan_hub(client, config, monkeypatch):
+    AllRounder.briefs = []
+    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(main, "adapters", {"claude_code": AllRounder(), "codex": AllRounder()})
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    return client
+
+
+def run_plan(client, settings):
+    plan_id = make_plan(client)
+    client.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    return plan_id, plans.read_plan(folder, plan_id, 1)
+
+
+def test_detailed_style_writes_no_plan_summary(plan_hub, settings):
+    plan_id, plan = run_plan(plan_hub, settings)
+    assert plan["status"] == "done" and "summary_run" not in plan
+    assert not any(b.startswith("# Sum up") for b in AllRounder.briefs)
+    assert "run-summary" not in plan_hub.get(f"/projects/1/plans/{plan_id}").text
+
+
+def test_summary_style_sums_up_the_settled_plan_once(plan_hub, config, settings):
+    reports.save("style", "summary", config)
+    plan_id, plan = run_plan(plan_hub, settings)
+    assert plan["status"] == "done" and plan["summary_run"]
+    step_briefs = [b for b in AllRounder.briefs if not b.startswith((planner.HEADING, "# Sum up"))]
+    assert step_briefs and all("END SUMMARY" in b for b in step_briefs)   # each step sums itself up
+    summary_briefs = [b for b in AllRounder.briefs if b.startswith("# Sum up")]
+    assert len(summary_briefs) == 1
+    assert "Done: an enemy that chases you" in summary_briefs[0]          # the steps' own summaries
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, plan["summary_run"])
+    assert run["title"] == f"Plan {plan_id}: summary" and run["follows_run_id"] == plan["last_run_id"]
+    page = plan_hub.get(f"/projects/1/plans/{plan_id}").text
+    assert page.index('class="panel run-summary"') < page.index('class="panel plan-head"')
+    assert "Needs you</dt><dd>play it once" in page
+    assert f"?follow={plan['summary_run']}#task\">Reply</a>" in page
+
+
+def test_a_summary_that_fails_never_stops_the_plan_settling(plan_hub, config, settings, monkeypatch):
+    reports.save("style", "summary", config)
+    seen = []
+    monkeypatch.setattr(plans, "_announce", lambda db, pid, plan_id, plan: seen.append(plan["status"]))
+
+    def broken(*args):
+        raise RuntimeError("brief broke")
+    monkeypatch.setattr(reports, "plan_summary_brief", broken)
+    plan_id, plan = run_plan(plan_hub, settings)
+    assert plan["status"] == "done" and "summary_run" not in plan and seen == ["done"]
+    assert "run-summary" not in plan_hub.get(f"/projects/1/plans/{plan_id}").text
+
+
+def test_step_report_prefers_the_step_s_summary():
+    assert reports.step_report(STEP_REPLY) == "Done: an enemy that chases you\nNeeds you: nothing\nNext: tune its speed"
+    assert reports.step_report("x" * 2000) == "…" + "x" * reports.STEP_REPORT_CHARS

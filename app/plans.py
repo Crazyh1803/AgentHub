@@ -344,13 +344,17 @@ def rest_if_limited(run, minutes: int = limits.DEFAULT_REST_MINUTES) -> bool:
 
 
 def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: Prepare,
-           after_run: Callable[[], None], rest_minutes: int = limits.DEFAULT_REST_MINUTES) -> None:
+           after_run: Callable[[], None], rest_minutes: int = limits.DEFAULT_REST_MINUTES,
+           summarize: Callable[[dict], int | None] | None = None) -> None:
     """Run the plan's steps until none can run. `prepare(step, plan)` gives
     (runner, text, asked, agent, model, note) or raises StepError;
     `after_run()` follows each run (the asset rescan). The caller has
     claim()ed the project. Never raises for a failed step. An agent step
     that failed for its agent's usage limit goes back to pending, for
-    another agent (see the module docstring)."""
+    another agent (see the module docstring). `summarize(plan)` (R5), for a
+    plan that settled done or needing Dan, runs its summary and gives the
+    run's id (or None); it must not raise. It runs before the plan is
+    announced, with the project still claimed."""
     try:
         while True:
             with _lock:
@@ -361,8 +365,7 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                 if step is None:
                     settle(plan)
                     write_plan(folder, plan_id, plan)
-                    _announce(db_path, project_id, plan_id, plan)
-                    return
+                    break           # settled: summary and announcement below
                 try:
                     runner, text, asked, agent, model, note = prepare(step, plan)
                 except StepError as exc:
@@ -410,6 +413,15 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                     else:
                         saved["status"] = "done" if ok else FAILED
                 write_plan(folder, plan_id, plan)
+        # Settled. Outside the lock: a summary run takes a while.
+        if summarize is not None and plan["status"] in (DONE, ATTENTION):
+            summary_run = summarize(plan)
+            if summary_run is not None:
+                with _lock:
+                    plan = read_plan(folder, plan_id) or plan
+                    plan["summary_run"] = summary_run
+                    write_plan(folder, plan_id, plan)
+        _announce(db_path, project_id, plan_id, plan)
     finally:
         with _lock:
             _active.discard(project_id)

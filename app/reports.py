@@ -206,3 +206,50 @@ def answered(description: str, questions: list[str], answers: str) -> str:
     asked = "\n".join(f"{n}. {q}" for n, q in enumerate(questions, 1))
     return (f"{description.rstrip()}\n\n## You asked, before starting\n{asked}\n\n"
             f"## Answers\n{answers.strip()}\n\nDon't ask again: go ahead with the work.").lstrip()
+
+
+# --- one summary for a whole plan (R5) --------------------------------------------
+
+STEP_REPORT_CHARS = 1500     # the end of a step's output, when it wrote no SUMMARY block
+
+
+def plan_summary_brief(description: str, status: str, steps: list[dict]) -> str:
+    """The brief for the short run that sums up a settled plan. Each step is
+    {"number", "title", "worker", "status", "note", "report"}: the report is the
+    step's own summary if it wrote one, else the end of its output."""
+    lines = [
+        "# Sum up a finished plan for its owner",
+        "",
+        "You are reporting, not building: do not create, edit or run anything.",
+        "Read what each step did and write one short summary of the whole plan, in plain",
+        "words for someone who did not watch it run (no code).",
+        "",
+        "## What the plan was for",
+        description.strip(),
+        "",
+        f"## How it ended: {'every step done' if status == 'done' else 'some steps failed or were stopped'}",
+    ]
+    for step in steps:
+        lines += ["", f"### Step {step['number']}: {step['title']} ({step['worker']}, {step['status']})"]
+        if step.get("note"):
+            lines.append(f"Note: {step['note']}")
+        if step.get("report"):
+            lines.append(step["report"].strip())
+    lines += ["", "## Answer format",
+              "Reply with only this block (a line or two each; write \"nothing\" when there is none):",
+              "SUMMARY",
+              "Done: what the plan made or changed, as a whole.",
+              "Needs you: anything the owner must do, decide or check, including failed steps.",
+              "Next: what you recommend doing next.",
+              "END SUMMARY"]
+    return "\n".join(lines) + "\n"
+
+
+def step_report(stdout: str | None) -> str:
+    """What a plan step reported: its SUMMARY block if it wrote one, else the
+    end of its output."""
+    found = parse_summary(stdout)
+    if found:
+        return "\n".join(f"{name}: {text}" for name, text in found.items() if text)
+    text = (stdout or "").strip()
+    return text if len(text) <= STEP_REPORT_CHARS else "…" + text[-STEP_REPORT_CHARS:]

@@ -3293,8 +3293,47 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
     background.add_task(plans.finish, settings.db_path, project["id"], folder, plan_id,
                         lambda step, plan: _prepare_step(project, step, plan),
                         lambda: _rescan(project["id"], folder),
-                        load_routing(ROUTING_FILE)["rest_minutes"])
+                        load_routing(ROUTING_FILE)["rest_minutes"],
+                        lambda settled: _summarize_plan(project, folder, plan_id, settled))
     return None
+
+
+def _summarize_plan(project, folder: Path, plan_id: int, plan: dict) -> int | None:
+    """R5: in Summary style, one short run on the planner's (cheap) model sums
+    up a settled plan from its steps' reports. Its run id, or None (Detailed
+    style, no agent, or anything going wrong: the plan page then shows the
+    steps as before). Never raises; runs on the plan's own thread."""
+    try:
+        if reports.load(REPORTS_FILE).style != "summary":
+            return None
+        route = _route_agent_step(project, "docs")
+        if route.agent is None:
+            return None
+        config = planner.load_config()
+        model = config.models.get(route.agent)
+        if model not in model_choices(route.agent, CAPABILITIES_FILE):
+            model = run_model(route.agent, CAPABILITIES_FILE)
+        with closing(connect(settings.db_path)) as conn:
+            steps = []
+            for step in plan["steps"]:
+                run = get_run(conn, step["run_id"]) if step.get("run_id") else None
+                steps.append({"number": step["number"], "title": step["title"], "worker": step["worker"],
+                              "status": step["status"], "note": step.get("note", ""),
+                              "report": reports.step_report(run["stdout"]) if run is not None else ""})
+            brief = reports.plan_summary_brief(plan.get("description", ""), plan["status"], steps)
+            if adapters[route.agent].extra_rule:
+                brief = "\n\n".join([brief, adapters[route.agent].extra_rule])
+            adapter = copy.copy(adapters[route.agent])
+            adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
+            adapter.model = model
+            task_id = create_task(conn, project["id"], f"Plan {plan_id}: summary", plans.summary(plan),
+                                  "docs", AUTO, plan.get("last_run_id"))
+            run_id = start_run(conn, task_id, route.agent, model)
+        execute_run(settings.db_path, run_id, adapter, brief, folder, f"sums up plan {plan_id}; {route.reason}",
+                    announce=False)
+        return run_id
+    except Exception:       # a summary is a nicety: never let it stop the plan settling
+        return None
 
 
 def _prepare_step(project, step: dict, plan: dict):
@@ -3352,7 +3391,7 @@ def _prepare_step(project, step: dict, plan: dict):
         thread = thread_for(conn, plan["last_run_id"], PLAN_THREAD_RUNS) if plan.get("last_run_id") else []
     brief = build_brief(step["title"], text, folder, assets,
                         budget_for(route.agent, CAPABILITIES_FILE), thread,
-                        adapters[route.agent].output_rules or OUTPUT_RULES,
+                        _output_rules(route.agent),     # R5: in Summary style, each step sums itself up
                         load_types(TYPES_DIR).get(project["type"], {}).get("checklist"))
     adapter = copy.copy(adapters[route.agent])
     adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
@@ -3473,10 +3512,17 @@ def _plan_page_context(project, plan_id: int) -> dict:
         costs[step["number"]] = (f"uses tokens: {route.agent} ({model or 'its default model'}){chosen}"
                                  if route.agent else "uses tokens: no agent is available now")
     finals = [s for s in plan["steps"] if s.get("final") and s["status"] != plans.DROPPED]
+    summary = None      # R5: the plan's summary run, in Summary style
+    if plan.get("summary_run") and reports.load(REPORTS_FILE).style == "summary":
+        with closing(connect(settings.db_path)) as conn:
+            run = get_run(conn, plan["summary_run"])
+        if run is not None and run["project_id"] == project["id"] and run["exit_code"] == 0:
+            summary = reports.parse_summary(run["stdout"])
     return {
         "project": project,
         "plan_id": plan_id,
         "plan": plan,
+        "summary": summary,
         "costs": costs,
         "installs": _install_offers(plan),
         "declined": plan.get("declined", []),

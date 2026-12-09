@@ -17,6 +17,21 @@
 {% set running = plan.status == "running" %}
 {% set draft = plan.status == "draft" %}
 <div id="plan" {% if running %}hx-get="/projects/{{ project.uid }}/plans/{{ plan_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+{% if summary %}
+{# R5, Report style Summary: one note for the whole plan, written when it settled. #}
+<section class="panel run-summary">
+  <h2>Plan #{{ plan_id }}: {{ plan|plan_summary }}</h2>
+  <p class="muted">{{ "every step done" if plan.status == "done" else "needs you: a step failed or was stopped" }}
+    · <a href="/runs/{{ plan.summary_run }}">summary run #{{ plan.summary_run }}</a></p>
+  <dl>
+    {% for name, text in summary.items() %}
+    <dt>{{ name }}</dt><dd>{{ text or "nothing said" }}</dd>
+    {% endfor %}
+  </dl>
+  <p><a class="button" href="/projects/{{ project.uid }}?follow={{ plan.summary_run }}#task">Reply</a>
+    <span class="muted">Answer or ask for more in a new task that carries this thread.</span></p>
+</section>
+{% endif %}
 <section class="panel plan-head">
   {# v0.4 L5: the one line and the status show; the rest folds under Details. #}
   <h2>Plan #{{ plan_id }}: {{ plan|plan_summary }}</h2>

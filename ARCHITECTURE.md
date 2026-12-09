@@ -997,7 +997,7 @@ comments kept, written beside the file and swapped in):
   starting; a plan's steps never ask).
 
 A missing or unknown value is the default; a bare YAML `off` (read as
-false) is `off`. R5-R6 make plan summaries, the phone and the breadcrumb follow it.
+false) is `off`. R6 makes the phone and the breadcrumb follow it.
 
 **Summary on a single task** *(R2)*: with `style: summary`, `_output_rules()`
 in `main.py` adds `reports.SUMMARY_RULE` to a single task's output rules (not
@@ -1054,6 +1054,22 @@ new planner run follows the asking one, may not ask again, and keeps the
 title `Plan: <first line>`. A planner not let ask that answers with
 questions still fails with `Plan error`, as before. The phone can't answer
 yet (R6).
+
+**One summary for a whole plan** *(R5)*: in Summary style a plan's agent
+steps also get the SUMMARY rule (`_prepare_step()` uses `_output_rules()`,
+never leave to ask). `plans.finish(..., summarize=)` takes a hook that, once
+the plan settles `done` or `attention`, runs after the loop and outside
+`plans._lock`, with the project still claimed, before `plan_settled` is
+announced. `main._summarize_plan()` returns None in Detailed style or with no
+agent; otherwise it routes a `docs` step, uses the planner's model
+(`planner.yaml` `models`), and runs a task "Plan <id>: summary" following the
+plan's last run, whose brief (`reports.plan_summary_brief()`) lists each step
+with its status, note and `reports.step_report()` (the step's own SUMMARY,
+else the last 1,500 characters of its output) and asks for one SUMMARY
+block. The run id is saved as `summary_run` in the plan file. Any exception
+returns None, so a summary never stops a plan settling. The plan page, in
+Summary style, parses that run's output (only a run of this project that
+ended with exit code 0) and shows it above the plan with a Reply button.
 
 ### Printer (Moonraker) *(v0.3 step 6)*
 
