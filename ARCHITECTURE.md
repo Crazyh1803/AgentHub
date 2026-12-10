@@ -392,7 +392,9 @@ class RunResult:
   timeout the output and log the CLI wrote before it was stopped are kept.
   A timeout stops the whole process tree, not just the CLI: on Windows the
   child runs in a Job Object (`ProcessTree` in `app/procs.py`), elsewhere in
-  its own process group. Grandchildren (npm, gradlew's java, an agent's
+  its own process group. The child starts suspended and runs only once it is
+  in the job; if Windows refuses the job it is ended and the run fails to
+  start (127). Grandchildren (npm, gradlew's java, an agent's
   tools) would otherwise hold the output pipes open and keep the run busy
   forever. The pipes are read until the deadline, then for a few seconds
   more after the stop. A run that ends normally leaves what it started

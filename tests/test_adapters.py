@@ -133,6 +133,25 @@ def test_a_timeout_stops_grandchildren_that_hold_the_output_pipe(tmp_path):
         assert not _alive(grandchild), mode
 
 
+def test_a_child_windows_will_not_put_in_a_job_is_ended_not_run(monkeypatch, tmp_path):
+    if sys.platform != "win32":
+        return   # off Windows the tree is a process group: nothing to refuse
+    from app import procs
+
+    started = []
+
+    def refuse(proc):
+        started.append(proc)
+        raise OSError("job refused")
+
+    monkeypatch.setattr(procs, "_job_for", refuse)
+    result = base.run_command("fake", sys.executable, ["-c", "print('ran')"], tmp_path, 30)
+    assert result.exit_code == base.EXIT_NOT_FOUND
+    assert "job refused" in result.stderr
+    assert result.stdout == ""
+    assert started[0].poll() is not None     # the suspended child was ended
+
+
 def test_a_timed_out_run_keeps_what_the_cli_wrote_before_it_was_stopped(tmp_path):
     slow = Fake()
     slow.run_args = ["-c", (

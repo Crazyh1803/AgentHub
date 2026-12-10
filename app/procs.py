@@ -38,9 +38,21 @@ class ProcessTree:
 
     def __init__(self, proc: subprocess.Popen):
         """Take a child started with tree_options() and TREE_FLAGS; on
-        Windows, put it in the job, then let it run."""
+        Windows, put it in the job, then let it run. Raises OSError, with
+        the child ended, if Windows refuses either step: a child outside
+        the job could not be stopped reliably."""
         self.proc = proc
-        self._job = _job_for(proc) if sys.platform == "win32" else None
+        self._job = None
+        if sys.platform == "win32":
+            try:
+                self._job = _job_for(proc)
+            except OSError:
+                proc.kill()
+                proc.wait()
+                for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                    if pipe:
+                        pipe.close()
+                raise
 
     def kill(self) -> None:
         """End the child and all its descendants. Never raises."""
@@ -51,14 +63,6 @@ class ProcessTree:
                 pass
         elif self._job is not None:
             _kernel32().TerminateJobObject(self._job, 1)
-        else:   # not in a job (assignment refused): walk the tree by parent id
-            try:
-                subprocess.run(
-                    ["taskkill", "/T", "/F", "/PID", str(self.proc.pid)],
-                    capture_output=True, timeout=30, creationflags=NO_WINDOW,
-                )
-            except (OSError, subprocess.SubprocessError):
-                pass
         try:
             self.proc.kill()
         except OSError:
@@ -78,28 +82,32 @@ def _kernel32():
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateJobObjectW.restype = wintypes.HANDLE
     k32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
-    k32.OpenProcess.restype = wintypes.HANDLE
-    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
     k32.CloseHandle.argtypes = [wintypes.HANDLE]
     ntdll = ctypes.WinDLL("ntdll")
     ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    ntdll.NtResumeProcess.restype = ctypes.c_long
     k32.resume_process = ntdll.NtResumeProcess
     return k32
 
 
 def _job_for(proc: subprocess.Popen):
     """Put the suspended proc in a new Job Object, then resume it. Returns
-    the job, or None if Windows refused one (proc is resumed either way)."""
+    the job; raises OSError (proc left suspended) if Windows refuses."""
+    import ctypes
+
     k32 = _kernel32()
-    # SET_QUOTA | TERMINATE | SUSPEND_RESUME
-    process = k32.OpenProcess(0x0101 | 0x0800, False, proc.pid)
+    handle = int(proc._handle)      # Popen's own handle: full access
     job = k32.CreateJobObjectW(None, None)
-    assigned = bool(process and job) and bool(k32.AssignProcessToJobObject(job, process))
-    if process:
-        k32.resume_process(process)
-        k32.CloseHandle(process)
-    if job and not assigned:
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not k32.AssignProcessToJobObject(job, handle):
+        error = ctypes.WinError(ctypes.get_last_error())
         k32.CloseHandle(job)
-    return job if assigned else None
+        raise error
+    status = k32.resume_process(handle)
+    if status != 0:
+        k32.CloseHandle(job)
+        raise OSError(f"could not resume the process (NTSTATUS {status & 0xFFFFFFFF:#x})")
+    return job

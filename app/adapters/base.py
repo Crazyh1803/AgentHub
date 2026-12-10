@@ -123,9 +123,9 @@ def run_command(
             **tree_options(),
             **options,
         )
+        tree = ProcessTree(proc)
     except OSError as exc:
         return make_result(name, started, EXIT_NOT_FOUND, "", f"Could not start {executable}: {exc}")
-    tree = ProcessTree(proc)
     try:
         timed_out, out, err = _collect(proc, tree, stdin, timeout_s)
     finally:
