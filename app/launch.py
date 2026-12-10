@@ -46,6 +46,7 @@ WINDOWS_WAY = {
     "flutter": "a Flutter app, so flutter create --platforms windows adds the windows/ folder",
     "electron": "an Electron app, so it needs a build:win or dist script, or electron-builder",
 }
+FLUTTER_PUBSPEC = re.compile(r"^flutter:|^\s+sdk:\s*flutter\b", re.M)   # shared with windows_build
 GODOT_ANDROID = "android:godot"     # a Godot game with an Android preset: the hub can't export it yet
 WEB_PAGES = ("index.html", "public/index.html", "src/index.html", "web/index.html", "src/web/index.html")
 WEB_DEPS = {"vite", "react", "vue", "svelte", "next", "@angular/core", "webpack", "parcel", "preact",
@@ -134,6 +135,8 @@ def app_kind(folder: Path) -> str | None:
         return "flutter"
     if (folder / "project.godot").is_file():
         return "godot"
+    if android_dir(folder) == ROOT_DIR:
+        return "android"                 # a native app at the top, even with a web page beside it
     package = _package_json(folder)
     if package is not None and _depends_on(package, "electron", "electron-builder"):
         return "electron"
@@ -146,12 +149,12 @@ def app_kind(folder: Path) -> str | None:
 
 
 def _flutter_pubspec(folder: Path) -> bool:
-    """A Flutter app's pubspec.yaml, not a plain Dart package's."""
+    """A Flutter app: pubspec.yaml on Flutter and lib/main.dart (a library has no main)."""
     try:
         text = (folder / "pubspec.yaml").read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return False
-    return re.search(r"^flutter:|^\s+sdk:\s*flutter\b", text, re.M) is not None
+    return FLUTTER_PUBSPEC.search(text) is not None and (folder / "lib" / "main.dart").is_file()
 
 
 def _godot_platform(folder: Path, platform: str) -> bool:
@@ -159,7 +162,7 @@ def _godot_platform(folder: Path, platform: str) -> bool:
         text = (folder / "export_presets.cfg").read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return False
-    return re.search(rf'^platform="{re.escape(platform)}"\s*$', text, re.M) is not None
+    return re.search(rf'^platform\s*=\s*"{re.escape(platform)}"\s*$', text, re.M) is not None
 
 
 def _package_json(folder: Path) -> dict | None:
