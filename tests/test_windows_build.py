@@ -46,6 +46,8 @@ def test_what_kind_of_windows_build_a_project_has(tmp_path):
     _electron(tmp_path / "e")
     _godot(tmp_path / "g")
     (tmp_path / "f" / "windows").mkdir(parents=True)
+    (tmp_path / "f" / "lib").mkdir()
+    (tmp_path / "f" / "lib" / "main.dart").write_text("", encoding="utf-8")
     (tmp_path / "f" / "pubspec.yaml").write_text("name: f\nflutter:\n  uses-material-design: true\n",
                                                   encoding="utf-8")
     (tmp_path / "web").mkdir()
@@ -102,6 +104,8 @@ def test_an_unreadable_builder_config_is_a_menu_problem(tmp_path):
 def test_a_flutter_build_reports_the_runner_exe_not_a_helper(tmp_path, runner, monkeypatch):
     (tmp_path / "windows").mkdir()
     (tmp_path / "pubspec.yaml").write_text("name: f\nflutter:\n", encoding="utf-8")
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "main.dart").write_text("", encoding="utf-8")
     monkeypatch.setattr(windows_build.shutil, "which", lambda name: "C:/flutter/bin/flutter.bat")
 
     def made(*args, **kwargs):

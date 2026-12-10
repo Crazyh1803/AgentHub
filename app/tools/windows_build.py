@@ -222,10 +222,9 @@ def _output_of(config) -> str:
 
 
 def _is_flutter(folder: Path) -> bool:
-    try:
-        return re.search(r"^flutter:", (folder / "pubspec.yaml").read_text(encoding="utf-8"), re.M) is not None
-    except (OSError, UnicodeError):
-        return False
+    """A Flutter app, as the Build menu sees it (launch._flutter_pubspec)."""
+    from app import launch
+    return launch._flutter_pubspec(folder)
 
 
 def _godot_preset(folder: Path) -> tuple[str, str] | None:

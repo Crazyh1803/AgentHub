@@ -786,6 +786,28 @@ scratch files in `%TEMP%\crealityprint_model`, as the GUI does.
   `%TEMP%\agent-hub\creality_print\`. The merged copy keeps the system
   preset's own `inherits`, which the CLI does resolve.
 
+### Build targets: ready, one piece short, not set up *(T3, Dan 2026-12-10)*
+
+The Build menu shows each target (Android, Windows) a project can have, in
+one of three states:
+
+- **Ready**: Build debug APK / Build signed AAB, Build Windows app.
+- **One piece short**: the same items, greyed out with what's missing, plus a
+  free fix where the hub has one (Add Gradle wrapper).
+- **Not set up**: **Make it an Android app** / **Make it a Windows app**
+  (`launch.MAKE_ANDROID`, `MAKE_WINDOWS`), greyed out with what it would take
+  for this kind of app (`launch.app_kind()`: flutter, godot, electron, web,
+  android, or None for a project that isn't an app, which gets neither: web
+  needs an `index.html` in `WEB_PAGES` or a browser framework in `WEB_DEPS`,
+  Flutter needs `flutter` in `pubspec.yaml` and `lib/main.dart` (shared with
+  windows_build), and a native Android app at the top wins over a web page; a Godot game with an Android
+  export preset gets a greyed **Build Android app** instead (`GODOT_ANDROID`);
+  `ANDROID_WAY`, `WINDOWS_WAY`). The launch route never starts them; step T4
+  makes them agent tasks.
+
+Only while the tool for that target (`android_build`, `windows_build`) is
+loaded; a native Android app gets no Windows item.
+
 ### Windows build *(T2, Dan 2026-12-10)*
 
 `app/tools/windows_build.py` makes a Windows app with the project's own

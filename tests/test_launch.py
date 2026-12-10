@@ -357,3 +357,89 @@ def test_the_wrapper_button_is_refused_while_a_run_is_going(client, settings, mo
     monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
     assert "already has a run" in client.post("/projects/1/android/wrapper").text
     assert not (folder / WRAPPER).exists()
+
+
+# T3 (Dan 2026-12-10): Android and Windows targets a project isn't set up for yet.
+
+def _kind_folder(root, name, files):
+    folder = root / name
+    for rel, text in files.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(text, encoding="utf-8")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def test_what_kind_of_app_a_project_is(tmp_path):
+    cases = {
+        "web": {"index.html": ""},
+        "node": {"package.json": '{"devDependencies": {"vite": "5"}}'},
+        "nested": {"src/web/index.html": ""},
+        "cli": {"package.json": '{"bin": {"tool": "cli.js"}, "dependencies": {"yargs": "1"}}'},
+        "dart": {"pubspec.yaml": "name: x\ndependencies:\n  path: any\n", "lib/x.dart": ""},
+        "electron": {"package.json": '{"devDependencies": {"electron": "1"}}'},
+        "godot": {"project.godot": ""},
+        "flutter": {"pubspec.yaml": "name: x\nflutter:\n", "lib/main.dart": ""},
+        "flutter-sdk": {"pubspec.yaml": "name: x\ndependencies:\n  flutter:\n    sdk: flutter\n",
+                        "lib/main.dart": ""},
+        "flutter-lib": {"pubspec.yaml": "name: x\nflutter:\n", "lib/x.dart": ""},
+        "native-page": {"settings.gradle.kts": "", "index.html": "",
+                        "app/build.gradle.kts": 'plugins { id("com.android.application") }'},
+        "android": {"settings.gradle.kts": "", "app/build.gradle.kts": 'plugins { id("com.android.application") }'},
+        "print": {"part.stl": ""},
+    }
+    kinds = {name: launch.app_kind(_kind_folder(tmp_path, name, files)) for name, files in cases.items()}
+    assert kinds == {"web": "web", "node": "web", "nested": "web", "cli": None, "dart": None,
+                     "flutter-sdk": "flutter", "flutter-lib": None, "native-page": "android",
+                     "electron": "electron", "godot": "godot",
+                     "flutter": "flutter", "android": "android", "print": None}
+
+
+def test_a_web_app_shows_both_targets_as_not_set_up(tmp_path):
+    folder = _kind_folder(tmp_path, "web", {"index.html": ""})
+    found = launch.choices(folder, "u", None, android_tool=True, windows_tool=True)
+    items = {c.key: c for c in found if launch.is_build(c.key)}
+    assert list(items) == ["android:make", "windows:make"]
+    assert items["android:make"].label == "Make it an Android app"
+    assert "a web app, so Capacitor would wrap it" in items["android:make"].problem
+    assert "a web app, so Electron would wrap it" in items["windows:make"].problem
+    assert launch.choices(folder, "u", None) == [c for c in found if not launch.is_build(c.key)]  # no tools
+
+
+def test_a_ready_target_shows_its_build_not_make_it(tmp_path):
+    folder = _kind_folder(tmp_path, "both", {"index.html": ""})
+    _android(folder)
+    found = launch.choices(folder, "u", None, android_tool=True, windows_problem="", windows_tool=True)
+    keys_found = [c.key for c in found if launch.is_build(c.key)]
+    assert keys_found == ["android:debug", "android:aab", "windows:build"]
+
+
+def test_a_native_android_app_or_a_print_gets_no_make_it(tmp_path):
+    native = _kind_folder(tmp_path, "native", {"settings.gradle.kts": "",
+                                                "app/build.gradle.kts": 'plugins { id("com.android.application") }'})
+    assert "windows:make" not in [c.key for c in launch.choices(native, "u", None, android_tool=True,
+                                                                windows_tool=True)]
+    printed = _kind_folder(tmp_path, "print", {"part.stl": ""})
+    assert launch.choices(printed, "u", None, android_tool=True, windows_tool=True) == []
+
+
+def test_make_it_shows_on_the_page_and_cannot_be_started_yet(client, settings, monkeypatch):
+    from app.tools.windows_build import WindowsBuild
+    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroid(), "windows_build": WindowsBuild()})
+    client.post("/projects", data={"name": "Seesaw", "type": "website"})
+    (settings.projects_root / "Seesaw" / "index.html").write_text("", encoding="utf-8")
+    page = client.get("/projects/1").text
+    assert "Build</summary>" in page
+    assert "Make it an Android app: not set up yet" in page and "Make it a Windows app: not set up yet" in page
+    for key in ("android:make", "windows:make"):
+        assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": key}).text
+
+
+def test_a_godot_game_with_an_android_preset_is_not_told_to_add_one(tmp_path):
+    folder = _kind_folder(tmp_path, "g", {"project.godot": ""})
+    assert "android:make" in [c.key for c in launch.choices(folder, "u", None, android_tool=True)]
+    (folder / "export_presets.cfg").write_text('[preset.0]\nname="Android"\nplatform = "Android"\n',
+                                               encoding="utf-8")
+    items = {c.key: c for c in launch.choices(folder, "u", None, android_tool=True)}
+    assert "android:make" not in items
+    assert "hub doesn't run Godot's Android export yet" in items["android:godot"].problem
