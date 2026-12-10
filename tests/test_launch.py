@@ -92,9 +92,16 @@ def test_the_launch_route_starts_only_what_the_menu_offers(client, settings, mon
 WRAPPER = "gradlew.bat" if os.name == "nt" else "gradlew"
 
 
+def _wrap(base):
+    """A Gradle wrapper as the hub checks it: the launcher and its jar."""
+    (base / "gradle" / "wrapper").mkdir(parents=True, exist_ok=True)
+    (base / "gradle" / "wrapper" / "gradle-wrapper.jar").write_bytes(b"jar")
+    (base / WRAPPER).write_text("", encoding="utf-8")
+
+
 def _android(folder):
     (folder / "android").mkdir(parents=True, exist_ok=True)
-    (folder / "android" / WRAPPER).write_text("", encoding="utf-8")
+    _wrap(folder / "android")
 
 
 def test_an_android_project_offers_both_builds_only_with_the_tool(tmp_path):
@@ -251,7 +258,7 @@ def _top_level_android(folder, wrapper=False):
     (folder / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
     (folder / "app" / "build.gradle.kts").write_text(APP_GRADLE, encoding="utf-8")
     if wrapper:
-        (folder / WRAPPER).write_text("", encoding="utf-8")
+        _wrap(folder)
 
 
 def test_a_gradle_app_at_the_top_is_android_and_says_when_its_wrapper_is_missing(tmp_path):
@@ -261,7 +268,7 @@ def test_a_gradle_app_at_the_top_is_android_and_says_when_its_wrapper_is_missing
     assert keys(found) == [("android:wrapper", False), ("android:debug", True), ("android:aab", True)]
     assert found[1].problem.startswith(f"No Gradle wrapper ({WRAPPER}) at the top of the project")
     assert found[2].problem == found[1].problem                 # the wrapper first, then signing
-    (tmp_path / WRAPPER).write_text("", encoding="utf-8")
+    _wrap(tmp_path)
     found = launch.choices(tmp_path, 1, None, android_tool=True, aab_problem="No signing file")
     assert keys(found) == [("android:debug", False), ("android:aab", True)]
     assert launch.build_task("android:debug", ".")["description"] == "kind=debug\ndir=."
@@ -294,7 +301,7 @@ def test_the_launch_route_builds_a_top_level_app_with_dir_dot(client, settings, 
     page = client.get("/projects/1").text
     assert "Build debug APK: No Gradle wrapper" in page
     assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": "android:debug"}).text
-    (folder / WRAPPER).write_text("", encoding="utf-8")
+    _wrap(folder)
     assert client.post("/projects/1/launch", data={"key": "android:debug"}).headers["HX-Redirect"] == "/runs/1"
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT description FROM tasks").fetchone()["description"] == "kind=debug\ndir=."

@@ -1112,15 +1112,17 @@ def add_gradle_wrapper(project_id: int) -> Response:
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
     tool = tools.get("android_build")
-    if launch.ADD_WRAPPER not in {c.key for c in _play_choices(project)} or not hasattr(tool, "gradle_version"):
-        return HTMLResponse("The Gradle wrapper can't be added here.")
     folder = Path(project["path"])
     with _admission, closing(connect(settings.db_path)) as conn:
         _still_there(conn, project)
         if _busy(conn, project_id):
             return HTMLResponse(escape(BUSY_ERROR))
+        gradle_dir = launch.android_dir(folder)       # checked here, in the lock, just before writing
+        if (gradle_dir is None or not hasattr(tool, "gradle_version")
+                or launch.ADD_WRAPPER not in {c.key for c in _play_choices(project)}):
+            return HTMLResponse("The Gradle wrapper can't be added here.")
         try:
-            android_build.add_wrapper(folder, launch.android_dir(folder) or launch.ANDROID_DIR, tool.gradle_version)
+            android_build.add_wrapper(folder, gradle_dir, tool.gradle_version)
         except (ParamError, OSError) as exc:
             return HTMLResponse(escape(f"Not added: {exc}"))
         scan_project(conn, project_id, folder)

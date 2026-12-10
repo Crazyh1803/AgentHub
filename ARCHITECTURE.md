@@ -1659,7 +1659,9 @@ delete the tool and they go). A Gradle project without its wrapper
 **Add Gradle wrapper (free, no agent)** (`launch.ADD_WRAPPER`): `POST
 /projects/{id}/android/wrapper` copies the standard wrapper from
 `app/tools/templates/gradle-wrapper/` into that folder
-(`android_build.add_wrapper()`: never over a file, never outside the project,
+(`android_build.add_wrapper()`: never over a file, never through a symlink or
+junction, never outside the project, launchers last so a cut-short copy is
+still offered; a wrapper counts only with its `gradle/wrapper/gradle-wrapper.jar`;
 Gradle version from the tool's optional `gradle_version:` setting, default
 9.6.0), only while the menu offers it and nothing runs in the project, then the
 page reloads with the builds ready. Plan for Android/Windows targets:

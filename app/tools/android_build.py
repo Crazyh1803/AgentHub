@@ -53,7 +53,6 @@ SYMLINK_HINT = ("Flutter needs Windows Developer Mode to build apps with plugins
 # T1 (Dan 2026-12-10): a Gradle project made without its wrapper gets the standard
 # one from here, free, with no agent. The version is android_build's gradle_version.
 WRAPPER_TEMPLATE = Path(__file__).parent / "templates" / "gradle-wrapper"
-WRAPPER_FILES = ("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar")
 WRAPPER_PROPERTIES = "gradle/wrapper/gradle-wrapper.properties"
 GRADLE_VERSION = "9.6.0"
 _GRADLE_VERSION = re.compile(r"\d+\.\d+(\.\d+)?(-rc-\d+)?")
@@ -61,27 +60,51 @@ _GRADLE_VERSION = re.compile(r"\d+\.\d+(\.\d+)?(-rc-\d+)?")
 
 def add_wrapper(project: Path, gradle_dir: str, version: str = GRADLE_VERSION) -> list[str]:
     """Put the standard Gradle wrapper in project/gradle_dir ("android" or "."),
-    for Gradle `version`. Never writes over a file, never outside the project.
+    for Gradle `version`. Never writes over a file, never through a link
+    (symlink or junction), never outside the project. The launchers go last,
+    so a wrapper cut short has no launcher and the menu still offers it.
     Returns the paths written, relative to the project."""
     if not _GRADLE_VERSION.fullmatch(version):
         raise ParamError(f"gradle_version {version!r} is not a Gradle version like 9.6.0")
     root = project.resolve()
-    base = (project / gradle_dir).resolve()
-    if ".." in Path(gradle_dir).parts or not base.is_relative_to(root) or not base.is_dir():
+    base = project / gradle_dir
+    if ".." in Path(gradle_dir).parts or not base.resolve().is_relative_to(root) or not base.is_dir():
         raise ParamError(f"dir={gradle_dir} must be a folder inside the project")
     written = []
-    for rel in (*WRAPPER_FILES, WRAPPER_PROPERTIES):
+    for rel in (WRAPPER_PROPERTIES, "gradle/wrapper/gradle-wrapper.jar", "gradlew", "gradlew.bat"):
         target = base / rel
-        if target.exists():
-            continue
+        for step in [base, *(base / part for part in _prefixes(rel))]:
+            if _linked(step):
+                raise ParamError(f"{step.relative_to(project).as_posix()} is a link; not added")
+        if target.is_file():
+            continue                          # a file of the project's own: kept
         target.parent.mkdir(parents=True, exist_ok=True)
+        if _linked(target.parent):
+            raise ParamError(f"{target.parent.relative_to(project).as_posix()} is a link; not added")
         if rel == WRAPPER_PROPERTIES:
-            text = (WRAPPER_TEMPLATE / (rel + ".template")).read_text(encoding="utf-8")
-            target.write_text(text.replace("{version}", version), encoding="utf-8", newline="\n")
+            data = (WRAPPER_TEMPLATE / (rel + ".template")).read_text(encoding="utf-8")
+            data = data.replace("{version}", version).encode("utf-8")
         else:
-            shutil.copy2(WRAPPER_TEMPLATE / rel, target)      # keeps gradlew executable off Windows
+            data = (WRAPPER_TEMPLATE / rel).read_bytes()
+        try:
+            with open(target, "xb") as out:  # new only: no write through a dangling link
+                out.write(data)
+        except FileExistsError:
+            raise ParamError(f"{target.relative_to(project).as_posix()} is in the way; not added") from None
+        if rel == "gradlew":
+            target.chmod(0o755)               # run directly off Windows
         written.append(target.relative_to(root).as_posix())
     return written
+
+
+def _prefixes(rel: str) -> list[str]:
+    """Every path on the way to rel: "a/b/c" -> ["a", "a/b", "a/b/c"]."""
+    parts = rel.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+
+
+def _linked(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
 
 
 class AndroidBuild(Tool):

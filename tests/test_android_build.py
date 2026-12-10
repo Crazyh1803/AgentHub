@@ -534,8 +534,10 @@ def test_a_build_with_nothing_to_do_says_the_file_is_already_current(project, ru
 def test_add_wrapper_puts_the_standard_wrapper_where_the_app_is(tmp_path):
     from app.tools.android_build import add_wrapper
     written = add_wrapper(tmp_path, ".", "9.6.0")
-    assert written == ["gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar",
-                       "gradle/wrapper/gradle-wrapper.properties"]
+    assert written == ["gradle/wrapper/gradle-wrapper.properties", "gradle/wrapper/gradle-wrapper.jar",
+                       "gradlew", "gradlew.bat"]                 # the launchers last
+    if os.name != "nt":
+        assert os.access(tmp_path / "gradlew", os.X_OK)
     props = (tmp_path / "gradle/wrapper/gradle-wrapper.properties").read_text(encoding="utf-8")
     assert "gradle-9.6.0-all.zip" in props and "{version}" not in props
     assert (tmp_path / "gradle/wrapper/gradle-wrapper.jar").stat().st_size > 1000
@@ -554,3 +556,28 @@ def test_add_wrapper_never_writes_over_a_file_or_leaves_the_project(tmp_path):
             add_wrapper(tmp_path, bad, "9.6.0")
     with pytest.raises(ParamError):
         add_wrapper(tmp_path, ".", "9.6.0\ndistributionUrl=http://x")
+
+
+def test_add_wrapper_never_writes_through_a_linked_folder(tmp_path):
+    from app.tools.android_build import add_wrapper
+    _winapi = pytest.importorskip("_winapi")
+    project, outside = tmp_path / "p", tmp_path / "outside"
+    (project / "gradle").mkdir(parents=True)
+    outside.mkdir()
+    _winapi.CreateJunction(str(outside), str(project / "gradle" / "wrapper"))
+    with pytest.raises(ParamError, match="is a link"):
+        add_wrapper(project, ".", "9.6.0")
+    assert list(outside.iterdir()) == [] and not (project / "gradlew").exists()
+
+
+def test_a_wrapper_cut_short_is_still_offered_and_finishes(tmp_path):
+    from app import launch
+    from app.tools.android_build import add_wrapper
+    (tmp_path / "app").mkdir()
+    (tmp_path / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
+    (tmp_path / "app" / "build.gradle.kts").write_text('plugins { id("com.android.application") }\n',
+                                                        encoding="utf-8")
+    (tmp_path / launch.WRAPPER).write_text("", encoding="utf-8")       # launcher but no jar
+    assert launch.wrapper_problem(tmp_path, ".")
+    assert "gradle/wrapper/gradle-wrapper.jar" in add_wrapper(tmp_path, ".", "9.6.0")
+    assert launch.wrapper_problem(tmp_path, ".") == ""
