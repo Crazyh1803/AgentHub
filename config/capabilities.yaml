@@ -71,6 +71,17 @@ openscad:                       # v0.3: a tool the hub runs itself (app/tools/op
   can_drive: [hub, claude_code, codex, gemini]   # agents via MCP when a project turns on Agent tools
   good_for: [render_stl, render_png, set_parameters]
 
+sculta:                         # 2026-12-10: exact-size parts from a script (app/tools/sculta.py)
+  route: cli
+  command: sculta               # npm install -g sculta-3d@0.4.6 (Node + a WASM engine, no GPU)
+  executable: ""                # empty: `sculta` on PATH
+  check: sculta --version
+  auth: none
+  cost: free
+  run_timeout_minutes: 2        # per script: a run takes milliseconds
+  can_drive: [hub, claude_code, codex, gemini]   # safe for agents: the engine can't run other code
+  good_for: [exact_size_model, render_glb, render_stl, render_png, set_parameters]
+
 creality_print:                 # v0.3: the slicer the hub runs itself (app/tools/creality_print.py)
   route: cli
   command: CrealityPrint --cli  # hidden headless mode; without --cli it opens the GUI
