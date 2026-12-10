@@ -9,6 +9,7 @@ module removes the Sketchbook page's gallery and buttons, nothing else.
 import json
 import os
 import shutil
+import tempfile
 import threading
 from pathlib import Path
 
@@ -18,7 +19,7 @@ FOLDER = "sketches"
 SEND_TO = Path("assets") / "generated" / "sketchbook"     # in the other project; never assets/final
 MAX_COUNT = 4
 MAX_SKETCHES = 60       # newest first; older ones stay on disk
-IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+OUTPUT_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mov"}    # what ComfyUI saves
 _deleting = threading.Lock()      # two deletes never rewrite one sidecar at once
 
 
@@ -50,13 +51,19 @@ def gallery(folder: Path) -> list[dict]:
     disk. Each is {"sidecar", "image", "prompt", "seed", "workflow"} with
     paths relative to the project."""
     found = []
+    if not _plain_dir(folder / FOLDER):
+        return []
     for sidecar in (folder / FOLDER).glob("*.json"):
         data = _read(sidecar)
-        if not data:
+        try:
+            when = sidecar.stat().st_mtime
+        except OSError:         # deleted meanwhile
+            continue
+        if not data or sidecar.is_symlink():
             continue
         for rel in data.get("images") or []:
             if _inside(folder, rel):
-                found.append((sidecar.stat().st_mtime, {
+                found.append((when, {
                     "sidecar": sidecar.relative_to(folder).as_posix(), "image": rel,
                     "prompt": str(data.get("prompt") or ""), "seed": data.get("seed"),
                     "workflow": str(data.get("workflow") or "")}))
@@ -64,17 +71,23 @@ def gallery(folder: Path) -> list[dict]:
     return [sketch for _, sketch in found[:MAX_SKETCHES]]
 
 
+def _plain_dir(path: Path) -> bool:
+    """A real folder: not a symlink or a Windows junction to somewhere else."""
+    return path.is_dir() and not path.is_symlink() and not path.is_junction()
+
+
 def _inside(folder: Path, rel) -> bool:
-    """An image file that really is in sketches/ (no absolute path, no "..",
-    no link out): a sidecar is only text, so it is never trusted for a path."""
-    if not isinstance(rel, str) or Path(rel).suffix.lower() not in IMAGE_TYPES:
+    """An output file written as sketches/<name> (no absolute path, no "..",
+    no deeper folder), a plain file, not a link, in a sketches/ that is a real
+    folder: a sidecar is only text, so its paths are never trusted."""
+    if not isinstance(rel, str) or "\\" in rel:
         return False
-    try:
-        sketches = (folder / FOLDER).resolve()
-        path = (folder / rel).resolve()
-    except (OSError, RuntimeError, ValueError):
+    parts = Path(rel).parts
+    if len(parts) != 2 or parts[0] != FOLDER or parts[1] in (".", "..") \
+            or Path(parts[1]).suffix.lower() not in OUTPUT_TYPES:
         return False
-    return path.parent == sketches and path.is_file()
+    path = folder / FOLDER / parts[1]
+    return _plain_dir(folder / FOLDER) and path.is_file() and not path.is_symlink()
 
 
 def find(folder: Path, image: str) -> dict | None:
@@ -108,22 +121,27 @@ def delete(folder: Path, sketch: dict) -> list[str]:
         sketch = find(folder, sketch["image"])      # again, under the lock: still there, still inside
         if sketch is None:
             return []
-        removed = []
-        sidecar = folder / sketch["sidecar"]
-        if sidecar.resolve().parent != (folder / FOLDER).resolve():
-            return []
-        (folder / sketch["image"]).unlink()
-        removed.append(sketch["image"])
+        sketches = folder / FOLDER
+        sidecar = sketches / Path(sketch["sidecar"]).name      # gallery() found it right there
+        image = sketches / Path(sketch["image"]).name
         data = _read(sidecar)
         left = [rel for rel in data.get("images") or [] if rel != sketch["image"]]
-        if not any(_inside(folder, rel) for rel in left):
+        keep = any(_inside(folder, rel) for rel in left)
+        if keep:            # the sidecar first: a failure here leaves the sketch whole
+            data["images"] = left
+            handle, temp = tempfile.mkstemp(dir=sketches, prefix=".sidecar-", suffix=".tmp")
+            try:
+                with os.fdopen(handle, "w", encoding="utf-8") as out:
+                    json.dump(data, out, indent=2)
+                os.replace(temp, sidecar)   # readers see the old file or the new one, never half
+            except BaseException:
+                Path(temp).unlink(missing_ok=True)
+                raise
+        image.unlink()
+        removed = [sketch["image"]]
+        if not keep:
             sidecar.unlink(missing_ok=True)
             removed.append(sketch["sidecar"])
-        else:
-            data["images"] = left
-            temp = sidecar.with_name(sidecar.name + ".tmp")
-            temp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-            os.replace(temp, sidecar)       # readers see the old file or the new one, never half
         return removed
 
 

@@ -1789,9 +1789,11 @@ project the hub keeps. Still five concepts: it is an ordinary project.
     it lists is left (else it drops that image from the sidecar's `images`),
     rescans the Sketchbook's assets and reloads the page. Only a sketch the
     gallery lists (`sketchbook.find()`), never another file: the gallery takes
-    only image files whose real path is directly in `sketches/` (a sidecar's
-    paths are never trusted). Deletes hold one lock, and a sidecar that keeps
-    another image is rewritten through a temp file and `os.replace`. Its run stays in
+    only outputs written as `sketches/<name>` (ComfyUI's image and video
+    types), plain files in a `sketches/` that is a real folder, never a symlink
+    or junction (a sidecar's paths are never trusted). Deletes hold one lock;
+    a sidecar that keeps another output is rewritten first (a unique temp file,
+    then `os.replace`), so a failure there leaves the sketch whole. Its run stays in
     the run log; the run page just shows no picture.
 
 ## Google Drive links *(added, S3 step M1, Dan 2026-12-02)*

@@ -195,3 +195,47 @@ def test_a_sidecar_pointing_outside_sketches_is_never_listed_or_deleted(tmp_path
     assert sketchbook.find(tmp_path, "sketches/../secret.png") is None
     assert sketchbook.delete(tmp_path, {"image": "sketches/../secret.png", "sidecar": "sketches/evil.json"}) == []
     assert outside.is_file() and (tmp_path / "secret.png").is_file()
+
+
+def _two(tmp_path, second="b.png"):
+    (tmp_path / "sketches").mkdir(parents=True, exist_ok=True)
+    for name in ("a.png", second):
+        (tmp_path / "sketches" / name).write_bytes(b"x")
+    sidecar = tmp_path / "sketches" / "two.json"
+    sidecar.write_text(json.dumps({"prompt": "x", "images": ["sketches/a.png", f"sketches/{second}"]}),
+                       encoding="utf-8")
+    return sidecar
+
+
+def test_a_video_beside_the_picture_keeps_the_sidecar(tmp_path):
+    sidecar = _two(tmp_path, "clip.mp4")
+    sketchbook.delete(tmp_path, sketchbook.find(tmp_path, "sketches/a.png"))
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["images"] == ["sketches/clip.mp4"]
+
+
+def test_a_sidecar_that_cannot_be_rewritten_leaves_the_sketch_whole(tmp_path, monkeypatch):
+    sidecar = _two(tmp_path)
+    before = sidecar.read_text(encoding="utf-8")
+
+    def refuse(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(sketchbook.os, "replace", refuse)
+    with pytest.raises(OSError):
+        sketchbook.delete(tmp_path, sketchbook.find(tmp_path, "sketches/a.png"))
+    assert (tmp_path / "sketches" / "a.png").is_file() and sidecar.read_text(encoding="utf-8") == before
+    assert [p.name for p in (tmp_path / "sketches").iterdir() if p.suffix == ".tmp"] == []
+
+
+def test_a_linked_sketches_folder_or_picture_is_never_used(tmp_path):
+    import _winapi
+    elsewhere = tmp_path / "elsewhere"
+    _two(elsewhere)
+    project = tmp_path / "project"
+    project.mkdir()
+    try:
+        _winapi.CreateJunction(str(elsewhere / "sketches"), str(project / "sketches"))
+    except OSError as exc:
+        pytest.skip(f"no junctions here: {exc}")
+    assert sketchbook.gallery(project) == []
+    assert sketchbook.delete(project, {"image": "sketches/a.png", "sidecar": "sketches/two.json"}) == []
+    assert (elsewhere / "sketches" / "a.png").is_file()
