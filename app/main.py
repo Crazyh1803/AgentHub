@@ -83,6 +83,7 @@ from app.usage import read_usage, write_usage
 from app.settings import (ROOT, SETTINGS_FILE, clean_hub_url, ensure_folders, load_settings,
                           save_close_with_browser, save_hub_url, save_theme)
 from app.tools import can_drive, check_tools, help_text, load_tools, reload_recipes, timeout_s
+from app.tools import android_build
 from app.tools.base import ParamError, parse_params
 
 WEB_DIR = ROOT / "web"
@@ -1101,6 +1102,29 @@ def set_android_version(request: Request, project_id: int, code: str = Form(""),
     context = {"project": project, "android_version": version, "version_error": error,
                "version_saved": not error}
     return templates.TemplateResponse(request, "_android_version.html", context)
+
+
+@app.post("/projects/{project_id}/android/wrapper", response_class=HTMLResponse)
+def add_gradle_wrapper(project_id: int) -> Response:
+    """T1: put the standard Gradle wrapper where the Android app is, so its
+    build buttons work. Free, no agent; only while the Build menu offers it,
+    never over a file, never while a run or plan is going."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    tool = tools.get("android_build")
+    if launch.ADD_WRAPPER not in {c.key for c in _play_choices(project)} or not hasattr(tool, "gradle_version"):
+        return HTMLResponse("The Gradle wrapper can't be added here.")
+    folder = Path(project["path"])
+    with _admission, closing(connect(settings.db_path)) as conn:
+        _still_there(conn, project)
+        if _busy(conn, project_id):
+            return HTMLResponse(escape(BUSY_ERROR))
+        try:
+            android_build.add_wrapper(folder, launch.android_dir(folder) or launch.ANDROID_DIR, tool.gradle_version)
+        except (ParamError, OSError) as exc:
+            return HTMLResponse(escape(f"Not added: {exc}"))
+        scan_project(conn, project_id, folder)
+    return Response(headers={"HX-Refresh": "true"})
 
 
 @app.post("/projects/{project_id}/launch", response_class=HTMLResponse)

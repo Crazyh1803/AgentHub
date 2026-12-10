@@ -527,3 +527,30 @@ def test_a_build_with_nothing_to_do_says_the_file_is_already_current(project, ru
     assert result.exit_code == 0
     assert ("Nothing changed since the last build" in result.stdout) is said
     assert ("app-debug.apk is dated 2026-12-06 20:19." in result.stdout) is said
+
+
+# T1 (Dan 2026-12-10): the hub adds the standard Gradle wrapper itself.
+
+def test_add_wrapper_puts_the_standard_wrapper_where_the_app_is(tmp_path):
+    from app.tools.android_build import add_wrapper
+    written = add_wrapper(tmp_path, ".", "9.6.0")
+    assert written == ["gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar",
+                       "gradle/wrapper/gradle-wrapper.properties"]
+    props = (tmp_path / "gradle/wrapper/gradle-wrapper.properties").read_text(encoding="utf-8")
+    assert "gradle-9.6.0-all.zip" in props and "{version}" not in props
+    assert (tmp_path / "gradle/wrapper/gradle-wrapper.jar").stat().st_size > 1000
+    assert b"\r\n" in (tmp_path / "gradlew.bat").read_bytes()
+
+
+def test_add_wrapper_never_writes_over_a_file_or_leaves_the_project(tmp_path):
+    from app.tools.android_build import add_wrapper
+    (tmp_path / "android").mkdir()
+    (tmp_path / "android" / "gradlew").write_text("mine", encoding="utf-8")
+    written = add_wrapper(tmp_path, "android", "9.6.0")
+    assert "android/gradlew" not in written and len(written) == 3
+    assert (tmp_path / "android" / "gradlew").read_text(encoding="utf-8") == "mine"
+    for bad in ("..", "missing"):
+        with pytest.raises(ParamError):
+            add_wrapper(tmp_path, bad, "9.6.0")
+    with pytest.raises(ParamError):
+        add_wrapper(tmp_path, ".", "9.6.0\ndistributionUrl=http://x")

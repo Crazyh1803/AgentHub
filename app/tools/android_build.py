@@ -50,6 +50,40 @@ SYMLINK_HINT = ("Flutter needs Windows Developer Mode to build apps with plugins
                 "Settings > System > For developers > Developer Mode, then build again.")
 
 
+# T1 (Dan 2026-12-10): a Gradle project made without its wrapper gets the standard
+# one from here, free, with no agent. The version is android_build's gradle_version.
+WRAPPER_TEMPLATE = Path(__file__).parent / "templates" / "gradle-wrapper"
+WRAPPER_FILES = ("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar")
+WRAPPER_PROPERTIES = "gradle/wrapper/gradle-wrapper.properties"
+GRADLE_VERSION = "9.6.0"
+_GRADLE_VERSION = re.compile(r"\d+\.\d+(\.\d+)?(-rc-\d+)?")
+
+
+def add_wrapper(project: Path, gradle_dir: str, version: str = GRADLE_VERSION) -> list[str]:
+    """Put the standard Gradle wrapper in project/gradle_dir ("android" or "."),
+    for Gradle `version`. Never writes over a file, never outside the project.
+    Returns the paths written, relative to the project."""
+    if not _GRADLE_VERSION.fullmatch(version):
+        raise ParamError(f"gradle_version {version!r} is not a Gradle version like 9.6.0")
+    root = project.resolve()
+    base = (project / gradle_dir).resolve()
+    if ".." in Path(gradle_dir).parts or not base.is_relative_to(root) or not base.is_dir():
+        raise ParamError(f"dir={gradle_dir} must be a folder inside the project")
+    written = []
+    for rel in (*WRAPPER_FILES, WRAPPER_PROPERTIES):
+        target = base / rel
+        if target.exists():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if rel == WRAPPER_PROPERTIES:
+            text = (WRAPPER_TEMPLATE / (rel + ".template")).read_text(encoding="utf-8")
+            target.write_text(text.replace("{version}", version), encoding="utf-8", newline="\n")
+        else:
+            shutil.copy2(WRAPPER_TEMPLATE / rel, target)      # keeps gradlew executable off Windows
+        written.append(target.relative_to(root).as_posix())
+    return written
+
+
 class AndroidBuild(Tool):
     name = "android_build"
     executable = "gradlew"
@@ -58,6 +92,7 @@ class AndroidBuild(Tool):
         self.sdk_env: dict[str, str] = {}
         self.signing_file = ROOT / SIGNING_FILE
         self.flutter = "flutter"        # the entry's flutter: path, else on PATH
+        self.gradle_version = GRADLE_VERSION     # for a wrapper the hub adds (T1)
 
     def configure(self, entry: dict) -> None:
         self.sdk_env = {
@@ -75,6 +110,9 @@ class AndroidBuild(Tool):
         chosen = entry.get("signing_file")
         chosen = chosen.strip() if isinstance(chosen, str) and chosen.strip() else SIGNING_FILE
         self.signing_file = ROOT / Path(chosen).expanduser()
+        version = entry.get("gradle_version")
+        self.gradle_version = (version.strip() if isinstance(version, str) and version.strip()
+                               else GRADLE_VERSION)
         flutter = entry.get("flutter")
         self.flutter = (str(Path(flutter.strip()).expanduser())
                         if isinstance(flutter, str) and flutter.strip() else "flutter")

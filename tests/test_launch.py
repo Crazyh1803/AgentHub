@@ -258,9 +258,9 @@ def test_a_gradle_app_at_the_top_is_android_and_says_when_its_wrapper_is_missing
     _top_level_android(tmp_path)
     assert launch.android_dir(tmp_path) == "."
     found = launch.choices(tmp_path, 1, None, android_tool=True, aab_problem="No signing file")
-    assert keys(found) == [("android:debug", True), ("android:aab", True)]
-    assert found[0].problem.startswith(f"No Gradle wrapper ({WRAPPER}) at the top of the project")
-    assert found[1].problem == found[0].problem                 # the wrapper first, then signing
+    assert keys(found) == [("android:wrapper", False), ("android:debug", True), ("android:aab", True)]
+    assert found[1].problem.startswith(f"No Gradle wrapper ({WRAPPER}) at the top of the project")
+    assert found[2].problem == found[1].problem                 # the wrapper first, then signing
     (tmp_path / WRAPPER).write_text("", encoding="utf-8")
     found = launch.choices(tmp_path, 1, None, android_tool=True, aab_problem="No signing file")
     assert keys(found) == [("android:debug", False), ("android:aab", True)]
@@ -270,7 +270,7 @@ def test_a_gradle_app_at_the_top_is_android_and_says_when_its_wrapper_is_missing
 def test_an_android_folder_without_its_wrapper_shows_why(tmp_path):
     _top_level_android(tmp_path / "android")
     assert launch.android_dir(tmp_path) == "android"
-    assert launch.choices(tmp_path, 1, None, android_tool=True)[0].problem.startswith(
+    assert launch.choices(tmp_path, 1, None, android_tool=True)[1].problem.startswith(
         f"No Gradle wrapper ({WRAPPER}) in android/")
 
 
@@ -315,3 +315,37 @@ def test_a_library_module_or_a_comment_is_not_an_app(tmp_path):
     gradle.write_text('// id("com.android.application") later\nplugins { id("com.android.library") }\n',
                       encoding="utf-8")
     assert launch.android_dir(tmp_path) is None
+
+
+class FakeAndroidWithVersion(FakeAndroid):
+    gradle_version = "9.6.0"
+
+
+def test_the_add_gradle_wrapper_button_makes_the_builds_work(client, settings, monkeypatch, tmp_path):
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("android_build:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroidWithVersion()})
+    monkeypatch.setattr(main, "tool_health", {"android_build": True})
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    folder = settings.projects_root / "Seesaw"
+    _top_level_android(folder)
+    page = client.get("/projects/1").text
+    assert "Add Gradle wrapper (free, no agent)" in page and "/android/wrapper" in page
+    response = client.post("/projects/1/android/wrapper")
+    assert response.headers["HX-Refresh"] == "true"
+    assert (folder / WRAPPER).is_file() and (folder / "gradle" / "wrapper" / "gradle-wrapper.jar").is_file()
+    page = client.get("/projects/1").text
+    assert "Add Gradle wrapper" not in page and "No Gradle wrapper" not in page
+    assert "can't be added" in client.post("/projects/1/android/wrapper").text   # offered no more
+
+
+def test_the_wrapper_button_is_refused_while_a_run_is_going(client, settings, monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroidWithVersion()})
+    monkeypatch.setattr(main, "tool_health", {"android_build": True})
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    folder = settings.projects_root / "Seesaw"
+    _top_level_android(folder)
+    monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
+    assert "already has a run" in client.post("/projects/1/android/wrapper").text
+    assert not (folder / WRAPPER).exists()
