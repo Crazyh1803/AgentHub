@@ -978,12 +978,16 @@ the one named by `file=`: `sculta eval --strict --out ... --render ...`.
   in `assets/previews/` (where `blender_make` writes, so `mesh_finish` and
   `sprites` take it next); `stl`, `3mf` or `step` to `stl/`, preview beside
   it (the openscad layout the slicer reads). `unit=` and `scene=true` pass
-  through.
+  through. STL has no unit and slicers read millimetres, so an STL run
+  whose scripts aren't all in mm (Sculta's result line lacks `unit=mm`;
+  its default is metres) fails and its STLs are removed; `3mf` and `step`
+  carry their unit (review round 2).
 - **Overrides:** every other `name=value` (a number or `"text"`) replaces
   the script's own top-level `name = <number>` line, or is added at the
-  top, like openscad's `-D`. A name the script computes or sets twice
-  (`width = 2 * depth`) is refused as bad input, since the script's line
-  would silently undo it. Such a run uses an edited copy in a folder of
+  top, like openscad's `-D`. A name the script computes (`width = 2 *
+  depth`) or sets more than once is refused as bad input, since the
+  script's own lines would undo or split the override. A script that isn't
+  UTF-8 is bad input too. Such a run uses an edited copy in a folder of
   its own (`.sculta-run-<random>/`, from `tempfile.mkdtemp`), and removes
   only that folder; the project's script is never changed. A failure while
   preparing it (disk, permissions) is a failed run, exit 1.

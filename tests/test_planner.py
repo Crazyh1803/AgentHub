@@ -249,6 +249,7 @@ def test_the_brief_gives_the_exact_size_recipe_only_with_sculta():
     assert "## Recipe: an exact-size part" in brief
     assert "sculta: file=sculta/<part>.sculta (after step 1)" in brief
     assert "Don't run mesh_finish" in brief
+    assert "the same file= and format=" in brief
     assert "exact-size part" not in planner_brief("A shelf bracket", {"name": "Shelf"},
                                                   {"openscad": "stl"}, [], 12)
 

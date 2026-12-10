@@ -456,7 +456,8 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
                   "1. agent: write sculta/<part>.sculta, a Sculta-Pipe script with the sizes as named",
                   "   numbers at the top (`width = 400`) and units(\"mm\").",
                   "2. sculta: file=sculta/<part>.sculta (after step 1); add format=stl for printing.",
-                  "   Later size changes are a sculta step with width=<new> and no agent.",
+                  "   A later size change is a sculta step with the same file= and format= and only",
+                  "   the changed number (width=<new>): no agent.",
                   "For a 2D game, then sprites: file=assets/models/<part>.glb. Don't run mesh_finish",
                   "on it: its remesh rounds the exact edges. Organic shapes (creatures, rocks) are not",
                   "for sculta."]

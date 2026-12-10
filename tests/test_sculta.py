@@ -1,9 +1,12 @@
+from datetime import datetime, timezone
+
 import pytest
 
+from app.adapters.base import make_result
 from app.settings import ROOT
 from app.tools import load_tools
 from app.tools.base import EXIT_BAD_INPUT, ParamError
-from app.tools.sculta import NOT_INSTALLED, Sculta, script_value, with_overrides
+from app.tools.sculta import NOT_INSTALLED, NOT_MM, Sculta, all_in_mm, script_value, with_overrides
 
 PLATE = 'units("mm")\nwidth = 40  # across X\nplate = box(width, 30, 5, z0=0)\n'
 
@@ -83,13 +86,32 @@ def test_an_override_the_script_lacks_is_added_at_the_top():
     assert edited == "depth = 8\n" + PLATE
 
 
-@pytest.mark.parametrize("source", [
-    "width = 2 * 20\nplate = box(width, 30, 5)\n",              # computed
-    "width = 40\nwidth = width + 5\nplate = box(width, 30, 5)\n",   # set again later
+@pytest.mark.parametrize("source, problem", [
+    ("width = 2 * 20\nplate = box(width, 30, 5)\n", "width is not a plain number"),
+    ("width = 40\nwidth = width + 5\nplate = box(width, 30, 5)\n", "width is set 2 times"),
+    ("width = 40\nlid = box(width, 30, 2)\nwidth = 60\nplate = box(width, 30, 5)\n", "width is set 2 times"),
 ])
-def test_an_override_of_a_computed_number_is_refused(source):
-    with pytest.raises(ParamError, match="width is not a plain number"):
+def test_an_override_of_a_computed_or_repeated_number_is_refused(source, problem):
+    with pytest.raises(ParamError, match=problem):
         with_overrides(source, {"width": "55"})
+
+
+def test_a_script_that_is_not_utf8_is_bad_input(project):
+    (project / "sculta" / "plate.sculta").write_bytes(b"width = 40 \xff\xfe\n")
+    result = Installed().run("width=55", project)
+    assert result.exit_code == EXIT_BAD_INPUT
+    assert "plate.sculta as UTF-8" in result.stderr
+
+
+@pytest.mark.parametrize("output, in_mm", [
+    ("OK [3ms] parts=1 unit=mm\n- p: size=[1,1,1]", True),
+    ("$ a\nOK [3ms] parts=1 unit=mm\n\n$ b\nOK [2ms] parts=2 unit=mm", True),
+    ("$ a\nOK [3ms] parts=1 unit=mm\n\n$ b\nOK [2ms] parts=1 unit=in", False),
+    ("OK [3ms] parts=1\n- p: size=[1,1,1]", False),        # Sculta's default: metres
+    ("", False),
+])
+def test_stl_needs_every_script_in_mm(output, in_mm):
+    assert all_in_mm(output) is in_mm
 
 
 def test_a_comparison_is_not_an_assignment():
@@ -120,10 +142,11 @@ def test_a_run_leaves_other_runs_folders_alone(project, monkeypatch):
     other.mkdir()
     (other / "keep.txt").write_text("mine", encoding="utf-8")
     seen = []
+    ran = make_result("sculta", datetime.now(timezone.utc), 0, "OK [1ms] parts=1 unit=mm", "")
     monkeypatch.setattr(Installed, "run_commands",
-                        lambda self, commands, workdir, started: seen.append(commands) or "ran")
+                        lambda self, commands, workdir, started: seen.append(commands) or ran)
 
-    assert Installed().run("width=55", project) == "ran"
+    assert Installed().run("width=55", project) is ran
 
     edited = project / seen[0][0][-1]
     assert edited.parent.name.startswith(".sculta-run-") and not edited.exists()   # its own, removed
@@ -159,6 +182,20 @@ def test_real_sculta_exports_the_override_and_a_preview(project):
     assert (project / "assets" / "previews" / "plate.png").read_bytes().startswith(b"\x89PNG")
     assert not list(project.glob(".sculta-run-*"))
     assert (project / "sculta" / "plate.sculta").read_text(encoding="utf-8") == PLATE
+
+
+def test_real_sculta_stl_must_be_in_mm(project):
+    tool = _real_sculta()
+    result = tool.run("format=stl", project)                 # PLATE says units("mm")
+    assert result.exit_code == 0, result.stderr
+    assert "size=[40.00,30.00,5.00]" in result.stdout
+    assert (project / "stl" / "plate.stl").is_file()
+
+    (project / "sculta" / "plate.sculta").write_text(PLATE.replace('"mm"', '"in"'), encoding="utf-8")
+    result = tool.run("format=stl", project)
+    assert result.exit_code == 1
+    assert NOT_MM in result.stderr
+    assert not (project / "stl" / "plate.stl").exists()
 
 
 def test_real_sculta_takes_file_names_cmd_would_misread(project):
