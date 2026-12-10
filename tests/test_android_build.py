@@ -581,3 +581,32 @@ def test_a_wrapper_cut_short_is_still_offered_and_finishes(tmp_path):
     assert launch.wrapper_problem(tmp_path, ".")
     assert "gradle/wrapper/gradle-wrapper.jar" in add_wrapper(tmp_path, ".", "9.6.0")
     assert launch.wrapper_problem(tmp_path, ".") == ""
+
+
+def test_a_wrapper_without_its_properties_is_not_ready(tmp_path):
+    from app import launch
+    (tmp_path / "gradle" / "wrapper").mkdir(parents=True)
+    (tmp_path / "gradle" / "wrapper" / "gradle-wrapper.jar").write_bytes(b"jar")
+    (tmp_path / launch.WRAPPER).write_text("", encoding="utf-8")
+    assert launch.wrapper_problem(tmp_path, ".")
+
+
+def test_add_wrapper_leaves_no_staged_files(tmp_path):
+    from app.tools.android_build import add_wrapper
+    add_wrapper(tmp_path, ".", "9.6.0")
+    assert not [p for p in tmp_path.rglob("*.part")]
+
+
+@pytest.mark.parametrize("files, wanted", [
+    ({"gradle/libs.versions.toml": '[versions]\nagp = "9.5.3"\n'}, "9.6.0"),
+    ({"gradle/libs.versions.toml": '[versions]\nagp = "8.7.3"\n'}, "8.14.3"),
+    ({"build.gradle": "plugins {\n    id 'com.android.application' version '8.7.3' apply false\n}\n"}, "8.14.3"),
+    ({"build.gradle.kts": 'plugins {\n    id("com.android.application") version "8.2.0" apply false\n}\n'}, "8.14.3"),
+    ({}, "9.6.0"),
+])
+def test_the_gradle_version_suits_the_android_plugin(tmp_path, files, wanted):
+    from app.tools.android_build import gradle_for
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    assert gradle_for(tmp_path) == wanted

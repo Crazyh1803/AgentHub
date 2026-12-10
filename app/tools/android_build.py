@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -54,7 +55,24 @@ SYMLINK_HINT = ("Flutter needs Windows Developer Mode to build apps with plugins
 # one from here, free, with no agent. The version is android_build's gradle_version.
 WRAPPER_TEMPLATE = Path(__file__).parent / "templates" / "gradle-wrapper"
 WRAPPER_PROPERTIES = "gradle/wrapper/gradle-wrapper.properties"
-GRADLE_VERSION = "9.6.0"
+GRADLE_VERSION = "9.6.0"          # for Android Gradle plugin 9
+GRADLE_FOR_AGP8 = "8.14.3"        # Gradle 9.6 breaks some plugin 8.x builds
+_AGP = re.compile(r"""^\s*agp\s*=\s*["'](\d+)\.|com\.android\.application["']\)?\s+version\s+["'](\d+)\.""", re.M)
+
+
+def gradle_for(base: Path, default: str = GRADLE_VERSION) -> str:
+    """The Gradle version for the Android plugin the project at base declares
+    (version catalog `agp = "x"` or `id 'com.android.application' version 'x'`):
+    plugin 8 or older gets GRADLE_FOR_AGP8, else `default`."""
+    for rel in ("gradle/libs.versions.toml", "build.gradle", "build.gradle.kts",
+                "settings.gradle", "settings.gradle.kts"):
+        try:
+            found = _AGP.search((base / rel).read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        if found:
+            return GRADLE_FOR_AGP8 if int(found.group(1) or found.group(2)) < 9 else default
+    return default
 _GRADLE_VERSION = re.compile(r"\d+\.\d+(\.\d+)?(-rc-\d+)?")
 
 
@@ -86,13 +104,19 @@ def add_wrapper(project: Path, gradle_dir: str, version: str = GRADLE_VERSION) -
             data = data.replace("{version}", version).encode("utf-8")
         else:
             data = (WRAPPER_TEMPLATE / rel).read_bytes()
+        # Staged under a unique name, then linked in: a cut-short copy never
+        # sits at the real name, and the link never replaces a file.
+        fd, staged = tempfile.mkstemp(dir=target.parent, prefix=".hub-", suffix=".part")
         try:
-            with open(target, "xb") as out:  # new only: no write through a dangling link
+            with os.fdopen(fd, "wb") as out:
                 out.write(data)
+            if rel == "gradlew":
+                os.chmod(staged, 0o755)       # run directly off Windows
+            os.link(staged, target)
         except FileExistsError:
             raise ParamError(f"{target.relative_to(project).as_posix()} is in the way; not added") from None
-        if rel == "gradlew":
-            target.chmod(0o755)               # run directly off Windows
+        finally:
+            Path(staged).unlink(missing_ok=True)
         written.append(target.relative_to(root).as_posix())
     return written
 

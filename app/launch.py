@@ -94,6 +94,7 @@ def choices(folder: Path, project_uid: str, godot: str | None,
 WRAPPER = "gradlew.bat" if os.name == "nt" else "gradlew"
 ROOT_DIR = "."
 WRAPPER_JAR = "gradle/wrapper/gradle-wrapper.jar"   # without it the launcher can't start Gradle
+WRAPPER_PROPERTIES = "gradle/wrapper/gradle-wrapper.properties"   # which Gradle to fetch
 
 
 def has_android(folder: Path) -> bool:
@@ -139,7 +140,7 @@ def wrapper_problem(folder: Path, gradle_dir: str) -> str:
     """Why the app can't be built yet ("" if it can): a Gradle project with no wrapper.
     (A Flutter app builds with flutter, not a wrapper.)"""
     base = folder / gradle_dir
-    if is_flutter(folder) or ((base / WRAPPER).is_file() and (base / WRAPPER_JAR).is_file()):
+    if is_flutter(folder) or all((base / rel).is_file() for rel in (WRAPPER, WRAPPER_JAR, WRAPPER_PROPERTIES)):
         return ""
     where = "at the top of the project" if gradle_dir == ROOT_DIR else f"in {gradle_dir}/"
     return f"No Gradle wrapper ({WRAPPER}) {where} yet: press Add Gradle wrapper first"

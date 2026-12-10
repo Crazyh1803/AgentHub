@@ -1122,7 +1122,8 @@ def add_gradle_wrapper(project_id: int) -> Response:
                 or launch.ADD_WRAPPER not in {c.key for c in _play_choices(project)}):
             return HTMLResponse("The Gradle wrapper can't be added here.")
         try:
-            android_build.add_wrapper(folder, gradle_dir, tool.gradle_version)
+            android_build.add_wrapper(folder, gradle_dir,
+                                      android_build.gradle_for(folder / gradle_dir, tool.gradle_version))
         except (ParamError, OSError) as exc:
             return HTMLResponse(escape(f"Not added: {exc}"))
         scan_project(conn, project_id, folder)

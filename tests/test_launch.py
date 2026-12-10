@@ -96,6 +96,7 @@ def _wrap(base):
     """A Gradle wrapper as the hub checks it: the launcher and its jar."""
     (base / "gradle" / "wrapper").mkdir(parents=True, exist_ok=True)
     (base / "gradle" / "wrapper" / "gradle-wrapper.jar").write_bytes(b"jar")
+    (base / "gradle" / "wrapper" / "gradle-wrapper.properties").write_text("", encoding="utf-8")
     (base / WRAPPER).write_text("", encoding="utf-8")
 
 
