@@ -3636,24 +3636,32 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "goal": chat.request_only(plan.get("description", "")),
         "reply_to": reply_to,
         "reply_next": reply_next,
+        "step_running": _step_running(plan),
     }
 
 
 def _plan_reply_target(project, plan: dict) -> tuple[dict | None, list]:
     """(the run a reply to a settled plan follows up, the runs that already
-    did): its summary run if that worked, else its last step that ran, as
-    long as the run is this project's and finished. (None, []) while the
-    plan is a draft or running."""
-    if plan["status"] not in (plans.DONE, plans.ATTENTION, plans.STOPPED):
+    did): its summary run if that worked, else the step that ran last (the
+    highest run id: steps can run out of order), as long as the run is this
+    project's and finished. (None, []) while the plan is a draft or running,
+    or a stopped plan's step is still finishing. The summary run is never
+    shown as a reply to the step it follows."""
+    if plan["status"] not in (plans.DONE, plans.ATTENTION, plans.STOPPED) or _step_running(plan):
         return None, []
-    ran = [s["run_id"] for s in sorted(plan["steps"], key=lambda s: s["number"]) if s.get("run_id")]
+    ran = sorted((s["run_id"] for s in plan["steps"] if s.get("run_id")), reverse=True)
     with closing(connect(settings.db_path)) as conn:
-        for run_id in ([plan["summary_run"]] if plan.get("summary_run") else []) + ran[::-1]:
+        for run_id in ([plan["summary_run"]] if plan.get("summary_run") else []) + ran:
             run = get_run(conn, run_id)
             if (run is not None and run["project_id"] == project["id"] and run["finished_at"] is not None
                     and (run_id != plan.get("summary_run") or run["exit_code"] == 0)):
-                return dict(run), list(followed_by(conn, run_id))
+                return dict(run), [r for r in followed_by(conn, run_id) if r["id"] != plan.get("summary_run")]
     return None, []
+
+
+def _step_running(plan: dict) -> bool:
+    """A step still going: after Stop, the plan says stopped while it finishes."""
+    return any(s["status"] == plans.RUNNING for s in plan["steps"])
 
 
 # --- Tools & disk (G7, Dan 2026-12-03) -----------------------------------------

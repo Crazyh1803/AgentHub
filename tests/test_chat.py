@@ -177,3 +177,20 @@ def test_request_only_leaves_out_the_planner_s_questions():
     description = reports.answered("Add an enemy", ["Which level?"], "Level 2")
     assert chat.request_only(description) == "Add an enemy"
     assert chat.request_only("Just a goal") == "Just a goal"
+
+
+def test_a_plan_replies_to_the_step_that_ran_last_and_hides_its_summary_run(summary_hub):
+    send(summary_hub)                           # run 1
+    send(summary_hub)                           # run 2
+    send(summary_hub)                           # run 3
+    reply(summary_hub, 3, "x")                  # run 4 follows 3: stands in for a summary run that failed
+    with closing(connect(main.settings.db_path)) as conn:
+        conn.execute("UPDATE runs SET exit_code = 1 WHERE id = 4")
+        conn.commit()
+        project = main.get_project(conn, 1)
+    steps = [{"number": 1, "run_id": 3, "status": "done"}, {"number": 2, "run_id": 2, "status": "done"}]
+    plan = {"status": "done", "steps": steps, "summary_run": 4}
+    target, after = main._plan_reply_target(project, plan)
+    assert target["id"] == 3 and after == []     # step 1 ran last; the failed summary is no reply
+    steps[1]["status"] = "running"              # stopped, but step 2 is still finishing
+    assert main._plan_reply_target(project, plan | {"status": "stopped"}) == (None, [])

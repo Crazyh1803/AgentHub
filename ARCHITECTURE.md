@@ -1143,7 +1143,10 @@ SUMMARY (Summary style) or, otherwise, whether it is done / needs you / was
 stopped with one line per step and its run. Once the plan is done, needs
 attention or was stopped (and is not writing its summary), the chat bar posts to
 `POST /runs/<id>/reply` for `main._plan_reply_target()`'s run: the summary run
-if it exited 0, else the last step that ran (this project's, finished). So a
+if it exited 0, else the step that ran last (highest run id: steps can run out
+of order; this project's, finished). A stopped plan whose step is still finishing
+keeps polling and shows no bar until it ends; the summary run is never listed as a
+reply to the step it follows. So a
 reply is a follow-up of that run, and its run page carries on the chat. The plan
 table, Details and approval stay below, unchanged.
 

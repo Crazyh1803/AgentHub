@@ -16,7 +16,7 @@
    to edit it in a draft, to read its input once approved. #}
 {% set running = plan.status == "running" %}
 {% set draft = plan.status == "draft" %}
-<div id="plan" {% if running or summarizing %}hx-get="/projects/{{ project.uid }}/plans/{{ plan_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<div id="plan" {% if running or summarizing or step_running %}hx-get="/projects/{{ project.uid }}/plans/{{ plan_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
 {# C2: the plan as a chat: your goal, the agent's answer, and a bar once it settles. #}
 {% set kept = plan.steps|rejectattr("status", "equalto", "dropped")|list %}
 <section class="panel chat plan-chat">
@@ -33,8 +33,8 @@
       <span class="who">{{ plan.planned_by.agent }} · <a href="/runs/{{ plan.planned_by.run_id }}">run #{{ plan.planned_by.run_id }}</a></span>
       {% if draft %}
       <p>Here is the plan: {{ kept|length }} step{{ "s" if kept|length != 1 }}. Check them below, then approve it.</p>
-      {% elif running %}
-      <p class="muted">working… {{ kept|selectattr("status", "equalto", "done")|list|length }} of {{ kept|length }} steps done</p>
+      {% elif running or step_running %}
+      <p class="muted">{{ "stopping: the last step is finishing…" if plan.status == "stopped" else "working…" }} {{ kept|selectattr("status", "equalto", "done")|list|length }} of {{ kept|length }} steps done</p>
       {% elif summarizing %}
       <p class="muted">writing its summary…</p>
       {% else %}
@@ -60,7 +60,7 @@
   </form>
   <p class="muted chat-hint">Starts a follow-up of {{ "the plan's summary" if reply_to.id == plan.summary_run else "run #" ~ reply_to.id }}. Enter sends, Shift+Enter starts a new line.</p>
   <p id="plan-reply-result" class="error" role="alert"></p>
-  {% elif draft or running %}
+  {% elif draft or running or step_running %}
   <p class="muted chat-hint">You can reply here once the plan has finished.</p>
   {% endif %}
 </section>
