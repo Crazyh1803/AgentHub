@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.procs import NO_WINDOW, ProcessTree, tree_options
+from app.procs import NO_WINDOW, TREE_FLAGS, ProcessTree, tree_options
 
 EXIT_TIMED_OUT = 124
 EXIT_NOT_FOUND = 127
@@ -119,7 +119,7 @@ def run_command(
             stderr=subprocess.PIPE,
             cwd=workdir,
             shell=False,
-            creationflags=NO_WINDOW,
+            creationflags=NO_WINDOW | TREE_FLAGS,
             **tree_options(),
             **options,
         )
@@ -150,9 +150,11 @@ def _collect(proc: subprocess.Popen, tree: ProcessTree, stdin: str | None,
     that escaped the tree can't keep the run busy. -> (timed_out, out, err)"""
     deadline = time.monotonic() + timeout_s
     chunks: tuple[list[bytes], list[bytes]] = ([], [])
-    readers = [_thread(_drain, proc.stdout, chunks[0]), _thread(_drain, proc.stderr, chunks[1])]
-    if stdin is not None:
-        _thread(_feed, proc.stdin, stdin.encode("utf-8"))
+    given_up = threading.Event()
+    readers = [_thread(_drain, proc.stdout, chunks[0], given_up),
+               _thread(_drain, proc.stderr, chunks[1], given_up)]
+    if stdin is not None:   # as text mode wrote it: local newlines, UTF-8
+        _thread(_feed, proc.stdin, stdin.replace("\n", os.linesep).encode("utf-8", "replace"))
     timed_out = False
     try:
         proc.wait(timeout=timeout_s)
@@ -169,7 +171,10 @@ def _collect(proc: subprocess.Popen, tree: ProcessTree, stdin: str | None,
             proc.wait(timeout=STOP_GRACE_S)
         except subprocess.TimeoutExpired:
             pass
-    return timed_out, _decoded(chunks[0]), _decoded(chunks[1])
+        # A process outside the tree may still hold a pipe: its reader stops
+        # at the next chunk or at the end, and keeps nothing more.
+        given_up.set()
+    return timed_out, _decoded(list(chunks[0])), _decoded(list(chunks[1]))
 
 
 def _thread(target, *args) -> threading.Thread:
@@ -178,10 +183,11 @@ def _thread(target, *args) -> threading.Thread:
     return thread
 
 
-def _drain(pipe, sink: list[bytes]) -> None:
+def _drain(pipe, sink: list[bytes], given_up: threading.Event) -> None:
     try:
-        while chunk := pipe.read1(65536):
+        while (chunk := pipe.read1(65536)) and not given_up.is_set():
             sink.append(chunk)
+        pipe.close()
     except (OSError, ValueError):
         pass
 

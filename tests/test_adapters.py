@@ -115,7 +115,11 @@ def _alive(pid: int) -> bool:
         base.os.kill(pid, 0)
     except OSError:
         return False
-    return True
+    try:   # killed but not yet reaped (a zombie) counts as stopped
+        with open(f"/proc/{pid}/stat") as stat:
+            return stat.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return True
 
 
 def test_a_timeout_stops_grandchildren_that_hold_the_output_pipe(tmp_path):
