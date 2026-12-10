@@ -4,6 +4,9 @@
   <li>
     {% if choice.problem %}
     <span class="muted">{{ choice.label }}: {{ choice.problem }}</span>
+    {% elif choice.key == "android:wrapper" %}
+    <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/android/wrapper"
+            hx-target="#play-status" hx-swap="innerHTML" hx-disabled-elt="this">{{ choice.label }}</button>
     {% elif choice.url %}
     <a href="{{ choice.url }}" target="_blank" rel="noopener">{{ choice.label }}</a>
     {% else %}

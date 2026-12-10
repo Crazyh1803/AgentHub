@@ -1655,7 +1655,19 @@ wrapper comes first) also gets **Build debug APK** and **Build signed AAB**,
 while the `android_build` tool is loaded (`_play_choices()` in `app/main.py`;
 delete the tool and they go). A Gradle project without its wrapper
 (`gradlew.bat`, `gradlew` off Windows) shows both with the reason
-(`launch.wrapper_problem()`) instead of a button. They are not started
+(`launch.wrapper_problem()`) instead of a button. *(T1, Dan 2026-12-10)* It also gets
+**Add Gradle wrapper (free, no agent)** (`launch.ADD_WRAPPER`): `POST
+/projects/{id}/android/wrapper` copies the standard wrapper from
+`app/tools/templates/gradle-wrapper/` into that folder
+(`android_build.add_wrapper()`: never over a file, never through a symlink or
+junction, never outside the project, launchers last so a cut-short copy is
+still offered; a wrapper counts only with its `gradle/wrapper/gradle-wrapper.jar`;
+each file staged under a unique name and linked in, so a cut-short copy never
+sits at the real name; Gradle version by `gradle_for()`: 8.14.3 for Android
+Gradle plugin 8 or older, else the tool's optional `gradle_version:`, default
+9.6.0; ready means launcher, jar and `gradle-wrapper.properties`), only while the menu offers it and nothing runs in the project, then the
+page reloads with the builds ready. Plan for Android/Windows targets:
+`.ai/plans/build-targets.md`. They are not started
 detached: `launch.build_task()` turns the key into a task form (agent
 `android_build`, description `kind=debug|aab` and `dir=<android_dir()>`,
 `android` or `.`, and the version box reads and writes that folder's

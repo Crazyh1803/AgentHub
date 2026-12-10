@@ -29,6 +29,7 @@ import yaml
 BUILD_DIR = "build"
 MAX_BUILDS = 10
 ANDROID_DIR = "android"
+ADD_WRAPPER = "android:wrapper"     # T1: the hub adds the Gradle wrapper itself (free)
 ANDROID_BUILDS = {      # menu key: (the tool's kind=, label)
     "android:debug": ("debug", "Build debug APK"),
     "android:aab": ("aab", "Build signed AAB"),
@@ -83,6 +84,8 @@ def choices(folder: Path, project_uid: str, godot: str | None,
     gradle_dir = android_dir(folder) if android_tool else None
     if gradle_dir is not None:
         missing = wrapper_problem(folder, gradle_dir)
+        if missing:
+            found.append(Choice(ADD_WRAPPER, "Add Gradle wrapper (free, no agent)"))
         found.append(Choice("android:debug", ANDROID_BUILDS["android:debug"][1], problem=missing))
         found.append(Choice("android:aab", ANDROID_BUILDS["android:aab"][1], problem=missing or aab_problem))
     return found
@@ -90,6 +93,8 @@ def choices(folder: Path, project_uid: str, godot: str | None,
 
 WRAPPER = "gradlew.bat" if os.name == "nt" else "gradlew"
 ROOT_DIR = "."
+WRAPPER_JAR = "gradle/wrapper/gradle-wrapper.jar"   # without it the launcher can't start Gradle
+WRAPPER_PROPERTIES = "gradle/wrapper/gradle-wrapper.properties"   # which Gradle to fetch
 
 
 def has_android(folder: Path) -> bool:
@@ -134,15 +139,15 @@ def _android_gradle(base: Path) -> bool:
 def wrapper_problem(folder: Path, gradle_dir: str) -> str:
     """Why the app can't be built yet ("" if it can): a Gradle project with no wrapper.
     (A Flutter app builds with flutter, not a wrapper.)"""
-    if is_flutter(folder) or (folder / gradle_dir / WRAPPER).is_file():
+    base = folder / gradle_dir
+    if is_flutter(folder) or all((base / rel).is_file() for rel in (WRAPPER, WRAPPER_JAR, WRAPPER_PROPERTIES)):
         return ""
     where = "at the top of the project" if gradle_dir == ROOT_DIR else f"in {gradle_dir}/"
-    return (f"No Gradle wrapper ({WRAPPER}) {where}: add gradlew, gradlew.bat and "
-            "gradle/wrapper/ (Android Studio makes them, or copy them from another Android project)")
+    return f"No Gradle wrapper ({WRAPPER}) {where} yet: press Add Gradle wrapper first"
 
 
 def is_build(key: str) -> bool:
-    """An Android build: shown in the Build menu, not the Play menu."""
+    """An Android build or the Add Gradle wrapper item: the Build menu, not Play."""
     return key.startswith("android:")
 
 
