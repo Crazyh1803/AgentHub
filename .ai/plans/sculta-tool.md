@@ -40,9 +40,12 @@ change: the hub runs it as a program (Node + Sculta's WASM), never imports it.
       `sculta.cmd` is found by `shutil.which`; `check: sculta --version`).
       The hub installer has no npm method (comfy_models, ollama_pull,
       venv_pip, git_pinned, winget), so a catalog entry waits for SC6.
-- [ ] SC2. `app/tools/sculta.py` (Tool subclass) + `tests/test_sculta.py`:
-      commands per file, parameter lines, output paths per type, failure
-      messages; one real-run test skipped when `sculta` is missing.
+- [x] SC2. `app/tools/sculta.py` (Tool subclass) + `tests/test_sculta.py`
+      (23 tests, 2 run the real Sculta and skip without it). Overrides
+      replace the script's own `name = value` line (or are added at the
+      top), since a prepended line would be overwritten by the script.
+      Format chooses the folder (`glb`/`obj` -> assets/models, `stl`/`3mf`/
+      `step` -> stl/), so no per-type setting was needed.
 - [ ] SC3. Wire it in: `sculta` in `types/game.yaml` and
       `types/3d-print.yaml`; `planner.yaml` capability `3d_model:
       [model3d, sculta, blender_make]` and a rule (words: exact-size part,

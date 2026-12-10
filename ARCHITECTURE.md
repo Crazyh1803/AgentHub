@@ -107,6 +107,7 @@ agent-hub/
       __init__.py    # finds every Tool subclass here; reads can_drive
       base.py        # the Tool interface + name=value parameter parsing
       openscad.py    # (v0.3 step 3) scad/*.scad -> stl/<name>.stl + .png
+      sculta.py      # (2026-12-10, SC2) sculta/*.sculta -> exact-size GLB/STL + preview PNG
       stl_preview.py # (v0.3 step 3) draws a PNG from an STL, no GPU; not a Tool
       creality_print.py # (v0.3 step 4) slicer: stl/*.stl -> gcode/<name>.gcode
       blender.py     # (v0.3 step 7) .blend -> scene info, preview PNG, GLB
@@ -953,6 +954,27 @@ taking the one-heavy-job lock. Their Blender halves live in
   (concept image → model3d → mesh_finish, then sprites) when those tools
   are there, and `planner.yaml` has rules for 3D models, directional
   sprites and placeholder models.
+
+### Exact-size parts with Sculta *(2026-12-10, SC2; plan `.ai/plans/sculta-tool.md`)*
+
+`app/tools/sculta.py` runs Sculta (npm `sculta-3d`, pinned 0.4.6; Node and
+a WASM engine with no imports, no GPU) on each `sculta/<name>.sculta`, or
+the one named by `file=`: `sculta eval --strict --out ... --render ...`.
+
+- **Outputs:** `format=glb` (default) or `obj` to `assets/models/`, preview
+  in `assets/previews/` (where `blender_make` writes, so `mesh_finish` and
+  `sprites` take it next); `stl`, `3mf` or `step` to `stl/`, preview beside
+  it (the openscad layout the slicer reads). `unit=` and `scene=true` pass
+  through.
+- **Overrides:** every other `name=value` (a number or `"text"`) replaces
+  the script's own top-level `name = value` line, or is added at the top,
+  like openscad's `-D`. Such a run uses an edited copy in `.sculta-run/`,
+  removed afterwards; the project's script is never changed.
+- **Failures:** a script error (exit 1) or a solid that isn't watertight
+  (exit 3, from `--strict`) fails the run with Sculta's own message. The log
+  keeps Sculta's one line per part (size, watertight, genus, volume).
+- No heavy-job lock: a run takes milliseconds and ~10 MB. Agents may drive
+  it over MCP (`can_drive`): unlike `blender_script` it can't run other code.
 
 ### Speed/quality setting *(v0.4 step 6b)*
 
