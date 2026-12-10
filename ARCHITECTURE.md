@@ -57,7 +57,8 @@ agent-hub/
     autoclose.py     # (added) stops the server when the last hub page is closed
     desktop.py       # (added) the hub in a pywebview window; checks the port first
     instance.py      # (added) who this hub is (/hub/instance) and stopping it (/hub/quit)
-    procs.py         # (added) NO_WINDOW: console programs start without a window
+    procs.py         # (added) NO_WINDOW: console programs start without a window;
+                     #   ProcessTree: a timeout stops the child and all it started
     router.py        # reads routing.yaml, picks the agent for a task
     limits.py        # (added, v0.4) agents resting after an "out of usage" reply; in memory
     state.py         # (added, v0.4) STATE.md: the template and the hub's Recent runs section
@@ -389,6 +390,13 @@ class RunResult:
 - `run()` never raises for a missing CLI or a timeout: it returns exit code
   127 (not found) or 124 (timed out) with the reason in `stderr`. On a
   timeout the output and log the CLI wrote before it was stopped are kept.
+  A timeout stops the whole process tree, not just the CLI: on Windows the
+  child runs in a Job Object (`ProcessTree` in `app/procs.py`), elsewhere in
+  its own process group. Grandchildren (npm, gradlew's java, an agent's
+  tools) would otherwise hold the output pipes open and keep the run busy
+  forever. The pipes are read until the deadline, then for a few seconds
+  more after the stop. A run that ends normally leaves what it started
+  running (a server it started on purpose, such as ollama).
 - The time limit is `run_timeout_minutes` in the agent's `capabilities.yaml`
   entry, default 30. The hub sets it on a copy of the adapter for each run
   (`run_timeout_s()` in `app/adapters/__init__.py`), so the interface stays

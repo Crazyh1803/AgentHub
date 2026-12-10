@@ -3,6 +3,7 @@ import json
 neither claude nor codex installed and spend no quota."""
 
 import sys
+import time
 from types import SimpleNamespace
 
 from app.adapters import check_health, load_adapters, run_timeout_s
@@ -69,25 +70,17 @@ def test_run_reports_a_missing_cli_instead_of_raising(tmp_path):
 
 
 def test_run_command_only_passes_env_when_supplied(monkeypatch, tmp_path):
-    calls = []
-
-    def fake_run(args, **kwargs):
-        calls.append(kwargs)
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
+    show = "import os; print(*(os.environ.get(k, '-') for k in ('HUB_INHERITED', 'HUB_OVERRIDE', 'HUB_CHILD_ONLY')))"
     monkeypatch.setenv("HUB_INHERITED", "inherited")
     monkeypatch.setenv("HUB_OVERRIDE", "parent")
     monkeypatch.delenv("HUB_CHILD_ONLY", raising=False)
-    monkeypatch.setattr(base.subprocess, "run", fake_run)
 
-    base.run_command("fake", sys.executable, [], tmp_path, 1, env=None)
-    base.run_command("fake", sys.executable, [], tmp_path, 1,
-                     env={"HUB_OVERRIDE": "child", "HUB_CHILD_ONLY": "new"})
+    plain = base.run_command("fake", sys.executable, ["-c", show], tmp_path, 30, env=None)
+    changed = base.run_command("fake", sys.executable, ["-c", show], tmp_path, 30,
+                               env={"HUB_OVERRIDE": "child", "HUB_CHILD_ONLY": "new"})
 
-    assert "env" not in calls[0]
-    assert calls[1]["env"]["HUB_INHERITED"] == "inherited"
-    assert calls[1]["env"]["HUB_OVERRIDE"] == "child"
-    assert calls[1]["env"]["HUB_CHILD_ONLY"] == "new"
+    assert plain.stdout.split() == ["inherited", "parent", "-"]
+    assert changed.stdout.split() == ["inherited", "child", "new"]
     assert base.os.environ["HUB_OVERRIDE"] == "parent"
     assert "HUB_CHILD_ONLY" not in base.os.environ
 
@@ -100,6 +93,40 @@ def test_run_stops_at_the_timeout(tmp_path):
     assert result.exit_code == EXIT_TIMED_OUT
     assert "Timed out" in result.stderr
     assert result.duration_s < 20
+
+
+# A child that starts a grandchild sharing its stdout, says the grandchild's
+# pid, then (unless told to quit) sleeps too. The grandchild holds the pipe.
+TREE = (
+    "import subprocess, sys, time\n"
+    "kid = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+    "print(kid.pid, flush=True)\n"
+    "if sys.argv[1] == 'stay': time.sleep(120)\n"
+)
+
+
+def _alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        import subprocess
+        listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True,
+                                text=True, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        return str(pid) in listed.split()
+    try:
+        base.os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def test_a_timeout_stops_grandchildren_that_hold_the_output_pipe(tmp_path):
+    for mode in ("stay", "quit"):   # the child still running, or gone with the pipe held
+        begun = time.monotonic()
+        result = base.run_command("fake", sys.executable, ["-c", TREE, mode], tmp_path, 2)
+        assert result.exit_code == EXIT_TIMED_OUT, mode
+        assert time.monotonic() - begun < 15, mode
+        assert "Timed out" in result.stderr
+        grandchild = int(result.stdout.split()[0])   # output before the stop is kept
+        assert not _alive(grandchild), mode
 
 
 def test_a_timed_out_run_keeps_what_the_cli_wrote_before_it_was_stopped(tmp_path):
