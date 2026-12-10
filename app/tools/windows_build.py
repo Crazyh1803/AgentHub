@@ -1,10 +1,11 @@
 """Build a Windows app with the project's own packager (T2, Dan 2026-12-10).
 
 What runs depends on the project, found by kind_of():
-- electron: an Electron app (electron in package.json) runs its own build
-  script (npm run build:win, dist:win, dist or build, the first it has), else
-  the project's node_modules/.bin/electron-builder --win; the app is looked
-  for in dist/ (or electron-builder.yml's directories: output:).
+- electron: an Electron app (electron in package.json) runs its own Windows
+  script (npm run build:win or dist:win), else the project's
+  node_modules/.bin/electron-builder --win, else its dist or build script;
+  the app is looked for in dist/ (or electron-builder.yml's directories:
+  output:). A run that makes no Windows app fails.
 - flutter: a Flutter app with a windows/ folder runs flutter build windows.
 - godot: a Godot game with a "Windows Desktop" preset in export_presets.cfg
   runs godot --headless --export-release with that preset's export_path.
@@ -23,6 +24,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yaml
+
 from app.adapters.base import RunResult, make_result, run_command
 from app.settings import ROOT
 from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, parse_params
@@ -32,8 +35,8 @@ GODOT_PLATFORM = "Windows Desktop"
 EXE = (".exe", ".msi", ".appx", ".zip")
 _PRESET = re.compile(r"^\[preset\.\d+\]\s*$(.*?)(?=^\[preset\.\d+\]\s*$|\Z)", re.M | re.S)
 _FIELD = re.compile(r'^(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*$', re.M)
-SCRIPTS = ("build:win", "dist:win", "dist", "build")     # an Electron app's own build, in this order
-_OUTPUT = re.compile(r"^\s*output:\s*['\"]?([^'\"#\s]+)", re.M)
+WINDOWS_SCRIPTS = ("build:win", "dist:win")     # an Electron app's own Windows build: first
+OTHER_SCRIPTS = ("dist", "build")                # after electron-builder: may build only the web part
 
 
 @dataclass
@@ -42,7 +45,7 @@ class Build:
     program: str
     args: list[str]
     outputs: Path          # where to look for what it made
-    pattern: str
+    patterns: tuple[str, ...]     # globs under outputs, no deeper
 
 
 def kind_of(folder: Path) -> str | None:
@@ -97,16 +100,20 @@ class WindowsBuild(Tool):
             result = make_result(self.name, started, EXIT_BAD_INPUT, "", str(exc))
             result.command = f"{self.name} (not run: bad input)"
             return result
-        before = started.timestamp()
         build.outputs.mkdir(parents=True, exist_ok=True)     # Godot won't make its export folder
+        before = _snapshot(build)
         result = run_command(self.name, build.program, build.args, workdir.resolve(), self.run_timeout_s)
         result.command = subprocess.list2cmdline([build.program, *build.args])
         if result.exit_code == 0:
-            made = _newest(build.outputs, build.pattern, before)
-            note = (f"Made {made.relative_to(workdir.resolve()).as_posix()}" if made is not None else
-                    f"The build finished but no new {build.pattern} was found in "
-                    f"{build.outputs.relative_to(workdir.resolve()).as_posix() or '.'}")
-            result.stdout = "\n".join(filter(None, [result.stdout.rstrip(), note]))
+            made = _newest(build, before)
+            where = build.outputs.relative_to(workdir.resolve()).as_posix() or "."
+            if made is not None:
+                result.stdout = "\n".join(filter(None, [
+                    result.stdout.rstrip(), f"Made {made.relative_to(workdir.resolve()).as_posix()}"]))
+            else:                     # e.g. a build script that made only the web part
+                result.exit_code = 1
+                result.stderr = "\n".join(filter(None, [
+                    result.stderr.rstrip(), f"The build finished but made no new Windows app in {where}"]))
         return result
 
     def _plan(self, kind: str, project: Path) -> Build:
@@ -118,19 +125,21 @@ class WindowsBuild(Tool):
                 raise ParamError("The project's packages aren't installed: run npm install in the "
                                  "project folder first")
             outputs = _inside(project, _electron_output(project))
+            found = ("*.exe", "*.msi", "*.appx", "*.zip", "*/*.exe")     # installer, or win-unpacked/App.exe
             scripts = package.get("scripts") if isinstance(package.get("scripts"), dict) else {}
-            script = next((name for name in SCRIPTS if isinstance(scripts.get(name), str)), None)
-            if script is not None:
-                npm = shutil.which("npm")
-                if npm is None:
-                    raise ParamError("npm was not found: install Node.js")
-                return Build(kind, npm, ["run", script], outputs, "*")
             builder = project / "node_modules" / ".bin" / ("electron-builder.cmd" if os.name == "nt"
                                                            else "electron-builder")
-            if not builder.is_file():
+            script = next((n for n in WINDOWS_SCRIPTS if isinstance(scripts.get(n), str)), None)
+            if script is None and builder.is_file():
+                return Build(kind, str(builder), ["--win", "--publish", "never"], outputs, found)
+            script = script or next((n for n in OTHER_SCRIPTS if isinstance(scripts.get(n), str)), None)
+            if script is None:
                 raise ParamError("No build script (build:win, dist or build) and no electron-builder "
                                  "in the project: add one, then npm install")
-            return Build(kind, str(builder), ["--win", "--publish", "never"], outputs, "*")
+            npm = shutil.which("npm")
+            if npm is None:
+                raise ParamError("npm was not found: install Node.js")
+            return Build(kind, npm, ["run", script], outputs, found)
         if kind == "flutter":
             if not (_is_flutter(project) and (project / "windows").is_dir()):
                 raise ParamError("No windows/ folder: this Flutter app isn't set up for Windows yet")
@@ -139,7 +148,7 @@ class WindowsBuild(Tool):
                 raise ParamError(f"Flutter was not found ({self.flutter}): set flutter: in the tool's "
                                  "capabilities.yaml entry or put flutter on PATH")
             return Build(kind, program, ["build", "windows", "--release"],
-                         project / "build" / "windows", "*.exe")
+                         project / "build" / "windows" / "x64" / "runner" / "Release", ("*.exe",))
         if kind == "godot":
             preset = _godot_preset(project)
             if preset is None:
@@ -153,7 +162,7 @@ class WindowsBuild(Tool):
             if program is None:
                 raise ParamError("Godot was not found: set godot.executable in config/capabilities.yaml")
             return Build(kind, program, ["--headless", "--path", str(project), "--export-release", name,
-                                         str(target)], target.parent, target.name)
+                                         str(target)], target.parent, (target.name,))
         raise ParamError(f"kind must be one of {', '.join(KINDS)}")
 
     def _godot(self) -> str | None:
@@ -189,15 +198,25 @@ def _electron(package: dict) -> bool:
 
 
 def _electron_output(folder: Path) -> str:
-    """electron-builder's output folder: directories: output: in its yml, else dist."""
+    """electron-builder's output folder: directories.output in its yml, else
+    package.json's build.directories.output, else dist."""
     for name in ("electron-builder.yml", "electron-builder.yaml"):
-        try:
-            found = _OUTPUT.search((folder / name).read_text(encoding="utf-8"))
-        except OSError:
+        path = folder / name
+        if not path.is_file():
             continue
-        if found:
-            return found.group(1)
-    return "dist"
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError) as exc:
+            raise ParamError(f"{name} can't be read: {type(exc).__name__}") from None
+        return _output_of(data) or "dist"
+    package = _package(folder) or {}
+    return _output_of(package.get("build")) or "dist"
+
+
+def _output_of(config) -> str:
+    directories = config.get("directories") if isinstance(config, dict) else None
+    output = directories.get("output") if isinstance(directories, dict) else None
+    return output.strip() if isinstance(output, str) and output.strip() else ""
 
 
 def _is_flutter(folder: Path) -> bool:
@@ -229,11 +248,26 @@ def _inside(project: Path, rel: str) -> Path:
     return target
 
 
-def _newest(folder: Path, pattern: str, since: float) -> Path | None:
-    """The newest Windows app file made since the build started."""
-    try:
-        found = [p for p in folder.rglob(pattern)
-                 if p.is_file() and p.suffix.lower() in EXE and p.stat().st_mtime >= since - 1]
-    except OSError:
-        return None
-    return max(found, key=lambda p: p.stat().st_mtime, default=None)
+def _files(build: Build) -> dict[Path, tuple[int, int]]:
+    """The Windows app files where this packager puts them: path -> (mtime, size)."""
+    found = {}
+    for pattern in build.patterns:
+        try:
+            for path in build.outputs.glob(pattern):
+                if path.is_file() and path.suffix.lower() in EXE:
+                    stat = path.stat()
+                    found[path] = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            continue
+    return found
+
+
+def _snapshot(build: Build) -> dict[Path, tuple[int, int]]:
+    return _files(build)
+
+
+def _newest(build: Build, before: dict[Path, tuple[int, int]]) -> Path | None:
+    """The newest app file that is new or changed since the snapshot."""
+    after = _files(build)
+    changed = [path for path, seen in after.items() if before.get(path) != seen]
+    return max(changed, key=lambda path: after[path][0], default=None)

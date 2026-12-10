@@ -55,9 +55,9 @@ def test_what_kind_of_windows_build_a_project_has(tmp_path):
         "electron", "godot", "flutter", None, None]
 
 
-def test_an_electron_app_runs_its_own_build_script_first(tmp_path, runner, monkeypatch):
+def test_an_electron_app_runs_its_own_windows_script_first(tmp_path, runner, monkeypatch):
     monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
-    _electron(tmp_path, scripts={"start": "electron .", "dist": "electron-builder", "build": "x"})
+    _electron(tmp_path, scripts={"start": "electron .", "dist:win": "electron-builder --win", "build": "x"})
     tool = WindowsBuild()
     assert tool.problem(tmp_path) == ""
     (tmp_path / "dist").mkdir()
@@ -68,17 +68,53 @@ def test_an_electron_app_runs_its_own_build_script_first(tmp_path, runner, monke
     runner.side_effect = made
     result = tool.run("", tmp_path)
     program, args = runner.call_args.args[1:3]
-    assert (program, args) == ("C:/node/npm.cmd", ["run", "dist"])
+    assert (program, args) == ("C:/node/npm.cmd", ["run", "dist:win"])
     assert result.exit_code == 0 and "Made dist/App Setup 1.0.exe" in result.stdout
 
 
-def test_without_a_script_electron_builder_runs_and_a_missing_output_is_said(tmp_path, runner):
-    _electron(tmp_path)
-    (tmp_path / "electron-builder.yml").write_text("directories:\n  output: release\n", encoding="utf-8")
+def test_electron_builder_beats_a_generic_build_script_and_no_app_is_a_failure(tmp_path, runner):
+    _electron(tmp_path, scripts={"build": "vite build"})
+    (tmp_path / "electron-builder.yml").write_text('directories:\n  output: "Windows Releases"\n',
+                                                   encoding="utf-8")
     result = WindowsBuild().run("", tmp_path)
     program, args = runner.call_args.args[1:3]
     assert program.endswith(BUILDER) and args == ["--win", "--publish", "never"]
-    assert "no new * was found in release" in result.stdout
+    assert result.exit_code == 1
+    assert "made no new Windows app in Windows Releases" in result.stderr
+
+
+def test_a_generic_build_script_that_makes_no_app_fails(tmp_path, runner, monkeypatch):
+    monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
+    _electron(tmp_path, scripts={"build": "vite build"}, builder=False)
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "old.exe").write_bytes(b"MZ")          # from an earlier build: not counted
+    result = WindowsBuild().run("", tmp_path)
+    assert runner.call_args.args[2] == ["run", "build"]
+    assert result.exit_code == 1 and "Made" not in result.stdout
+
+
+def test_an_unreadable_builder_config_is_a_menu_problem(tmp_path):
+    _electron(tmp_path)
+    (tmp_path / "electron-builder.yml").write_bytes(b"directories:\n  output: \xff\xfe\n")
+    assert "electron-builder.yml can't be read" in WindowsBuild().problem(tmp_path)
+
+
+def test_a_flutter_build_reports_the_runner_exe_not_a_helper(tmp_path, runner, monkeypatch):
+    (tmp_path / "windows").mkdir()
+    (tmp_path / "pubspec.yaml").write_text("name: f\nflutter:\n", encoding="utf-8")
+    monkeypatch.setattr(windows_build.shutil, "which", lambda name: "C:/flutter/bin/flutter.bat")
+
+    def made(*args, **kwargs):
+        release = tmp_path / "build" / "windows" / "x64" / "runner" / "Release"
+        (release / "f.exe").write_bytes(b"MZ")
+        probe = tmp_path / "build" / "windows" / "x64" / "CMakeFiles" / "3.29" / "CompilerIdC"
+        probe.mkdir(parents=True)
+        (probe / "CompilerIdC.exe").write_bytes(b"MZ")
+        return runner.return_value
+    runner.side_effect = made
+    result = WindowsBuild().run("", tmp_path)
+    assert runner.call_args.args[2] == ["build", "windows", "--release"]
+    assert "Made build/windows/x64/runner/Release/f.exe" in result.stdout
 
 
 def test_an_electron_app_that_is_not_installed_says_so_and_runs_nothing(tmp_path, runner):
