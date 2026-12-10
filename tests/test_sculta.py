@@ -113,3 +113,48 @@ def test_real_sculta_fails_a_script_error_with_its_message(project):
 
     assert result.exit_code != 0
     assert "nonsense" in (result.stdout + result.stderr)
+
+
+class Guided(Sculta):
+    def __init__(self, text):
+        self.text = text
+
+    def guide(self):
+        return self.text
+
+
+def test_a_guide_goes_to_tasks_that_name_the_tool_as_a_word():
+    from app.tools import tool_guides
+    tools = {"sculta": Guided("SPEC"), "openscad": Sculta(), "blender": Guided(None)}
+    names = ["sculta", "openscad", "blender"]
+
+    assert tool_guides(tools, names, "Write sculta/shelf.sculta") == {"sculta": "SPEC"}
+    assert tool_guides(tools, names, "Model it with Sculta, 400 mm wide") == {"sculta": "SPEC"}
+    assert tool_guides(tools, names, "A sculptural vase") == {}
+    assert tool_guides(tools, ["openscad"], "Write sculta/shelf.sculta") == {}   # not the type's tool
+    assert tool_guides(tools, names, "Open it in blender") == {}                  # no guide
+    assert tool_guides(tools, None, "sculta") == {}
+
+
+def test_the_guide_is_found_in_npms_windows_and_unix_layouts(tmp_path, monkeypatch):
+    from app.tools import sculta as module
+    windows = tmp_path / "win"
+    (windows / "node_modules" / "sculta-3d").mkdir(parents=True)
+    (windows / "node_modules" / "sculta-3d" / "SKILL.md").write_text("# Sculta\n", encoding="utf-8")
+    unix = tmp_path / "unix"
+    (unix / "bin").mkdir(parents=True)
+    (unix / "lib" / "node_modules" / "sculta-3d").mkdir(parents=True)
+    (unix / "lib" / "node_modules" / "sculta-3d" / "SKILL.md").write_text("# Sculta\n", encoding="utf-8")
+
+    for launcher in (windows / "sculta.cmd", unix / "bin" / "sculta"):
+        launcher.write_text("", encoding="utf-8")
+        monkeypatch.setattr(module.shutil, "which", lambda name, found=launcher: str(found))
+        assert Sculta().guide() == "# Sculta"
+
+    monkeypatch.setattr(module.shutil, "which", lambda name: None)
+    assert Sculta().guide() is None
+
+
+def test_real_sculta_has_its_guide():
+    guide = _real_sculta().guide()
+    assert guide and "sculta" in guide.lower()

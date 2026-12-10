@@ -10,6 +10,7 @@ only when its entry says `can_drive: [hub, ...]` (see ARCHITECTURE.md,
 
 import importlib
 import pkgutil
+import re
 import sys
 from pathlib import Path
 
@@ -81,6 +82,21 @@ def timeout_s(name: str, capabilities_file: Path) -> float:
     if isinstance(minutes, (int, float)) and not isinstance(minutes, bool) and minutes > 0:
         return float(minutes) * 60
     return DEFAULT_TIMEOUT_S
+
+
+def tool_guides(tools: dict[str, Tool], names, text: str) -> dict[str, str]:
+    """name -> guide for the tools in `names` (the project type's) that the
+    task text names as a word (`sculta`, `sculta/part.sculta`) and that have
+    a guide (Tool.guide). The packer puts them in the brief."""
+    guides = {}
+    for name in names or ():
+        tool = tools.get(name)
+        if tool is None or not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text, re.I):
+            continue
+        guide = tool.guide()
+        if guide:
+            guides[name] = guide
+    return guides
 
 
 def help_text(tool: Tool) -> str:

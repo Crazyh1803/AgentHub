@@ -80,7 +80,7 @@ from app.runs import (
 from app.usage import read_usage, write_usage
 from app.settings import (ROOT, SETTINGS_FILE, clean_hub_url, ensure_folders, load_settings,
                           save_close_with_browser, save_hub_url, save_theme)
-from app.tools import can_drive, check_tools, help_text, load_tools, reload_recipes, timeout_s
+from app.tools import can_drive, check_tools, help_text, load_tools, reload_recipes, timeout_s, tool_guides
 from app.tools.base import ParamError, parse_params
 
 WEB_DIR = ROOT / "web"
@@ -2564,6 +2564,8 @@ def _plan_task(conn, project, form: dict) -> dict:
         thread_for(conn, followed["id"], THREAD_RUNS) if followed is not None else (),
         adapters[route.agent].output_rules or OUTPUT_RULES,
         project_type.get("checklist") if route.agent != "ollama" else (),     # Ollama only writes text
+        tool_guides(tools, project_type.get("tools"), f"{form['title']}\n{form['description']}")
+        if route.agent != "ollama" else None,
     )
     return plan | {"brief": brief, "model": model, "model_notes": notes}
 
@@ -3249,10 +3251,12 @@ def _prepare_step(project, step: dict, plan: dict):
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
     with closing(connect(settings.db_path)) as conn:     # the plan's last runs: what came just before
         thread = thread_for(conn, plan["last_run_id"], PLAN_THREAD_RUNS) if plan.get("last_run_id") else []
+    project_type = load_types(TYPES_DIR).get(project["type"], {})
     brief = build_brief(step["title"], text, folder, assets,
                         budget_for(route.agent, CAPABILITIES_FILE), thread,
                         adapters[route.agent].output_rules or OUTPUT_RULES,
-                        load_types(TYPES_DIR).get(project["type"], {}).get("checklist"))
+                        project_type.get("checklist"),
+                        tool_guides(tools, project_type.get("tools"), f"{step['title']}\n{text}"))
     adapter = copy.copy(adapters[route.agent])
     adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
     adapter.model = model

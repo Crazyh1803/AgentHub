@@ -108,6 +108,11 @@ class Tool:
         """True if the program is found and its check (--version) passes."""
         return check_command(self.executable, self.check_args, self.check_timeout_s)
 
+    def guide(self) -> str | None:
+        """How an agent writes this tool's input files, for a brief whose task
+        names the tool (app.tools.tool_guides). None: the tool has no guide."""
+        return None
+
     def run(self, text: str, workdir: Path) -> RunResult:
         """Read the parameters from text, run each command, wait."""
         started = datetime.now(timezone.utc)

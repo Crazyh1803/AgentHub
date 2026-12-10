@@ -83,6 +83,16 @@ class Sculta(Tool):
             planned.append(([*args, script], edited))
         return planned
 
+    def guide(self) -> str | None:
+        """Sculta's own agent guide (SKILL.md: syntax, recipes, pitfalls), read
+        from the installed npm package so it matches that version. It is
+        GPL-3.0, so the hub reads it in place and never keeps a copy."""
+        path = guide_path(self.executable)
+        try:
+            return path.read_text(encoding="utf-8").strip() if path else None
+        except OSError:
+            return None
+
     def run(self, text: str, workdir: Path) -> RunResult:
         """Make the output folders and any edited copies, run, then remove
         the copies."""
@@ -101,6 +111,21 @@ class Sculta(Tool):
             return super().run(text, workdir)
         finally:
             shutil.rmtree(workdir / RUN_DIR, ignore_errors=True)
+
+
+def guide_path(executable: str) -> Path | None:
+    """SKILL.md of the installed sculta-3d package. npm puts the `sculta`
+    launcher beside node_modules/ on Windows, and in bin/ beside lib/ elsewhere."""
+    found = shutil.which(executable)
+    if found is None:
+        return None
+    here = Path(found).resolve().parent
+    for package in (here / "node_modules" / "sculta-3d",
+                    here.parent / "lib" / "node_modules" / "sculta-3d",
+                    here.parent):     # a launcher inside the package's own bin/
+        if (package / "SKILL.md").is_file():
+            return package / "SKILL.md"
+    return None
 
 
 def script_value(name: str, value: str) -> str:

@@ -2,8 +2,8 @@
 
 Sections, in order (see ARCHITECTURE.md, "Context packer"):
 task, earlier runs in the thread (follow-ups and plan steps), project
-summary, project state (STATE.md), recent decisions, named files, the
-project type's checklist, output rules.
+summary, project state (STATE.md), recent decisions, named files, guides
+for the tools the task names, the project type's checklist, output rules.
 """
 
 import re
@@ -84,6 +84,7 @@ def build_brief(
     thread: Sequence[Mapping] = (),
     output_rules: str = OUTPUT_RULES,
     checklist: Sequence[str] | str | None = (),
+    guides: Mapping[str, str] | None = None,
 ) -> Brief:
     """Pack the brief. `assets` are the project's asset index rows; `thread`
     is the earlier runs a follow-up continues, oldest first (runs.thread_for).
@@ -91,7 +92,9 @@ def build_brief(
     Over budget, cut file contents (largest first, replaced by their index
     entry), then the reports of earlier runs (oldest first, never the latest),
     then STATE.md down to 1,500 characters, then decisions down to 5 lines.
-    `checklist` is the project type's `checklist:` list. The task, the
+    `checklist` is the project type's `checklist:` list. `guides` is tool
+    name -> how to write its input (app.tools.tool_guides); last of all, the
+    largest guide is left out, with a line saying so. The task, the
     checklist and the output rules are never cut, so a brief can still end
     up over budget.
     """
@@ -105,6 +108,8 @@ def build_brief(
     contents = {path: text for path, text in contents.items() if text is not None}
 
     with_report = [step["run_id"] for step in thread]
+    guides = dict(guides or {})
+    dropped: list[str] = []
 
     def render(decision_lines: int) -> str:
         files = [
@@ -112,8 +117,11 @@ def build_brief(
             for a in named
         ]
         earlier = [_thread_step(step, step["run_id"] in with_report) for step in thread]
+        tool_guides = [f"### {name}\n{text.strip()}" for name, text in guides.items()]
+        tool_guides += [f"### {name}\nLeft out to fit the brief. Ask the tool itself for its guide."
+                        for name in dropped]
         return _render(title, description, earlier, summary, decisions[:decision_lines], files,
-                       output_rules, _cut(project_state, state_chars), checklist)
+                       output_rules, _cut(project_state, state_chars), checklist, tool_guides)
 
     cuts = []
     text = render(DECISION_LINES)
@@ -133,12 +141,20 @@ def build_brief(
     if len(text) > budget and len(decisions) > DECISION_LINES_WHEN_CUT:
         cuts.append(f"decisions cut to the first {DECISION_LINES_WHEN_CUT} lines")
         text = render(DECISION_LINES_WHEN_CUT)
+    decision_lines = DECISION_LINES_WHEN_CUT if any("decisions cut" in c for c in cuts) else DECISION_LINES
+    while len(text) > budget and guides:
+        largest = max(guides, key=lambda name: len(guides[name]))
+        del guides[largest]
+        dropped.append(largest)
+        cuts.append(f"{largest} guide left out")
+        text = render(decision_lines)
     return Brief(text=text, budget=budget, inlined=list(contents), cuts=cuts)
 
 
 def _render(
     title: str, description: str, earlier: list[str], summary: dict, decisions: list[str], files: list[str],
     output_rules: str = OUTPUT_RULES, project_state: str = "", checklist: Sequence[str] = (),
+    tool_guides: Sequence[str] = (),
 ) -> str:
     parts = [f"# Task: {title.strip()}"]
     if description.strip():
@@ -157,6 +173,9 @@ def _render(
     parts.append("## Recent decisions\n" +("\n".join(decisions) or "None recorded yet."))
     if files:
         parts.append("## Files named in the task\n" + "\n\n".join(files))
+    if tool_guides:
+        parts.append("## Tool guides\nHow to write input for the tools this task names.\n\n"
+                     + "\n\n".join(tool_guides))
     if checklist:
         parts.append("## Checklist\n" + CHECKLIST_INTRO + "\n" + "\n".join(f"- {item}" for item in checklist))
     parts.append("## Output rules\n" + output_rules)

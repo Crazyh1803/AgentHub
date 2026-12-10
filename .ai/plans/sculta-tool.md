@@ -53,9 +53,13 @@ change: the hub runs it as a program (Node + Sculta's WASM), never imports it.
       Changed from the plan: no `3d_model` capability entry and no keyword
       rule. Both hand a step straight to a tool, and `sculta` can't run
       until an agent has written the script, so the recipe does it instead.
-- [ ] SC4. Give script-writing agents the language: the pinned
-      `SKILL.md` copied to `config/skills/sculta.md`, added by the packer to
-      a step whose task names a `.sculta` file or the `sculta` tool.
+- [x] SC4. Script-writing agents get the language: `Tool.guide()` (base:
+      None), `Sculta.guide()` reads `SKILL.md` from the installed package,
+      `app.tools.tool_guides()` picks guides for the type's tools the task
+      names, and the packer adds a "Tool guides" section (cut last).
+      Changed from the plan: no copy in `config/skills/`, because SKILL.md
+      is GPL-3.0 and this repo is public; reading it in place also keeps it
+      matched to the installed version.
 - [ ] SC5. `ARCHITECTURE.md` section, `BUILD_PLAN.md` steps ticked,
       `ak-test`, `ak-review`.
 

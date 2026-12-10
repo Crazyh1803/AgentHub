@@ -426,6 +426,12 @@ The brief is plain markdown, under a size budget set per agent:
    to do the checks that apply and say in its report which it did and which it
    couldn't. Agent tasks and agent plan steps get it; Qwen steps don't (they
    only write text). Left out when the type has no checklist.
+   *(added, SC4)* 4a. Tool guides, before the checklist: for each of the
+   project type's tools that the task names as a word (`sculta`,
+   `sculta/part.sculta`) and that has a guide (`Tool.guide()`), how to write
+   its input. `app.tools.tool_guides()` picks them; agent tasks and agent
+   plan steps get them, Qwen doesn't. Over budget, the largest guide is left
+   out last of all (after decisions), with a line saying so.
 5. Output rules: what to change, what not to touch, how to report back
 
 The agent can still explore, but it starts already knowing the project.
@@ -981,6 +987,11 @@ the one named by `file=`: `sculta eval --strict --out ... --render ...`.
   `sprites` for a 2D game (never `mesh_finish`, whose remesh rounds exact
   edges). It has no `planner.yaml` capability or keyword rule: those hand a
   step straight to a tool, and `sculta` needs the agent's script first.
+- **Guide (SC4):** `Sculta.guide()` reads `SKILL.md` (the language, recipes
+  and pitfalls, ~13 KB) from the installed npm package, found next to the
+  `sculta` launcher, so it matches the installed version. It is GPL-3.0, so
+  the hub reads it in place and the repo never holds a copy. The packer adds
+  it to an agent's brief when the task names `sculta` (see Context packer).
 
 ### Speed/quality setting *(v0.4 step 6b)*
 
