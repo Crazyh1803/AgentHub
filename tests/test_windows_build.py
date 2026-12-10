@@ -105,7 +105,8 @@ def test_a_flutter_build_reports_the_runner_exe_not_a_helper(tmp_path, runner, m
     monkeypatch.setattr(windows_build.shutil, "which", lambda name: "C:/flutter/bin/flutter.bat")
 
     def made(*args, **kwargs):
-        release = tmp_path / "build" / "windows" / "x64" / "runner" / "Release"
+        release = tmp_path / "build" / "windows" / "arm64" / "runner" / "Release"     # an ARM64 PC
+        release.mkdir(parents=True)
         (release / "f.exe").write_bytes(b"MZ")
         probe = tmp_path / "build" / "windows" / "x64" / "CMakeFiles" / "3.29" / "CompilerIdC"
         probe.mkdir(parents=True)
@@ -114,7 +115,7 @@ def test_a_flutter_build_reports_the_runner_exe_not_a_helper(tmp_path, runner, m
     runner.side_effect = made
     result = WindowsBuild().run("", tmp_path)
     assert runner.call_args.args[2] == ["build", "windows", "--release"]
-    assert "Made build/windows/x64/runner/Release/f.exe" in result.stdout
+    assert "Made build/windows/arm64/runner/Release/f.exe" in result.stdout
 
 
 def test_an_electron_app_that_is_not_installed_says_so_and_runs_nothing(tmp_path, runner):
@@ -185,3 +186,31 @@ def test_the_launch_route_starts_a_windows_build_run(client, settings, monkeypat
         run = conn.execute("SELECT agent FROM runs").fetchone()
     assert (task["title"], task["description"], run["agent"]) == ("Build Windows app", "kind=electron",
                                                                  "windows_build")
+
+
+def test_a_zipped_web_build_is_not_a_windows_app(tmp_path, runner, monkeypatch):
+    import zipfile
+    monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
+    _electron(tmp_path, scripts={"build": "zip web"}, builder=False)
+    (tmp_path / "dist").mkdir()
+
+    def made(*args, **kwargs):
+        with zipfile.ZipFile(tmp_path / "dist" / "web.zip", "w") as archive:
+            archive.writestr("index.html", "")
+        return runner.return_value
+    runner.side_effect = made
+    assert WindowsBuild().run("", tmp_path).exit_code == 1
+
+
+def test_a_godot_export_with_brackets_in_its_name_is_found(tmp_path, runner):
+    _godot(tmp_path, export_path="build/Game [Demo].exe")
+    tool = WindowsBuild()
+    tool.godot = str(tmp_path / "godot.exe")
+    (tmp_path / "godot.exe").write_bytes(b"")
+
+    def made(*args, **kwargs):
+        (tmp_path / "build" / "Game [Demo].exe").write_bytes(b"MZ")
+        return runner.return_value
+    runner.side_effect = made
+    result = tool.run("", tmp_path)
+    assert result.exit_code == 0 and "Made build/Game [Demo].exe" in result.stdout

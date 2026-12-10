@@ -799,7 +799,7 @@ packager; `kind_of()` picks it and `kind=` can name it:
   looked for in `directories.output` (electron-builder.yml, or package.json's
   `build`), default `dist/`.
 - `flutter` (a Flutter app with `windows/`): `flutter build windows --release`;
-  the app is `build/windows/x64/runner/Release/*.exe`.
+  the app is `build/windows/<x64|arm64>/runner/Release/*.exe`.
 - `godot` (`project.godot` and a "Windows Desktop" preset in
   `export_presets.cfg`): `godot --headless --export-release` to the preset's
   `export_path`, which must stay inside the project. Godot comes from the
@@ -810,7 +810,7 @@ what's missing (None: no Windows build at all; "": ready), and the menu
 shows **Build Windows app** (`launch.WINDOWS_BUILD`) with it; the launch
 route starts it as a `windows_build` tool task (`launch.windows_task()`,
 `kind=<kind_of()>`) like the Android builds. A run reports the newest
-app file there that is new or changed against a snapshot taken before it
+app file there (a `.zip` only with an `.exe` inside) that is new or changed against a snapshot taken before it
 started; a build that exits 0 but makes none fails (e.g. a script that built
 only the web part). Making a project a
 Windows app is an agent's job (plan step T4).

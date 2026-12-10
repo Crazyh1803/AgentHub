@@ -15,11 +15,13 @@ downloaded here: a project that isn't set up says what's missing
 (problem()), and making it a Windows app is an agent's job (plan T4).
 """
 
+import glob
 import json
 import os
 import re
 import shutil
 import subprocess
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -147,8 +149,8 @@ class WindowsBuild(Tool):
             if program is None:
                 raise ParamError(f"Flutter was not found ({self.flutter}): set flutter: in the tool's "
                                  "capabilities.yaml entry or put flutter on PATH")
-            return Build(kind, program, ["build", "windows", "--release"],
-                         project / "build" / "windows" / "x64" / "runner" / "Release", ("*.exe",))
+            return Build(kind, program, ["build", "windows", "--release"],     # x64 or arm64
+                         project / "build" / "windows", ("*/runner/Release/*.exe",))
         if kind == "godot":
             preset = _godot_preset(project)
             if preset is None:
@@ -162,7 +164,7 @@ class WindowsBuild(Tool):
             if program is None:
                 raise ParamError("Godot was not found: set godot.executable in config/capabilities.yaml")
             return Build(kind, program, ["--headless", "--path", str(project), "--export-release", name,
-                                         str(target)], target.parent, (target.name,))
+                                         str(target)], target.parent, (glob.escape(target.name),))
         raise ParamError(f"kind must be one of {', '.join(KINDS)}")
 
     def _godot(self) -> str | None:
@@ -254,12 +256,23 @@ def _files(build: Build) -> dict[Path, tuple[int, int]]:
     for pattern in build.patterns:
         try:
             for path in build.outputs.glob(pattern):
-                if path.is_file() and path.suffix.lower() in EXE:
+                if path.is_file() and path.suffix.lower() in EXE and _is_app(path):
                     stat = path.stat()
                     found[path] = (stat.st_mtime_ns, stat.st_size)
         except OSError:
             continue
     return found
+
+
+def _is_app(path: Path) -> bool:
+    """A .zip counts only with a Windows program inside (not a zipped web build)."""
+    if path.suffix.lower() != ".zip":
+        return True
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return any(name.lower().endswith(".exe") for name in archive.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return False
 
 
 def _snapshot(build: Build) -> dict[Path, tuple[int, int]]:
