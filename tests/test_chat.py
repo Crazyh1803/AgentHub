@@ -190,7 +190,31 @@ def test_a_plan_replies_to_the_step_that_ran_last_and_hides_its_summary_run(summ
         project = main.get_project(conn, 1)
     steps = [{"number": 1, "run_id": 3, "status": "done"}, {"number": 2, "run_id": 2, "status": "done"}]
     plan = {"status": "done", "steps": steps, "summary_run": 4}
-    target, after = main._plan_reply_target(project, plan)
+    target, after = main._plan_reply_target(project, plan, 99)
     assert target["id"] == 3 and after == []     # step 1 ran last; the failed summary is no reply
-    steps[1]["status"] = "running"              # stopped, but step 2 is still finishing
-    assert main._plan_reply_target(project, plan | {"status": "stopped"}) == (None, [])
+    with closing(connect(main.settings.db_path)) as conn:   # stopped, but step 2 is still finishing
+        going = start_run(conn, create_task(conn, 1, "Step 2", "", "code", "claude_code"), "claude_code")
+        conn.commit()
+    steps[1].update(status="running", run_id=going)
+    assert main._plan_reply_target(project, plan | {"status": "stopped"}, 99) == (None, [])
+
+
+
+def test_a_stopped_step_whose_run_ended_no_longer_blocks_the_reply(summary_hub):
+    send(summary_hub)
+    with closing(connect(main.settings.db_path)) as conn:
+        project = main.get_project(conn, 1)
+    plan = {"status": "stopped", "steps": [{"number": 1, "run_id": 1, "status": "running"}]}
+    assert main._plan_reply_target(project, plan, 99)[0]["id"] == 1      # e.g. after a restart
+
+
+def test_a_plan_with_no_step_run_replies_to_its_planner_and_hides_summaries(summary_hub):
+    send(summary_hub)                                       # run 1: stands in for the planner
+    reply(summary_hub, 1, "x")                              # run 2 follows it
+    with closing(connect(main.settings.db_path)) as conn:
+        conn.execute("UPDATE tasks SET title = 'Plan 1: summary' WHERE id = 2")
+        conn.commit()
+        project = main.get_project(conn, 1)
+    plan = {"status": "attention", "steps": [{"number": 1, "status": "failed"}]}
+    target, after = main._plan_reply_target(project, plan, 1)
+    assert target["id"] == 1 and after == []

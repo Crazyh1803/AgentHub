@@ -3606,7 +3606,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
             run = get_run(conn, plan["summary_run"])
         if run is not None and run["project_id"] == project["id"] and run["exit_code"] == 0:
             summary = reports.parse_summary(run["stdout"])
-    reply_to, reply_next = (None, []) if summarizing else _plan_reply_target(project, plan)
+    reply_to, reply_next = (None, []) if summarizing else _plan_reply_target(project, plan, plan_id)
     return {
         "project": project,
         "plan_id": plan_id,
@@ -3640,7 +3640,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
     }
 
 
-def _plan_reply_target(project, plan: dict) -> tuple[dict | None, list]:
+def _plan_reply_target(project, plan: dict, plan_id: int) -> tuple[dict | None, list]:
     """(the run a reply to a settled plan follows up, the runs that already
     did): its summary run if that worked, else the step that ran last (the
     highest run id: steps can run out of order), as long as the run is this
@@ -3650,18 +3650,29 @@ def _plan_reply_target(project, plan: dict) -> tuple[dict | None, list]:
     if plan["status"] not in (plans.DONE, plans.ATTENTION, plans.STOPPED) or _step_running(plan):
         return None, []
     ran = sorted((s["run_id"] for s in plan["steps"] if s.get("run_id")), reverse=True)
+    planner_run = plan_id           # no step ran: reply to the run that planned it
+    summary_title = f"Plan {plan_id}: summary"     # as `_summarize_plan` names its task
     with closing(connect(settings.db_path)) as conn:
-        for run_id in ([plan["summary_run"]] if plan.get("summary_run") else []) + ran:
-            run = get_run(conn, run_id)
+        for run_id in ([plan["summary_run"]] if plan.get("summary_run") else []) + ran + [planner_run]:
+            run = get_run(conn, run_id) if run_id else None
             if (run is not None and run["project_id"] == project["id"] and run["finished_at"] is not None
                     and (run_id != plan.get("summary_run") or run["exit_code"] == 0)):
-                return dict(run), [r for r in followed_by(conn, run_id) if r["id"] != plan.get("summary_run")]
+                # A summary run (even one that failed before it was saved) is no reply.
+                after = [r for r in followed_by(conn, run_id)
+                         if r["id"] != plan.get("summary_run") and r["title"] != summary_title]
+                return dict(run), after
     return None, []
 
 
 def _step_running(plan: dict) -> bool:
-    """A step still going: after Stop, the plan says stopped while it finishes."""
-    return any(s["status"] == plans.RUNNING for s in plan["steps"])
+    """A step still going: after Stop, the plan says stopped while it finishes.
+    A step whose run has ended (or was failed at a restart) no longer counts."""
+    going = [s["run_id"] for s in plan["steps"] if s["status"] == plans.RUNNING and s.get("run_id")]
+    if not going:
+        return any(s["status"] == plans.RUNNING and not s.get("run_id") for s in plan["steps"]) \
+            and plan["status"] == plans.RUNNING
+    with closing(connect(settings.db_path)) as conn:
+        return any((run := get_run(conn, run_id)) is not None and run["finished_at"] is None for run_id in going)
 
 
 # --- Tools & disk (G7, Dan 2026-12-03) -----------------------------------------
