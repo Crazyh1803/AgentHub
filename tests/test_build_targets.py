@@ -33,13 +33,15 @@ def test_an_unreadable_recipe_file_offers_nothing(tmp_path):
     ("tauri - it is a small offline page", "tauri", "it is a small offline page"),
     ("**Electron**: uses Node APIs\nmore text", "electron", "uses Node APIs"),
     ("`tauri` — tiny", "tauri", "tiny"),
+    ("Sure! Here you go:\ntauri - x", "tauri", "x"),
+    ("Waited 12 s for the GPU (comfyui was running).\n\nelectron - uses Node", "electron", "uses Node"),
 ])
 def test_qwens_pick_is_read_from_its_first_line(answer, way, reason):
     pick = read_pick(answer, WAYS)
     assert (pick.way, pick.reason, pick.by_qwen) == (way, reason, True)
 
 
-@pytest.mark.parametrize("answer", ["", "I think flutter - fast", "Sure! Here you go:\ntauri - x", "tauri"])
+@pytest.mark.parametrize("answer", ["", "I think flutter - fast", "tauri"])
 def test_an_unclear_answer_is_no_pick(answer):
     assert read_pick(answer, WAYS) is None
 
@@ -102,3 +104,23 @@ def test_confirming_starts_the_agent_task_and_nothing_else_does(client, web_proj
     assert "can&#39;t be" in client.get("/projects/1/make/linux").text
     assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": "windows:make"}).text
     assert len(web_project) == 1
+
+
+def test_a_recipe_file_that_is_not_a_mapping_offers_nothing(tmp_path):
+    bad = tmp_path / "build_targets.yaml"
+    for text in ("- windows\n", "just text\n", "windows: [web]\n"):
+        bad.write_text(text, encoding="utf-8")
+        assert build_targets.ways("windows", "web", bad) == []
+
+
+def test_a_recipe_can_say_what_happens_after_it():
+    godot = build_targets.ways("android", "godot")[0]
+    assert "doesn't run Godot's Android export yet" in build_targets.task("android", godot)["description"]
+    web = build_targets.ways("windows", "web")[0]
+    assert build_targets.DONE in build_targets.task("windows", web)["description"]
+
+
+def test_without_the_module_make_it_stays_greyed(client, web_project, monkeypatch):
+    monkeypatch.setattr(main, "build_targets", None)
+    assert "/make/windows" not in client.get("/projects/1").text
+    assert "can&#39;t be offered" in client.get("/projects/1/make/windows").text

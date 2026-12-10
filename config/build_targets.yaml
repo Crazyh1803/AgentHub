@@ -2,7 +2,8 @@
 # For each target and kind of app (launch.app_kind()): the ways to do it. When
 # there is more than one, the local model (Qwen, free) recommends one with a
 # reason before the confirm; Dan can pick another. The chosen way's brief
-# becomes an agent task (uses tokens). Edit freely; read at each use.
+# becomes an agent task (uses tokens), ending with its done: line (default: the
+# Build menu will show the build button). Edit freely; read at each use.
 
 windows:
   web:
@@ -88,8 +89,8 @@ android:
       about: A thin Android shell around the site's web address. Tiny, but the app must be online at a public https address.
       brief: |
         Make this web app an Android app as a Trusted Web Activity with Bubblewrap.
-        - It needs a public https address and a web manifest; if the project has neither, stop and
-          say so in your report.
+        - It needs a public https address and a web manifest; if either is missing, stop and say
+          so in your report.
         - Generate the Android project into android/ (with its Gradle wrapper), leave signing out,
           and build it once with android\gradlew.bat assembleDebug.
   electron:
@@ -111,6 +112,9 @@ android:
         export_presets.cfg (keep any already there) with export_path build/android/<GameName>.apk.
         Godot needs the Android SDK and a debug keystore set in Editor Settings, and its export
         templates; say in your report what is missing instead of downloading anything.
+      done: >-
+        Then Dan exports it from Godot (Project > Export): the hub's Build menu shows the preset
+        but doesn't run Godot's Android export yet. Say so in your report.
   flutter:
     flutter_android:
       label: Flutter Android

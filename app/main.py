@@ -83,8 +83,12 @@ from app.usage import read_usage, write_usage
 from app.settings import (ROOT, SETTINGS_FILE, clean_hub_url, ensure_folders, load_settings,
                           save_close_with_browser, save_hub_url, save_theme)
 from app.tools import can_drive, check_tools, help_text, load_tools, reload_recipes, timeout_s
-from app import build_targets
 from app.tools import android_build, windows_build
+
+try:                    # optional (T4): without it, Make it ... stays greyed out
+    from app import build_targets
+except ImportError:     # pragma: no cover
+    build_targets = None
 from app.tools.base import ParamError, parse_params
 
 WEB_DIR = ROOT / "web"
@@ -1060,7 +1064,7 @@ def _play_choices(project) -> list:
                            windows_problem=windows(folder) if callable(windows) else None,
                            windows_tool=callable(windows))
     for choice in found:            # T4: Make it ... is a button where a recipe covers this kind of app
-        if choice.key in MAKE_KEYS and build_targets.ways(MAKE_KEYS[choice.key], launch.app_kind(folder),
+        if choice.key in MAKE_KEYS and build_targets is not None and build_targets.ways(MAKE_KEYS[choice.key], launch.app_kind(folder),
                                                           BUILD_TARGETS_FILE):
             choice.problem = ""
     return found
@@ -1073,7 +1077,7 @@ def _make_offered(project, target: str) -> tuple[str, list] | None:
     """The app kind and the ways, while the Build menu offers Make it ... for target."""
     folder = Path(project["path"])
     key = {target: key for key, target in MAKE_KEYS.items()}.get(target)
-    if key is None or key not in {c.key for c in _play_choices(project) if not c.problem}:
+    if build_targets is None or key is None or key not in {c.key for c in _play_choices(project) if not c.problem}:
         return None
     kind = launch.app_kind(folder)
     found = build_targets.ways(target, kind, BUILD_TARGETS_FILE)

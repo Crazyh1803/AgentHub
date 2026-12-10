@@ -24,12 +24,16 @@ MAX_NAMES = 40          # top-level names shown to Qwen
 MAX_REASON = 200
 
 
+DONE = "When it builds, the hub's Build menu will show the build button."
+
+
 @dataclass
 class Way:
     id: str
     label: str
     about: str
     brief: str
+    done: str = DONE        # what Dan does after it (the recipe's done:, else DONE)
 
 
 @dataclass
@@ -46,14 +50,18 @@ def ways(target: str, kind: str | None, path: Path | None = None) -> list[Way]:
         data = yaml.safe_load((path or FILE).read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeError, yaml.YAMLError):
         return []
+    if not isinstance(data, dict):
+        return []
     entries = (data.get(target) or {}).get(kind) if isinstance(data.get(target), dict) else None
     if not isinstance(entries, dict):
         return []
     found = []
     for way_id, entry in entries.items():
         if isinstance(entry, dict) and isinstance(entry.get("brief"), str) and entry["brief"].strip():
+            done = entry.get("done")
             found.append(Way(str(way_id), str(entry.get("label") or way_id), str(entry.get("about") or ""),
-                             entry["brief"].strip()))
+                             entry["brief"].strip(),
+                             done.strip() if isinstance(done, str) and done.strip() else DONE))
     return found
 
 
@@ -87,16 +95,14 @@ def summary(folder: Path) -> str:
 
 
 def read_pick(answer: str, options: list[Way]) -> Pick | None:
-    """Qwen's answer as a Pick, if its first line names one of the ways."""
+    """Qwen's answer as a Pick: the first line that starts with one of the ways."""
     ids = {way.id.lower(): way.id for way in options}
     for line in answer.strip().splitlines():
         match = re.match(r"^\W*([A-Za-z0-9_]+)\W*\s*[-:–—]\s*(.+)$", line.strip())
         if match and match.group(1).lower() in ids:
             reason = re.sub(r"\s+", " ", match.group(2)).strip()[:MAX_REASON]
             return Pick(ids[match.group(1).lower()], reason, True)
-        if line.strip():
-            break
-    return None
+    return None             # (any line may hold it: the GPU lock may add one before the answer)
 
 
 def default_pick(options: list[Way], why: str) -> Pick:
@@ -106,7 +112,7 @@ def default_pick(options: list[Way], why: str) -> Pick:
 def task(target: str, way: Way) -> dict:
     """The agent task form for that way (agent auto: routing picks one)."""
     title = f"Make it {'an' if target == 'android' else 'a'} {TARGETS[target]} app ({way.label})"
-    rules = ("\n\nWhen it builds, the hub's Build menu will show the build button. "
+    rules = (f"\n\n{way.done} "
              "Don't sign anything, publish anything or install system software; "
              "if something like that is needed, say so in your report.")
     return {"title": title, "description": way.brief + rules, "type": "code", "agent": "auto",
