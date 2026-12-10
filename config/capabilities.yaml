@@ -101,6 +101,17 @@ android_build:                  # builds with the project's own Gradle wrapper
   signing_file: config/android_signing.local.yaml   # relative to the hub repo
   good_for: [build_android]
 
+windows_build:                  # T2: a Windows app with the project's own packager (app/tools/windows_build.py)
+  route: cli
+  command: electron-builder     # or flutter / Godot: picked from the project (see the tool's docstring)
+  auth: none
+  cost: free
+  run_timeout_minutes: 30
+  can_drive: [hub]
+  flutter: ""                   # empty: flutter on PATH
+  godot: ""                     # empty: Godot's own entry below
+  good_for: [build_windows]
+
 blender:                        # v0.3: a tool the hub runs itself (app/tools/blender.py)
   route: cli
   command: blender --background

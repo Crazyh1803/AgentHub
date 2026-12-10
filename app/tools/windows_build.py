@@ -1,0 +1,239 @@
+"""Build a Windows app with the project's own packager (T2, Dan 2026-12-10).
+
+What runs depends on the project, found by kind_of():
+- electron: an Electron app (electron in package.json) runs its own build
+  script (npm run build:win, dist:win, dist or build, the first it has), else
+  the project's node_modules/.bin/electron-builder --win; the app is looked
+  for in dist/ (or electron-builder.yml's directories: output:).
+- flutter: a Flutter app with a windows/ folder runs flutter build windows.
+- godot: a Godot game with a "Windows Desktop" preset in export_presets.cfg
+  runs godot --headless --export-release with that preset's export_path.
+
+kind= picks one (default: what the project is). Nothing is installed or
+downloaded here: a project that isn't set up says what's missing
+(problem()), and making it a Windows app is an agent's job (plan T4).
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from app.adapters.base import RunResult, make_result, run_command
+from app.settings import ROOT
+from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, parse_params
+
+KINDS = ("electron", "flutter", "godot")
+GODOT_PLATFORM = "Windows Desktop"
+EXE = (".exe", ".msi", ".appx", ".zip")
+_PRESET = re.compile(r"^\[preset\.\d+\]\s*$(.*?)(?=^\[preset\.\d+\]\s*$|\Z)", re.M | re.S)
+_FIELD = re.compile(r'^(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*$', re.M)
+SCRIPTS = ("build:win", "dist:win", "dist", "build")     # an Electron app's own build, in this order
+_OUTPUT = re.compile(r"^\s*output:\s*['\"]?([^'\"#\s]+)", re.M)
+
+
+@dataclass
+class Build:
+    kind: str
+    program: str
+    args: list[str]
+    outputs: Path          # where to look for what it made
+    pattern: str
+
+
+def kind_of(folder: Path) -> str | None:
+    """What sort of Windows build this project can have, or None."""
+    if _package(folder) and _electron(_package(folder)):
+        return "electron"
+    if _is_flutter(folder) and (folder / "windows").is_dir():
+        return "flutter"
+    if (folder / "project.godot").is_file() and _godot_preset(folder) is not None:
+        return "godot"
+    return None
+
+
+class WindowsBuild(Tool):
+    name = "windows_build"
+    executable = "electron-builder"     # what an Electron build runs; the others vary
+
+    def __init__(self):
+        self.flutter = "flutter"         # the entry's flutter: path, else on PATH
+        self.godot = ""                  # the entry's godot: path, else Godot's own entry
+
+    def configure(self, entry: dict) -> None:
+        for key in ("flutter", "godot"):
+            value = entry.get(key)
+            if isinstance(value, str) and value.strip():
+                setattr(self, key, str(Path(value.strip()).expanduser()))
+
+    def available(self) -> bool:
+        return os.name == "nt"           # a Windows build needs Windows; per project see problem()
+
+    def problem(self, folder: Path) -> str | None:
+        """For the Build menu: None if the project has no Windows build,
+        "" if it can be built now, else what's missing."""
+        kind = kind_of(folder)
+        if kind is None:
+            return None
+        try:
+            self._plan(kind, folder.resolve())
+        except ParamError as exc:
+            return str(exc)
+        return ""
+
+    def command_line(self, text: str, workdir: Path) -> str:
+        build = self._plan(_kind(parse_params(text), workdir), workdir.resolve())
+        return subprocess.list2cmdline([build.program, *build.args])
+
+    def run(self, text: str, workdir: Path) -> RunResult:
+        started = datetime.now(timezone.utc)
+        try:
+            build = self._plan(_kind(parse_params(text), workdir), workdir.resolve())
+        except ParamError as exc:
+            result = make_result(self.name, started, EXIT_BAD_INPUT, "", str(exc))
+            result.command = f"{self.name} (not run: bad input)"
+            return result
+        before = started.timestamp()
+        build.outputs.mkdir(parents=True, exist_ok=True)     # Godot won't make its export folder
+        result = run_command(self.name, build.program, build.args, workdir.resolve(), self.run_timeout_s)
+        result.command = subprocess.list2cmdline([build.program, *build.args])
+        if result.exit_code == 0:
+            made = _newest(build.outputs, build.pattern, before)
+            note = (f"Made {made.relative_to(workdir.resolve()).as_posix()}" if made is not None else
+                    f"The build finished but no new {build.pattern} was found in "
+                    f"{build.outputs.relative_to(workdir.resolve()).as_posix() or '.'}")
+            result.stdout = "\n".join(filter(None, [result.stdout.rstrip(), note]))
+        return result
+
+    def _plan(self, kind: str, project: Path) -> Build:
+        if kind == "electron":
+            package = _package(project)
+            if not (package and _electron(package)):
+                raise ParamError("No electron in package.json: this isn't an Electron app yet")
+            if not (project / "node_modules").is_dir():
+                raise ParamError("The project's packages aren't installed: run npm install in the "
+                                 "project folder first")
+            outputs = _inside(project, _electron_output(project))
+            scripts = package.get("scripts") if isinstance(package.get("scripts"), dict) else {}
+            script = next((name for name in SCRIPTS if isinstance(scripts.get(name), str)), None)
+            if script is not None:
+                npm = shutil.which("npm")
+                if npm is None:
+                    raise ParamError("npm was not found: install Node.js")
+                return Build(kind, npm, ["run", script], outputs, "*")
+            builder = project / "node_modules" / ".bin" / ("electron-builder.cmd" if os.name == "nt"
+                                                           else "electron-builder")
+            if not builder.is_file():
+                raise ParamError("No build script (build:win, dist or build) and no electron-builder "
+                                 "in the project: add one, then npm install")
+            return Build(kind, str(builder), ["--win", "--publish", "never"], outputs, "*")
+        if kind == "flutter":
+            if not (_is_flutter(project) and (project / "windows").is_dir()):
+                raise ParamError("No windows/ folder: this Flutter app isn't set up for Windows yet")
+            program = shutil.which(self.flutter)
+            if program is None:
+                raise ParamError(f"Flutter was not found ({self.flutter}): set flutter: in the tool's "
+                                 "capabilities.yaml entry or put flutter on PATH")
+            return Build(kind, program, ["build", "windows", "--release"],
+                         project / "build" / "windows", "*.exe")
+        if kind == "godot":
+            preset = _godot_preset(project)
+            if preset is None:
+                raise ParamError(f'No "{GODOT_PLATFORM}" preset in export_presets.cfg: add one in '
+                                 "Godot (Project > Export) first")
+            name, export_path = preset
+            if not export_path:
+                raise ParamError(f'The "{name}" export preset has no export path: set one in Godot first')
+            target = _inside(project, export_path)
+            program = self._godot()
+            if program is None:
+                raise ParamError("Godot was not found: set godot.executable in config/capabilities.yaml")
+            return Build(kind, program, ["--headless", "--path", str(project), "--export-release", name,
+                                         str(target)], target.parent, target.name)
+        raise ParamError(f"kind must be one of {', '.join(KINDS)}")
+
+    def _godot(self) -> str | None:
+        if self.godot:
+            return self.godot if Path(self.godot).is_file() else None
+        from app import launch            # Godot's own capabilities entry, as the Play menu uses
+        return launch.godot_program(ROOT / "config" / "capabilities.yaml")
+
+
+def _kind(params: dict[str, str], workdir: Path) -> str:
+    unknown = params.keys() - {"kind"}
+    if unknown:
+        raise ParamError(f"Unknown parameter {', '.join(sorted(unknown))}: use kind")
+    kind = params.get("kind", "").strip() or kind_of(workdir.resolve())
+    if kind is None:
+        raise ParamError("This project has no Windows build: it isn't an Electron, Flutter or Godot app "
+                         "set up for Windows")
+    return kind
+
+
+def _package(folder: Path) -> dict | None:
+    try:
+        package = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return package if isinstance(package, dict) else None
+
+
+def _electron(package: dict) -> bool:
+    """Electron or electron-builder among its dependencies."""
+    return any(isinstance(package.get(key), dict) and ({"electron", "electron-builder"} & package[key].keys())
+               for key in ("devDependencies", "dependencies"))
+
+
+def _electron_output(folder: Path) -> str:
+    """electron-builder's output folder: directories: output: in its yml, else dist."""
+    for name in ("electron-builder.yml", "electron-builder.yaml"):
+        try:
+            found = _OUTPUT.search((folder / name).read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        if found:
+            return found.group(1)
+    return "dist"
+
+
+def _is_flutter(folder: Path) -> bool:
+    try:
+        return re.search(r"^flutter:", (folder / "pubspec.yaml").read_text(encoding="utf-8"), re.M) is not None
+    except (OSError, UnicodeError):
+        return False
+
+
+def _godot_preset(folder: Path) -> tuple[str, str] | None:
+    """The first "Windows Desktop" export preset: (name, export_path)."""
+    try:
+        text = (folder / "export_presets.cfg").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    for block in _PRESET.finditer(text):
+        fields = dict(_FIELD.findall(block.group(1)))
+        if fields.get("platform") == GODOT_PLATFORM and fields.get("name"):
+            return fields["name"], fields.get("export_path", "")
+    return None
+
+
+def _inside(project: Path, rel: str) -> Path:
+    """A path the project names, which must stay inside it."""
+    rel = rel.removeprefix("res://")
+    target = (project / rel).resolve()
+    if Path(rel).is_absolute() or not target.is_relative_to(project):
+        raise ParamError(f"{rel} is outside the project folder")
+    return target
+
+
+def _newest(folder: Path, pattern: str, since: float) -> Path | None:
+    """The newest Windows app file made since the build started."""
+    try:
+        found = [p for p in folder.rglob(pattern)
+                 if p.is_file() and p.suffix.lower() in EXE and p.stat().st_mtime >= since - 1]
+    except OSError:
+        return None
+    return max(found, key=lambda p: p.stat().st_mtime, default=None)

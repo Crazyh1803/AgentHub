@@ -786,6 +786,30 @@ scratch files in `%TEMP%\crealityprint_model`, as the GUI does.
   `%TEMP%\agent-hub\creality_print\`. The merged copy keeps the system
   preset's own `inherits`, which the CLI does resolve.
 
+### Windows build *(T2, Dan 2026-12-10)*
+
+`app/tools/windows_build.py` makes a Windows app with the project's own
+packager; `kind_of()` picks it and `kind=` can name it:
+
+- `electron` (electron or electron-builder in `package.json`): the project's
+  own `build:win`, `dist:win`, `dist` or `build` script through `npm run`,
+  else `node_modules/.bin/electron-builder --win --publish never`. Needs
+  `node_modules/` (`npm install`); the app is looked for in `dist/` or
+  `electron-builder.yml`'s `output:`.
+- `flutter` (a Flutter app with `windows/`): `flutter build windows --release`.
+- `godot` (`project.godot` and a "Windows Desktop" preset in
+  `export_presets.cfg`): `godot --headless --export-release` to the preset's
+  `export_path`, which must stay inside the project. Godot comes from the
+  tool's `godot:` setting or Godot's own entry.
+
+It installs and downloads nothing. `problem(folder)` tells the Build menu
+what's missing (None: no Windows build at all; "": ready), and the menu
+shows **Build Windows app** (`launch.WINDOWS_BUILD`) with it; the launch
+route starts it as a `windows_build` tool task (`launch.windows_task()`,
+`kind=<kind_of()>`) like the Android builds. A run reports the newest
+`.exe`/`.msi`/`.appx`/`.zip` made since it started. Making a project a
+Windows app is an agent's job (plan step T4).
+
 ### Android build
 
 `app/tools/android_build.py` runs the project's `gradlew.bat` on Windows

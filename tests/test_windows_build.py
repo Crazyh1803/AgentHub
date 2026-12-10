@@ -1,0 +1,151 @@
+"""T2 (Dan 2026-12-10): Build Windows app with the project's own packager."""
+
+import json
+import os
+from datetime import datetime, timezone
+from unittest.mock import Mock
+
+import pytest
+
+from app import launch
+from app.tools import windows_build
+from app.tools.base import EXIT_BAD_INPUT
+from app.tools.windows_build import WindowsBuild, kind_of
+
+BUILDER = "electron-builder.cmd" if os.name == "nt" else "electron-builder"
+
+
+def _electron(folder, scripts=None, builder=True, installed=True):
+    folder.mkdir(parents=True, exist_ok=True)
+    package = {"name": "x", "devDependencies": {"electron": "1.0.0"}, "scripts": scripts or {}}
+    (folder / "package.json").write_text(json.dumps(package), encoding="utf-8")
+    if installed:
+        (folder / "node_modules" / ".bin").mkdir(parents=True, exist_ok=True)
+        if builder:
+            (folder / "node_modules" / ".bin" / BUILDER).write_text("", encoding="utf-8")
+
+
+def _godot(folder, export_path="build/win/game.exe", platform="Windows Desktop"):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "project.godot").write_text("", encoding="utf-8")
+    (folder / "export_presets.cfg").write_text(
+        '[preset.0]\n\nname="Web"\nplatform="Web"\nexport_path="web/index.html"\n\n'
+        f'[preset.1]\n\nname="Windows Desktop"\nplatform="{platform}"\nexport_path="{export_path}"\n\n'
+        "[preset.1.options]\n\ncustom_template/debug=\"\"\n", encoding="utf-8")
+
+
+@pytest.fixture
+def runner(monkeypatch):
+    runner = Mock(return_value=windows_build.make_result(
+        "windows_build", datetime.now(timezone.utc), 0, "done\n", ""))
+    monkeypatch.setattr(windows_build, "run_command", runner)
+    return runner
+
+
+def test_what_kind_of_windows_build_a_project_has(tmp_path):
+    _electron(tmp_path / "e")
+    _godot(tmp_path / "g")
+    (tmp_path / "f" / "windows").mkdir(parents=True)
+    (tmp_path / "f" / "pubspec.yaml").write_text("name: f\nflutter:\n  uses-material-design: true\n",
+                                                  encoding="utf-8")
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "index.html").write_text("", encoding="utf-8")
+    _godot(tmp_path / "web-only-godot", platform="Web")
+    assert [kind_of(tmp_path / n) for n in ("e", "g", "f", "web", "web-only-godot")] == [
+        "electron", "godot", "flutter", None, None]
+
+
+def test_an_electron_app_runs_its_own_build_script_first(tmp_path, runner, monkeypatch):
+    monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
+    _electron(tmp_path, scripts={"start": "electron .", "dist": "electron-builder", "build": "x"})
+    tool = WindowsBuild()
+    assert tool.problem(tmp_path) == ""
+    (tmp_path / "dist").mkdir()
+
+    def made(*args, **kwargs):
+        (tmp_path / "dist" / "App Setup 1.0.exe").write_bytes(b"MZ")
+        return runner.return_value
+    runner.side_effect = made
+    result = tool.run("", tmp_path)
+    program, args = runner.call_args.args[1:3]
+    assert (program, args) == ("C:/node/npm.cmd", ["run", "dist"])
+    assert result.exit_code == 0 and "Made dist/App Setup 1.0.exe" in result.stdout
+
+
+def test_without_a_script_electron_builder_runs_and_a_missing_output_is_said(tmp_path, runner):
+    _electron(tmp_path)
+    (tmp_path / "electron-builder.yml").write_text("directories:\n  output: release\n", encoding="utf-8")
+    result = WindowsBuild().run("", tmp_path)
+    program, args = runner.call_args.args[1:3]
+    assert program.endswith(BUILDER) and args == ["--win", "--publish", "never"]
+    assert "no new * was found in release" in result.stdout
+
+
+def test_an_electron_app_that_is_not_installed_says_so_and_runs_nothing(tmp_path, runner):
+    _electron(tmp_path, installed=False)
+    assert "npm install" in WindowsBuild().problem(tmp_path)
+    result = WindowsBuild().run("", tmp_path)
+    assert result.exit_code == EXIT_BAD_INPUT and not runner.called
+
+
+def test_a_godot_game_exports_its_windows_preset_inside_the_project(tmp_path, runner, monkeypatch):
+    _godot(tmp_path)
+    tool = WindowsBuild()
+    tool.godot = str(tmp_path / "godot.exe")
+    (tmp_path / "godot.exe").write_bytes(b"")
+    assert tool.problem(tmp_path) == "" and not (tmp_path / "build").exists()   # the menu writes nothing
+    tool.run("", tmp_path)
+    program, args = runner.call_args.args[1:3]
+    assert program == tool.godot
+    assert args[:5] == ["--headless", "--path", str(tmp_path.resolve()), "--export-release", "Windows Desktop"]
+    assert args[5] == str(tmp_path.resolve() / "build" / "win" / "game.exe")
+
+
+@pytest.mark.parametrize("export_path, problem", [
+    ("", "has no export path"), ("../outside.exe", "outside the project"),
+])
+def test_a_godot_preset_that_cannot_be_used_says_why(tmp_path, export_path, problem):
+    _godot(tmp_path, export_path=export_path)
+    tool = WindowsBuild()
+    tool.godot = str(tmp_path / "godot.exe")
+    (tmp_path / "godot.exe").write_bytes(b"")
+    assert problem in tool.problem(tmp_path)
+
+
+def test_a_project_with_no_windows_build_gets_no_menu_item(tmp_path):
+    assert WindowsBuild().problem(tmp_path) is None
+    assert launch.choices(tmp_path, "u", None, windows_problem=None) == []
+    found = launch.choices(tmp_path, "u", None, windows_problem="run npm install first")
+    assert [(c.key, c.label, c.problem) for c in found] == [
+        ("windows:build", "Build Windows app", "run npm install first")]
+    assert launch.is_build("windows:build")
+    task = launch.windows_task("electron")
+    assert (task["agent"], task["title"], task["description"]) == (
+        "windows_build", "Build Windows app", "kind=electron")
+
+
+def test_the_launch_route_starts_a_windows_build_run(client, settings, monkeypatch, tmp_path):
+    from contextlib import closing
+    from app import main
+    from app.db import connect
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("windows_build:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    tool = WindowsBuild()
+    monkeypatch.setattr(tool, "run", lambda text, workdir: windows_build.make_result(
+        "windows_build", datetime.now(timezone.utc), 0, "", ""))
+    monkeypatch.setattr(main, "tools", {"windows_build": tool})
+    monkeypatch.setattr(main, "tool_health", {"windows_build": True})
+    client.post("/projects", data={"name": "Seesaw", "type": "utility"})
+    folder = settings.projects_root / "Seesaw"
+    _electron(folder, installed=False)
+    assert "Build Windows app: The project&#39;s packages" in client.get("/projects/1").text
+    assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": "windows:build"}).text
+    _electron(folder)
+    response = client.post("/projects/1/launch", data={"key": "windows:build"})
+    assert response.headers["HX-Redirect"] == "/runs/1"
+    with closing(connect(settings.db_path)) as conn:
+        task = conn.execute("SELECT title, description FROM tasks").fetchone()
+        run = conn.execute("SELECT agent FROM runs").fetchone()
+    assert (task["title"], task["description"], run["agent"]) == ("Build Windows app", "kind=electron",
+                                                                 "windows_build")
