@@ -4,8 +4,10 @@ A listener on `app/events.py`: after a run (`run_finished`) or a whole plan
 (`plan_settled`) the project's breadcrumb becomes one short line of what was
 just done, plus STATE.md's first Next line. No tokens. The newest wins: it
 replaces whatever the breadcrumb held, Dan's own words included (his choice),
-and Dan can still type over it. Deleting this module means deleting it and
-its lifespan line in app/main.py.
+and Dan can still type over it. In Summary style it adds the agent's own
+Done / Needs you / Next (R6), and a run that asked first lists its
+questions. Deleting this module means deleting it and its lifespan line in
+app/main.py.
 """
 
 import sqlite3
@@ -14,7 +16,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from app import events, state, workbench
+from app import events, reports, state, workbench
 from app.db import connect
 
 TITLE_CHARS = 120
@@ -59,12 +61,17 @@ def on_event(db_path: Path, event: str, data: Mapping, now: datetime | None = No
 
 def run_text(run: Mapping, now: datetime | None = None) -> str:
     """"9 Dec, run 333: Follow-up: Revision (codex, done).\nAsked: ..." """
-    status = "done" if run.get("exit_code") == 0 else "failed"
+    questions = reports.parse_questions(run.get("stdout")) if run.get("task_status") == "questions" else None
+    status = "has questions" if questions else "done" if run.get("exit_code") == 0 else "failed"
     line = f"{_day(now)}, run {run.get('id')}: {_cut(run.get('title') or '', TITLE_CHARS)} " \
            f"({run.get('agent')}, {status})."
     asked = " ".join((run.get("description") or "").split())
     if asked and asked != " ".join((run.get("title") or "").split()):
         line += f"\nAsked: {_cut(asked, ASKED_CHARS)}"
+    if questions:       # R6: answered on the run's page or from the phone
+        line += "".join(f"\n{n}. {_cut(' '.join(q.split()), ASKED_CHARS)}" for n, q in enumerate(questions, 1))
+    else:
+        line += summary_lines(reports.run_summary(run))
     return line
 
 
@@ -73,7 +80,16 @@ def plan_text(data: Mapping, now: datetime | None = None) -> str:
     status = "done" if data.get("status") == "done" else "needs you"
     line = f"{_day(now)}, plan {data.get('plan_id')} {status}"
     summary = data.get("summary") or ""
-    return f"{line}: {summary}" if summary else f"{line}."
+    text = f"{line}: {summary}" if summary else f"{line}."
+    return text + summary_lines(data.get("report"))
+
+
+def summary_lines(summary: Mapping | None) -> str:
+    """R6: "\nDone: ...\nNeeds you: ...\nNext: ..." in Summary style, else ""."""
+    if not summary or reports.load().style != "summary":
+        return ""
+    return "".join(f"\n{name}: {_cut(' '.join(text.split()), ASKED_CHARS)}"
+                   for name, text in summary.items() if text)
 
 
 def next_line(folder: Path | None) -> str:

@@ -1,0 +1,20 @@
+{# Settings > General: how tasks and plans report back (R1). Saved to config/reports.yaml. #}
+<section id="reports" class="panel settings-general">
+  <h2>Reports and questions</h2>
+  <p class="muted">Saved at once, no restart. They apply to tasks, plans, phone messages and the board's breadcrumb. Phone messages hide anything that looks like a key or password.</p>
+  <label>Report style <span class="muted">(Detailed: the full run page. Summary: what was done, what it needs from you and what's next, with the details folded underneath)</span>
+    <select name="value" hx-post="/settings/reports" hx-vals='{"key": "style"}' hx-trigger="change"
+            hx-target="#reports-status">
+      <option value="detailed" {% if reports.style == "detailed" %}selected{% endif %}>Detailed</option>
+      <option value="summary" {% if reports.style == "summary" %}selected{% endif %}>Summary</option>
+    </select>
+  </label>
+  <label>Ask first <span class="muted">(When unclear: before a task or a plan starts, the agent may come back with up to 3 questions. A plan's steps never ask)</span>
+    <select name="value" hx-post="/settings/reports" hx-vals='{"key": "ask_first"}' hx-trigger="change"
+            hx-target="#reports-status">
+      <option value="off" {% if reports.ask_first == "off" %}selected{% endif %}>Off</option>
+      <option value="when_unclear" {% if reports.ask_first == "when_unclear" %}selected{% endif %}>When unclear</option>
+    </select>
+  </label>
+  <p id="reports-status" aria-live="polite"></p>
+</section>
