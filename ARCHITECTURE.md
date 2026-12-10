@@ -980,17 +980,25 @@ the one named by `file=`: `sculta eval --strict --out ... --render ...`.
   it (the openscad layout the slicer reads). `unit=` and `scene=true` pass
   through. STL has no unit and slicers read millimetres, so an STL run
   whose scripts aren't all in mm (Sculta's result line lacks `unit=mm`;
-  its default is metres) fails and its STLs are removed; `3mf` and `step`
-  carry their unit (review round 2).
+  its default is metres) fails; `3mf` and `step` carry their unit.
+- **Staged outputs (review round 3):** every run writes its meshes and
+  previews into a folder of its own (`.sculta-run-<random>/`, from
+  `tempfile.mkdtemp`) and moves them into place (`os.replace`) only when
+  every script succeeded and, for STL, all are in mm. A failed run saves
+  nothing, so the project's earlier files stay as they were and no
+  half-made or wrong-size file reaches the slicer or Blender. The log ends
+  with the paths saved.
 - **Overrides:** every other `name=value` (a number or `"text"`) replaces
   the script's own top-level `name = <number>` line, or is added at the
-  top, like openscad's `-D`. A name the script computes (`width = 2 *
-  depth`) or sets more than once is refused as bad input, since the
-  script's own lines would undo or split the override. A script that isn't
-  UTF-8 is bad input too. Such a run uses an edited copy in a folder of
-  its own (`.sculta-run-<random>/`, from `tempfile.mkdtemp`), and removes
-  only that folder; the project's script is never changed. A failure while
-  preparing it (disk, permissions) is a failed run, exit 1.
+  top, like openscad's `-D`. Statements are found by `statements()`, which
+  splits at newlines and `;` outside brackets, strings and comments, so an
+  indented or `a; width = 40` assignment counts and a keyword argument on
+  its own line inside a call doesn't. A name the script computes (`width =
+  2 * depth`) or sets more than once is refused as bad input, since the
+  script's own statements would undo or split the override. A script that
+  isn't UTF-8 is bad input too. The edited copy goes in the run's own
+  folder (above); the project's script is never changed. A failure while
+  preparing a run (disk, permissions) is a failed run, exit 1.
 - **Failures:** a script error (exit 1) or a solid that isn't watertight
   (exit 3, from `--strict`) fails the run with Sculta's own message. The log
   keeps Sculta's one line per part (size, watertight, genus, volume).

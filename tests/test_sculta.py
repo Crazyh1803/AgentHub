@@ -6,7 +6,8 @@ from app.adapters.base import make_result
 from app.settings import ROOT
 from app.tools import load_tools
 from app.tools.base import EXIT_BAD_INPUT, ParamError
-from app.tools.sculta import NOT_INSTALLED, NOT_MM, Sculta, all_in_mm, script_value, with_overrides
+from app.tools.sculta import (NOT_INSTALLED, NOT_MM, NOT_SAVED, Sculta, all_in_mm, script_value,
+                              with_overrides)
 
 PLATE = 'units("mm")\nwidth = 40  # across X\nplate = box(width, 30, 5, z0=0)\n'
 
@@ -114,6 +115,31 @@ def test_stl_needs_every_script_in_mm(output, in_mm):
     assert all_in_mm(output) is in_mm
 
 
+@pytest.mark.parametrize("source, edited", [
+    ("  width = 40\n", "  width = 55\n"),                               # indented
+    ('units("mm"); width = 40 # w\n', 'units("mm"); width = 55 # w\n'),  # after ;
+])
+def test_an_indented_or_semicolon_assignment_is_overridden(source, edited):
+    assert with_overrides(source, {"width": "55"}) == edited
+
+
+@pytest.mark.parametrize("source", [
+    "width = 40\n  width = 60\n",
+    "width = 40; width = 60\n",
+])
+def test_a_second_assignment_in_any_form_is_refused(source):
+    with pytest.raises(ParamError, match="width is set 2 times"):
+        with_overrides(source, {"width": "55"})
+
+
+def test_keyword_arguments_strings_and_comments_are_not_assignments():
+    source = ('width = 40\n'
+              'p = box(\n  width = 3,\n  30, 5)\n'
+              'label = text3d("x; width = 9")\n'
+              '# width = 7\n')
+    assert with_overrides(source, {"width": "55"}) == source.replace("width = 40", "width = 55", 1)
+
+
 def test_a_comparison_is_not_an_assignment():
     source = "width = 40\nwidth == 40\n"
     assert with_overrides(source, {"width": "55"}) == "width = 55\nwidth == 40\n"
@@ -148,10 +174,44 @@ def test_a_run_leaves_other_runs_folders_alone(project, monkeypatch):
 
     assert Installed().run("width=55", project) is ran
 
-    edited = project / seen[0][0][-1]
+    command = seen[0][0]
+    edited = project / command[-1]
     assert edited.parent.name.startswith(".sculta-run-") and not edited.exists()   # its own, removed
+    stage = edited.parent.name
+    assert command[command.index("--out") + 1] == f"{stage}/assets/models/plate.glb"  # staged
     assert (other / "keep.txt").read_text(encoding="utf-8") == "mine"
-    assert seen[0][0][:2] == ["S.mjs", "eval"]
+    assert command[:2] == ["S.mjs", "eval"]
+
+
+def test_a_failed_run_keeps_the_earlier_outputs(project, monkeypatch):
+    (project / "stl").mkdir()
+    (project / "stl" / "plate.stl").write_text("earlier", encoding="utf-8")
+    failed = make_result("sculta", datetime.now(timezone.utc), 1, "", "line 3: oops")
+    monkeypatch.setattr(Installed, "run_commands", lambda self, commands, workdir, started: failed)
+
+    result = Installed().run("format=stl", project)
+
+    assert result.exit_code == 1
+    assert NOT_SAVED in result.stderr
+    assert (project / "stl" / "plate.stl").read_text(encoding="utf-8") == "earlier"
+
+
+def test_a_good_run_moves_its_outputs_into_place(project, monkeypatch):
+    def fake(self, commands, workdir, started):
+        for command in commands:
+            for flag in ("--out", "--render"):
+                (workdir / command[command.index(flag) + 1]).write_text("new", encoding="utf-8")
+        return make_result("sculta", started, 0, "OK [1ms] parts=1 unit=mm", "")
+    (project / "stl").mkdir()
+    (project / "stl" / "plate.stl").write_text("earlier", encoding="utf-8")
+    monkeypatch.setattr(Installed, "run_commands", fake)
+
+    result = Installed().run("format=stl", project)
+
+    assert result.exit_code == 0, result.stderr
+    assert (project / "stl" / "plate.stl").read_text(encoding="utf-8") == "new"
+    assert (project / "stl" / "plate.png").read_text(encoding="utf-8") == "new"
+    assert "Saved by the hub: stl/plate.stl, stl/plate.png" in result.stdout
 
 
 def test_a_setup_failure_is_a_failed_run_not_an_exception(project, monkeypatch):
@@ -189,13 +249,26 @@ def test_real_sculta_stl_must_be_in_mm(project):
     result = tool.run("format=stl", project)                 # PLATE says units("mm")
     assert result.exit_code == 0, result.stderr
     assert "size=[40.00,30.00,5.00]" in result.stdout
-    assert (project / "stl" / "plate.stl").is_file()
+    good = (project / "stl" / "plate.stl").read_bytes()
 
     (project / "sculta" / "plate.sculta").write_text(PLATE.replace('"mm"', '"in"'), encoding="utf-8")
     result = tool.run("format=stl", project)
     assert result.exit_code == 1
     assert NOT_MM in result.stderr
-    assert not (project / "stl" / "plate.stl").exists()
+    assert (project / "stl" / "plate.stl").read_bytes() == good      # the earlier mm STL is kept
+
+
+def test_real_sculta_saves_nothing_when_one_script_of_a_batch_fails(project):
+    tool = _real_sculta()
+    (project / "sculta" / "a_first.sculta").write_text(PLATE, encoding="utf-8")
+    (project / "sculta" / "z_broken.sculta").write_text("z = box(1, 1, 1) | nonsense(2)\n", encoding="utf-8")
+
+    result = tool.run("format=stl", project)
+
+    assert result.exit_code != 0
+    assert NOT_SAVED in result.stderr
+    assert not (project / "stl").exists() or not list((project / "stl").iterdir())
+    assert not list(project.glob(".sculta-run-*"))
 
 
 def test_real_sculta_takes_file_names_cmd_would_misread(project):

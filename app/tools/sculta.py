@@ -15,9 +15,12 @@ Parameters the hub reads (the rest are the script's own numbers):
   file=    one script instead of every sculta/*.sculta
   format=  glb (default) or obj -> assets/models/, previews in assets/previews/;
            stl, 3mf or step -> stl/, preview beside it (the 3d-print layout).
-           STL has no unit and slicers read millimetres, so an STL run fails,
-           and its STLs are removed, unless the script says units("mm");
-           3mf and step carry their unit.
+           STL has no unit and slicers read millimetres, so an STL run fails
+           unless every script says units("mm"); 3mf and step carry their unit.
+
+Every run writes into a folder of its own (.sculta-run-*) and moves the
+files into place only when every script succeeded, so a failed run never
+leaves a half-made or wrong-size file where the slicer or Blender reads.
   unit=    m, cm, mm, um, in or ft, for scripts that don't say `units(...)`
   scene=   true: export every named part together, not only the last one
 
@@ -25,14 +28,15 @@ Any other `name=value` sets that number (or "quoted" text) in the script, the
 way openscad's -D does: the script's own top-level `name = <number>` line
 gets the new value, or the line is added at the top when the script has
 none. A name the script computes (`width = 2 * depth`) is refused: set the
-numbers it comes from instead. A script with overrides runs from a copy in a
-folder of its own (.sculta-run-*), removed afterwards.
+numbers it comes from instead. A script with overrides runs from an edited
+copy in that same folder.
 
 The hub runs Sculta's own JavaScript with Node, never npm's `sculta.cmd`
 shim: Windows hands a .cmd file to cmd.exe, which would read characters such
 as & in a project's file names as commands.
 """
 
+import os
 import re
 import shutil
 import tempfile
@@ -51,7 +55,8 @@ UNITS = {"m", "cm", "mm", "um", "in", "ft"}
 NOT_INSTALLED = "Sculta was not found: npm install -g sculta-3d@0.4.6 (needs Node)"
 NOT_MM = ("STL has no unit and slicers read millimetres, but a script here is not in mm. "
           'Add units("mm") (and sizes in mm), or use format=3mf, which carries its unit. '
-          "The STL files of this run were removed.")
+          "Nothing from this run was saved; the project's earlier files are as they were.")
+NOT_SAVED = "Nothing from this run was saved; the project's earlier files are as they were."
 _VALUE = re.compile(r'-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?|"[^"\n]*"')
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 
@@ -89,8 +94,10 @@ class Sculta(Tool):
                 for args, source, edited in self._plan(params, workdir)]
 
     def run(self, text: str, workdir: Path) -> RunResult:
-        """Make the output folders and any edited copies in a folder of this
-        run's own, run, then remove that folder."""
+        """Run every script into a folder of this run's own (outputs and any
+        edited copies), then move the outputs into place only if every script
+        succeeded (and, for STL, is in mm). A failed run leaves the project's
+        earlier files as they were. The run's folder is always removed."""
         started = datetime.now(timezone.utc)
         script = self.entry_script()
         if script is None:
@@ -101,28 +108,38 @@ class Sculta(Tool):
             return _failed(self.name, started, EXIT_BAD_INPUT, str(exc), "not run: bad input")
         run_dir = None
         try:
-            commands = []
-            for args, source, edited in planned:
-                for flag in ("--out", "--render"):
-                    (workdir / args[args.index(flag) + 1]).parent.mkdir(parents=True, exist_ok=True)
-                target = source.relative_to(workdir).as_posix()
-                if edited is not None:
-                    if run_dir is None:
-                        run_dir = Path(tempfile.mkdtemp(prefix=RUN_PREFIX, dir=workdir))
-                    (run_dir / source.name).write_text(edited, encoding="utf-8")
-                    target = (run_dir / source.name).relative_to(workdir).as_posix()
-                commands.append([script, *args, target])
+            try:
+                run_dir = Path(tempfile.mkdtemp(prefix=RUN_PREFIX, dir=workdir))
+                stage = run_dir.relative_to(workdir).as_posix()
+                commands, outputs = [], []
+                for args, source, edited in planned:
+                    args = list(args)
+                    for flag in ("--out", "--render"):
+                        final = args[args.index(flag) + 1]
+                        (run_dir / final).parent.mkdir(parents=True, exist_ok=True)
+                        args[args.index(flag) + 1] = f"{stage}/{final}"
+                        outputs.append(final)
+                    target = source.relative_to(workdir).as_posix()
+                    if edited is not None:
+                        (run_dir / source.name).write_text(edited, encoding="utf-8")
+                        target = f"{stage}/{source.name}"
+                    commands.append([script, *args, target])
+            except OSError as exc:
+                return _failed(self.name, started, 1, f"Could not prepare the run: {exc}", "not run: setup failed")
             result = self.run_commands(commands, workdir, started)
-            stls = [args[args.index("--out") + 1] for args, _, _ in planned
-                    if args[args.index("--out") + 1].endswith(".stl")]
-            if result.exit_code == 0 and stls and not all_in_mm(result.stdout):
-                for stl in stls:
-                    (workdir / stl).unlink(missing_ok=True)
-                result.exit_code = 1
-                result.stderr = "\n\n".join(part for part in (result.stderr.rstrip(), NOT_MM) if part)
+            problem = None
+            if result.exit_code != 0:
+                problem = NOT_SAVED
+            elif any(out.endswith(".stl") for out in outputs) and not all_in_mm(result.stdout):
+                problem = NOT_MM
+            if problem is None:
+                saved, problem = _publish(run_dir, workdir, outputs)
+                if saved:
+                    result.stdout = f"{result.stdout.rstrip()}\n\nSaved by the hub: {', '.join(saved)}".lstrip()
+            if problem is not None:
+                result.exit_code = result.exit_code or 1
+                result.stderr = "\n\n".join(part for part in (result.stderr.rstrip(), problem) if part)
             return result
-        except OSError as exc:
-            return _failed(self.name, started, 1, f"Could not prepare the run: {exc}", "not run: setup failed")
         finally:
             if run_dir is not None:
                 shutil.rmtree(run_dir, ignore_errors=True)
@@ -181,6 +198,23 @@ def _failed(name: str, started: datetime, exit_code: int, message: str, note: st
     return result
 
 
+def _publish(run_dir: Path, workdir: Path, outputs: list[str]) -> tuple[list[str], str | None]:
+    """Move each staged output to its place in the project. Returns the
+    paths saved and, if one couldn't be (a file open elsewhere), why."""
+    saved = []
+    for out in outputs:
+        staged = run_dir / out
+        if not staged.is_file():
+            continue
+        try:
+            (workdir / out).parent.mkdir(parents=True, exist_ok=True)
+            os.replace(staged, workdir / out)
+        except OSError as exc:
+            return saved, f"Could not save {out}: {exc}"
+        saved.append(out)
+    return saved, None
+
+
 def all_in_mm(output: str) -> bool:
     """True when every script's result line (`OK [..ms] parts=N unit=mm`)
     says mm. Sculta leaves the unit out for its default, metres."""
@@ -214,24 +248,61 @@ def script_value(name: str, value: str) -> str:
     return value
 
 
+def statements(source: str) -> list[tuple[int, int]]:
+    """(start, end) of each top-level statement: split at newlines and `;`
+    outside brackets, strings and # comments (a keyword argument on its own
+    line inside a call is not a statement)."""
+    spans, depth, start, i, quote = [], 0, 0, 0, None
+    while i < len(source):
+        char = source[i]
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char == "#":
+            while i < len(source) and source[i] != "\n":
+                i += 1
+            continue
+        elif char in "([":
+            depth += 1
+        elif char in ")]":
+            depth = max(depth - 1, 0)
+        elif depth == 0 and char in "\n;":
+            spans.append((start, i))
+            start = i + 1
+        i += 1
+    spans.append((start, len(source)))
+    return spans
+
+
 def with_overrides(source: str, overrides: dict[str, str]) -> str:
-    """The script with each name's top-level `name = <value>` line set to the
-    new value; names the script doesn't set are added at the top. Raises
-    ParamError for a name the script sets to anything else (a sum, a part)
-    or sets more than once, since the script's own lines would undo or
-    split an override."""
+    """The script with each name's top-level `name = <value>` statement set to
+    the new value (indented or after `;` too); names the script doesn't set
+    are added at the top. Raises ParamError for a name the script sets to
+    anything else (a sum, a part) or sets more than once, since the script's
+    own statements would undo or split an override."""
     missing = []
     for name, value in overrides.items():
-        literal = re.compile(
-            rf"^(?P<head>{re.escape(name)}\s*=\s*)(?:{_VALUE.pattern})(?P<tail>\s*(?:#.*)?)$", re.M)
-        assignments = re.findall(rf"^{re.escape(name)}\s*=(?!=).*$", source, re.M)
-        if len(assignments) > 1:
-            raise ParamError(f"{name} is set {len(assignments)} times in the script; "
+        assignment = re.compile(rf"(?P<head>[ \t]*{re.escape(name)}[ \t]*=(?!=)[ \t]*)(?P<rest>.*)", re.S)
+        found = []
+        for begin, end in statements(source):
+            match = assignment.fullmatch(source, begin, end)
+            if match:
+                found.append(match)
+        if len(found) > 1:
+            raise ParamError(f"{name} is set {len(found)} times in the script; "
                              "change the script so it is set once")
-        if assignments and not literal.fullmatch(assignments[0]):
-            raise ParamError(f"{name} is not a plain number in the script ({assignments[0].strip()}); "
-                             "change the script, or set the numbers it comes from")
-        source, count = literal.subn(lambda m: m["head"] + value + m["tail"], source)
-        if not count:
+        if not found:
             missing.append(f"{name} = {value}")
+            continue
+        match = found[0]
+        rest = match["rest"]
+        old = re.match(rf"(?:{_VALUE.pattern})(?=[ \t]*(?:#.*)?$)", rest)
+        if old is None:
+            raise ParamError(f"{name} is not a plain number in the script "
+                             f"({source[match.start():match.end()].strip()}); "
+                             "change the script, or set the numbers it comes from")
+        at = match.start("rest")
+        source = source[:at] + value + source[at + old.end():]
     return "".join(f"{line}\n" for line in missing) + source
