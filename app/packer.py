@@ -118,7 +118,7 @@ def build_brief(
         ]
         earlier = [_thread_step(step, step["run_id"] in with_report) for step in thread]
         tool_guides = [f"### {name}\n{text.strip()}" for name, text in guides.items()]
-        tool_guides += [f"### {name}\nLeft out to fit the brief. Ask the tool itself for its guide."
+        tool_guides += [f"### {name}\nLeft out to fit the brief: run `{name} --help` for its own reference."
                         for name in dropped]
         return _render(title, description, earlier, summary, decisions[:decision_lines], files,
                        output_rules, _cut(project_state, state_chars), checklist, tool_guides)

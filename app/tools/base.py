@@ -122,6 +122,10 @@ class Tool:
             result = make_result(self.name, started, EXIT_BAD_INPUT, "", str(exc))
             result.command = f"{self.executable} (not run: bad input)"
             return result
+        return self.run_commands(commands, workdir, started)
+
+    def run_commands(self, commands: list[list[str]], workdir: Path, started: datetime) -> RunResult:
+        """Run the argument lists in order, stopping at the first that fails."""
         lines = [_joined(self.executable, args) for args in commands]
         several = len(commands) > 1
         out, err, exit_code = [], [], 0

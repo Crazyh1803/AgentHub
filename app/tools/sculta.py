@@ -19,38 +19,103 @@ Parameters the hub reads (the rest are the script's own numbers):
   scene=   true: export every named part together, not only the last one
 
 Any other `name=value` sets that number (or "quoted" text) in the script, the
-way openscad's -D does: the script's own top-level `name = value` line gets
-the new value, or the line is added at the top when the script has none. A
-script with overrides runs from a copy in .sculta-run/, removed afterwards.
+way openscad's -D does: the script's own top-level `name = <number>` line
+gets the new value, or the line is added at the top when the script has
+none. A name the script computes (`width = 2 * depth`) is refused: set the
+numbers it comes from instead. A script with overrides runs from a copy in a
+folder of its own (.sculta-run-*), removed afterwards.
+
+The hub runs Sculta's own JavaScript with Node, never npm's `sculta.cmd`
+shim: Windows hands a .cmd file to cmd.exe, which would read characters such
+as & in a project's file names as commands.
 """
 
 import re
 import shutil
+import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
-from app.adapters.base import RunResult
-from app.tools.base import ParamError, Tool, parse_params, source_files
+from app.adapters.base import EXIT_NOT_FOUND, RunResult, check_command, make_result
+from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, parse_params, source_files
 
 SOURCE_DIR = "sculta"
-RUN_DIR = ".sculta-run"
+RUN_PREFIX = ".sculta-run-"
 FORMATS = {"glb": "assets/models", "obj": "assets/models",
            "stl": "stl", "3mf": "stl", "step": "stl"}
 PREVIEWS = {"assets/models": "assets/previews", "stl": "stl"}
 UNITS = {"m", "cm", "mm", "um", "in", "ft"}
+NOT_INSTALLED = "Sculta was not found: npm install -g sculta-3d@0.4.6 (needs Node)"
 _VALUE = re.compile(r'-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?|"[^"\n]*"')
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 
 
 class Sculta(Tool):
     name = "sculta"
-    executable = "sculta"           # capabilities.yaml `executable` can give a full path
+    executable = "node"             # runs the package's bin/sculta.mjs
+    launcher = "sculta"             # capabilities.yaml `executable`: the npm launcher, to find the package
+
+    def configure(self, entry: dict) -> None:
+        path = entry.get("executable")
+        if isinstance(path, str) and path.strip():
+            self.launcher = str(Path(path.strip()).expanduser())
+
+    def entry_script(self) -> str | None:
+        """The package's bin/sculta.mjs, found from the launcher; None when
+        Sculta or Node is missing."""
+        package = package_dir(self.launcher)
+        if package is None or shutil.which(self.executable) is None:
+            return None
+        return str(package / "bin" / "sculta.mjs")
+
+    def available(self) -> bool:
+        script = self.entry_script()
+        return script is not None and check_command(
+            self.executable, [script, *self.check_args], self.check_timeout_s)
 
     def commands(self, params: dict[str, str], workdir: Path) -> list[list[str]]:
-        return [args for args, _ in self._plan(params, workdir)]
+        """For the preview: an edited copy shows as .sculta-run-*/<name>.sculta."""
+        script = self.entry_script()
+        if script is None:
+            raise ParamError(NOT_INSTALLED)
+        return [[script, *args, f"{RUN_PREFIX}*/{source.stem}.sculta" if edited is not None
+                 else source.relative_to(workdir).as_posix()]
+                for args, source, edited in self._plan(params, workdir)]
 
-    def _plan(self, params: dict[str, str], workdir: Path) -> list[tuple[list[str], str | None]]:
-        """Per script: its argument list, and the edited source to write to
-        .sculta-run/ first (None when the script runs as it is)."""
+    def run(self, text: str, workdir: Path) -> RunResult:
+        """Make the output folders and any edited copies in a folder of this
+        run's own, run, then remove that folder."""
+        started = datetime.now(timezone.utc)
+        script = self.entry_script()
+        if script is None:
+            return _failed(self.name, started, EXIT_NOT_FOUND, NOT_INSTALLED, "not run: not installed")
+        try:
+            planned = self._plan(parse_params(text), workdir)
+        except ParamError as exc:
+            return _failed(self.name, started, EXIT_BAD_INPUT, str(exc), "not run: bad input")
+        run_dir = None
+        try:
+            commands = []
+            for args, source, edited in planned:
+                for flag in ("--out", "--render"):
+                    (workdir / args[args.index(flag) + 1]).parent.mkdir(parents=True, exist_ok=True)
+                target = source.relative_to(workdir).as_posix()
+                if edited is not None:
+                    if run_dir is None:
+                        run_dir = Path(tempfile.mkdtemp(prefix=RUN_PREFIX, dir=workdir))
+                    (run_dir / source.name).write_text(edited, encoding="utf-8")
+                    target = (run_dir / source.name).relative_to(workdir).as_posix()
+                commands.append([script, *args, target])
+            return self.run_commands(commands, workdir, started)
+        except OSError as exc:
+            return _failed(self.name, started, 1, f"Could not prepare the run: {exc}", "not run: setup failed")
+        finally:
+            if run_dir is not None:
+                shutil.rmtree(run_dir, ignore_errors=True)
+
+    def _plan(self, params: dict[str, str], workdir: Path) -> list[tuple[list[str], Path, str | None]]:
+        """Per script: the eval arguments (without the script), the source, and
+        the edited source to run instead (None when it runs as it is)."""
         params = dict(params)
         sources = source_files(params.pop("file", ""), workdir, SOURCE_DIR, ".sculta")
         fmt = params.pop("format", "glb").strip().lower() or "glb"
@@ -67,64 +132,52 @@ class Sculta(Tool):
         out_dir = FORMATS[fmt]
         planned = []
         for source in sources:
-            stem = source.stem
             args = ["eval", "--strict",
-                    "--out", f"{out_dir}/{stem}.{fmt}",
-                    "--render", f"{PREVIEWS[out_dir]}/{stem}.png"]
+                    "--out", f"{out_dir}/{source.stem}.{fmt}",
+                    "--render", f"{PREVIEWS[out_dir]}/{source.stem}.png"]
             if unit:
                 args += ["--unit", unit]
             if scene == "true":
                 args.append("--scene")
             edited = None
-            script = source.relative_to(workdir).as_posix()
             if overrides:
-                edited = with_overrides(source.read_text(encoding="utf-8"), overrides)
-                script = f"{RUN_DIR}/{stem}.sculta"
-            planned.append(([*args, script], edited))
+                try:
+                    text = source.read_text(encoding="utf-8")
+                except OSError as exc:
+                    raise ParamError(f"Could not read {source.relative_to(workdir).as_posix()}: {exc}") from None
+                edited = with_overrides(text, overrides)
+            planned.append((args, source, edited))
         return planned
 
     def guide(self) -> str | None:
         """Sculta's own agent guide (SKILL.md: syntax, recipes, pitfalls), read
         from the installed npm package so it matches that version. It is
         GPL-3.0, so the hub reads it in place and never keeps a copy."""
-        path = guide_path(self.executable)
+        package = package_dir(self.launcher)
         try:
-            return path.read_text(encoding="utf-8").strip() if path else None
+            return (package / "SKILL.md").read_text(encoding="utf-8").strip() if package else None
         except OSError:
             return None
 
-    def run(self, text: str, workdir: Path) -> RunResult:
-        """Make the output folders and any edited copies, run, then remove
-        the copies."""
-        try:
-            planned = self._plan(parse_params(text), workdir)
-        except ParamError:
-            return super().run(text, workdir)   # reports the bad input the usual way
-        for args, edited in planned:
-            for flag in ("--out", "--render"):
-                (workdir / args[args.index(flag) + 1]).parent.mkdir(parents=True, exist_ok=True)
-            if edited is not None:
-                copy = workdir / args[-1]
-                copy.parent.mkdir(exist_ok=True)
-                copy.write_text(edited, encoding="utf-8")
-        try:
-            return super().run(text, workdir)
-        finally:
-            shutil.rmtree(workdir / RUN_DIR, ignore_errors=True)
+
+def _failed(name: str, started: datetime, exit_code: int, message: str, note: str) -> RunResult:
+    result = make_result(name, started, exit_code, "", message)
+    result.command = f"sculta ({note})"
+    return result
 
 
-def guide_path(executable: str) -> Path | None:
-    """SKILL.md of the installed sculta-3d package. npm puts the `sculta`
-    launcher beside node_modules/ on Windows, and in bin/ beside lib/ elsewhere."""
-    found = shutil.which(executable)
+def package_dir(launcher: str) -> Path | None:
+    """The installed sculta-3d package. npm puts the `sculta` launcher beside
+    node_modules/ on Windows, and in bin/ beside lib/ elsewhere."""
+    found = shutil.which(launcher)
     if found is None:
         return None
     here = Path(found).resolve().parent
     for package in (here / "node_modules" / "sculta-3d",
                     here.parent / "lib" / "node_modules" / "sculta-3d",
                     here.parent):     # a launcher inside the package's own bin/
-        if (package / "SKILL.md").is_file():
-            return package / "SKILL.md"
+        if (package / "bin" / "sculta.mjs").is_file():
+            return package
     return None
 
 
@@ -140,12 +193,19 @@ def script_value(name: str, value: str) -> str:
 
 
 def with_overrides(source: str, overrides: dict[str, str]) -> str:
-    """The script with each name's top-level `name = value` line set to the
-    new value; names the script doesn't set are added at the top."""
+    """The script with each name's top-level `name = <value>` line set to the
+    new value; names the script doesn't set are added at the top. Raises
+    ParamError for a name the script sets to anything else (a sum, a part),
+    since the script's own line would undo an override added at the top."""
     missing = []
     for name, value in overrides.items():
-        line = re.compile(rf"^(?P<head>{re.escape(name)}\s*=\s*)(?:{_VALUE.pattern})(?P<tail>\s*(?:#.*)?)$", re.M)
-        source, count = line.subn(lambda m: m["head"] + value + m["tail"], source)
+        literal = re.compile(
+            rf"^(?P<head>{re.escape(name)}\s*=\s*)(?:{_VALUE.pattern})(?P<tail>\s*(?:#.*)?)$", re.M)
+        source, count = literal.subn(lambda m: m["head"] + value + m["tail"], source)
+        for other in re.finditer(rf"^{re.escape(name)}\s*=(?!=).*$", source, re.M):
+            if not literal.fullmatch(other.group(0)):
+                raise ParamError(f"{name} is not a plain number in the script ({other.group(0).strip()}); "
+                                 "change the script, or set the numbers it comes from")
         if not count:
             missing.append(f"{name} = {value}")
     return "".join(f"{line}\n" for line in missing) + source

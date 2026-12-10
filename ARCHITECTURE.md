@@ -967,15 +967,26 @@ taking the one-heavy-job lock. Their Blender halves live in
 a WASM engine with no imports, no GPU) on each `sculta/<name>.sculta`, or
 the one named by `file=`: `sculta eval --strict --out ... --render ...`.
 
+- **Launch:** the hub runs `node <package>/bin/sculta.mjs`, never npm's
+  `sculta.cmd` shim. Windows hands a `.cmd` file to cmd.exe, which would
+  read `&` or `^` in a project's file names as commands (review of PR 15).
+  The package is found from the `sculta` launcher on PATH (or the
+  `executable` in capabilities.yaml); missing Sculta or Node is exit 127
+  with the npm command to install it.
+
 - **Outputs:** `format=glb` (default) or `obj` to `assets/models/`, preview
   in `assets/previews/` (where `blender_make` writes, so `mesh_finish` and
   `sprites` take it next); `stl`, `3mf` or `step` to `stl/`, preview beside
   it (the openscad layout the slicer reads). `unit=` and `scene=true` pass
   through.
 - **Overrides:** every other `name=value` (a number or `"text"`) replaces
-  the script's own top-level `name = value` line, or is added at the top,
-  like openscad's `-D`. Such a run uses an edited copy in `.sculta-run/`,
-  removed afterwards; the project's script is never changed.
+  the script's own top-level `name = <number>` line, or is added at the
+  top, like openscad's `-D`. A name the script computes or sets twice
+  (`width = 2 * depth`) is refused as bad input, since the script's line
+  would silently undo it. Such a run uses an edited copy in a folder of
+  its own (`.sculta-run-<random>/`, from `tempfile.mkdtemp`), and removes
+  only that folder; the project's script is never changed. A failure while
+  preparing it (disk, permissions) is a failed run, exit 1.
 - **Failures:** a script error (exit 1) or a solid that isn't watertight
   (exit 3, from `--strict`) fails the run with Sculta's own message. The log
   keeps Sculta's one line per part (size, watertight, genus, volume).

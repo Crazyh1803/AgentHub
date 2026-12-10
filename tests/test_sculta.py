@@ -3,7 +3,7 @@ import pytest
 from app.settings import ROOT
 from app.tools import load_tools
 from app.tools.base import EXIT_BAD_INPUT, ParamError
-from app.tools.sculta import Sculta, script_value, with_overrides
+from app.tools.sculta import NOT_INSTALLED, Sculta, script_value, with_overrides
 
 PLATE = 'units("mm")\nwidth = 40  # across X\nplate = box(width, 30, 5, z0=0)\n'
 
@@ -15,29 +15,35 @@ def project(tmp_path):
     return tmp_path
 
 
+class Installed(Sculta):
+    """Sculta as if installed: its entry script is S.mjs."""
+    def entry_script(self):
+        return "S.mjs"
+
+
 def test_each_script_exports_a_glb_and_a_preview_for_games(project):
     (project / "sculta" / "lid.sculta").write_text("lid = box(1, 1, 1)\n", encoding="utf-8")
 
-    commands = Sculta().commands({}, project)
+    commands = Installed().commands({}, project)
 
     assert commands == [
-        ["eval", "--strict", "--out", "assets/models/lid.glb",
+        ["S.mjs", "eval", "--strict", "--out", "assets/models/lid.glb",
          "--render", "assets/previews/lid.png", "sculta/lid.sculta"],
-        ["eval", "--strict", "--out", "assets/models/plate.glb",
+        ["S.mjs", "eval", "--strict", "--out", "assets/models/plate.glb",
          "--render", "assets/previews/plate.png", "sculta/plate.sculta"],
     ]
 
 
 def test_print_formats_go_to_stl_with_unit_and_scene(project):
-    commands = Sculta().commands({"format": "3mf", "unit": "mm", "scene": "true"}, project)
+    commands = Installed().commands({"format": "3mf", "unit": "mm", "scene": "true"}, project)
 
-    assert commands == [["eval", "--strict", "--out", "stl/plate.3mf", "--render", "stl/plate.png",
+    assert commands == [["S.mjs", "eval", "--strict", "--out", "stl/plate.3mf", "--render", "stl/plate.png",
                          "--unit", "mm", "--scene", "sculta/plate.sculta"]]
 
 
 def test_overrides_run_from_an_edited_copy(project):
-    commands = Sculta().commands({"width": "55"}, project)
-    assert commands[0][-1] == ".sculta-run/plate.sculta"
+    commands = Installed().commands({"width": "55"}, project)
+    assert commands[0][-1] == ".sculta-run-*/plate.sculta"
 
 
 @pytest.mark.parametrize("params, problem", [
@@ -48,14 +54,15 @@ def test_overrides_run_from_an_edited_copy(project):
     ({"scene": "maybe"}, "scene=maybe"),
     ({"width": "box(1,1,1)"}, "number or"),
     ({"_tmp": "3"}, "not a name"),
+    ({"plate": "3"}, "plate is not a plain number"),
 ])
 def test_bad_input_is_refused(project, params, problem):
     with pytest.raises(ParamError, match=problem):
-        Sculta().commands(params, project)
+        Installed().commands(params, project)
 
 
 def test_no_scripts_is_bad_input_and_runs_nothing(tmp_path):
-    result = Sculta().run("width=40", tmp_path)
+    result = Installed().run("width=40", tmp_path)
     assert result.exit_code == EXIT_BAD_INPUT
     assert "no .sculta files in sculta/" in result.stderr
 
@@ -76,16 +83,64 @@ def test_an_override_the_script_lacks_is_added_at_the_top():
     assert edited == "depth = 8\n" + PLATE
 
 
-def test_only_a_plain_value_line_is_overridden():
-    source = "width = 40\nplate = box(width, 30, 5) | move(width, 0, 0)\n"
-    assert with_overrides(source, {"plate": "3"}) == "plate = 3\n" + source
+@pytest.mark.parametrize("source", [
+    "width = 2 * 20\nplate = box(width, 30, 5)\n",              # computed
+    "width = 40\nwidth = width + 5\nplate = box(width, 30, 5)\n",   # set again later
+])
+def test_an_override_of_a_computed_number_is_refused(source):
+    with pytest.raises(ParamError, match="width is not a plain number"):
+        with_overrides(source, {"width": "55"})
 
 
-def test_capabilities_can_point_at_the_program(tmp_path):
+def test_a_comparison_is_not_an_assignment():
+    source = "width = 40\nwidth == 40\n"
+    assert with_overrides(source, {"width": "55"}) == "width = 55\nwidth == 40\n"
+
+
+def test_capabilities_name_the_launcher_and_node_runs_it(tmp_path):
     caps = tmp_path / "capabilities.yaml"
     caps.write_text("sculta:\n  executable: C:/Tools/npm/sculta.cmd\n", encoding="utf-8")
-    assert load_tools(caps)["sculta"].executable.replace("\\", "/") == "C:/Tools/npm/sculta.cmd"
-    assert load_tools()["sculta"].executable == "sculta"
+    tool = load_tools(caps)["sculta"]
+    assert tool.launcher.replace("\\", "/") == "C:/Tools/npm/sculta.cmd"
+    assert tool.executable == "node"
+    assert load_tools()["sculta"].launcher == "sculta"
+
+
+def test_without_sculta_a_run_says_how_to_install_it(project, monkeypatch):
+    monkeypatch.setattr(Sculta, "entry_script", lambda self: None)
+    result = Sculta().run("", project)
+    assert result.exit_code == 127
+    assert result.stderr == NOT_INSTALLED
+    with pytest.raises(ParamError, match="npm install"):
+        Sculta().commands({}, project)
+
+
+def test_a_run_leaves_other_runs_folders_alone(project, monkeypatch):
+    other = project / ".sculta-run"                     # a folder that isn't this run's
+    other.mkdir()
+    (other / "keep.txt").write_text("mine", encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(Installed, "run_commands",
+                        lambda self, commands, workdir, started: seen.append(commands) or "ran")
+
+    assert Installed().run("width=55", project) == "ran"
+
+    edited = project / seen[0][0][-1]
+    assert edited.parent.name.startswith(".sculta-run-") and not edited.exists()   # its own, removed
+    assert (other / "keep.txt").read_text(encoding="utf-8") == "mine"
+    assert seen[0][0][:2] == ["S.mjs", "eval"]
+
+
+def test_a_setup_failure_is_a_failed_run_not_an_exception(project, monkeypatch):
+    def no_disk(*args, **kwargs):
+        raise OSError("disk full")
+    monkeypatch.setattr("app.tools.sculta.tempfile.mkdtemp", no_disk)
+
+    result = Installed().run("width=55", project)
+
+    assert result.exit_code == 1
+    assert "Could not prepare the run: disk full" in result.stderr
+    assert not list(project.glob(".sculta-run-*"))
 
 
 def _real_sculta():
@@ -102,8 +157,17 @@ def test_real_sculta_exports_the_override_and_a_preview(project):
     assert "size=[55.00,30.00,5.00]" in result.stdout     # the override, not the file's 40
     assert (project / "assets" / "models" / "plate.glb").read_bytes()[:4] == b"glTF"
     assert (project / "assets" / "previews" / "plate.png").read_bytes().startswith(b"\x89PNG")
-    assert not (project / ".sculta-run").exists()
+    assert not list(project.glob(".sculta-run-*"))
     assert (project / "sculta" / "plate.sculta").read_text(encoding="utf-8") == PLATE
+
+
+def test_real_sculta_takes_file_names_cmd_would_misread(project):
+    """Run through Node, not npm's .cmd shim: & and ^ reach Sculta unchanged."""
+    (project / "sculta" / "a&b^c.sculta").write_text(PLATE, encoding="utf-8")
+    result = _real_sculta().run("file=sculta/a&b^c.sculta", project)
+
+    assert result.exit_code == 0, result.stderr
+    assert (project / "assets" / "models" / "a&b^c.glb").read_bytes()[:4] == b"glTF"
 
 
 def test_real_sculta_fails_a_script_error_with_its_message(project):
@@ -139,12 +203,12 @@ def test_a_guide_goes_to_tasks_that_name_the_tool_as_a_word():
 def test_the_guide_is_found_in_npms_windows_and_unix_layouts(tmp_path, monkeypatch):
     from app.tools import sculta as module
     windows = tmp_path / "win"
-    (windows / "node_modules" / "sculta-3d").mkdir(parents=True)
-    (windows / "node_modules" / "sculta-3d" / "SKILL.md").write_text("# Sculta\n", encoding="utf-8")
     unix = tmp_path / "unix"
     (unix / "bin").mkdir(parents=True)
-    (unix / "lib" / "node_modules" / "sculta-3d").mkdir(parents=True)
-    (unix / "lib" / "node_modules" / "sculta-3d" / "SKILL.md").write_text("# Sculta\n", encoding="utf-8")
+    for package in (windows / "node_modules" / "sculta-3d", unix / "lib" / "node_modules" / "sculta-3d"):
+        (package / "bin").mkdir(parents=True)
+        (package / "bin" / "sculta.mjs").write_text("", encoding="utf-8")
+        (package / "SKILL.md").write_text("# Sculta\n", encoding="utf-8")
 
     for launcher in (windows / "sculta.cmd", unix / "bin" / "sculta"):
         launcher.write_text("", encoding="utf-8")
