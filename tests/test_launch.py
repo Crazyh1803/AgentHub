@@ -373,7 +373,10 @@ def _kind_folder(root, name, files):
 def test_what_kind_of_app_a_project_is(tmp_path):
     cases = {
         "web": {"index.html": ""},
-        "node": {"package.json": '{"scripts": {"dev": "vite"}}'},
+        "node": {"package.json": '{"devDependencies": {"vite": "5"}}'},
+        "nested": {"src/web/index.html": ""},
+        "cli": {"package.json": '{"bin": {"tool": "cli.js"}, "dependencies": {"yargs": "1"}}'},
+        "dart": {"pubspec.yaml": "name: x\ndependencies:\n  path: any\n", "lib/x.dart": ""},
         "electron": {"package.json": '{"devDependencies": {"electron": "1"}}'},
         "godot": {"project.godot": ""},
         "flutter": {"pubspec.yaml": "name: x\nflutter:\n", "lib/main.dart": ""},
@@ -381,7 +384,8 @@ def test_what_kind_of_app_a_project_is(tmp_path):
         "print": {"part.stl": ""},
     }
     kinds = {name: launch.app_kind(_kind_folder(tmp_path, name, files)) for name, files in cases.items()}
-    assert kinds == {"web": "web", "node": "web", "electron": "electron", "godot": "godot",
+    assert kinds == {"web": "web", "node": "web", "nested": "web", "cli": None, "dart": None,
+                     "electron": "electron", "godot": "godot",
                      "flutter": "flutter", "android": "android", "print": None}
 
 
@@ -423,3 +427,13 @@ def test_make_it_shows_on_the_page_and_cannot_be_started_yet(client, settings, m
     assert "Make it an Android app: not set up yet" in page and "Make it a Windows app: not set up yet" in page
     for key in ("android:make", "windows:make"):
         assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": key}).text
+
+
+def test_a_godot_game_with_an_android_preset_is_not_told_to_add_one(tmp_path):
+    folder = _kind_folder(tmp_path, "g", {"project.godot": ""})
+    assert "android:make" in [c.key for c in launch.choices(folder, "u", None, android_tool=True)]
+    (folder / "export_presets.cfg").write_text('[preset.0]\nname="Android"\nplatform="Android"\n',
+                                               encoding="utf-8")
+    items = {c.key: c for c in launch.choices(folder, "u", None, android_tool=True)}
+    assert "android:make" not in items
+    assert "hub doesn't run Godot's Android export yet" in items["android:godot"].problem

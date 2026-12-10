@@ -797,7 +797,10 @@ one of three states:
 - **Not set up**: **Make it an Android app** / **Make it a Windows app**
   (`launch.MAKE_ANDROID`, `MAKE_WINDOWS`), greyed out with what it would take
   for this kind of app (`launch.app_kind()`: flutter, godot, electron, web,
-  android, or None for a project that isn't an app, which gets neither;
+  android, or None for a project that isn't an app, which gets neither: web
+  needs an `index.html` in `WEB_PAGES` or a browser framework in `WEB_DEPS`,
+  Flutter needs `flutter` in `pubspec.yaml`; a Godot game with an Android
+  export preset gets a greyed **Build Android app** instead (`GODOT_ANDROID`);
   `ANDROID_WAY`, `WINDOWS_WAY`). The launch route never starts them; step T4
   makes them agent tasks.
 

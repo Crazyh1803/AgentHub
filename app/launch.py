@@ -46,6 +46,10 @@ WINDOWS_WAY = {
     "flutter": "a Flutter app, so flutter create --platforms windows adds the windows/ folder",
     "electron": "an Electron app, so it needs a build:win or dist script, or electron-builder",
 }
+GODOT_ANDROID = "android:godot"     # a Godot game with an Android preset: the hub can't export it yet
+WEB_PAGES = ("index.html", "public/index.html", "src/index.html", "web/index.html", "src/web/index.html")
+WEB_DEPS = {"vite", "react", "vue", "svelte", "next", "@angular/core", "webpack", "parcel", "preact",
+            "solid-js", "lit"}
 NOT_YET = "not set up yet. This is {way}; the hub will offer to do that with an agent in a later step."
 WINDOWS_BUILD = "windows:build"     # T2: the windows_build tool, with the project's own packager
 ADD_WRAPPER = "android:wrapper"     # T1: the hub adds the Gradle wrapper itself (free)
@@ -109,7 +113,11 @@ def choices(folder: Path, project_uid: str, godot: str | None,
         found.append(Choice("android:debug", ANDROID_BUILDS["android:debug"][1], problem=missing))
         found.append(Choice("android:aab", ANDROID_BUILDS["android:aab"][1], problem=missing or aab_problem))
     kind = app_kind(folder) if android_tool or windows_tool else None
-    if android_tool and gradle_dir is None and kind in ANDROID_WAY:
+    if android_tool and gradle_dir is None and kind == "godot" and _godot_platform(folder, "Android"):
+        found.append(Choice(GODOT_ANDROID, "Build Android app",
+                            problem="it has an Android export preset, but the hub doesn't run Godot's Android "
+                                    "export yet: export it from Godot (Project > Export)"))
+    elif android_tool and gradle_dir is None and kind in ANDROID_WAY:
         found.append(Choice(MAKE_ANDROID, "Make it an Android app", problem=NOT_YET.format(way=ANDROID_WAY[kind])))
     if windows_problem is not None:      # None: no Windows build for this project (or no tool)
         found.append(Choice(WINDOWS_BUILD, "Build Windows app", problem=windows_problem))
@@ -122,18 +130,36 @@ def app_kind(folder: Path) -> str | None:
     """What sort of app the project is, for the Build menu's targets:
     flutter, godot, android (a native Android app), electron, web, or None
     (not an app: a 3D print, ideas, a document...)."""
-    if is_flutter(folder) or (folder / "pubspec.yaml").is_file() and (folder / "lib").is_dir():
+    if _flutter_pubspec(folder):
         return "flutter"
     if (folder / "project.godot").is_file():
         return "godot"
     package = _package_json(folder)
     if package is not None and _depends_on(package, "electron", "electron-builder"):
         return "electron"
-    if (folder / "index.html").is_file() or package is not None:
-        return "web"
+    if any((folder / page).is_file() for page in WEB_PAGES) or (
+            package is not None and _depends_on(package, *WEB_DEPS)):
+        return "web"                     # a page or a browser framework, not a Node tool
     if android_dir(folder) is not None:
         return "android"
     return None
+
+
+def _flutter_pubspec(folder: Path) -> bool:
+    """A Flutter app's pubspec.yaml, not a plain Dart package's."""
+    try:
+        text = (folder / "pubspec.yaml").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    return re.search(r"^flutter:|^\s+sdk:\s*flutter\b", text, re.M) is not None
+
+
+def _godot_platform(folder: Path, platform: str) -> bool:
+    try:
+        text = (folder / "export_presets.cfg").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    return re.search(rf'^platform="{re.escape(platform)}"\s*$', text, re.M) is not None
 
 
 def _package_json(folder: Path) -> dict | None:
