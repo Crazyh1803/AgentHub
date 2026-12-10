@@ -16,6 +16,7 @@ A program is started detached: the hub never waits for it or reads its
 output. Godot's path is `godot.executable` in config/capabilities.yaml
 (empty: `godot` on PATH). Only files inside the project folder are run.
 """
+import json
 import os
 import re
 import shutil
@@ -29,6 +30,23 @@ import yaml
 BUILD_DIR = "build"
 MAX_BUILDS = 10
 ANDROID_DIR = "android"
+# T3 (Dan 2026-12-10): a target the project isn't set up for yet. What it would take,
+# by app_kind(); T4 turns these into "Make it ..." agent tasks.
+MAKE_ANDROID = "android:make"
+MAKE_WINDOWS = "windows:make"
+ANDROID_WAY = {
+    "web": "a web app, so Capacitor would wrap it in an Android project",
+    "electron": "an Electron app, so Capacitor would wrap its web part in an Android project",
+    "godot": "a Godot game, so it needs an Android export preset (Project > Export) and the Android SDK",
+    "flutter": "a Flutter app, so flutter create --platforms android adds the android/ folder",
+}
+WINDOWS_WAY = {
+    "web": "a web app, so Electron would wrap it as a Windows program",
+    "godot": "a Godot game, so it needs a Windows Desktop export preset (Project > Export) with an export path",
+    "flutter": "a Flutter app, so flutter create --platforms windows adds the windows/ folder",
+    "electron": "an Electron app, so it needs a build:win or dist script, or electron-builder",
+}
+NOT_YET = "not set up yet. This is {way}; the hub will offer to do that with an agent in a later step."
 WINDOWS_BUILD = "windows:build"     # T2: the windows_build tool, with the project's own packager
 ADD_WRAPPER = "android:wrapper"     # T1: the hub adds the Gradle wrapper itself (free)
 ANDROID_BUILDS = {      # menu key: (the tool's kind=, label)
@@ -66,7 +84,7 @@ def godot_program(capabilities_file: Path) -> str | None:
 
 def choices(folder: Path, project_uid: str, godot: str | None,
             android_tool: bool = False, aab_problem: str = "",
-            windows_problem: str | None = None) -> list[Choice]:
+            windows_problem: str | None = None, windows_tool: bool = False) -> list[Choice]:
     """What the Play menu offers for this folder, in menu order. The Android
     builds need the android_build tool; aab_problem says why signing can't
     work yet (empty: it can)."""
@@ -90,9 +108,45 @@ def choices(folder: Path, project_uid: str, godot: str | None,
             found.append(Choice(ADD_WRAPPER, "Add Gradle wrapper (free, no agent)"))
         found.append(Choice("android:debug", ANDROID_BUILDS["android:debug"][1], problem=missing))
         found.append(Choice("android:aab", ANDROID_BUILDS["android:aab"][1], problem=missing or aab_problem))
+    kind = app_kind(folder) if android_tool or windows_tool else None
+    if android_tool and gradle_dir is None and kind in ANDROID_WAY:
+        found.append(Choice(MAKE_ANDROID, "Make it an Android app", problem=NOT_YET.format(way=ANDROID_WAY[kind])))
     if windows_problem is not None:      # None: no Windows build for this project (or no tool)
         found.append(Choice(WINDOWS_BUILD, "Build Windows app", problem=windows_problem))
+    elif windows_tool and kind in WINDOWS_WAY:
+        found.append(Choice(MAKE_WINDOWS, "Make it a Windows app", problem=NOT_YET.format(way=WINDOWS_WAY[kind])))
     return found
+
+
+def app_kind(folder: Path) -> str | None:
+    """What sort of app the project is, for the Build menu's targets:
+    flutter, godot, android (a native Android app), electron, web, or None
+    (not an app: a 3D print, ideas, a document...)."""
+    if is_flutter(folder) or (folder / "pubspec.yaml").is_file() and (folder / "lib").is_dir():
+        return "flutter"
+    if (folder / "project.godot").is_file():
+        return "godot"
+    package = _package_json(folder)
+    if package is not None and _depends_on(package, "electron", "electron-builder"):
+        return "electron"
+    if (folder / "index.html").is_file() or package is not None:
+        return "web"
+    if android_dir(folder) is not None:
+        return "android"
+    return None
+
+
+def _package_json(folder: Path) -> dict | None:
+    try:
+        data = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _depends_on(package: dict, *names: str) -> bool:
+    return any(isinstance(package.get(key), dict) and set(names) & package[key].keys()
+               for key in ("dependencies", "devDependencies"))
 
 
 WRAPPER = "gradlew.bat" if os.name == "nt" else "gradlew"

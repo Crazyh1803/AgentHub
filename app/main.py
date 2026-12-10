@@ -1055,7 +1055,8 @@ def _play_choices(project) -> list:
     windows = getattr(tools.get("windows_build"), "problem", None)    # the Python tool, not a recipe
     return launch.choices(folder, project["uid"], launch.godot_program(CAPABILITIES_FILE),
                           android_tool=android, aab_problem=problem,
-                          windows_problem=windows(folder) if callable(windows) else None)
+                          windows_problem=windows(folder) if callable(windows) else None,
+                          windows_tool=callable(windows))
 
 
 def _gradle_dir(project) -> str:
