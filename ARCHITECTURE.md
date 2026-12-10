@@ -802,8 +802,21 @@ one of three states:
   Flutter needs `flutter` in `pubspec.yaml` and `lib/main.dart` (shared with
   windows_build), and a native Android app at the top wins over a web page; a Godot game with an Android
   export preset gets a greyed **Build Android app** instead (`GODOT_ANDROID`);
-  `ANDROID_WAY`, `WINDOWS_WAY`). The launch route never starts them; step T4
-  makes them agent tasks.
+  `ANDROID_WAY`, `WINDOWS_WAY`). The launch route never starts them.
+  *(T4)* Where `config/build_targets.yaml` has a recipe for the target and
+  kind, the item is a button (`main._play_choices()`): `POST
+  /projects/{id}/make/{target}/ask` (a POST: it runs the local model, so the
+  same-origin check covers it) shows a confirm (`_make_target.html`) that
+  says it uses agent tokens and lists the ways, the first chosen, or, with
+  more than one way, the one the local model recommends
+  (`app/build_targets.py`: `question()`, `read_pick()`; Qwen through
+  `_ask_qwen()`, free; without Qwen or a clear answer the first way, saying
+  why). `POST` with `way=` starts an agent task (`build_targets.task()`:
+  "Make it a Windows app (Electron)", the way's brief plus "don't sign,
+  publish or install system software", agent auto) through `_start_task()`,
+  only while the menu offers it; a recipe's `done:` replaces the default
+  closing line. Delete `app/build_targets.py` (imported optionally) or the
+  config file and the items stay greyed as in T3.
 
 Only while the tool for that target (`android_build`, `windows_build`) is
 loaded; a native Android app gets no Windows item.
@@ -813,7 +826,15 @@ loaded; a native Android app gets no Windows item.
 `app/tools/windows_build.py` makes a Windows app with the project's own
 packager; `kind_of()` picks it and `kind=` can name it:
 
-- `electron` (electron or electron-builder in `package.json`): the project's
+- `tauri` (`src-tauri/tauri.conf.json`, T4): its `build:win` script, else
+  `node_modules/.bin/tauri build`; the installer is in
+  `src-tauri/target/[<target triple>/]release/bundle/` (`nsis/*.exe`,
+  `msi/*.msi`).
+- `electron` (electron or electron-builder in `package.json`, with a Windows
+  build set up: electron-builder, its config file or `build` section, a
+  `build:win`/`dist:win` script, or a `dist`/`build` script that runs
+  electron-builder, Forge or Packager; without one it is a web app to make a
+  Windows app of): the project's
   own `build:win` or `dist:win` script through `npm run`, else
   `node_modules/.bin/electron-builder --win --publish never`, else its `dist`
   or `build` script. Needs `node_modules/` (`npm install`); the app

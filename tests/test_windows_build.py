@@ -17,7 +17,8 @@ BUILDER = "electron-builder.cmd" if os.name == "nt" else "electron-builder"
 
 def _electron(folder, scripts=None, builder=True, installed=True):
     folder.mkdir(parents=True, exist_ok=True)
-    package = {"name": "x", "devDependencies": {"electron": "1.0.0"}, "scripts": scripts or {}}
+    dev = {"electron": "1.0.0", **({"electron-builder": "26"} if builder else {})}
+    package = {"name": "x", "devDependencies": dev, "scripts": scripts or {}}
     (folder / "package.json").write_text(json.dumps(package), encoding="utf-8")
     if installed:
         (folder / "node_modules" / ".bin").mkdir(parents=True, exist_ok=True)
@@ -88,6 +89,7 @@ def test_electron_builder_beats_a_generic_build_script_and_no_app_is_a_failure(t
 def test_a_generic_build_script_that_makes_no_app_fails(tmp_path, runner, monkeypatch):
     monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
     _electron(tmp_path, scripts={"build": "vite build"}, builder=False)
+    (tmp_path / "electron-builder.yml").write_text("appId: x\n", encoding="utf-8")     # set up, via its config
     (tmp_path / "dist").mkdir()
     (tmp_path / "dist" / "old.exe").write_bytes(b"MZ")          # from an earlier build: not counted
     result = WindowsBuild().run("", tmp_path)
@@ -196,6 +198,7 @@ def test_a_zipped_web_build_is_not_a_windows_app(tmp_path, runner, monkeypatch):
     import zipfile
     monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
     _electron(tmp_path, scripts={"build": "zip web"}, builder=False)
+    (tmp_path / "electron-builder.yml").write_text("appId: x\n", encoding="utf-8")
     (tmp_path / "dist").mkdir()
 
     def made(*args, **kwargs):
@@ -218,3 +221,56 @@ def test_a_godot_export_with_brackets_in_its_name_is_found(tmp_path, runner):
     runner.side_effect = made
     result = tool.run("", tmp_path)
     assert result.exit_code == 0 and "Made build/Game [Demo].exe" in result.stdout
+
+
+def test_an_electron_app_with_no_windows_build_is_one_to_make(tmp_path):
+    _electron(tmp_path, scripts={"start": "electron ."}, builder=False)
+    assert kind_of(tmp_path) is None and WindowsBuild().problem(tmp_path) is None
+    found = launch.choices(tmp_path, "u", None, windows_problem=None, windows_tool=True)
+    assert [c.key for c in found if launch.is_build(c.key)] == ["windows:make"]
+
+
+def test_a_tauri_app_builds_its_bundle(tmp_path, runner):
+    (tmp_path / "src-tauri").mkdir()
+    (tmp_path / "src-tauri" / "tauri.conf.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "package.json").write_text('{"devDependencies": {"@tauri-apps/cli": "2"}}', encoding="utf-8")
+    cli = tmp_path / "node_modules" / ".bin" / ("tauri.cmd" if os.name == "nt" else "tauri")
+    cli.parent.mkdir(parents=True)
+    cli.write_text("", encoding="utf-8")
+    assert kind_of(tmp_path) == "tauri" and WindowsBuild().problem(tmp_path) == ""
+    bundle = tmp_path / "src-tauri" / "target" / "release" / "bundle" / "nsis"
+
+    def made(*args, **kwargs):
+        bundle.mkdir(parents=True)
+        (bundle / "App_1.0_x64-setup.exe").write_bytes(b"MZ")
+        return runner.return_value
+    runner.side_effect = made
+    result = WindowsBuild().run("", tmp_path)
+    assert runner.call_args.args[2] == ["build"]
+    assert "Made src-tauri/target/release/bundle/nsis/App_1.0_x64-setup.exe" in result.stdout
+
+
+def test_a_dist_script_that_packages_keeps_its_build_button(tmp_path, runner, monkeypatch):
+    monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
+    _electron(tmp_path, scripts={"dist": "electron-forge make"}, builder=False)
+    assert kind_of(tmp_path) == "electron" and WindowsBuild().problem(tmp_path) == ""
+    WindowsBuild().run("", tmp_path)
+    assert runner.call_args.args[2] == ["run", "dist"]
+
+
+def test_a_tauri_build_win_script_for_a_target_triple_is_found(tmp_path, runner, monkeypatch):
+    monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
+    (tmp_path / "src-tauri").mkdir()
+    (tmp_path / "src-tauri" / "tauri.conf.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "package.json").write_text('{"scripts": {"build:win": "tauri build"}}', encoding="utf-8")
+    (tmp_path / "node_modules").mkdir()
+    bundle = tmp_path / "src-tauri" / "target" / "x86_64-pc-windows-msvc" / "release" / "bundle" / "msi"
+
+    def made(*args, **kwargs):
+        bundle.mkdir(parents=True)
+        (bundle / "App_1.0_x64.msi").write_bytes(b"x")
+        return runner.return_value
+    runner.side_effect = made
+    result = WindowsBuild().run("", tmp_path)
+    assert runner.call_args.args[2] == ["run", "build:win"]
+    assert "x86_64-pc-windows-msvc/release/bundle/msi/App_1.0_x64.msi" in result.stdout

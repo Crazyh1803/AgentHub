@@ -423,14 +423,14 @@ def test_a_native_android_app_or_a_print_gets_no_make_it(tmp_path):
     assert launch.choices(printed, "u", None, android_tool=True, windows_tool=True) == []
 
 
-def test_make_it_shows_on_the_page_and_cannot_be_started_yet(client, settings, monkeypatch):
+def test_make_it_shows_on_the_page_and_is_not_a_launch(client, settings, monkeypatch):
     from app.tools.windows_build import WindowsBuild
     monkeypatch.setattr(main, "tools", {"android_build": FakeAndroid(), "windows_build": WindowsBuild()})
     client.post("/projects", data={"name": "Seesaw", "type": "website"})
     (settings.projects_root / "Seesaw" / "index.html").write_text("", encoding="utf-8")
     page = client.get("/projects/1").text
     assert "Build</summary>" in page
-    assert "Make it an Android app: not set up yet" in page and "Make it a Windows app: not set up yet" in page
+    assert "/make/android" in page and "/make/windows" in page          # T4: buttons to a confirm
     for key in ("android:make", "windows:make"):
         assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": key}).text
 

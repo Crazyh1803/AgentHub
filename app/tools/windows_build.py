@@ -32,13 +32,15 @@ from app.adapters.base import RunResult, make_result, run_command
 from app.settings import ROOT
 from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, parse_params
 
-KINDS = ("electron", "flutter", "godot")
+KINDS = ("electron", "tauri", "flutter", "godot")
+TAURI_CONFIG = "src-tauri/tauri.conf.json"
 GODOT_PLATFORM = "Windows Desktop"
 EXE = (".exe", ".msi", ".appx", ".zip")
 _PRESET = re.compile(r"^\[preset\.\d+\]\s*$(.*?)(?=^\[preset\.\d+\]\s*$|\Z)", re.M | re.S)
 _FIELD = re.compile(r'^(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*$', re.M)
 WINDOWS_SCRIPTS = ("build:win", "dist:win")     # an Electron app's own Windows build: first
 OTHER_SCRIPTS = ("dist", "build")                # after electron-builder: may build only the web part
+PACKAGER = re.compile(r"electron-(builder|forge|packager)")   # a dist/build script that packages
 
 
 @dataclass
@@ -51,8 +53,14 @@ class Build:
 
 
 def kind_of(folder: Path) -> str | None:
-    """What sort of Windows build this project can have, or None."""
-    if _package(folder) and _electron(_package(folder)):
+    """What sort of Windows build this project can have, or None. An Electron
+    app counts once it has a Windows build set up (electron-builder, its
+    config file, or a build:win / dist:win script); before that it is one to
+    make a Windows app of (plan T4)."""
+    if (folder / TAURI_CONFIG).is_file():
+        return "tauri"
+    package = _package(folder)
+    if package and _electron(package) and _electron_set_up(folder, package):
         return "electron"
     if _is_flutter(folder) and (folder / "windows").is_dir():
         return "flutter"
@@ -119,6 +127,26 @@ class WindowsBuild(Tool):
         return result
 
     def _plan(self, kind: str, project: Path) -> Build:
+        if kind == "tauri":
+            if not (project / TAURI_CONFIG).is_file():
+                raise ParamError(f"No {TAURI_CONFIG}: this isn't a Tauri app yet")
+            if not (project / "node_modules").is_dir():
+                raise ParamError("The project's packages aren't installed: run npm install in the "
+                                 "project folder first")
+            outputs = project / "src-tauri" / "target"          # release/ or <target triple>/release/
+            found = ("release/bundle/nsis/*.exe", "release/bundle/msi/*.msi",
+                     "*/release/bundle/nsis/*.exe", "*/release/bundle/msi/*.msi")
+            scripts = (_package(project) or {}).get("scripts")
+            if isinstance(scripts, dict) and isinstance(scripts.get("build:win"), str):
+                npm = shutil.which("npm")
+                if npm is None:
+                    raise ParamError("npm was not found: install Node.js")
+                return Build(kind, npm, ["run", "build:win"], outputs, found)
+            cli = project / "node_modules" / ".bin" / ("tauri.cmd" if os.name == "nt" else "tauri")
+            if not cli.is_file():
+                raise ParamError("No build:win script and no Tauri CLI in the project: add "
+                                 "@tauri-apps/cli, then npm install")
+            return Build(kind, str(cli), ["build"], outputs, found)
         if kind == "electron":
             package = _package(project)
             if not (package and _electron(package)):
@@ -191,6 +219,22 @@ def _package(folder: Path) -> dict | None:
     except (OSError, ValueError):
         return None
     return package if isinstance(package, dict) else None
+
+
+def _electron_set_up(folder: Path, package: dict) -> bool:
+    """A Windows build is set up: electron-builder, its config, or a Windows script."""
+    scripts = package.get("scripts") if isinstance(package.get("scripts"), dict) else {}
+    return (_depends(package, "electron-builder")
+            or any((folder / name).is_file() for name in ("electron-builder.yml", "electron-builder.yaml"))
+            or isinstance(package.get("build"), dict)
+            or any(isinstance(scripts.get(name), str) for name in WINDOWS_SCRIPTS)
+            or any(isinstance(scripts.get(name), str) and PACKAGER.search(scripts[name])
+                   for name in OTHER_SCRIPTS))
+
+
+def _depends(package: dict, name: str) -> bool:
+    return any(isinstance(package.get(key), dict) and name in package[key]
+               for key in ("devDependencies", "dependencies"))
 
 
 def _electron(package: dict) -> bool:

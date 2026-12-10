@@ -1,0 +1,19 @@
+{# T4: confirm Make it an Android / Windows app. Qwen's pick is chosen; Dan may pick another. #}
+<form class="make-target" hx-post="/projects/{{ project.uid }}/make/{{ target }}" hx-target="#make-panel"
+      hx-swap="innerHTML" hx-disabled-elt="find button">
+  <h3>Make it {{ "an" if target == "android" else "a" }} {{ target_name }} app</h3>
+  <p class="muted">This is a {{ kind }} app. An agent will set it up for {{ target_name }} with a fixed recipe and
+    build it once. <strong>This uses agent tokens.</strong> It won't sign, publish or install system software.</p>
+  {% if pick.reason %}
+  <p>{% if pick.by_qwen %}Qwen suggests{% else %}Suggested:{% endif %} <strong>{{ (ways|selectattr("id", "equalto", pick.way)|first).label }}</strong>: {{ pick.reason }}</p>
+  {% endif %}
+  <fieldset>
+    <legend>Which way</legend>
+    {% for way in ways %}
+    <label class="check"><input type="radio" name="way" value="{{ way.id }}" {% if way.id == pick.way %}checked{% endif %}>
+      <span><strong>{{ way.label }}</strong>{% if way.about %} <span class="muted">{{ way.about }}</span>{% endif %}</span></label>
+    {% endfor %}
+  </fieldset>
+  <button type="submit">Start the agent</button>
+  <button type="button" class="quiet" onclick="this.closest('#make-panel').innerHTML = ''">Cancel</button>
+</form>
