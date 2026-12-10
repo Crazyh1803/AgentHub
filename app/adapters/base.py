@@ -7,14 +7,17 @@ A provider is one subclass in its own file that sets `name`, `executable` and
 import os
 import shutil
 import subprocess
+import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.procs import NO_WINDOW
+from app.procs import NO_WINDOW, TREE_FLAGS, ProcessTree, tree_options
 
 EXIT_TIMED_OUT = 124
 EXIT_NOT_FOUND = 127
+STOP_GRACE_S = 5     # after a timeout: how long to wait for the stopped tree's last output
 
 
 @dataclass(kw_only=True)
@@ -60,6 +63,10 @@ class Adapter:
     # One more rule this agent always gets, also in prompts the packer doesn't
     # build (the planner's). Codex: don't start a browser (Dan, 2026-12-06).
     extra_rule: str | None = None
+    # Flags for a run that may only read its brief and reply: no edits, no
+    # commands, no tools (R5's plan summary). None: this CLI has no such mode,
+    # so it never gets that kind of run.
+    read_only_args: list[str] | None = None
 
     def command_args(self) -> list[str]:
         """Everything after the executable for a run."""
@@ -109,32 +116,98 @@ def run_command(
         return make_result(name, started, EXIT_NOT_FOUND, "", f"{executable} was not found on PATH")
     options = {} if env is None else {"env": {**os.environ, **env}}
     try:
-        done = subprocess.run(
+        proc = subprocess.Popen(
             [exe, *args],
-            input=stdin,
-            stdin=subprocess.DEVNULL if stdin is None else None,
+            stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             cwd=workdir,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_s,
             shell=False,
-            creationflags=NO_WINDOW,
+            creationflags=NO_WINDOW | TREE_FLAGS,
+            **tree_options(),
             **options,
         )
-    except subprocess.TimeoutExpired as exc:
+        tree = ProcessTree(proc)
+    except OSError as exc:
+        return make_result(name, started, EXIT_NOT_FOUND, "", f"Could not start {executable}: {exc}")
+    try:
+        timed_out, out, err = _collect(proc, tree, stdin, timeout_s)
+    finally:
+        tree.close()
+    if timed_out:
         # Keep whatever the CLI wrote before it was stopped: often the only
         # record of what it was doing.
         note = (
             f"Timed out after {timeout_s / 60:g} minutes: the hub stopped "
             f"{executable}. Anything above is what it wrote before that."
         )
-        stderr = "\n".join(part for part in (_text(exc.stderr).rstrip(), note) if part)
-        return make_result(name, started, EXIT_TIMED_OUT, _text(exc.stdout), stderr)
-    except OSError as exc:
-        return make_result(name, started, EXIT_NOT_FOUND, "", f"Could not start {executable}: {exc}")
-    return make_result(name, started, done.returncode, done.stdout, done.stderr)
+        stderr = "\n".join(part for part in (err.rstrip(), note) if part)
+        return make_result(name, started, EXIT_TIMED_OUT, out, stderr)
+    return make_result(name, started, proc.returncode, out, err)
+
+
+def _collect(proc: subprocess.Popen, tree: ProcessTree, stdin: str | None,
+             timeout_s: float) -> tuple[bool, str, str]:
+    """Feed stdin and read both pipes until the child and every process
+    holding its pipes are done, or the time is up. On timeout the whole
+    tree is stopped and the reading gets a short, bounded wait: a process
+    that escaped the tree can't keep the run busy. -> (timed_out, out, err)"""
+    deadline = time.monotonic() + timeout_s
+    chunks: tuple[list[bytes], list[bytes]] = ([], [])
+    given_up = threading.Event()
+    readers = [_thread(_drain, proc.stdout, chunks[0], given_up),
+               _thread(_drain, proc.stderr, chunks[1], given_up)]
+    if stdin is not None:   # as text mode wrote it: local newlines, UTF-8
+        _thread(_feed, proc.stdin, stdin.replace("\n", os.linesep).encode("utf-8", "replace"))
+    timed_out = False
+    try:
+        proc.wait(timeout=timeout_s)
+        for reader in readers:   # a grandchild may still hold a pipe open
+            reader.join(max(0.0, deadline - time.monotonic()))
+        timed_out = any(reader.is_alive() for reader in readers)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    if timed_out:
+        tree.kill()
+        for reader in readers:
+            reader.join(STOP_GRACE_S)
+        try:
+            proc.wait(timeout=STOP_GRACE_S)
+        except subprocess.TimeoutExpired:
+            pass
+        # A process outside the tree may still hold a pipe: its reader stops
+        # at the next chunk or at the end, and keeps nothing more.
+        given_up.set()
+    return timed_out, _decoded(list(chunks[0])), _decoded(list(chunks[1]))
+
+
+def _thread(target, *args) -> threading.Thread:
+    thread = threading.Thread(target=target, args=args, daemon=True)
+    thread.start()
+    return thread
+
+
+def _drain(pipe, sink: list[bytes], given_up: threading.Event) -> None:
+    try:
+        while (chunk := pipe.read1(65536)) and not given_up.is_set():
+            sink.append(chunk)
+        pipe.close()
+    except (OSError, ValueError):
+        pass
+
+
+def _feed(pipe, data: bytes) -> None:
+    try:
+        pipe.write(data)
+        pipe.close()
+    except (OSError, ValueError):   # the child stopped reading: not our error
+        pass
+
+
+def _decoded(chunks: list[bytes]) -> str:
+    """Pipe bytes as text, with newlines as text mode would give them."""
+    text = b"".join(chunks).decode("utf-8", "replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def make_result(name: str, started: datetime, exit_code: int, stdout: str, stderr: str) -> RunResult:
@@ -149,11 +222,3 @@ def make_result(name: str, started: datetime, exit_code: int, stdout: str, stder
         stderr=stderr,
     )
 
-
-def _text(output: str | bytes | None) -> str:
-    """Captured output as text; after a timeout it can be bytes, text or None."""
-    if output is None:
-        return ""
-    if isinstance(output, bytes):
-        return output.decode("utf-8", "replace")
-    return output

@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 
 OVERRIDE = re.compile(r"(?<!\S)(type|agent)=(\S+)")
 RUN_MESSAGE = re.compile(r"^Run (\d+) (?:finished|failed \(exit code -?\d+\)): (.*)$", re.M)
+QUESTIONS_MESSAGE = re.compile(r"^Run (\d+) has questions: (.*)$", re.M)     # R6
+PROJECT_LINE = re.compile(r"^Project: (.*)$", re.M)
 TITLE_CHARS = 80
 
 
@@ -41,6 +43,7 @@ class Hub:
     recent_runs(pid | None, n)    dicts: id, title, agent, exit_code, project_name
     run(run_id)                   dict: id, title, project_id, task_type, or None
     task_form(...)                a task form with the web form's defaults
+    answer(project, run_id, text) (run id, error): answer a run's questions (R6)
     """
     projects: Callable[[], list[Project]]
     preview_task: Callable[[Project, dict], tuple[str | None, str | None]]
@@ -51,22 +54,29 @@ class Hub:
     recent_runs: Callable[[int | None, int], list[dict]]
     run: Callable[[int], dict | None]
     task_form: Callable[..., dict]
+    answer: Callable[[Project, int, str], tuple[int | None, str | None]] | None = None
 
 
 @dataclass
 class Command:
-    name: str                       # new, plan, runs, status, help, start, followup, unknown
+    name: str                       # new, plan, runs, status, help, start, followup, answer, unknown
     words: str = ""                 # what follows the command on its first line
     body: str = ""                  # the lines after the first
     overrides: dict = field(default_factory=dict)
-    run_id: int | None = None       # followup: the run replied to
-    run_title: str = ""             # followup: its title as the message gave it
+    run_id: int | None = None       # followup, answer: the run replied to
+    run_title: str = ""             # followup, answer: its title as the message gave it
+    project_name: str = ""          # answer: the project as the message gave it
 
 
 def parse(text: str, reply_to: str | None = None) -> Command | None:
     """A Command for a message, or None for plain chat. A reply to a "Run N
     finished/failed" message is a follow-up on run N."""
     text = (text or "").strip()
+    asked = QUESTIONS_MESSAGE.match(reply_to) if reply_to is not None else None
+    if asked and text:      # R6: the whole reply is the answers, even "/usr/bin" or "/help"
+        project = PROJECT_LINE.search(reply_to)
+        return Command("answer", text, "", {}, int(asked.group(1)), asked.group(2).strip(),
+                       project.group(1).strip() if project else "")
     if reply_to is not None and not text.startswith("/"):
         found = RUN_MESSAGE.match(reply_to)
         if found and text:

@@ -16,11 +16,59 @@
    to edit it in a draft, to read its input once approved. #}
 {% set running = plan.status == "running" %}
 {% set draft = plan.status == "draft" %}
-<div id="plan" {% if running %}hx-get="/projects/{{ project.uid }}/plans/{{ plan_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<div id="plan" {% if running or summarizing or step_running %}hx-get="/projects/{{ project.uid }}/plans/{{ plan_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+{# C2: the plan as a chat: your goal, the agent's answer, and a bar once it settles. #}
+{% set kept = plan.steps|rejectattr("status", "equalto", "dropped")|list %}
+<section class="panel chat plan-chat">
+  <ol class="chat-thread">
+    <li class="bubble you"><div class="said">{{ goal or plan|plan_summary }}</div></li>
+    <li class="bubble agent{% if plan.status == 'attention' %} failed-turn{% endif %}">
+      {% if summary %}
+      <span class="who">{{ reply_to.agent if reply_to else "summary" }} · <a href="/runs/{{ plan.summary_run }}">summary run #{{ plan.summary_run }}</a></span>
+      {# R5, Report style Summary: one note for the whole plan, written when it settled. #}
+      <dl class="chat-summary">
+        {% for name, text in summary.items() %}<dt>{{ name }}</dt><dd>{{ text or "nothing said" }}</dd>{% endfor %}
+      </dl>
+      {% else %}
+      <span class="who">{{ plan.planned_by.agent }} · <a href="/runs/{{ plan.planned_by.run_id }}">run #{{ plan.planned_by.run_id }}</a></span>
+      {% if draft %}
+      <p>Here is the plan: {{ kept|length }} step{{ "s" if kept|length != 1 }}. Check them below, then approve it.</p>
+      {% elif running or step_running %}
+      <p class="muted">{{ "stopping: the last step is finishing…" if plan.status == "stopped" else "working…" }} {{ kept|selectattr("status", "equalto", "done")|list|length }} of {{ kept|length }} steps done</p>
+      {% elif summarizing %}
+      <p class="muted">writing its summary…</p>
+      {% else %}
+      <p>{% if plan.status == "done" %}Every step is done.{% elif plan.status == "attention" %}It needs you: a step failed or could not run.{% else %}The plan was stopped.{% endif %}</p>
+      <ul class="chat-steps">
+        {% for step in kept %}
+        <li>Step {{ step.number }}: {{ step.title }} · {% if step.status == "failed" %}<span class="failed">failed</span>{% else %}{{ step.status }}{% endif %}{% if step.run_id %} · <a href="/runs/{{ step.run_id }}">run #{{ step.run_id }}</a>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% endif %}
+    </li>
+  </ol>
+  {% if reply_to %}
+  {% if reply_next %}
+  <p class="muted">This conversation goes on in {% for next in reply_next %}<a href="/runs/{{ next.id }}">run #{{ next.id }}</a>{{ ", " if not loop.last }}{% endfor %}. A reply here starts another branch.</p>
+  {% endif %}
+  <form class="chat-bar" hx-post="/runs/{{ reply_to.id }}/reply" hx-target="#plan-reply-result" hx-swap="innerHTML"
+        hx-disabled-elt="find button" hx-sync="this:drop">
+    <input type="hidden" name="project" value="{{ project.uid }}">
+    <textarea name="message" rows="1" required aria-label="Your reply" placeholder="Reply about this plan…"></textarea>
+    <button type="submit">Send</button>
+  </form>
+  <p class="muted chat-hint">Starts a follow-up of {{ "the plan's summary" if reply_to.id == plan.summary_run else "run #" ~ reply_to.id }}. Enter sends, Shift+Enter starts a new line.</p>
+  <p id="plan-reply-result" class="error" role="alert"></p>
+  {% elif draft or running or step_running %}
+  <p class="muted chat-hint">You can reply here once the plan has finished.</p>
+  {% endif %}
+</section>
 <section class="panel plan-head">
   {# v0.4 L5: the one line and the status show; the rest folds under Details. #}
   <h2>Plan #{{ plan_id }}: {{ plan|plan_summary }}</h2>
   <p class="plan-status">
+    {% if summarizing %}<span class="muted">writing its summary…</span> {% endif %}
     {% if plan.status == "attention" %}<span class="failed">needs attention: a step failed</span>{% elif running and plan.single %}draft, running step {{ plan.single }}…{% elif running %}running…{% else %}{{ plan.status }}{% endif %}
     <span class="muted">· <a href="/projects/{{ project.uid }}">{{ project.name }}</a></span>
   </p>

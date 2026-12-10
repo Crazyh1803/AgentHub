@@ -30,9 +30,9 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, toolfinder
+from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
-from app import crumbs, discover, opener, scanner, uid_paths, watch, workbench
+from app import chat, crumbs, discover, opener, scanner, uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -62,6 +62,8 @@ from app.projects import (
 )
 from app.router import AUTO, load_routing, pick_agent, pick_tool
 from app.runs import (
+    QUESTIONS,
+    answering_run,
     any_run_in_progress,
     create_task,
     execute_run,
@@ -89,6 +91,7 @@ TYPES_DIR = ROOT / "types"
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
 ROUTING_FILE = ROOT / "config" / "routing.yaml"
 QUALITY_FILE = quality.CONFIG_FILE      # v0.4 step 6b
+REPORTS_FILE = reports.CONFIG_FILE      # R1
 PLAN_THREAD_RUNS = 2    # an agent step of a plan sees the plan's last two runs
 THREAD_RUNS = 3     # how many earlier runs a follow-up's brief includes
 
@@ -860,6 +863,18 @@ def rewrite_sketch(request: Request, project_id: int, prompt: str = Form(""), co
     return _sketch_form(request, project, form, error)
 
 
+@app.post("/projects/{project_id}/sketches/delete", response_class=HTMLResponse)
+def delete_sketch(project_id: int, image: str = Form("")) -> Response:
+    """Delete a sketch for good (the page asks first): its image and, once
+    empty, its sidecar; then the asset index and the page catch up."""
+    project = _sketchbook_or_404(project_id)
+    sketch = _sketch_or_404(project, image)         # only a sketch in sketches/, never another file
+    sketchbook.delete(Path(project["path"]), sketch)
+    with closing(connect(settings.db_path)) as conn:
+        scan_project(conn, project_id, Path(project["path"]))
+    return Response(headers={"HX-Refresh": "true"})
+
+
 @app.post("/projects/{project_id}/sketches/send", response_class=HTMLResponse)
 def send_sketch(project_id: int, image: str = Form(""), target: str = Form("")) -> HTMLResponse:
     """Send to project: copy the image and its sidecar into the other
@@ -1040,6 +1055,11 @@ def _play_choices(project) -> list:
                           android_tool=android, aab_problem=problem)
 
 
+def _gradle_dir(project) -> str:
+    """Where the project's Android Gradle build is (launch.android_dir)."""
+    return launch.android_dir(Path(project["path"])) or launch.ANDROID_DIR
+
+
 def _android_version(project, choices: list | None = None):
     """The app's version for the Play menu, while it offers Android builds
     (choices: the menu, when the caller already has it)."""
@@ -1047,7 +1067,7 @@ def _android_version(project, choices: list | None = None):
     if android_version is None or not any(c.key.startswith("android:") for c in choices):
         return None
     try:
-        return android_version.read(Path(project["path"]))
+        return android_version.read(Path(project["path"]), _gradle_dir(project))
     except android_version.VersionError:      # the file can't be read: no line, no form
         return None
 
@@ -1073,7 +1093,8 @@ def set_android_version(request: Request, project_id: int, code: str = Form(""),
             error = "Wait for the running task to finish: a build may be changing the version."
         else:
             try:
-                version = android_version.write(Path(project["path"]), int(code.strip()), name.strip())
+                version = android_version.write(Path(project["path"]), int(code.strip()), name.strip(),
+                                                _gradle_dir(project))
             except ValueError as exc:      # int() or VersionError
                 error = (str(exc) if isinstance(exc, android_version.VersionError)
                          else "versionCode must be a whole number.")
@@ -1092,7 +1113,7 @@ def launch_game(background: BackgroundTasks, project_id: int, key: str = Form(""
         project = _project_or_404(conn, project_id)
     folder = Path(project["path"])
     offered = {c.key: c for c in _play_choices(project) if not c.problem}
-    task = launch.build_task(key) if key in offered else None
+    task = launch.build_task(key, launch.android_dir(folder) or launch.ANDROID_DIR) if key in offered else None
     if task is not None:
         run_id, plan = _start_task(background, project, task)
         if run_id is None:
@@ -1266,13 +1287,14 @@ def task_form(title: str, description: str = "", type: str = "code", agent: str 
 
 
 def _start_task(background: BackgroundTasks, project, form: dict,
-                expect_agent: str | None = None) -> tuple[int | None, dict]:
+                expect_agent: str | None = None, answers: int | None = None) -> tuple[int | None, dict]:
     """Create the task and start its run in the background: (run id, plan),
     or (None, plan) with plan["error"] saying why not. `form` is a full task
     form (see `task_form()`); `background` is anything with FastAPI's
     `add_task(fn, *args)`, so it also works outside a request. Raises
     HTTPException(404) if the project was deleted or moved meanwhile.
-    `expect_agent` (the phone's Start): refuse if routing now picks another."""
+    `expect_agent` (the phone's Start): refuse if routing now picks another.
+    `answers`: the run whose questions this task answers (R3)."""
     project_id = project["id"]
     title, description = form["title"], form["description"]
     with closing(connect(settings.db_path)) as conn:
@@ -1299,7 +1321,7 @@ def _start_task(background: BackgroundTasks, project, form: dict,
             if _busy(conn, project_id):
                 return None, plan | {"error": BUSY_ERROR}
             task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
-            run_id = start_run(conn, task_id, route.agent, plan["model"])
+            run_id = start_run(conn, task_id, route.agent, plan["model"], plan.get("may_ask", False), answers)
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     try:
         adapter = _prepared(runner, route.agent, plan["model"], project)
@@ -1393,17 +1415,21 @@ ROUTE_CHANGED = "Routing changed since you confirmed:"
 
 
 def start_planner(background, project, description: str,
-                  expect_agent: str | None = None) -> tuple[int | None, str | None]:
+                  expect_agent: str | None = None, answers: int | None = None) -> tuple[int | None, str | None]:
     """Start a planner run for `description`: (run id, None), or (None, why not).
     Shared by the Plan form and the phone bot (PA1). `background` is anything
     with FastAPI's `add_task(fn, *args)`. Raises HTTPException(404) if the
-    project was deleted or moved meanwhile."""
+    project was deleted or moved meanwhile. `answers`: the planner run whose
+    questions this answers (R4); it follows that run and may not ask again."""
     project_id = project["id"]
     with closing(connect(settings.db_path)) as conn:
         folder = Path(project["path"])
         config = planner.load_config()
         error = route = None
-        if watch.is_watch_only(get_project(conn, project_id)):
+        followed, error = _followed_run(conn, project_id, str(answers or ""))
+        if error:
+            pass
+        elif watch.is_watch_only(get_project(conn, project_id)):
             error = WATCH_ONLY_ERROR
         elif not description.strip():
             error = "Describe what to build first."
@@ -1423,10 +1449,12 @@ def start_planner(background, project, description: str,
         if model not in model_choices(route.agent, CAPABILITIES_FILE):
             model = run_model(route.agent, CAPABILITIES_FILE)
         project_type = load_types(TYPES_DIR).get(project["type"], {})
+        may_ask = _may_ask(route.agent, followed)
         brief = planner.planner_brief(
             description, dict(project), _plan_workers(project_type),
             config.rules_for(project["type"]), config.max_steps,
-            [asset["path"] for asset in list_assets(conn, project_id)][:60], list(config.capabilities))
+            [asset["path"] for asset in list_assets(conn, project_id)][:60], list(config.capabilities),
+            reports.PLAN_ASK_RULE if may_ask else "")
         if adapters[route.agent].extra_rule:        # the planner's prompt skips the output rules
             brief = "\n\n".join([brief, adapters[route.agent].extra_rule])
         first_line = description.strip().splitlines()[0][:60]
@@ -1439,11 +1467,12 @@ def start_planner(background, project, description: str,
             if _busy(conn, project_id):
                 return None, BUSY_ERROR
             task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
-                                  config.task_type, AUTO)
-            run_id = start_run(conn, task_id, route.agent, model)
+                                  config.task_type, AUTO, answers if followed is not None else None)
+            run_id = start_run(conn, task_id, route.agent, model, may_ask,
+                               answers if followed is not None else None)
     planned_by = {"agent": route.agent, "model": model, "run_id": run_id}
     planner_run = plans.AfterRun(adapter, lambda result, workdir: plans.save_new_plan(
-        result, workdir, run_id, description, planned_by, _plan_checker(project)))
+        result, workdir, run_id, description, planned_by, _plan_checker(project), may_ask))
     note = "; ".join(["writes a plan", route.reason, *route.skipped])
     error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, planner_run, brief,
                       folder, note)
@@ -1552,8 +1581,18 @@ def phone_hub() -> PhoneHub:
             row = get_run(conn, run_id)
         return dict(row) if row is not None else None
 
+    def answer(shown: PhoneProject, run_id: int, answers: str):
+        """R6: answer a run's questions from the phone, as its page would."""
+        found = project(shown)
+        if found is None:
+            return None, PROJECT_GONE
+        try:
+            return answer_run(_Threads(), run_id, found["uid"], answers)
+        except HTTPException:
+            return None, f"run {run_id} is gone."
+
     return PhoneHub(projects, preview_task, start_task, preview_plan, start_plan, status, runs, run,
-                    task_form)
+                    task_form, answer)
 
 
 @app.get("/projects/{project_id}/plans/{plan_id}", response_class=HTMLResponse)
@@ -2142,7 +2181,7 @@ def settings_page(request: Request, tab: str = "general", project: str = "",
     if tab == "tools":
         context |= _inventory_context()
     if tab == "general":
-        context |= _scan_roots_context()
+        context |= _scan_roots_context() | {"reports": reports.load(REPORTS_FILE)}
     if tab == "project" and not row["watch_only"]:
         context |= _agent_tools_context(row)
         context["standing"] = is_standing(load_types(TYPES_DIR).get(row["type"]))
@@ -2248,6 +2287,20 @@ def set_quality(position: str = Form("")) -> Response:
         raise HTTPException(status_code=400, detail="Unknown quality position")
     quality.save_default(position, QUALITY_FILE)
     return Response(status_code=204)
+
+
+@app.post("/settings/reports", response_class=HTMLResponse)
+def set_reports(key: str = Form(""), value: str = Form("")) -> HTMLResponse:
+    """Save Report style or Ask first (R1) from Settings > General."""
+    if value not in {"style": reports.STYLES, "ask_first": reports.ASK_FIRST}.get(key, ()):
+        raise HTTPException(status_code=400, detail="Unknown report setting")
+    try:
+        reports.save(key, value, REPORTS_FILE)
+    except ValueError as exc:
+        return HTMLResponse(f'<span class="error" role="alert">Not saved: {escape(str(exc))}</span>')
+    except OSError as exc:
+        return HTMLResponse(f'<span class="error" role="alert">Not saved: {escape(exc.strerror or str(exc))}</span>')
+    return HTMLResponse('<span class="muted">Saved.</span>')
 
 
 @app.post("/window/open")
@@ -2555,6 +2608,7 @@ def _plan_task(conn, project, form: dict) -> dict:
     model, notes, error = _pick_model(form, route)
     if error:
         return plan | {"error": error}
+    may_ask = _may_ask(route.agent, followed)
     brief = build_brief(
         form["title"],
         form["description"],
@@ -2562,12 +2616,31 @@ def _plan_task(conn, project, form: dict) -> dict:
         list_assets(conn, project["id"]),
         budget_for(route.agent, CAPABILITIES_FILE),
         thread_for(conn, followed["id"], THREAD_RUNS) if followed is not None else (),
-        adapters[route.agent].output_rules or OUTPUT_RULES,
+        _output_rules(route.agent, may_ask),
         project_type.get("checklist") if route.agent != "ollama" else (),     # Ollama only writes text
         tool_guides(tools, project_type.get("tools"), f"{form['title']}\n{form['description']}")
         if route.agent != "ollama" else None,
     )
-    return plan | {"brief": brief, "model": model, "model_notes": notes}
+    return plan | {"brief": brief, "model": model, "model_notes": notes, "may_ask": may_ask}
+
+
+def _may_ask(agent: str, followed=None) -> bool:
+    """Ask first is When unclear (R3), the agent can work (not Ollama), and
+    this is not the answer to the followed run's questions: a task asks once."""
+    return (agent != "ollama" and reports.load(REPORTS_FILE).ask_first == "when_unclear"
+            and not (followed is not None and followed["task_status"] == QUESTIONS))
+
+
+def _output_rules(agent: str, may_ask: bool = False) -> str:
+    """A single task's output rules: the agent's own, plus the SUMMARY block
+    when Report style is Summary (R2), plus leave to ask first (R3). Never
+    for Ollama: it only writes text."""
+    rules = adapters[agent].output_rules or OUTPUT_RULES
+    if agent == "ollama":
+        return rules
+    if reports.load(REPORTS_FILE).style == "summary":
+        rules = reports.with_summary(rules)
+    return reports.with_ask(rules) if may_ask else rules
 
 
 def _plan_tool(form: dict, folder: Path, position: str) -> dict:
@@ -2709,10 +2782,11 @@ def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: P
             scan_project(conn, project_id, folder)
 
 
-def _run_context(run_id: int) -> dict:
+def _run_context(run_id: int, with_thread: bool = True) -> dict:
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
         next_runs = followed_by(conn, run_id) if run is not None else []
+        answered_by = answering_run(conn, run_id) if run is not None and run["task_status"] == QUESTIONS else None
         limited = run is not None and _limited(run)
         retried = retried_as(conn, run) if limited else None
     if run is None:
@@ -2722,10 +2796,22 @@ def _run_context(run_id: int) -> dict:
         brief = brief_file.read_text(encoding="utf-8")
     except OSError:
         brief = ""
+    is_tool = _is_tool(run)
+    style = reports.load(REPORTS_FILE).style
+    summary = questions = None      # R2, R3: only an agent's finished run
+    if run["finished_at"] is not None and not is_tool:
+        if run["task_status"] == QUESTIONS:     # set only when the hub let it ask, and it did
+            questions = reports.parse_questions(run["stdout"])
+        if questions is None and style == "summary":
+            summary = reports.parse_summary(run["stdout"])
+    turns, earlier = [], None
+    if with_thread:     # C1: the thread as a chat (the page and its poll only)
+        with closing(connect(settings.db_path)) as conn:
+            turns, earlier = chat.thread(conn, run_id, style, _is_tool)
     return {
         "run": run,
         "brief": brief,
-        "is_tool": run["agent"] in tools or bool(run["command"]),
+        "is_tool": is_tool,
         "files_changed": json.loads(run["files_changed"] or "[]"),
         "next_runs": next_runs,
         # Out of usage: send the same task to another agent (Dan, 2026-12-01).
@@ -2735,7 +2821,122 @@ def _run_context(run_id: int) -> dict:
         "plan_id": run_id if plans.plan_path(Path(run["project_path"]), run_id).is_file() else None,
         # Keep polling after this run ends while its pipeline starts the next step.
         "pipeline_running": pipeline.is_active(run["project_id"]),
+        # R2: the agent's own Done / Needs you / Next, shown on top; the rest folds.
+        "summary": summary,
+        "questions": questions,
+        # R4: answering plans again. None: no brief to tell by.
+        "is_planner": brief.startswith(planner.HEADING) if brief else None,
+        "answered_by": answered_by,
+        "turns": turns,
+        "earlier": earlier,
+        # W2: a captured idea goes to an agent only by the Ideas page's own button;
+        # a tool run (a sketch, a build) has its own buttons, and no agent to talk to.
+        "can_reply": run["agent"] != ideas.NOTE_AGENT and not is_tool,
+        "is_sketch": run["project_path"] is not None and _is_sketch(run),
     }
+
+
+def _is_sketch(run) -> bool:
+    """A Sketchbook run: its picture lives in that project's gallery."""
+    with closing(connect(settings.db_path)) as conn:
+        row = get_project(conn, run["project_id"])
+    return row is not None and row["type"] == SKETCHBOOK_TYPE
+
+
+def _is_tool(run) -> bool:
+    """A run the hub did with a tool, not an agent."""
+    return run["agent"] in tools or bool(run["command"])
+
+
+@app.post("/runs/{run_id}/reply", response_class=HTMLResponse)
+def reply(background: BackgroundTasks, run_id: int, message: str = Form(""),
+          project: str = Form("")) -> Response:
+    """The run page's chat bar (C1): the answers if the run asked, else a
+    follow-up started at once. `project` is the page's project uid."""
+    new_id, error = reply_run(background, run_id, project, message)
+    if new_id is None:
+        return HTMLResponse(escape(error))
+    return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
+
+
+def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[int | None, str | None]:
+    """Reply to a run: answer its questions (`answer_run()`), or start a
+    follow-up with the same agent and model (auto if it is resting or was a
+    tool), `message` as its request. (run id, None) or (None, why not)."""
+    if not message.strip():
+        return None, "Write a message first."
+    context = _run_context(run_id, with_thread=False)
+    run = context["run"]
+    if project_uid != run["project_uid"]:       # a run id SQLite gave to another project's run
+        return None, "This page is out of date: open the run again."
+    if run["agent"] == ideas.NOTE_AGENT:
+        return None, "This is a captured idea: use Give to agent on the Ideas page."
+    if context["is_tool"]:
+        return None, f"{run['agent']} is a tool, not an agent: start it again from its own page."
+    if context["questions"]:
+        return answer_run(background, run_id, project_uid, message)
+    if run["finished_at"] is None:
+        return None, "This run is still going: wait for it to finish."
+    with closing(connect(settings.db_path)) as conn:
+        row = _project_or_404(conn, run["project_id"])
+    if row["uid"] != project_uid:
+        return None, "This page is out of date: open the run again."
+    agent = AUTO if run["agent"] in limits.resting() else run["agent"]
+    model = run["model"] if agent != AUTO and run["model"] in model_choices(agent, CAPABILITIES_FILE) else ""
+    form = task_form("Follow-up: " + run["title"].removeprefix("Follow-up: "), message.strip(),
+                     run["task_type"], agent, model, str(run_id))
+    # The bar names the agent: never send it to another one quietly.
+    new_id, plan = _start_task(background, row, form, expect_agent=None if agent == AUTO else agent)
+    return new_id, plan["error"]
+
+
+_answering = threading.Lock()   # one answer per question run, even sent twice
+
+
+@app.post("/runs/{run_id}/answer", response_class=HTMLResponse)
+def answer_questions(background: BackgroundTasks, run_id: int, answers: str = Form(""),
+                     project: str = Form("")) -> Response:
+    """Answer a run's questions from its page (R3). `project` is the page's
+    project uid. Sent again (a stale page, a retry), it goes to the run that
+    answered."""
+    new_id, error = answer_run(background, run_id, project, answers)
+    if new_id is None:
+        return HTMLResponse(escape(error))
+    return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
+
+
+def answer_run(background, run_id: int, project_uid: str, answers: str) -> tuple[int | None, str | None]:
+    """Answer a run's questions: the same task again, following this run,
+    with the questions and answers in its description (R3), or the planner
+    again (R4). It won't ask again. (run id, None): the answering run, new or
+    the one that already answered; (None, why not). Shared by the run page
+    and the phone bot (R6). Raises HTTPException(404) if the run is gone."""
+    if not answers.strip():
+        return None, "Write your answers first."
+    with _answering:
+        context = _run_context(run_id, with_thread=False)
+        run, questions = context["run"], context["questions"]
+        if project_uid != run["project_uid"]:       # a run id SQLite gave to another project's run
+            return None, "This page is out of date: open the run again."
+        if context["answered_by"] is not None:
+            return context["answered_by"], None
+        if not questions:
+            return None, "This run has no questions to answer."
+        if context["is_planner"] is None:       # can't tell a plan from a task: don't guess
+            return None, "This run's brief can't be read, so it can't be answered here."
+        with closing(connect(settings.db_path)) as conn:
+            row = _project_or_404(conn, run["project_id"])
+        if row["uid"] != project_uid:           # the project went and its id was given again
+            return None, "This page is out of date: open the run again."
+        description = reports.answered(run["description"] or "", questions, answers)
+        if context["is_planner"]:       # R4: plan again with the answers
+            return start_planner(background, row, description, answers=run_id)
+        # A model picked with a named agent stays; on auto, routing and Quality pick again.
+        named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], CAPABILITIES_FILE)
+        form = task_form(run["title"], description, run["task_type"], run["asked_agent"],
+                         run["model"] if named else "", str(run_id))
+        new_id, plan = _start_task(background, row, form, answers=run_id)
+        return new_id, plan["error"]
 
 
 def _limited(run) -> bool:
@@ -3187,6 +3388,8 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
         if not plans.claim(project["id"]):
             return "This project is already running a plan."
     plan["status"] = plans.RUNNING
+    plan.pop("summary_run", None)       # R5: a run again gets its own summary, or none
+    plan.pop("summarizing", None)
     if single is not None:
         plan["single"] = single
     if not plans.start_unchanged(folder, plan_id, project["id"], plan):
@@ -3194,8 +3397,60 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
     background.add_task(plans.finish, settings.db_path, project["id"], folder, plan_id,
                         lambda step, plan: _prepare_step(project, step, plan),
                         lambda: _rescan(project["id"], folder),
-                        load_routing(ROUTING_FILE)["rest_minutes"])
+                        load_routing(ROUTING_FILE)["rest_minutes"],
+                        lambda settled: _summarize_plan(project, folder, plan_id, settled))
     return None
+
+
+def _summarize_plan(project, folder: Path, plan_id: int, plan: dict) -> int | None:
+    """R5: in Summary style, one short run on the planner's (cheap) model sums
+    up a settled plan from its steps' reports. Its run id, or None (Detailed
+    style, no agent, or anything going wrong: the plan page then shows the
+    steps as before). Never raises; runs on the plan's own thread."""
+    run_id = None
+    try:
+        if reports.load(REPORTS_FILE).style != "summary":
+            return None
+        # The steps' output is in the brief: only an agent that can run with
+        # no way to change anything may read it.
+        no_read_only = {name for name, adapter in adapters.items() if adapter.read_only_args is None}
+        route = _route_agent_step(project, "docs", no_read_only)
+        if route.agent is None:
+            return None
+        config = planner.load_config()
+        model = config.models.get(route.agent)
+        if model not in model_choices(route.agent, CAPABILITIES_FILE):
+            model = run_model(route.agent, CAPABILITIES_FILE)
+        with closing(connect(settings.db_path)) as conn:
+            steps = []
+            for step in plan["steps"]:
+                run = get_run(conn, step["run_id"]) if step.get("run_id") else None
+                steps.append({"number": step["number"], "title": step["title"], "worker": step["worker"],
+                              "status": step["status"], "note": step.get("note", ""),
+                              "report": reports.step_report(run["stdout"]) if run is not None else ""})
+            brief = reports.plan_summary_brief(plan.get("description", ""), plan["status"], steps)
+            if adapters[route.agent].extra_rule:
+                brief = "\n\n".join([brief, adapters[route.agent].extra_rule])
+            adapter = copy.copy(adapters[route.agent])
+            adapter.run_args = list(adapter.read_only_args)
+            adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
+            adapter.model = model
+            task_id = create_task(conn, project["id"], f"Plan {plan_id}: summary", plans.summary(plan),
+                                  "docs", AUTO, plan.get("last_run_id"))
+            run_id = start_run(conn, task_id, route.agent, model)
+        execute_run(settings.db_path, run_id, adapter, brief, folder,
+                    f"sums up plan {plan_id}, read-only; {route.reason}", announce=False)
+        return run_id
+    except Exception as exc:    # a summary is a nicety: never let it stop the plan settling
+        print(f"Agent Hub: plan {plan_id}'s summary failed: {exc}", file=sys.stderr)
+        if run_id is not None:      # recorded but never finished: don't leave the project busy
+            try:
+                with closing(connect(settings.db_path)) as conn:
+                    if get_run(conn, run_id)["finished_at"] is None:
+                        fail_run(conn, run_id, f"the plan summary failed ({exc})")
+            except Exception:
+                pass
+        return None
 
 
 def _prepare_step(project, step: dict, plan: dict):
@@ -3254,7 +3509,7 @@ def _prepare_step(project, step: dict, plan: dict):
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     brief = build_brief(step["title"], text, folder, assets,
                         budget_for(route.agent, CAPABILITIES_FILE), thread,
-                        adapters[route.agent].output_rules or OUTPUT_RULES,
+                        _output_rules(route.agent),     # R5: in Summary style, each step sums itself up
                         project_type.get("checklist"),
                         tool_guides(tools, project_type.get("tools"), f"{step['title']}\n{text}"))
     adapter = copy.copy(adapters[route.agent])
@@ -3336,7 +3591,9 @@ def _prepare_qwen_step(step: dict, folder: Path, assets):
 
 def _plan_page_context(project, plan_id: int) -> dict:
     """The plan page: its steps, what each will cost, and what can be done."""
-    plan = _plan_or_404(project, plan_id)
+    plan, summarizing = plans.read_summarizing(Path(project["path"]), plan_id, project["id"])
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Plan not found")
     settings_quality = quality.load(QUALITY_FILE)
     position = settings_quality.pick(plan.get("quality"))
     costs = {}
@@ -3376,10 +3633,20 @@ def _plan_page_context(project, plan_id: int) -> dict:
         costs[step["number"]] = (f"uses tokens: {route.agent} ({model or 'its default model'}){chosen}"
                                  if route.agent else "uses tokens: no agent is available now")
     finals = [s for s in plan["steps"] if s.get("final") and s["status"] != plans.DROPPED]
+    summary = None      # R5: the plan's summary run, in Summary style
+    if plan.get("summary_run") and reports.load(REPORTS_FILE).style == "summary":
+        with closing(connect(settings.db_path)) as conn:
+            run = get_run(conn, plan["summary_run"])
+        if run is not None and run["project_id"] == project["id"] and run["exit_code"] == 0:
+            summary = reports.parse_summary(run["stdout"])
+    reply_to, reply_next = (None, []) if summarizing else _plan_reply_target(project, plan, plan_id)
     return {
         "project": project,
         "plan_id": plan_id,
         "plan": plan,
+        "summary": summary,
+        # Settled, its summary still being written (and not left over from a restart).
+        "summarizing": summarizing,
         "costs": costs,
         "installs": _install_offers(plan),
         "declined": plan.get("declined", []),
@@ -3398,7 +3665,48 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "quality_position": position,
         "quality_default": settings_quality.default,
         "plan_error": None,
+        # C2: the plan as a chat; the bar replies to this run (see `_plan_reply_target`).
+        "goal": chat.request_only(plan.get("description", "")),
+        "reply_to": reply_to,
+        "reply_next": reply_next,
+        "step_running": _step_running(plan),
     }
+
+
+def _plan_reply_target(project, plan: dict, plan_id: int) -> tuple[dict | None, list]:
+    """(the run a reply to a settled plan follows up, the runs that already
+    did): its summary run if that worked, else the step that ran last (the
+    highest run id: steps can run out of order), as long as the run is this
+    project's and finished. (None, []) while the plan is a draft or running,
+    or a stopped plan's step is still finishing. The summary run is never
+    shown as a reply to the step it follows."""
+    if plan["status"] not in (plans.DONE, plans.ATTENTION, plans.STOPPED) or _step_running(plan):
+        return None, []
+    ran = sorted((s["run_id"] for s in plan["steps"] if s.get("run_id")), reverse=True)
+    planner_run = plan_id           # no step ran: reply to the run that planned it
+    summary_title = f"Plan {plan_id}: summary"     # as `_summarize_plan` names its task
+    with closing(connect(settings.db_path)) as conn:
+        for run_id in ([plan["summary_run"]] if plan.get("summary_run") else []) + ran + [planner_run]:
+            run = get_run(conn, run_id) if run_id else None
+            if (run is not None and run["project_id"] == project["id"] and run["finished_at"] is not None
+                    and not _is_tool(run) and run["agent"] != ideas.NOTE_AGENT
+                    and (run_id != plan.get("summary_run") or run["exit_code"] == 0)):
+                # A summary run (even one that failed before it was saved) is no reply.
+                after = [r for r in followed_by(conn, run_id)
+                         if r["id"] != plan.get("summary_run") and r["title"] != summary_title]
+                return dict(run), after
+    return None, []
+
+
+def _step_running(plan: dict) -> bool:
+    """A step still going: after Stop, the plan says stopped while it finishes.
+    A step whose run has ended (or was failed at a restart) no longer counts."""
+    going = [s["run_id"] for s in plan["steps"] if s["status"] == plans.RUNNING and s.get("run_id")]
+    if not going:
+        return any(s["status"] == plans.RUNNING and not s.get("run_id") for s in plan["steps"]) \
+            and plan["status"] == plans.RUNNING
+    with closing(connect(settings.db_path)) as conn:
+        return any((run := get_run(conn, run_id)) is not None and run["finished_at"] is None for run_id in going)
 
 
 # --- Tools & disk (G7, Dan 2026-12-03) -----------------------------------------

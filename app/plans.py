@@ -40,7 +40,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import events, limits
+from app import events, limits, reports
 from app.adapters.base import RunResult
 from app.db import connect
 from app.planner import DROPPED, NO_WORKER, PlanError, Step, check_plan, parse_plan
@@ -62,6 +62,15 @@ class StepError(Exception):
 
 def plan_path(folder: Path, plan_id: int) -> Path:
     return folder / "runs" / f"{plan_id}-plan.json"
+
+
+def read_summarizing(folder: Path, plan_id: int, project_id: int) -> tuple[dict | None, bool]:
+    """The plan and whether its summary is still being written (R5), read
+    together under the lock, so a page never sees the plan from before the
+    summary was saved and the project's claim from after."""
+    with _lock:
+        plan = read_plan(folder, plan_id, project_id)
+        return plan, bool(plan and plan.get("summarizing")) and project_id in _active
 
 
 def read_plan(folder: Path, plan_id: int, project_id: int | None = None) -> dict | None:
@@ -210,10 +219,14 @@ class AfterRun:
 
 
 def save_new_plan(result: RunResult, workdir: Path, plan_id: int, description: str,
-                  planned_by: dict, check: Callable[[list[dict]], list[Step]]) -> None:
+                  planned_by: dict, check: Callable[[list[dict]], list[Step]],
+                  may_ask: bool = False) -> None:
     """After the planner's run: parse and check its answer and write the plan
-    file. An answer that can't be used fails the run, with why in stderr."""
+    file. An answer that can't be used fails the run, with why in stderr.
+    A planner that was let ask and did (R4) writes no plan and doesn't fail."""
     if result.exit_code != 0:
+        return
+    if may_ask and reports.parse_questions(result.stdout):
         return
     try:
         steps = check(parse_plan(result.stdout or ""))
@@ -340,13 +353,17 @@ def rest_if_limited(run, minutes: int = limits.DEFAULT_REST_MINUTES) -> bool:
 
 
 def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: Prepare,
-           after_run: Callable[[], None], rest_minutes: int = limits.DEFAULT_REST_MINUTES) -> None:
+           after_run: Callable[[], None], rest_minutes: int = limits.DEFAULT_REST_MINUTES,
+           summarize: Callable[[dict], int | None] | None = None) -> None:
     """Run the plan's steps until none can run. `prepare(step, plan)` gives
     (runner, text, asked, agent, model, note) or raises StepError;
     `after_run()` follows each run (the asset rescan). The caller has
     claim()ed the project. Never raises for a failed step. An agent step
     that failed for its agent's usage limit goes back to pending, for
-    another agent (see the module docstring)."""
+    another agent (see the module docstring). `summarize(plan)` (R5), for a
+    plan that settled done or needing Dan, runs its summary and gives the
+    run's id (or None); it must not raise. It runs before the plan is
+    announced, with the project still claimed."""
     try:
         while True:
             with _lock:
@@ -356,9 +373,10 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                 step = next_step(plan) if plan["status"] == RUNNING else None
                 if step is None:
                     settle(plan)
+                    if summarize is not None and plan["status"] in (DONE, ATTENTION):
+                        plan["summarizing"] = True      # the plan page keeps polling meanwhile
                     write_plan(folder, plan_id, plan)
-                    _announce(db_path, project_id, plan_id, plan)
-                    return
+                    break           # settled: summary and announcement below
                 try:
                     runner, text, asked, agent, model, note = prepare(step, plan)
                 except StepError as exc:
@@ -406,6 +424,16 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                     else:
                         saved["status"] = "done" if ok else FAILED
                 write_plan(folder, plan_id, plan)
+        # Settled. Outside the lock: a summary run takes a while.
+        if plan.get("summarizing"):
+            summary_run = summarize(plan)
+            with _lock:
+                plan = read_plan(folder, plan_id) or plan
+                plan.pop("summarizing", None)
+                if summary_run is not None:
+                    plan["summary_run"] = summary_run
+                write_plan(folder, plan_id, plan)
+        _announce(db_path, project_id, plan_id, plan)
     finally:
         with _lock:
             _active.discard(project_id)
@@ -415,11 +443,15 @@ def _announce(db_path: Path, project_id: int, plan_id: int, plan: dict) -> None:
     """A `plan_settled` event (app/events.py) for a plan that is done or needs Dan."""
     if plan["status"] not in (DONE, ATTENTION):
         return
+    report = None       # R5/R6: the plan's summary run, as {"Done", "Needs you", "Next"}
     with closing(connect(db_path)) as conn:
         row = conn.execute("SELECT name, uid FROM projects WHERE id = ?", (project_id,)).fetchone()
+        run = get_run(conn, plan["summary_run"]) if plan.get("summary_run") else None
+    if run is not None and run["project_id"] == project_id and run["exit_code"] == 0:
+        report = reports.parse_summary(run["stdout"])
     events.emit("plan_settled", project_id=project_id, project_name=row["name"] if row else "",
                 project_uid=row["uid"] if row else None,
-                plan_id=plan_id, status=plan["status"], summary=summary(plan))
+                plan_id=plan_id, status=plan["status"], summary=summary(plan), report=report)
 
 
 def set_declined(folder: Path, plan_id: int, project_id: int, capability: str, declined: bool) -> str | None:

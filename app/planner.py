@@ -392,6 +392,8 @@ def renumber(rows: list[dict]) -> list[dict]:
     return result
 
 
+HEADING = "# Plan the next milestone for the project"    # how a planner run's brief starts
+
 PLAN_FORMAT = """\
 Reply with only a JSON list of steps, no other text. Each step is an object:
   "title":     what the step makes, a few words
@@ -413,13 +415,14 @@ Example:
 
 def planner_brief(description: str, project: Mapping, workers: Mapping[str, str],
                   rules: Sequence[Rule], max_steps: int, files: Sequence[str] = (),
-                  capabilities: Sequence[str] = ()) -> str:
+                  capabilities: Sequence[str] = (), ask: str = "") -> str:
     """The brief that asks an agent for a plan. `workers` is each free
     worker's name and what it does (a tool's docstring); `files` are paths
     already in the project, so the plan builds on them; `capabilities` the
-    names a step with no worker may need (G1)."""
+    names a step with no worker may need (G1); `ask` the leave to ask
+    questions instead of planning (R4), placed before the answer format."""
     lines = [
-        f"# Plan the next milestone for the project \"{project.get('name', '')}\"",
+        f"{HEADING} \"{project.get('name', '')}\"",
         "",
         "You are planning, not building: do not create, edit or run anything.",
         f"Split the work below into at most {max_steps} steps for ONE milestone. If it needs more,",
@@ -482,5 +485,10 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
         lines += ["", "## Usual choices"]
         for rule in rules:
             lines.append(f"- {', '.join(rule.words)}: {rule.worker}")
-    lines += ["", "## Answer format", PLAN_FORMAT]
+    answer_format = PLAN_FORMAT
+    if ask:
+        lines += ["", ask]
+        answer_format = PLAN_FORMAT.replace(
+            "no other text.", "no other text (or, if you ask, only the QUESTIONS block above).", 1)
+    lines += ["", "## Answer format", answer_format]
     return "\n".join(lines) + "\n"

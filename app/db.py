@@ -75,6 +75,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     """Create any missing tables. Safe to run on every startup."""
     conn.executescript(SCHEMA)
     _add_missing_columns(conn)
+    conn.execute("CREATE INDEX IF NOT EXISTS runs_answers ON runs(answers)")    # R3's lookup
     _give_projects_uids(conn)
     # Workbench home (W1): the old 'active' status means "not sorted yet".
     conn.execute("UPDATE projects SET status = 'parked' WHERE status = 'active'")
@@ -99,6 +100,10 @@ ADDED_COLUMNS = [
     ("projects", "checked_at", "TEXT"),
     # Workbench (W5): 1 = a folder the board only watches (app/watch.py).
     ("projects", "watch_only", "INTEGER NOT NULL DEFAULT 0"),
+    # Ask first (R3): 1 = the hub let this run ask before starting; the run
+    # whose questions this run answers (set in the same insert as the run).
+    ("runs", "may_ask", "INTEGER NOT NULL DEFAULT 0"),
+    ("runs", "answers", "INTEGER REFERENCES runs(id) ON DELETE SET NULL"),
 ]
 
 

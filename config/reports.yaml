@@ -1,0 +1,4 @@
+# How a finished task or plan reports back (Settings > General).
+# Read at each use; no restart needed.
+style: detailed        # detailed: the full run page | summary: done, needs you, next (details folded)
+ask_first: off         # off | when_unclear: an agent may ask up to 3 questions before it starts
