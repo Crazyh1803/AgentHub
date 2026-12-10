@@ -1649,8 +1649,9 @@ found the menu shows why instead of the two Godot items.
 **Android builds** *(added, Dan 2026-12-06)*. A folder with an Android app
 (`launch.android_dir()`: a Flutter app or a Gradle project in `android/`, or,
 since 2026-12-10, one at the top of the folder: `settings.gradle(.kts)` and an
-`app/build.gradle(.kts)` on the Android plugin, by id, version catalog alias or
-`android { }` block) also gets **Build debug APK** and **Build signed AAB**,
+`app/build.gradle(.kts)` on the Android application plugin, by id or version
+catalog alias, never the library plugin or a comment; a folder that has its
+wrapper comes first) also gets **Build debug APK** and **Build signed AAB**,
 while the `android_build` tool is loaded (`_play_choices()` in `app/main.py`;
 delete the tool and they go). A Gradle project without its wrapper
 (`gradlew.bat`, `gradlew` off Windows) shows both with the reason

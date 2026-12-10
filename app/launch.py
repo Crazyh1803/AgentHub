@@ -33,8 +33,10 @@ ANDROID_BUILDS = {      # menu key: (the tool's kind=, label)
     "android:debug": ("debug", "Build debug APK"),
     "android:aab": ("aab", "Build signed AAB"),
 }
-# An app/ module on the Android plugin: by id, through a version catalog, or its block.
-ANDROID_MODULE = re.compile(r"com\.android\.application|plugins\.android\.application|^\s*android\s*\{", re.M)
+# An app/ module on the Android application plugin (not the library one): by id or
+# through a version catalog alias. Comment lines don't count.
+ANDROID_MODULE = re.compile(r"com\.android\.application|plugins\.android\.application\b")
+COMMENT = re.compile(r"^\s*(//|/\*|\*).*$", re.M)
 EXPORT_PATH = re.compile(r'^export_path="([^"]+)"', re.MULTILINE)
 
 
@@ -103,10 +105,9 @@ def android_dir(folder: Path) -> str | None:
     module that uses the Android plugin (made without a wrapper yet)."""
     if (folder / ANDROID_DIR / WRAPPER).is_file() or is_flutter(folder):
         return ANDROID_DIR
-    for base in (ANDROID_DIR, ROOT_DIR):
-        if _android_gradle(folder / base):
-            return base
-    return None
+    found = [base for base in (ANDROID_DIR, ROOT_DIR) if _android_gradle(folder / base)]
+    ready = [base for base in found if (folder / base / WRAPPER).is_file()]
+    return (ready or found or [None])[0]        # one that can build comes first
 
 
 def is_flutter(folder: Path) -> bool:
@@ -122,7 +123,8 @@ def _android_gradle(base: Path) -> bool:
         return False
     for name in ("build.gradle", "build.gradle.kts"):
         try:
-            if ANDROID_MODULE.search((base / "app" / name).read_text(encoding="utf-8", errors="replace")):
+            text = (base / "app" / name).read_text(encoding="utf-8", errors="replace")
+            if ANDROID_MODULE.search(COMMENT.sub("", text)):
                 return True
         except OSError:
             continue

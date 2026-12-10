@@ -298,3 +298,20 @@ def test_the_launch_route_builds_a_top_level_app_with_dir_dot(client, settings, 
     assert client.post("/projects/1/launch", data={"key": "android:debug"}).headers["HX-Redirect"] == "/runs/1"
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT description FROM tasks").fetchone()["description"] == "kind=debug\ndir=."
+
+
+def test_a_buildable_top_level_app_beats_a_wrapperless_android_folder(tmp_path):
+    _top_level_android(tmp_path / "android")
+    _top_level_android(tmp_path, wrapper=True)
+    assert launch.android_dir(tmp_path) == "."
+
+
+def test_a_library_module_or_a_comment_is_not_an_app(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
+    gradle = tmp_path / "app" / "build.gradle.kts"
+    gradle.write_text('plugins { id("com.android.library") }\nandroid {\n}\n', encoding="utf-8")
+    assert launch.android_dir(tmp_path) is None
+    gradle.write_text('// id("com.android.application") later\nplugins { id("com.android.library") }\n',
+                      encoding="utf-8")
+    assert launch.android_dir(tmp_path) is None
