@@ -711,6 +711,12 @@ from the hub yet), then L3-L6.
     Its GLBs import into Blender cleanly. Verdict: worth adding for
     exact-size hard-surface parts, Blender for the rest. Small sample,
     one part type that suits Sculta
+  - [x] Integrated 2026-12-10 (Dan: "let's start getting this integrated"),
+    steps SC1-SC5 in `.ai/plans/sculta-tool.md`: the `sculta` tool
+    (`app/tools/sculta.py`), offered in game and 3d-print projects with a
+    planner recipe, and Sculta's own guide in the brief of an agent that
+    writes a `.sculta` script. SC6 (install from the Tools panel) waits
+    for Dan
 - **Last, before going public:** Grok adapter (xAI API, paid per token).
   Only once Dan decides to spend on it; the browser fallback in the spec
   stays out (official APIs and CLIs only, rule 7).

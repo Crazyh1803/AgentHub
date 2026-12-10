@@ -60,8 +60,8 @@ change: the hub runs it as a program (Node + Sculta's WASM), never imports it.
       Changed from the plan: no copy in `config/skills/`, because SKILL.md
       is GPL-3.0 and this repo is public; reading it in place also keeps it
       matched to the installed version.
-- [ ] SC5. `ARCHITECTURE.md` section, `BUILD_PLAN.md` steps ticked,
-      `ak-test`, `ak-review`.
+- [x] SC5. `ARCHITECTURE.md` section (SC2-SC4), `BUILD_PLAN.md` and the
+      scope line in `CLAUDE.md` updated, `ak-test`, `ak-review`.
 
 - [ ] SC6. (Later, ask Dan) an `npm_pinned` install method in
       `app/install.py` and a `tool_catalog.yaml` entry, so another machine

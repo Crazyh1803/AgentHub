@@ -3,7 +3,7 @@
 Read `SPEC.md` before starting any task. `ARCHITECTURE.md` is the source of truth for structure; if code and that file disagree, stop and ask.
 
 ## Scope
-- v0.1 is done. On 2026-11-23 Dan chose to start v0.2 before the two-week gate: usage gauges, quota-aware routing and the local Qwen/Ollama worker. On 2026-11-26 Dan started v0.3, built in the order of `BUILD_PLAN.md`. On 2026-12-07 Dan added phone access (Tailscale + a Telegram bot, steps PA1-PA8, `.ai/plans/phone-access.md`). On 2026-12-08 Dan added the workbench home board (steps W1-W5, `.ai/plans/workbench-home.md`). Grok and the "later" items are still out, even if they seem easy.
+- v0.1 is done. On 2026-11-23 Dan chose to start v0.2 before the two-week gate: usage gauges, quota-aware routing and the local Qwen/Ollama worker. On 2026-11-26 Dan started v0.3, built in the order of `BUILD_PLAN.md`. On 2026-12-07 Dan added phone access (Tailscale + a Telegram bot, steps PA1-PA8, `.ai/plans/phone-access.md`). On 2026-12-08 Dan added the workbench home board (steps W1-W5, `.ai/plans/workbench-home.md`). On 2026-12-10 Dan added Sculta, a small 3D modeller for exact-size parts beside Blender (steps SC1-SC5, `.ai/plans/sculta-tool.md`). Grok and the "later" items are still out, even if they seem easy.
 - Five concepts only: Project, Project Type, Agent, Task, Run. Do not add a sixth without asking.
 
 ## Stack (do not change without asking)
