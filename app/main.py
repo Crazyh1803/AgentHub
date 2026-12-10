@@ -1084,10 +1084,11 @@ def _make_offered(project, target: str) -> tuple[str, list] | None:
     return (kind, found) if found else None
 
 
-@app.get("/projects/{project_id}/make/{target}", response_class=HTMLResponse)
+@app.post("/projects/{project_id}/make/{target}/ask", response_class=HTMLResponse)
 def make_target_panel(request: Request, project_id: int, target: str) -> HTMLResponse:
     """T4: the confirm for Make it an Android / Windows app. With more than one
-    way, Qwen (free) recommends one first; Dan picks and confirms."""
+    way, Qwen (free) recommends one first; Dan picks and confirms. A POST:
+    it runs the local model, so the same-origin check covers it."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
     offered = _make_offered(project, target)

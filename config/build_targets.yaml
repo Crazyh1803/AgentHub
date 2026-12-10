@@ -82,7 +82,7 @@ android:
           and an appId like com.agenthub.<projectname>.
         - Run npx cap add android, then npx cap sync android. The Android project is android/ with
           its Gradle wrapper; leave signing out.
-        - Build it once with android\gradlew.bat assembleDebug and fix it until an APK is made.
+        - Build it once with gradlew.bat assembleDebug run in the android/ folder and fix it until an APK is made.
         - Note in README.md how to update it after web changes (npx cap sync android).
     twa:
       label: Trusted Web Activity
@@ -92,7 +92,7 @@ android:
         - It needs a public https address and a web manifest; if either is missing, stop and say
           so in your report.
         - Generate the Android project into android/ (with its Gradle wrapper), leave signing out,
-          and build it once with android\gradlew.bat assembleDebug.
+          and build it once with gradlew.bat assembleDebug run in the android/ folder.
   electron:
     capacitor:
       label: Capacitor
@@ -101,7 +101,7 @@ android:
         Make this Electron app's web part an Android app with Capacitor, alongside the Electron
         app (don't change it). Add @capacitor/core, @capacitor/cli and @capacitor/android,
         capacitor.config.json with webDir at the web part, npx cap add android, npx cap sync
-        android, then build once with android\gradlew.bat assembleDebug and fix it until an APK is
+        android, then build once with gradlew.bat assembleDebug run in the android/ folder and fix it until an APK is
         made. List in your report which Electron-only features (files, menus, Node) won't work.
   godot:
     godot_export:

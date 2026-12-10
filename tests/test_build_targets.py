@@ -78,9 +78,9 @@ def web_project(client, settings, monkeypatch):
 
 def test_make_it_is_a_button_that_opens_the_confirm(client, web_project, monkeypatch):
     page = client.get("/projects/1").text
-    assert "/make/windows" in page and "Make it a Windows app&hellip;" in page
+    assert "/make/windows/ask" in page and "Make it a Windows app&hellip;" in page
     monkeypatch.setattr(main, "_qwen_up", lambda: False)
-    panel = client.get("/projects/1/make/windows").text
+    panel = client.post("/projects/1/make/windows/ask").text
     assert "This uses agent tokens" in panel
     assert 'value="electron" checked' in panel and "Qwen isn&#39;t running" in panel
 
@@ -90,7 +90,7 @@ def test_qwens_pick_is_chosen_in_the_confirm(client, web_project, monkeypatch):
     monkeypatch.setattr(main, "_qwen_up", lambda: True)
     monkeypatch.setattr(main, "_ask_qwen", lambda brief, folder: asked.append(brief) or make_result(
         "ollama", datetime.now(timezone.utc), 0, "tauri - a small offline page", ""))
-    panel = client.get("/projects/1/make/windows").text
+    panel = client.post("/projects/1/make/windows/ask").text
     assert "Qwen suggests <strong>Tauri</strong>: a small offline page" in panel
     assert 'value="tauri" checked' in panel and "Which way suits it best" in asked[0]
 
@@ -101,7 +101,7 @@ def test_confirming_starts_the_agent_task_and_nothing_else_does(client, web_proj
     assert web_project[0]["title"] == "Make it a Windows app (Tauri)"
     assert "can&#39;t be started now" in client.post("/projects/1/make/windows", data={"way": "nope"}).text
     assert "can&#39;t be" in client.post("/projects/1/make/android", data={"way": "capacitor"}).text  # no tool
-    assert "can&#39;t be" in client.get("/projects/1/make/linux").text
+    assert "can&#39;t be" in client.post("/projects/1/make/linux/ask").text
     assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": "windows:make"}).text
     assert len(web_project) == 1
 
@@ -123,4 +123,8 @@ def test_a_recipe_can_say_what_happens_after_it():
 def test_without_the_module_make_it_stays_greyed(client, web_project, monkeypatch):
     monkeypatch.setattr(main, "build_targets", None)
     assert "/make/windows" not in client.get("/projects/1").text
-    assert "can&#39;t be offered" in client.get("/projects/1/make/windows").text
+    assert "can&#39;t be offered" in client.post("/projects/1/make/windows/ask").text
+
+
+def test_asking_qwen_is_never_a_get(client, web_project):
+    assert client.get("/projects/1/make/windows/ask").status_code == 405

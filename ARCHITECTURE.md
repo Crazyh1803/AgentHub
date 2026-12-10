@@ -804,8 +804,9 @@ one of three states:
   export preset gets a greyed **Build Android app** instead (`GODOT_ANDROID`);
   `ANDROID_WAY`, `WINDOWS_WAY`). The launch route never starts them.
   *(T4)* Where `config/build_targets.yaml` has a recipe for the target and
-  kind, the item is a button (`main._play_choices()`): `GET
-  /projects/{id}/make/{target}` shows a confirm (`_make_target.html`) that
+  kind, the item is a button (`main._play_choices()`): `POST
+  /projects/{id}/make/{target}/ask` (a POST: it runs the local model, so the
+  same-origin check covers it) shows a confirm (`_make_target.html`) that
   says it uses agent tokens and lists the ways, the first chosen, or, with
   more than one way, the one the local model recommends
   (`app/build_targets.py`: `question()`, `read_pick()`; Qwen through
@@ -827,10 +828,12 @@ packager; `kind_of()` picks it and `kind=` can name it:
 
 - `tauri` (`src-tauri/tauri.conf.json`, T4): its `build:win` script, else
   `node_modules/.bin/tauri build`; the installer is in
-  `src-tauri/target/release/bundle/` (`nsis/*.exe`, `msi/*.msi`).
+  `src-tauri/target/[<target triple>/]release/bundle/` (`nsis/*.exe`,
+  `msi/*.msi`).
 - `electron` (electron or electron-builder in `package.json`, with a Windows
-  build set up: electron-builder, its config file or `build` section, or a
-  `build:win`/`dist:win` script; without one it is a web app to make a
+  build set up: electron-builder, its config file or `build` section, a
+  `build:win`/`dist:win` script, or a `dist`/`build` script that runs
+  electron-builder, Forge or Packager; without one it is a web app to make a
   Windows app of): the project's
   own `build:win` or `dist:win` script through `npm run`, else
   `node_modules/.bin/electron-builder --win --publish never`, else its `dist`

@@ -248,3 +248,29 @@ def test_a_tauri_app_builds_its_bundle(tmp_path, runner):
     result = WindowsBuild().run("", tmp_path)
     assert runner.call_args.args[2] == ["build"]
     assert "Made src-tauri/target/release/bundle/nsis/App_1.0_x64-setup.exe" in result.stdout
+
+
+def test_a_dist_script_that_packages_keeps_its_build_button(tmp_path, runner, monkeypatch):
+    monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
+    _electron(tmp_path, scripts={"dist": "electron-forge make"}, builder=False)
+    assert kind_of(tmp_path) == "electron" and WindowsBuild().problem(tmp_path) == ""
+    WindowsBuild().run("", tmp_path)
+    assert runner.call_args.args[2] == ["run", "dist"]
+
+
+def test_a_tauri_build_win_script_for_a_target_triple_is_found(tmp_path, runner, monkeypatch):
+    monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
+    (tmp_path / "src-tauri").mkdir()
+    (tmp_path / "src-tauri" / "tauri.conf.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "package.json").write_text('{"scripts": {"build:win": "tauri build"}}', encoding="utf-8")
+    (tmp_path / "node_modules").mkdir()
+    bundle = tmp_path / "src-tauri" / "target" / "x86_64-pc-windows-msvc" / "release" / "bundle" / "msi"
+
+    def made(*args, **kwargs):
+        bundle.mkdir(parents=True)
+        (bundle / "App_1.0_x64.msi").write_bytes(b"x")
+        return runner.return_value
+    runner.side_effect = made
+    result = WindowsBuild().run("", tmp_path)
+    assert runner.call_args.args[2] == ["run", "build:win"]
+    assert "x86_64-pc-windows-msvc/release/bundle/msi/App_1.0_x64.msi" in result.stdout

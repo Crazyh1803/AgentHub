@@ -5,7 +5,7 @@
     {% if choice.problem %}
     <span class="muted">{{ choice.label }}: {{ choice.problem }}</span>
     {% elif choice.key in ("android:make", "windows:make") %}
-    <button type="button" class="quiet" hx-get="/projects/{{ project.uid }}/make/{{ choice.key.split(':')[0] }}"
+    <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/make/{{ choice.key.split(':')[0] }}/ask"
             hx-target="#make-panel" hx-swap="innerHTML" hx-indicator="#make-asking"
             hx-disabled-elt="this">{{ choice.label }}&hellip;</button>
     {% elif choice.key == "android:wrapper" %}

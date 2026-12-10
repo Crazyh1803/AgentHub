@@ -40,6 +40,7 @@ _PRESET = re.compile(r"^\[preset\.\d+\]\s*$(.*?)(?=^\[preset\.\d+\]\s*$|\Z)", re
 _FIELD = re.compile(r'^(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*$', re.M)
 WINDOWS_SCRIPTS = ("build:win", "dist:win")     # an Electron app's own Windows build: first
 OTHER_SCRIPTS = ("dist", "build")                # after electron-builder: may build only the web part
+PACKAGER = re.compile(r"electron-(builder|forge|packager)")   # a dist/build script that packages
 
 
 @dataclass
@@ -132,18 +133,20 @@ class WindowsBuild(Tool):
             if not (project / "node_modules").is_dir():
                 raise ParamError("The project's packages aren't installed: run npm install in the "
                                  "project folder first")
-            outputs = project / "src-tauri" / "target" / "release" / "bundle"
+            outputs = project / "src-tauri" / "target"          # release/ or <target triple>/release/
+            found = ("release/bundle/nsis/*.exe", "release/bundle/msi/*.msi",
+                     "*/release/bundle/nsis/*.exe", "*/release/bundle/msi/*.msi")
             scripts = (_package(project) or {}).get("scripts")
             if isinstance(scripts, dict) and isinstance(scripts.get("build:win"), str):
                 npm = shutil.which("npm")
                 if npm is None:
                     raise ParamError("npm was not found: install Node.js")
-                return Build(kind, npm, ["run", "build:win"], outputs, ("nsis/*.exe", "msi/*.msi"))
+                return Build(kind, npm, ["run", "build:win"], outputs, found)
             cli = project / "node_modules" / ".bin" / ("tauri.cmd" if os.name == "nt" else "tauri")
             if not cli.is_file():
                 raise ParamError("No build:win script and no Tauri CLI in the project: add "
                                  "@tauri-apps/cli, then npm install")
-            return Build(kind, str(cli), ["build"], outputs, ("nsis/*.exe", "msi/*.msi"))
+            return Build(kind, str(cli), ["build"], outputs, found)
         if kind == "electron":
             package = _package(project)
             if not (package and _electron(package)):
@@ -224,7 +227,9 @@ def _electron_set_up(folder: Path, package: dict) -> bool:
     return (_depends(package, "electron-builder")
             or any((folder / name).is_file() for name in ("electron-builder.yml", "electron-builder.yaml"))
             or isinstance(package.get("build"), dict)
-            or any(isinstance(scripts.get(name), str) for name in WINDOWS_SCRIPTS))
+            or any(isinstance(scripts.get(name), str) for name in WINDOWS_SCRIPTS)
+            or any(isinstance(scripts.get(name), str) and PACKAGER.search(scripts[name])
+                   for name in OTHER_SCRIPTS))
 
 
 def _depends(package: dict, name: str) -> bool:
