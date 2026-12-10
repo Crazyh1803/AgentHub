@@ -218,3 +218,16 @@ def test_a_plan_with_no_step_run_replies_to_its_planner_and_hides_summaries(summ
     plan = {"status": "attention", "steps": [{"number": 1, "status": "failed"}]}
     target, after = main._plan_reply_target(project, plan, 1)
     assert target["id"] == 1 and after == []
+
+
+def test_a_plan_never_replies_to_a_tool_step(summary_hub):
+    send(summary_hub)                                       # run 1: an agent step
+    send(summary_hub)                                       # run 2: made a tool step below
+    with closing(connect(main.settings.db_path)) as conn:
+        conn.execute("UPDATE runs SET command = 'gradlew assembleDebug' WHERE id = 2")
+        conn.commit()
+        project = main.get_project(conn, 1)
+    plan = {"status": "done", "steps": [{"number": 1, "run_id": 1, "status": "done"},
+                                        {"number": 2, "run_id": 2, "status": "done"}]}
+    assert main._plan_reply_target(project, plan, 99)[0]["id"] == 1
+    assert 'class="chat-bar"' not in summary_hub.get("/runs/2").text

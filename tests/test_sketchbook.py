@@ -135,3 +135,18 @@ def test_params_and_prompt_parsing():
     assert sketchbook.prompt_of("Sure!\n`prompt=a cat`") == "a cat"
     assert sketchbook.prompt_of("no params") == ""
     assert sketchbook.title("x" * 80).endswith("...")
+
+
+def test_a_sketch_s_run_page_shows_the_picture_and_takes_no_chat_reply(client, settings, book):
+    response = client.post(f"/projects/{book}/sketches", data={"prompt": "a red fox", "count": "1"})
+    run_page = response.headers["HX-Redirect"]
+    page = client.get(run_page).text
+    assert f'<img src="{link(book)}/play/sketches/pic_101.png"' in page
+    assert f'href="{link(book)}#sketches">Open in Sketchbook</a>' in page
+    assert 'class="chat-bar"' not in page                     # a tool run: no agent to talk to
+    run_id = int(run_page.rsplit("/", 1)[1])
+    refused = client.post(f"/runs/{run_id}/reply", data={"project": link(book).rsplit("/", 1)[1],
+                                                         "message": "make it blue"})
+    assert "is a tool, not an agent" in refused.text
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1

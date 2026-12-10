@@ -1131,9 +1131,13 @@ box grows) posts to `POST /runs/<id>/reply` (`message`, `project` uid):
 `main.reply_run()` answers waiting questions through `answer_run()`, else
 starts a follow-up at once: title "Follow-up: <title>", the message as its
 description, same type, agent and model (auto, so routing picks, if the agent
-is resting or the run was a tool). The bar is hidden while the run or its
-pipeline is going (the poll would wipe what you type) and once questions are
-answered; a run that has later turns says where the conversation goes on.
+is resting). The bar is hidden while the run or its pipeline is going (the poll
+would wipe what you type), once questions are answered, and on runs with no agent
+to talk to: tool runs (a sketch, a build; they have their own buttons, and
+`reply_run()` refuses them) and captured ideas. Images a run made (`chat.pictures()`:
+png/jpg/webp/gif among its changed files still on disk, at most 4) show in its
+bubble through `/projects/<uid>/play/`, and a Sketchbook run links to its gallery
+("Open in Sketchbook": Again, Change prompt and Send to project are there); a run that has later turns says where the conversation goes on.
 
 **The plan page as a chat** *(C2)*: `_plan.html` opens with the same bubbles:
 your goal (`chat.request_only()`: the plan's description without the planner's
@@ -1144,7 +1148,7 @@ stopped with one line per step and its run. Once the plan is done, needs
 attention or was stopped (and is not writing its summary), the chat bar posts to
 `POST /runs/<id>/reply` for `main._plan_reply_target()`'s run: the summary run
 if it exited 0, else the step that ran last (highest run id: steps can run out
-of order; this project's, finished), else the planner run itself. A stopped plan
+of order; this project's, finished, an agent's, never a tool's), else the planner run itself. A stopped plan
 whose step's run is still going keeps polling and shows no bar until it ends (a run
 failed at a restart counts as ended). A summary run (`Plan <id>: summary`, even one
 that failed before it was saved) is never listed as a reply. So a

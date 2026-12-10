@@ -27,6 +27,12 @@
         {% if t.failed %}<p class="failed">Failed (exit code {{ t.run.exit_code }}).</p>{% endif %}
         <pre class="chat-output">{{ t.output or "(no output)" }}</pre>
         {% endif %}
+        {% if t.pictures %}
+        <div class="chat-pictures">
+          {% for rel in t.pictures %}<a href="/projects/{{ run.project_uid }}/play/{{ rel }}" target="_blank" rel="noopener"><img src="/projects/{{ run.project_uid }}/play/{{ rel }}" alt="{{ rel }}" loading="lazy"></a>{% endfor %}
+        </div>
+        {% if is_sketch %}<p><a class="button" href="/projects/{{ run.project_uid }}#sketches">Open in Sketchbook</a> <span class="muted">Again, Change prompt and Send to project are there.</span></p>{% endif %}
+        {% endif %}
         {% if t.plan_id %}<p><a class="button" href="/projects/{{ run.project_uid }}/plans/{{ t.plan_id }}">Open plan #{{ t.plan_id }}</a></p>{% endif %}
         {% if t.files and not t.working %}<p class="muted">Changed: {{ t.files|join(", ") }}</p>{% endif %}
       </li>
@@ -64,7 +70,7 @@
         placeholder="{{ 'Answer the questions…' if questions else 'Reply to ' ~ run.agent ~ '…' }}"></textarea>
       <button type="submit">{{ "Answer" if questions else "Send" }}</button>
     </form>
-    <p class="muted chat-hint">{% if questions %}{{ "The plan is written" if is_planner else "The task runs again" }} with your answers. It won't ask a second time.{% else %}Starts a follow-up with {{ run.agent if not is_tool else "the agent routing picks" }}. Enter sends, Shift+Enter starts a new line.{% endif %}</p>
+    <p class="muted chat-hint">{% if questions %}{{ "The plan is written" if is_planner else "The task runs again" }} with your answers. It won't ask a second time.{% else %}Starts a follow-up with {{ run.agent }}. Enter sends, Shift+Enter starts a new line.{% endif %}</p>
     <p id="reply-result" class="error" role="alert"></p>
     {% elif pipeline_running %}
     <p class="muted">The pipeline is still going: you can reply when it stops.</p>

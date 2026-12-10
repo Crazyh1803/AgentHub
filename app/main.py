@@ -2809,9 +2809,18 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
         "answered_by": answered_by,
         "turns": turns,
         "earlier": earlier,
-        # W2: a captured idea goes to an agent only by the Ideas page's own button.
-        "can_reply": run["agent"] != ideas.NOTE_AGENT,
+        # W2: a captured idea goes to an agent only by the Ideas page's own button;
+        # a tool run (a sketch, a build) has its own buttons, and no agent to talk to.
+        "can_reply": run["agent"] != ideas.NOTE_AGENT and not is_tool,
+        "is_sketch": run["project_path"] is not None and _is_sketch(run),
     }
+
+
+def _is_sketch(run) -> bool:
+    """A Sketchbook run: its picture lives in that project's gallery."""
+    with closing(connect(settings.db_path)) as conn:
+        row = get_project(conn, run["project_id"])
+    return row is not None and row["type"] == SKETCHBOOK_TYPE
 
 
 def _is_tool(run) -> bool:
@@ -2840,8 +2849,10 @@ def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[
     run = context["run"]
     if project_uid != run["project_uid"]:       # a run id SQLite gave to another project's run
         return None, "This page is out of date: open the run again."
-    if not context["can_reply"]:
+    if run["agent"] == ideas.NOTE_AGENT:
         return None, "This is a captured idea: use Give to agent on the Ideas page."
+    if context["is_tool"]:
+        return None, f"{run['agent']} is a tool, not an agent: start it again from its own page."
     if context["questions"]:
         return answer_run(background, run_id, project_uid, message)
     if run["finished_at"] is None:
@@ -2850,7 +2861,7 @@ def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[
         row = _project_or_404(conn, run["project_id"])
     if row["uid"] != project_uid:
         return None, "This page is out of date: open the run again."
-    agent = AUTO if context["is_tool"] or run["agent"] in limits.resting() else run["agent"]
+    agent = AUTO if run["agent"] in limits.resting() else run["agent"]
     model = run["model"] if agent != AUTO and run["model"] in model_choices(agent, CAPABILITIES_FILE) else ""
     form = task_form("Follow-up: " + run["title"].removeprefix("Follow-up: "), message.strip(),
                      run["task_type"], agent, model, str(run_id))
@@ -3656,6 +3667,7 @@ def _plan_reply_target(project, plan: dict, plan_id: int) -> tuple[dict | None, 
         for run_id in ([plan["summary_run"]] if plan.get("summary_run") else []) + ran + [planner_run]:
             run = get_run(conn, run_id) if run_id else None
             if (run is not None and run["project_id"] == project["id"] and run["finished_at"] is not None
+                    and not _is_tool(run) and run["agent"] != ideas.NOTE_AGENT
                     and (run_id != plan.get("summary_run") or run["exit_code"] == 0)):
                 # A summary run (even one that failed before it was saved) is no reply.
                 after = [r for r in followed_by(conn, run_id)

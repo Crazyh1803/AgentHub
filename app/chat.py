@@ -17,6 +17,8 @@ from app import plans, reports
 from app.runs import QUESTIONS
 
 MAX_TURNS = 20
+MAX_PICTURES = 4
+PICTURE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 ASKED_HEADING = "## You asked, before starting\n"
 ANSWERS_HEADING = "\n\n## Answers\n"
 ANSWERS_END = "\n\nDon't ask again: go ahead with the work."
@@ -45,6 +47,19 @@ class Turn:
     output: str = ""                # shown when there is no summary or questions
     plan_id: int | None = None      # a planner run that wrote a plan file
     files: list[str] = field(default_factory=list)
+    pictures: list[str] = field(default_factory=list)   # images it made, still on disk
+
+
+def pictures(folder: Path, files: list[str]) -> list[str]:
+    """The images among a run's changed files that are still in the project,
+    at most MAX_PICTURES, for its bubble (C1: a sketch shows itself)."""
+    found = []
+    for rel in files:
+        if Path(rel).suffix.lower() in PICTURE_TYPES and (folder / rel).is_file():
+            found.append(rel)
+            if len(found) == MAX_PICTURES:
+                break
+    return found
 
 
 def request_only(description: str) -> str:
@@ -81,6 +96,7 @@ def turn(run, style: str, is_tool: Callable[[sqlite3.Row], bool],
     if run["finished_at"] is None:
         item.working = True
         return item
+    item.pictures = pictures(Path(run["project_path"]), item.files)
     item.failed = run["exit_code"] != 0
     if not item.is_tool and run["task_status"] == QUESTIONS:
         item.questions = reports.parse_questions(run["stdout"])
