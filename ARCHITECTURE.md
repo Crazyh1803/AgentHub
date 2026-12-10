@@ -1646,12 +1646,19 @@ keeping output. Godot's path is `godot.executable` in
 `config/capabilities.yaml` (empty: `godot` on PATH); while it can't be
 found the menu shows why instead of the two Godot items.
 
-**Android builds** *(added, Dan 2026-12-06)*. A folder with
-`android/gradlew.bat` (`gradlew` off Windows) also gets **Build debug APK**
-and **Build signed AAB**, while the `android_build` tool is loaded
-(`_play_choices()` in `app/main.py`; delete the tool and they go). They are
-not started detached: `launch.build_task()` turns the key into a task form
-(agent `android_build`, description `kind=debug|aab` and `dir=android`,
+**Android builds** *(added, Dan 2026-12-06)*. A folder with an Android app
+(`launch.android_dir()`: a Flutter app or a Gradle project in `android/`, or,
+since 2026-12-10, one at the top of the folder: `settings.gradle(.kts)` and an
+`app/build.gradle(.kts)` on the Android plugin, by id, version catalog alias or
+`android { }` block) also gets **Build debug APK** and **Build signed AAB**,
+while the `android_build` tool is loaded (`_play_choices()` in `app/main.py`;
+delete the tool and they go). A Gradle project without its wrapper
+(`gradlew.bat`, `gradlew` off Windows) shows both with the reason
+(`launch.wrapper_problem()`) instead of a button. They are not started
+detached: `launch.build_task()` turns the key into a task form (agent
+`android_build`, description `kind=debug|aab` and `dir=<android_dir()>`,
+`android` or `.`, and the version box reads and writes that folder's
+`app/build.gradle(.kts)`,
 type `other`), the route sends it through `_start_task()` like any tool
 task (busy rule, `can_drive`, health), and htmx goes to the run page
 (`HX-Redirect`). While the tool's `signing_problem()` names something

@@ -1055,6 +1055,11 @@ def _play_choices(project) -> list:
                           android_tool=android, aab_problem=problem)
 
 
+def _gradle_dir(project) -> str:
+    """Where the project's Android Gradle build is (launch.android_dir)."""
+    return launch.android_dir(Path(project["path"])) or launch.ANDROID_DIR
+
+
 def _android_version(project, choices: list | None = None):
     """The app's version for the Play menu, while it offers Android builds
     (choices: the menu, when the caller already has it)."""
@@ -1062,7 +1067,7 @@ def _android_version(project, choices: list | None = None):
     if android_version is None or not any(c.key.startswith("android:") for c in choices):
         return None
     try:
-        return android_version.read(Path(project["path"]))
+        return android_version.read(Path(project["path"]), _gradle_dir(project))
     except android_version.VersionError:      # the file can't be read: no line, no form
         return None
 
@@ -1088,7 +1093,8 @@ def set_android_version(request: Request, project_id: int, code: str = Form(""),
             error = "Wait for the running task to finish: a build may be changing the version."
         else:
             try:
-                version = android_version.write(Path(project["path"]), int(code.strip()), name.strip())
+                version = android_version.write(Path(project["path"]), int(code.strip()), name.strip(),
+                                                _gradle_dir(project))
             except ValueError as exc:      # int() or VersionError
                 error = (str(exc) if isinstance(exc, android_version.VersionError)
                          else "versionCode must be a whole number.")
@@ -1107,7 +1113,7 @@ def launch_game(background: BackgroundTasks, project_id: int, key: str = Form(""
         project = _project_or_404(conn, project_id)
     folder = Path(project["path"])
     offered = {c.key: c for c in _play_choices(project) if not c.problem}
-    task = launch.build_task(key) if key in offered else None
+    task = launch.build_task(key, launch.android_dir(folder) or launch.ANDROID_DIR) if key in offered else None
     if task is not None:
         run_id, plan = _start_task(background, project, task)
         if run_id is None:

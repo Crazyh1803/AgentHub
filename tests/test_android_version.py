@@ -171,3 +171,11 @@ def test_missing_version(tmp_path):
         write(tmp_path, 8, "2.0")
     with pytest.raises(VersionError, match="No Android version found"):
         bump(tmp_path)
+
+
+def test_a_gradle_app_at_the_top_reads_its_own_file(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "build.gradle.kts").write_text(
+        'android {\n    defaultConfig {\n        versionCode = 3\n        versionName = "0.2"\n    }\n}\n', encoding="utf-8")
+    version = read(tmp_path, ".")
+    assert (version.code, version.name, version.file) == (3, "0.2", "app/build.gradle.kts")
