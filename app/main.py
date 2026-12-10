@@ -863,6 +863,18 @@ def rewrite_sketch(request: Request, project_id: int, prompt: str = Form(""), co
     return _sketch_form(request, project, form, error)
 
 
+@app.post("/projects/{project_id}/sketches/delete", response_class=HTMLResponse)
+def delete_sketch(project_id: int, image: str = Form("")) -> Response:
+    """Delete a sketch for good (the page asks first): its image and, once
+    empty, its sidecar; then the asset index and the page catch up."""
+    project = _sketchbook_or_404(project_id)
+    sketch = _sketch_or_404(project, image)         # only a sketch in sketches/, never another file
+    sketchbook.delete(Path(project["path"]), sketch)
+    with closing(connect(settings.db_path)) as conn:
+        scan_project(conn, project_id, Path(project["path"]))
+    return Response(headers={"HX-Refresh": "true"})
+
+
 @app.post("/projects/{project_id}/sketches/send", response_class=HTMLResponse)
 def send_sketch(project_id: int, image: str = Form(""), target: str = Form("")) -> HTMLResponse:
     """Send to project: copy the image and its sidecar into the other

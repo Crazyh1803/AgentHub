@@ -83,6 +83,28 @@ def send(folder: Path, sketch: dict, target: Path) -> list[str]:
     return [path.relative_to(target).as_posix() for path in copied]
 
 
+def delete(folder: Path, sketch: dict) -> list[str]:
+    """Delete one sketch for good: its image, and its sidecar once no image it
+    lists is left (a sidecar from "Images 2" keeps the other one). Returns
+    the removed paths, relative to the project."""
+    removed = []
+    image = folder / sketch["image"]
+    if image.is_file():
+        image.unlink()
+        removed.append(sketch["image"])
+    sidecar = folder / sketch["sidecar"]
+    data = _read(sidecar)
+    left = [rel for rel in data.get("images") or [] if isinstance(rel, str) and rel != sketch["image"]]
+    if not any((folder / rel).is_file() for rel in left):
+        if sidecar.is_file():
+            sidecar.unlink()
+            removed.append(sketch["sidecar"])
+    else:
+        data["images"] = left
+        sidecar.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return removed
+
+
 def prompt_of(answer: str) -> str:
     """The prompt in Qwen's answer: its prompt= line (a fence or a remark
     around it is ignored), or ""."""

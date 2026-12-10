@@ -150,3 +150,33 @@ def test_a_sketch_s_run_page_shows_the_picture_and_takes_no_chat_reply(client, s
     assert "is a tool, not an agent" in refused.text
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+
+
+def test_delete_removes_the_picture_and_its_sidecar_and_the_gallery_forgets_it(client, settings, book):
+    client.post(f"/projects/{book}/sketches", data={"prompt": "a red fox", "count": "1"})
+    folder = next(p for p in settings.projects_root.iterdir() if (p / "sketches" / "pic_101.png").is_file())
+    page = client.get(f"/projects/{book}").text
+    assert 'hx-post="' + link(book) + '/sketches/delete"' in page and "removed for good" in page
+    answer = client.post(f"/projects/{book}/sketches/delete", data={"image": "sketches/pic_101.png"})
+    assert answer.headers["HX-Refresh"] == "true"
+    assert not (folder / "sketches" / "pic_101.png").exists() and not (folder / "sketches" / "pic_101.json").exists()
+    assert "pic_101" not in client.get(f"/projects/{book}").text
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM assets WHERE path LIKE '%pic_101%'").fetchone()[0] == 0
+
+
+def test_delete_keeps_a_shared_sidecar_for_the_other_image(tmp_path):
+    (tmp_path / "sketches").mkdir()
+    for name in ("a.png", "b.png"):
+        (tmp_path / "sketches" / name).write_bytes(b"png")
+    sidecar = tmp_path / "sketches" / "two.json"
+    sidecar.write_text(json.dumps({"prompt": "x", "images": ["sketches/a.png", "sketches/b.png"]}), encoding="utf-8")
+    sketch = sketchbook.find(tmp_path, "sketches/a.png")
+    assert sketchbook.delete(tmp_path, sketch) == ["sketches/a.png"]
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["images"] == ["sketches/b.png"]
+    assert [s["image"] for s in sketchbook.gallery(tmp_path)] == ["sketches/b.png"]
+
+
+def test_delete_refuses_anything_that_is_not_a_sketch(client, settings, book):
+    for image in ("../STATE.md", "sketches/nope.png", "STATE.md"):
+        assert client.post(f"/projects/{book}/sketches/delete", data={"image": image}).status_code == 404

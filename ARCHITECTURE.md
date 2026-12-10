@@ -77,7 +77,7 @@ agent-hub/
     launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
-    sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project
+    sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
@@ -1784,6 +1784,12 @@ project the hub keeps. Still five concepts: it is an ordinary project.
     (non-standing) project's `assets/generated/sketchbook/`, never over a
     file and never into `assets/final/`, then rescans that project. Not
     committed there: its next run's snapshot commits it.
+  - **Delete** *(Dan 2026-12-10)* (`.../sketches/delete`, `sketchbook.delete()`)
+    asks first, then removes the image for good and its sidecar once no image
+    it lists is left (else it drops that image from the sidecar's `images`),
+    rescans the Sketchbook's assets and reloads the page. Only a sketch the
+    gallery lists (`sketchbook.find()`), never another file. Its run stays in
+    the run log; the run page just shows no picture.
 
 ## Google Drive links *(added, S3 step M1, Dan 2026-12-02)*
 
