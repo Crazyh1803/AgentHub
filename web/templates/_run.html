@@ -29,7 +29,7 @@
         {% endif %}
         {% if t.pictures %}
         <div class="chat-pictures">
-          {% for rel in t.pictures %}<a href="/projects/{{ run.project_uid }}/play/{{ rel }}" target="_blank" rel="noopener"><img src="/projects/{{ run.project_uid }}/play/{{ rel }}" alt="{{ rel }}" loading="lazy"></a>{% endfor %}
+          {% for rel in t.pictures %}{% set url = "/projects/" ~ run.project_uid ~ "/play/" ~ (rel|urlencode) %}<a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="{{ rel }}" loading="lazy"></a>{% endfor %}
         </div>
         {% if is_sketch %}<p><a class="button" href="/projects/{{ run.project_uid }}#sketches">Open in Sketchbook</a> <span class="muted">Again, Change prompt and Send to project are there.</span></p>{% endif %}
         {% endif %}

@@ -7,7 +7,9 @@ module removes the Sketchbook page's gallery and buttons, nothing else.
 """
 
 import json
+import os
 import shutil
+import threading
 from pathlib import Path
 
 from app.tools.base import ParamError
@@ -16,6 +18,8 @@ FOLDER = "sketches"
 SEND_TO = Path("assets") / "generated" / "sketchbook"     # in the other project; never assets/final
 MAX_COUNT = 4
 MAX_SKETCHES = 60       # newest first; older ones stay on disk
+IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+_deleting = threading.Lock()      # two deletes never rewrite one sidecar at once
 
 
 def one_line(text: str) -> str:
@@ -51,13 +55,26 @@ def gallery(folder: Path) -> list[dict]:
         if not data:
             continue
         for rel in data.get("images") or []:
-            if isinstance(rel, str) and (folder / rel).is_file():
+            if _inside(folder, rel):
                 found.append((sidecar.stat().st_mtime, {
                     "sidecar": sidecar.relative_to(folder).as_posix(), "image": rel,
                     "prompt": str(data.get("prompt") or ""), "seed": data.get("seed"),
                     "workflow": str(data.get("workflow") or "")}))
     found.sort(key=lambda item: (item[0], item[1]["image"]), reverse=True)
     return [sketch for _, sketch in found[:MAX_SKETCHES]]
+
+
+def _inside(folder: Path, rel) -> bool:
+    """An image file that really is in sketches/ (no absolute path, no "..",
+    no link out): a sidecar is only text, so it is never trusted for a path."""
+    if not isinstance(rel, str) or Path(rel).suffix.lower() not in IMAGE_TYPES:
+        return False
+    try:
+        sketches = (folder / FOLDER).resolve()
+        path = (folder / rel).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return path.parent == sketches and path.is_file()
 
 
 def find(folder: Path, image: str) -> dict | None:
@@ -87,22 +104,27 @@ def delete(folder: Path, sketch: dict) -> list[str]:
     """Delete one sketch for good: its image, and its sidecar once no image it
     lists is left (a sidecar from "Images 2" keeps the other one). Returns
     the removed paths, relative to the project."""
-    removed = []
-    image = folder / sketch["image"]
-    if image.is_file():
-        image.unlink()
+    with _deleting:
+        sketch = find(folder, sketch["image"])      # again, under the lock: still there, still inside
+        if sketch is None:
+            return []
+        removed = []
+        sidecar = folder / sketch["sidecar"]
+        if sidecar.resolve().parent != (folder / FOLDER).resolve():
+            return []
+        (folder / sketch["image"]).unlink()
         removed.append(sketch["image"])
-    sidecar = folder / sketch["sidecar"]
-    data = _read(sidecar)
-    left = [rel for rel in data.get("images") or [] if isinstance(rel, str) and rel != sketch["image"]]
-    if not any((folder / rel).is_file() for rel in left):
-        if sidecar.is_file():
-            sidecar.unlink()
+        data = _read(sidecar)
+        left = [rel for rel in data.get("images") or [] if rel != sketch["image"]]
+        if not any(_inside(folder, rel) for rel in left):
+            sidecar.unlink(missing_ok=True)
             removed.append(sketch["sidecar"])
-    else:
-        data["images"] = left
-        sidecar.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    return removed
+        else:
+            data["images"] = left
+            temp = sidecar.with_name(sidecar.name + ".tmp")
+            temp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            os.replace(temp, sidecar)       # readers see the old file or the new one, never half
+        return removed
 
 
 def prompt_of(answer: str) -> str:

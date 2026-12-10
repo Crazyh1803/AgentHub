@@ -1788,7 +1788,10 @@ project the hub keeps. Still five concepts: it is an ordinary project.
     asks first, then removes the image for good and its sidecar once no image
     it lists is left (else it drops that image from the sidecar's `images`),
     rescans the Sketchbook's assets and reloads the page. Only a sketch the
-    gallery lists (`sketchbook.find()`), never another file. Its run stays in
+    gallery lists (`sketchbook.find()`), never another file: the gallery takes
+    only image files whose real path is directly in `sketches/` (a sidecar's
+    paths are never trusted). Deletes hold one lock, and a sidecar that keeps
+    another image is rewritten through a temp file and `os.replace`. Its run stays in
     the run log; the run page just shows no picture.
 
 ## Google Drive links *(added, S3 step M1, Dan 2026-12-02)*

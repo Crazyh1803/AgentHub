@@ -156,7 +156,7 @@ def test_delete_removes_the_picture_and_its_sidecar_and_the_gallery_forgets_it(c
     client.post(f"/projects/{book}/sketches", data={"prompt": "a red fox", "count": "1"})
     folder = next(p for p in settings.projects_root.iterdir() if (p / "sketches" / "pic_101.png").is_file())
     page = client.get(f"/projects/{book}").text
-    assert 'hx-post="' + link(book) + '/sketches/delete"' in page and "removed for good" in page
+    assert 'hx-post="' + link(book) + '/sketches/delete"' in page and "Delete this picture for good?" in page
     answer = client.post(f"/projects/{book}/sketches/delete", data={"image": "sketches/pic_101.png"})
     assert answer.headers["HX-Refresh"] == "true"
     assert not (folder / "sketches" / "pic_101.png").exists() and not (folder / "sketches" / "pic_101.json").exists()
@@ -180,3 +180,18 @@ def test_delete_keeps_a_shared_sidecar_for_the_other_image(tmp_path):
 def test_delete_refuses_anything_that_is_not_a_sketch(client, settings, book):
     for image in ("../STATE.md", "sketches/nope.png", "STATE.md"):
         assert client.post(f"/projects/{book}/sketches/delete", data={"image": image}).status_code == 404
+
+
+
+def test_a_sidecar_pointing_outside_sketches_is_never_listed_or_deleted(tmp_path):
+    (tmp_path / "sketches").mkdir()
+    outside = tmp_path / "STATE.md"
+    outside.write_text("keep me", encoding="utf-8")
+    (tmp_path / "secret.png").write_bytes(b"png")
+    sidecar = tmp_path / "sketches" / "evil.json"
+    sidecar.write_text(json.dumps({"prompt": "x", "images": [
+        "STATE.md", "secret.png", "sketches/../secret.png", str(tmp_path / "secret.png")]}), encoding="utf-8")
+    assert sketchbook.gallery(tmp_path) == []
+    assert sketchbook.find(tmp_path, "sketches/../secret.png") is None
+    assert sketchbook.delete(tmp_path, {"image": "sketches/../secret.png", "sidecar": "sketches/evil.json"}) == []
+    assert outside.is_file() and (tmp_path / "secret.png").is_file()

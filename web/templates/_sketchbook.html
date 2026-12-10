@@ -7,8 +7,8 @@
   <div class="sketch-grid">
     {% for sketch in sketches %}
     <figure class="sketch">
-      <a href="/projects/{{ project.uid }}/play/{{ sketch.image }}" target="_blank" rel="noopener">
-        <img src="/projects/{{ project.uid }}/play/{{ sketch.image }}" alt="{{ sketch.prompt }}" loading="lazy">
+      <a href="/projects/{{ project.uid }}/play/{{ sketch.image|urlencode }}" target="_blank" rel="noopener">
+        <img src="/projects/{{ project.uid }}/play/{{ sketch.image|urlencode }}" alt="{{ sketch.prompt }}" loading="lazy">
       </a>
       <figcaption>
         <p>{{ sketch.prompt }}</p>
@@ -20,7 +20,7 @@
                   hx-vals='{"image": "{{ sketch.image }}"}' hx-target="#sketch-form" hx-swap="outerHTML show:top">Change prompt</button>
           <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/sketches/delete"
                   hx-vals='{{ {"image": sketch.image}|tojson }}' hx-disabled-elt="this"
-                  hx-confirm="Delete this sketch? The picture and its settings file are removed for good.">Delete</button>
+                  hx-confirm="Delete this picture for good? Its settings file goes too once no other picture uses it.">Delete</button>
         </form>
         {% if send_targets %}
         <form class="actions" hx-post="/projects/{{ project.uid }}/sketches/send" hx-target="next .sent">
