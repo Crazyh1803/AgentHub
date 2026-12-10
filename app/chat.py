@@ -47,6 +47,12 @@ class Turn:
     files: list[str] = field(default_factory=list)
 
 
+def request_only(description: str) -> str:
+    """A plan's goal without the questions and answers the planner was given
+    (R4 put them after it), for its "you" bubble."""
+    return (description or "").split("\n\n" + ASKED_HEADING, 1)[0].strip()
+
+
 def you_said(run, questions: list[str] | None = None) -> tuple[str, bool]:
     """(text, is_answers): the answers if this run answers another's
     questions, else the request. `reports.answered()` wrote the answers

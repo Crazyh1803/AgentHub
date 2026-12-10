@@ -12,12 +12,12 @@ Decisions (2026-12-09):
   in the agent bubble; Summary style puts Done / Needs you / Next there.
 
 ## Steps
-- **C1 run page.** `app/chat.py`: `thread()` walks `follows_run_id` back (at most 20
+- **C1 run page.** *(built 2026-12-09)* `app/chat.py`: `thread()` walks `follows_run_id` back (at most 20
   turns) and makes each turn's bubbles. `_run.html` shows them, the current run's
   record folded under the thread, and a chat bar (Enter sends, Shift+Enter new line).
   `POST /runs/<id>/reply`: answers if questions wait, else a follow-up. The bar is
   hidden while the run or its pipeline is going (the poll would wipe what you type).
-- **C2 plan page.** The goal as a "you" bubble, the plan's summary (or, in Detailed
+- **C2 plan page.** *(built 2026-12-10)* The goal as a "you" bubble, the plan's summary (or, in Detailed
   style, its status line and steps) as the agent bubble, and the same bar: Send starts a
   follow-up of the plan's summary run (or its last step's run).
 

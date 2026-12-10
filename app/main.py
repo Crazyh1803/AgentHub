@@ -3606,6 +3606,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
             run = get_run(conn, plan["summary_run"])
         if run is not None and run["project_id"] == project["id"] and run["exit_code"] == 0:
             summary = reports.parse_summary(run["stdout"])
+    reply_to, reply_next = (None, []) if summarizing else _plan_reply_target(project, plan)
     return {
         "project": project,
         "plan_id": plan_id,
@@ -3631,7 +3632,28 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "quality_position": position,
         "quality_default": settings_quality.default,
         "plan_error": None,
+        # C2: the plan as a chat; the bar replies to this run (see `_plan_reply_target`).
+        "goal": chat.request_only(plan.get("description", "")),
+        "reply_to": reply_to,
+        "reply_next": reply_next,
     }
+
+
+def _plan_reply_target(project, plan: dict) -> tuple[dict | None, list]:
+    """(the run a reply to a settled plan follows up, the runs that already
+    did): its summary run if that worked, else its last step that ran, as
+    long as the run is this project's and finished. (None, []) while the
+    plan is a draft or running."""
+    if plan["status"] not in (plans.DONE, plans.ATTENTION, plans.STOPPED):
+        return None, []
+    ran = [s["run_id"] for s in sorted(plan["steps"], key=lambda s: s["number"]) if s.get("run_id")]
+    with closing(connect(settings.db_path)) as conn:
+        for run_id in ([plan["summary_run"]] if plan.get("summary_run") else []) + ran[::-1]:
+            run = get_run(conn, run_id)
+            if (run is not None and run["project_id"] == project["id"] and run["finished_at"] is not None
+                    and (run_id != plan.get("summary_run") or run["exit_code"] == 0)):
+                return dict(run), list(followed_by(conn, run_id))
+    return None, []
 
 
 # --- Tools & disk (G7, Dan 2026-12-03) -----------------------------------------

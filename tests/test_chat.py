@@ -4,7 +4,8 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 from conftest import uid
-from test_reports import ASKING_REPLY, AskingAgent, asking_hub, config, send, summary_hub  # noqa: F401
+from test_reports import (ASKING_REPLY, AskingAgent, asking_hub, config, make_plan, plan_hub,  # noqa: F401
+                          run_plan, send, summary_hub)
 
 from app import chat, main, reports
 from app.db import connect
@@ -132,3 +133,47 @@ def test_a_reply_never_goes_to_another_agent_quietly(summary_hub, monkeypatch):
     monkeypatch.setattr(main, "adapters", {"codex": main.adapters["codex"]})   # claude_code gone
     answer = reply(summary_hub, 1, "again")
     assert run_row(2) is None and answer.text
+
+
+
+# --- plan pages (C2) ------------------------------------------------------------
+
+def plan_page(client, plan_id):
+    return client.get(f"/projects/1/plans/{plan_id}").text
+
+
+def test_a_draft_plan_shows_your_goal_and_its_answer_without_a_bar(plan_hub):
+    plan_id = make_plan(plan_hub)
+    page = plan_page(plan_hub, plan_id)
+    assert '<div class="said">Add an enemy\nthat chases you</div>' in page
+    assert "Here is the plan:" in page and 'class="chat-bar"' not in page
+    assert "You can reply here once the plan has finished." in page
+
+
+def test_a_settled_plan_lists_its_steps_and_replies_to_its_last_run(plan_hub, settings):
+    plan_id, plan = run_plan(plan_hub, settings)
+    last = max((s for s in plan["steps"] if s.get("run_id")), key=lambda s: s["number"])["run_id"]
+    page = plan_page(plan_hub, plan_id)
+    assert "Every step is done." in page and 'class="chat-steps"' in page
+    assert f'class="chat-bar" hx-post="/runs/{last}/reply"' in page
+    sent = reply(plan_hub, last, "Make it faster")
+    new_id = int(sent.headers["HX-Redirect"].rsplit("/", 1)[1])
+    assert run_row(new_id)["follows_run_id"] == last
+    assert f'This conversation goes on in <a href="/runs/{new_id}">' in plan_page(plan_hub, plan_id)
+
+
+def test_in_summary_style_a_reply_follows_the_plan_s_summary(plan_hub, config, settings):
+    reports.save("style", "summary", config)
+    plan_id, plan = run_plan(plan_hub, settings)
+    page = plan_page(plan_hub, plan_id)
+    assert page.index('class="bubble you"') < page.index('class="chat-summary"')
+    assert "Starts a follow-up of the plan&#39;s summary." in page
+    sent = reply(plan_hub, plan["summary_run"], "Add a second enemy")
+    new_id = int(sent.headers["HX-Redirect"].rsplit("/", 1)[1])
+    assert run_row(new_id)["follows_run_id"] == plan["summary_run"]
+
+
+def test_request_only_leaves_out_the_planner_s_questions():
+    description = reports.answered("Add an enemy", ["Which level?"], "Level 2")
+    assert chat.request_only(description) == "Add an enemy"
+    assert chat.request_only("Just a goal") == "Just a goal"

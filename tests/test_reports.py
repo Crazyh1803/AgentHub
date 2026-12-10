@@ -552,7 +552,7 @@ def test_detailed_style_writes_no_plan_summary(plan_hub, settings):
     plan_id, plan = run_plan(plan_hub, settings)
     assert plan["status"] == "done" and "summary_run" not in plan
     assert not any(b.startswith("# Sum up") for b in AllRounder.briefs)
-    assert "run-summary" not in plan_hub.get(f"/projects/1/plans/{plan_id}").text
+    assert 'class="chat-summary"' not in plan_hub.get(f"/projects/1/plans/{plan_id}").text
 
 
 def test_summary_style_sums_up_the_settled_plan_once(plan_hub, config, settings):
@@ -570,9 +570,9 @@ def test_summary_style_sums_up_the_settled_plan_once(plan_hub, config, settings)
         run = get_run(conn, plan["summary_run"])
     assert run["title"] == f"Plan {plan_id}: summary" and run["follows_run_id"] == plan["last_run_id"]
     page = plan_hub.get(f"/projects/1/plans/{plan_id}").text
-    assert page.index('class="panel run-summary"') < page.index('class="panel plan-head"')
+    assert page.index('class="chat-summary"') < page.index('class="panel plan-head"')
     assert "Needs you</dt><dd>play it once" in page
-    assert f"?follow={plan['summary_run']}#task\">Reply</a>" in page
+    assert f'class="chat-bar" hx-post="/runs/{plan["summary_run"]}/reply"' in page
 
 
 def test_a_summary_that_fails_never_stops_the_plan_settling(plan_hub, config, settings, monkeypatch):
@@ -585,7 +585,7 @@ def test_a_summary_that_fails_never_stops_the_plan_settling(plan_hub, config, se
     monkeypatch.setattr(reports, "plan_summary_brief", broken)
     plan_id, plan = run_plan(plan_hub, settings)
     assert plan["status"] == "done" and "summary_run" not in plan and seen == ["done"]
-    assert "run-summary" not in plan_hub.get(f"/projects/1/plans/{plan_id}").text
+    assert 'class="chat-summary"' not in plan_hub.get(f"/projects/1/plans/{plan_id}").text
 
 
 def test_step_report_prefers_the_step_s_summary():
@@ -629,7 +629,7 @@ def test_running_a_plan_again_drops_its_old_summary(plan_hub, config, settings, 
     plan_hub.post(f"/projects/1/plans/{plan_id}/steps/1/retry")
     again = plans.read_plan(folder, plan_id, 1)
     assert again["status"] == "done" and "summary_run" not in again
-    assert "run-summary" not in plan_hub.get(f"/projects/1/plans/{plan_id}").text
+    assert 'class="chat-summary"' not in plan_hub.get(f"/projects/1/plans/{plan_id}").text
 
 
 def test_the_plan_page_polls_while_its_summary_is_written(plan_hub, settings, monkeypatch):

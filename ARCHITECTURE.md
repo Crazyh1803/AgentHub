@@ -1135,6 +1135,18 @@ is resting or the run was a tool). The bar is hidden while the run or its
 pipeline is going (the poll would wipe what you type) and once questions are
 answered; a run that has later turns says where the conversation goes on.
 
+**The plan page as a chat** *(C2)*: `_plan.html` opens with the same bubbles:
+your goal (`chat.request_only()`: the plan's description without the planner's
+questions and answers) and the agent's answer: "Here is the plan: N steps"
+(draft), "working… k of N steps done", "writing its summary…", the plan's
+SUMMARY (Summary style) or, otherwise, whether it is done / needs you / was
+stopped with one line per step and its run. Once the plan is done, needs
+attention or was stopped (and is not writing its summary), the chat bar posts to
+`POST /runs/<id>/reply` for `main._plan_reply_target()`'s run: the summary run
+if it exited 0, else the last step that ran (this project's, finished). So a
+reply is a follow-up of that run, and its run page carries on the chat. The plan
+table, Details and approval stay below, unchanged.
+
 ### Printer (Moonraker) *(v0.3 step 6)*
 
 `app/tools/printer.py`, for the Creality K1 SE once it runs Moonraker (any

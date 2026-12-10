@@ -1418,6 +1418,11 @@ form.git-new {
   resize: none;
 }
 
+.chat-steps {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+}
+
 .chat-hint {
   margin: 0.25rem 0 0;
   font-size: 0.85em;
