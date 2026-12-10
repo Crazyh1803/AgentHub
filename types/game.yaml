@@ -9,7 +9,7 @@ default_agents:
   assets_3d: claude_code      # drives Blender via MCP
   images: comfyui
   cheap: ollama
-tools: [git, blender, comfyui, model3d, mesh_finish, sprites, blender_make, blender_script]   # v0.4: the 3D chain and sprites
+tools: [git, blender, comfyui, model3d, mesh_finish, sprites, blender_make, blender_script, sculta]   # v0.4: the 3D chain and sprites; sculta: exact-size parts
 # v0.4 W3: new game projects copy this into project.yaml, so every brief
 # carries it. Browsers block modules and fetch() on a double-clicked page.
 # L1: only plain HTML/JS games; an engine's web export can't follow it.

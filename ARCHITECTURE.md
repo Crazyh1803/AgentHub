@@ -975,6 +975,12 @@ the one named by `file=`: `sculta eval --strict --out ... --render ...`.
   keeps Sculta's one line per part (size, watertight, genus, volume).
 - No heavy-job lock: a run takes milliseconds and ~10 MB. Agents may drive
   it over MCP (`can_drive`): unlike `blender_script` it can't run other code.
+- **Where it's offered (SC3):** the `game` and `3d-print` types list it.
+  When it's a worker, `planner_brief()` adds the exact-size recipe: an agent
+  step writes `sculta/<part>.sculta`, a `sculta` step builds it, then
+  `sprites` for a 2D game (never `mesh_finish`, whose remesh rounds exact
+  edges). It has no `planner.yaml` capability or keyword rule: those hand a
+  step straight to a tool, and `sculta` needs the agent's script first.
 
 ### Speed/quality setting *(v0.4 step 6b)*
 

@@ -46,12 +46,13 @@ change: the hub runs it as a program (Node + Sculta's WASM), never imports it.
       top), since a prepended line would be overwritten by the script.
       Format chooses the folder (`glb`/`obj` -> assets/models, `stl`/`3mf`/
       `step` -> stl/), so no per-type setting was needed.
-- [ ] SC3. Wire it in: `sculta` in `types/game.yaml` and
-      `types/3d-print.yaml`; `planner.yaml` capability `3d_model:
-      [model3d, sculta, blender_make]` and a rule (words: exact-size part,
-      dimensioned part, mechanical part, hard-surface model, enclosure,
-      bracket); planner recipe: agent writes `sculta/<name>.sculta` ->
-      `sculta` -> optional `mesh_finish` / `sprites`.
+- [x] SC3. Wired in: `sculta` in `types/game.yaml` and
+      `types/3d-print.yaml`, and a planner recipe (`planner_brief`): agent
+      writes `sculta/<part>.sculta` -> `sculta` step -> `sprites` for 2D
+      games. No `mesh_finish` (its voxel remesh rounds exact edges).
+      Changed from the plan: no `3d_model` capability entry and no keyword
+      rule. Both hand a step straight to a tool, and `sculta` can't run
+      until an agent has written the script, so the recipe does it instead.
 - [ ] SC4. Give script-writing agents the language: the pinned
       `SKILL.md` copied to `config/skills/sculta.md`, added by the packer to
       a step whose task names a `.sculta` file or the `sculta` tool.

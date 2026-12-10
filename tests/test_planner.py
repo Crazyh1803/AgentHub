@@ -243,6 +243,23 @@ def test_the_brief_gives_the_3d_recipe_when_the_tools_are_there():
     assert "Recipe" not in planner_brief("A barn", {"name": "Farm"}, {"comfyui": "images"}, [], 12)
 
 
+def test_the_brief_gives_the_exact_size_recipe_only_with_sculta():
+    from app.planner import planner_brief
+    brief = planner_brief("A shelf bracket", {"name": "Shelf"}, {"sculta": "exact-size parts"}, [], 12)
+    assert "## Recipe: an exact-size part" in brief
+    assert "sculta: file=sculta/<part>.sculta (after step 1)" in brief
+    assert "Don't run mesh_finish" in brief
+    assert "exact-size part" not in planner_brief("A shelf bracket", {"name": "Shelf"},
+                                                  {"openscad": "stl"}, [], 12)
+
+
+def test_game_and_3d_print_projects_offer_sculta():
+    import yaml
+    for kind in ("game", "3d-print"):
+        project_type = yaml.safe_load((ROOT / "types" / f"{kind}.yaml").read_text(encoding="utf-8"))
+        assert "sculta" in project_type["tools"]
+
+
 def test_the_shipped_rules_send_3d_models_and_directional_sprites_to_tools():
     config = load_config(ROOT / "config" / "planner.yaml")
     rules = config.rules_for("game")

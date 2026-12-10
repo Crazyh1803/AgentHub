@@ -451,6 +451,15 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
                   "3. mesh_finish: file=assets/models/raw/<model>.glb (after step 2).",
                   "Then sprites: file=assets/models/<model>.glb for a 2D game. For quick filler",
                   "(crate, rock, tree, terrain) use blender_make instead."]
+    if "sculta" in workers:
+        lines += ["", "## Recipe: an exact-size part (sizes matter: a bracket, enclosure, crate, furniture)",
+                  "1. agent: write sculta/<part>.sculta, a Sculta-Pipe script with the sizes as named",
+                  "   numbers at the top (`width = 400`) and units(\"mm\").",
+                  "2. sculta: file=sculta/<part>.sculta (after step 1); add format=stl for printing.",
+                  "   Later size changes are a sculta step with width=<new> and no agent.",
+                  "For a 2D game, then sprites: file=assets/models/<part>.glb. Don't run mesh_finish",
+                  "on it: its remesh rounds the exact edges. Organic shapes (creatures, rocks) are not",
+                  "for sculta."]
     if "dan_voice" in workers and "dan_video" in workers:
         lines += ["", "## Recipe: a Digital Dan video (the voice and video steps cost no tokens)",
                   "1. agent (task_type docs): write posts/<date>-<slug>/script.yaml in the format of",
