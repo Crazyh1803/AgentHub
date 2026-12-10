@@ -83,7 +83,7 @@ from app.usage import read_usage, write_usage
 from app.settings import (ROOT, SETTINGS_FILE, clean_hub_url, ensure_folders, load_settings,
                           save_close_with_browser, save_hub_url, save_theme)
 from app.tools import can_drive, check_tools, help_text, load_tools, reload_recipes, timeout_s
-from app.tools import android_build
+from app.tools import android_build, windows_build
 from app.tools.base import ParamError, parse_params
 
 WEB_DIR = ROOT / "web"
@@ -1052,8 +1052,10 @@ def _play_choices(project) -> list:
     signing_problem = getattr(tools.get("android_build"), "signing_problem", None)
     android = callable(signing_problem)
     problem = signing_problem(folder) if android and launch.has_android(folder) else ""
+    windows = getattr(tools.get("windows_build"), "problem", None)    # the Python tool, not a recipe
     return launch.choices(folder, project["uid"], launch.godot_program(CAPABILITIES_FILE),
-                          android_tool=android, aab_problem=problem)
+                          android_tool=android, aab_problem=problem,
+                          windows_problem=windows(folder) if callable(windows) else None)
 
 
 def _gradle_dir(project) -> str:
@@ -1141,6 +1143,8 @@ def launch_game(background: BackgroundTasks, project_id: int, key: str = Form(""
     folder = Path(project["path"])
     offered = {c.key: c for c in _play_choices(project) if not c.problem}
     task = launch.build_task(key, launch.android_dir(folder) or launch.ANDROID_DIR) if key in offered else None
+    if key == launch.WINDOWS_BUILD and key in offered:
+        task = launch.windows_task(windows_build.kind_of(folder) or "")
     if task is not None:
         run_id, plan = _start_task(background, project, task)
         if run_id is None:

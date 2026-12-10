@@ -29,6 +29,7 @@ import yaml
 BUILD_DIR = "build"
 MAX_BUILDS = 10
 ANDROID_DIR = "android"
+WINDOWS_BUILD = "windows:build"     # T2: the windows_build tool, with the project's own packager
 ADD_WRAPPER = "android:wrapper"     # T1: the hub adds the Gradle wrapper itself (free)
 ANDROID_BUILDS = {      # menu key: (the tool's kind=, label)
     "android:debug": ("debug", "Build debug APK"),
@@ -64,7 +65,8 @@ def godot_program(capabilities_file: Path) -> str | None:
 
 
 def choices(folder: Path, project_uid: str, godot: str | None,
-            android_tool: bool = False, aab_problem: str = "") -> list[Choice]:
+            android_tool: bool = False, aab_problem: str = "",
+            windows_problem: str | None = None) -> list[Choice]:
     """What the Play menu offers for this folder, in menu order. The Android
     builds need the android_build tool; aab_problem says why signing can't
     work yet (empty: it can)."""
@@ -88,6 +90,8 @@ def choices(folder: Path, project_uid: str, godot: str | None,
             found.append(Choice(ADD_WRAPPER, "Add Gradle wrapper (free, no agent)"))
         found.append(Choice("android:debug", ANDROID_BUILDS["android:debug"][1], problem=missing))
         found.append(Choice("android:aab", ANDROID_BUILDS["android:aab"][1], problem=missing or aab_problem))
+    if windows_problem is not None:      # None: no Windows build for this project (or no tool)
+        found.append(Choice(WINDOWS_BUILD, "Build Windows app", problem=windows_problem))
     return found
 
 
@@ -147,8 +151,14 @@ def wrapper_problem(folder: Path, gradle_dir: str) -> str:
 
 
 def is_build(key: str) -> bool:
-    """An Android build or the Add Gradle wrapper item: the Build menu, not Play."""
-    return key.startswith("android:")
+    """An Android or Windows build, or Add Gradle wrapper: the Build menu, not Play."""
+    return key.startswith(("android:", "windows:"))
+
+
+def windows_task(kind: str) -> dict:
+    """The task Build Windows app starts: a windows_build tool run of that kind."""
+    return {"title": "Build Windows app", "description": f"kind={kind}", "type": "other",
+            "agent": "windows_build", "model": "", "follows": "", "quality": ""}
 
 
 def build_task(key: str, gradle_dir: str = ANDROID_DIR) -> dict | None:
