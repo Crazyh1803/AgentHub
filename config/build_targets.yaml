@@ -1,0 +1,121 @@
+# "Make it an Android app" / "Make it a Windows app" (T4, Dan 2026-12-10).
+# For each target and kind of app (launch.app_kind()): the ways to do it. When
+# there is more than one, the local model (Qwen, free) recommends one with a
+# reason before the confirm; Dan can pick another. The chosen way's brief
+# becomes an agent task (uses tokens). Edit freely; read at each use.
+
+windows:
+  web:
+    electron:
+      label: Electron
+      about: Chromium and Node bundled with the app. Big download (~100 MB) but works everywhere and is simple.
+      brief: |
+        Make this web app a Windows desktop app with Electron and electron-builder.
+        - Keep the web app working in the browser exactly as it does now; add, don't move.
+        - Add package.json if there is none; add electron and electron-builder as devDependencies.
+        - Add a main process file (e.g. electron/main.js) that opens a window on the app's
+          index.html (or its built output) with contextIsolation on, nodeIntegration off and no
+          remote content loaded.
+        - Add electron-builder settings (electron-builder.yml) with an NSIS installer for Windows
+          and directories.output: dist-electron.
+        - Add a "build:win" script that builds the web part first if it needs building, then runs
+          electron-builder --win --publish never.
+        - Run npm install and npm run build:win yourself and fix it until an installer .exe is made.
+        - Note in README.md how to build it again (the hub's Build menu shows Build Windows app).
+    tauri:
+      label: Tauri
+      about: Uses Windows' own browser engine (WebView2). Tiny apps (~5 MB) but needs Rust installed; builds are slower.
+      brief: |
+        Make this web app a Windows desktop app with Tauri 2.
+        - Keep the web app working in the browser exactly as it does now; add, don't move.
+        - Check that Rust (cargo) is installed; if not, stop and say so in your report instead of
+          installing it.
+        - Add the Tauri project (src-tauri/) with @tauri-apps/cli as a devDependency, pointing
+          its frontendDist at the app's pages (or their built output).
+        - Add a "build:win" script that runs tauri build (Windows bundles: nsis).
+        - Run npm install and npm run build:win yourself and fix it until an installer .exe is made
+          (it lands under src-tauri/target/release/bundle/).
+        - Note in README.md how to build it again.
+  godot:
+    godot_export:
+      label: Godot Windows export
+      about: Godot's own export, no extra tools.
+      brief: |
+        Set this Godot game up to export for Windows.
+        - Add a "Windows Desktop" preset to export_presets.cfg (keep any presets already there),
+          named "Windows Desktop", export_path build/windows/<GameName>.exe, embed_pck on.
+        - Godot's export templates must be installed for the Godot version in project.godot; if
+          they are missing, say so in your report (Editor > Manage Export Templates) instead of
+          downloading them yourself.
+        - Don't change the game itself.
+  flutter:
+    flutter_windows:
+      label: Flutter Windows
+      about: Flutter's own Windows support.
+      brief: |
+        Add Windows to this Flutter app: run flutter create --platforms windows . in the project
+        folder, keep everything else as it is, then run flutter build windows --release and fix
+        what it reports. Visual Studio with "Desktop development with C++" is needed; if it is
+        missing, say so in your report instead of installing it.
+  electron:
+    electron_builder:
+      label: electron-builder
+      about: Adds a Windows build to the Electron app it already is.
+      brief: |
+        This is an Electron app without a Windows build. Add electron-builder as a devDependency,
+        electron-builder settings with an NSIS installer for Windows, and a "build:win" script
+        (electron-builder --win --publish never). Don't change how the app runs. Run npm install
+        and npm run build:win yourself and fix it until an installer .exe is made.
+
+android:
+  web:
+    capacitor:
+      label: Capacitor
+      about: Wraps the web app in a real Android project (android/), with access to phone features.
+      brief: |
+        Make this web app an Android app with Capacitor.
+        - Keep the web app working in the browser exactly as it does now; add, don't move.
+        - Add package.json if there is none; add @capacitor/core, @capacitor/cli and
+          @capacitor/android.
+        - Add capacitor.config.json with webDir pointing at the app's pages (or their built output)
+          and an appId like com.agenthub.<projectname>.
+        - Run npx cap add android, then npx cap sync android. The Android project is android/ with
+          its Gradle wrapper; leave signing out.
+        - Build it once with android\gradlew.bat assembleDebug and fix it until an APK is made.
+        - Note in README.md how to update it after web changes (npx cap sync android).
+    twa:
+      label: Trusted Web Activity
+      about: A thin Android shell around the site's web address. Tiny, but the app must be online at a public https address.
+      brief: |
+        Make this web app an Android app as a Trusted Web Activity with Bubblewrap.
+        - It needs a public https address and a web manifest; if the project has neither, stop and
+          say so in your report.
+        - Generate the Android project into android/ (with its Gradle wrapper), leave signing out,
+          and build it once with android\gradlew.bat assembleDebug.
+  electron:
+    capacitor:
+      label: Capacitor
+      about: Wraps the Electron app's web part in an Android project; desktop-only features won't work on the phone.
+      brief: |
+        Make this Electron app's web part an Android app with Capacitor, alongside the Electron
+        app (don't change it). Add @capacitor/core, @capacitor/cli and @capacitor/android,
+        capacitor.config.json with webDir at the web part, npx cap add android, npx cap sync
+        android, then build once with android\gradlew.bat assembleDebug and fix it until an APK is
+        made. List in your report which Electron-only features (files, menus, Node) won't work.
+  godot:
+    godot_export:
+      label: Godot Android export
+      about: Godot's own Android export.
+      brief: |
+        Set this Godot game up to export for Android: add an "Android" preset to
+        export_presets.cfg (keep any already there) with export_path build/android/<GameName>.apk.
+        Godot needs the Android SDK and a debug keystore set in Editor Settings, and its export
+        templates; say in your report what is missing instead of downloading anything.
+  flutter:
+    flutter_android:
+      label: Flutter Android
+      about: Flutter's own Android support.
+      brief: |
+        Add Android to this Flutter app: run flutter create --platforms android . in the project
+        folder, keep everything else as it is, then run flutter build apk --debug and fix what it
+        reports.

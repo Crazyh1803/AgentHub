@@ -51,7 +51,7 @@ GODOT_ANDROID = "android:godot"     # a Godot game with an Android preset: the h
 WEB_PAGES = ("index.html", "public/index.html", "src/index.html", "web/index.html", "src/web/index.html")
 WEB_DEPS = {"vite", "react", "vue", "svelte", "next", "@angular/core", "webpack", "parcel", "preact",
             "solid-js", "lit"}
-NOT_YET = "not set up yet. This is {way}; the hub will offer to do that with an agent in a later step."
+NOT_YET = "not set up yet. This is {way}."
 WINDOWS_BUILD = "windows:build"     # T2: the windows_build tool, with the project's own packager
 ADD_WRAPPER = "android:wrapper"     # T1: the hub adds the Gradle wrapper itself (free)
 ANDROID_BUILDS = {      # menu key: (the tool's kind=, label)

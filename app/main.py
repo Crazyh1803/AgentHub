@@ -83,6 +83,7 @@ from app.usage import read_usage, write_usage
 from app.settings import (ROOT, SETTINGS_FILE, clean_hub_url, ensure_folders, load_settings,
                           save_close_with_browser, save_hub_url, save_theme)
 from app.tools import can_drive, check_tools, help_text, load_tools, reload_recipes, timeout_s
+from app import build_targets
 from app.tools import android_build, windows_build
 from app.tools.base import ParamError, parse_params
 
@@ -90,6 +91,7 @@ WEB_DIR = ROOT / "web"
 THEMES_DIR = ROOT / "themes"
 TYPES_DIR = ROOT / "types"
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
+BUILD_TARGETS_FILE = ROOT / "config" / "build_targets.yaml"     # T4: Make it ... recipes
 ROUTING_FILE = ROOT / "config" / "routing.yaml"
 QUALITY_FILE = quality.CONFIG_FILE      # v0.4 step 6b
 REPORTS_FILE = reports.CONFIG_FILE      # R1
@@ -1053,10 +1055,68 @@ def _play_choices(project) -> list:
     android = callable(signing_problem)
     problem = signing_problem(folder) if android and launch.has_android(folder) else ""
     windows = getattr(tools.get("windows_build"), "problem", None)    # the Python tool, not a recipe
-    return launch.choices(folder, project["uid"], launch.godot_program(CAPABILITIES_FILE),
-                          android_tool=android, aab_problem=problem,
-                          windows_problem=windows(folder) if callable(windows) else None,
-                          windows_tool=callable(windows))
+    found = launch.choices(folder, project["uid"], launch.godot_program(CAPABILITIES_FILE),
+                           android_tool=android, aab_problem=problem,
+                           windows_problem=windows(folder) if callable(windows) else None,
+                           windows_tool=callable(windows))
+    for choice in found:            # T4: Make it ... is a button where a recipe covers this kind of app
+        if choice.key in MAKE_KEYS and build_targets.ways(MAKE_KEYS[choice.key], launch.app_kind(folder),
+                                                          BUILD_TARGETS_FILE):
+            choice.problem = ""
+    return found
+
+
+MAKE_KEYS = {launch.MAKE_ANDROID: "android", launch.MAKE_WINDOWS: "windows"}
+
+
+def _make_offered(project, target: str) -> tuple[str, list] | None:
+    """The app kind and the ways, while the Build menu offers Make it ... for target."""
+    folder = Path(project["path"])
+    key = {target: key for key, target in MAKE_KEYS.items()}.get(target)
+    if key is None or key not in {c.key for c in _play_choices(project) if not c.problem}:
+        return None
+    kind = launch.app_kind(folder)
+    found = build_targets.ways(target, kind, BUILD_TARGETS_FILE)
+    return (kind, found) if found else None
+
+
+@app.get("/projects/{project_id}/make/{target}", response_class=HTMLResponse)
+def make_target_panel(request: Request, project_id: int, target: str) -> HTMLResponse:
+    """T4: the confirm for Make it an Android / Windows app. With more than one
+    way, Qwen (free) recommends one first; Dan picks and confirms."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    offered = _make_offered(project, target)
+    if offered is None:
+        return HTMLResponse('<span class="error" role="alert">That can&#39;t be offered now.</span>')
+    kind, ways = offered
+    if len(ways) == 1:
+        pick = build_targets.default_pick(ways, "")
+    elif not _qwen_up():
+        pick = build_targets.default_pick(ways, "Qwen isn't running, so this is the usual choice.")
+    else:
+        folder = Path(project["path"])
+        answer = _ask_qwen(build_targets.question(target, kind, ways, folder), folder)
+        pick = build_targets.read_pick(answer.stdout if answer.exit_code == 0 else "", ways) or \
+            build_targets.default_pick(ways, "Qwen gave no clear answer, so this is the usual choice.")
+    return templates.TemplateResponse(request, "_make_target.html", {
+        "project": project, "target": target, "target_name": build_targets.TARGETS[target],
+        "kind": kind, "ways": ways, "pick": pick})
+
+
+@app.post("/projects/{project_id}/make/{target}", response_class=HTMLResponse)
+def make_target(background: BackgroundTasks, project_id: int, target: str, way: str = Form("")) -> Response:
+    """T4: start the agent task for the chosen way (uses tokens)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    offered = _make_offered(project, target)
+    chosen = next((w for w in offered[1] if w.id == way), None) if offered else None
+    if chosen is None:
+        return HTMLResponse('<span class="error" role="alert">That can&#39;t be started now.</span>')
+    run_id, plan = _start_task(background, project, build_targets.task(target, chosen))
+    if run_id is None:
+        return HTMLResponse(f'<span class="error" role="alert">{escape(plan["error"])}</span>')
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
 
 def _gradle_dir(project) -> str:

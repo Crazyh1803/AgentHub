@@ -802,8 +802,19 @@ one of three states:
   Flutter needs `flutter` in `pubspec.yaml` and `lib/main.dart` (shared with
   windows_build), and a native Android app at the top wins over a web page; a Godot game with an Android
   export preset gets a greyed **Build Android app** instead (`GODOT_ANDROID`);
-  `ANDROID_WAY`, `WINDOWS_WAY`). The launch route never starts them; step T4
-  makes them agent tasks.
+  `ANDROID_WAY`, `WINDOWS_WAY`). The launch route never starts them.
+  *(T4)* Where `config/build_targets.yaml` has a recipe for the target and
+  kind, the item is a button (`main._play_choices()`): `GET
+  /projects/{id}/make/{target}` shows a confirm (`_make_target.html`) that
+  says it uses agent tokens and lists the ways, the first chosen, or, with
+  more than one way, the one the local model recommends
+  (`app/build_targets.py`: `question()`, `read_pick()`; Qwen through
+  `_ask_qwen()`, free; without Qwen or a clear answer the first way, saying
+  why). `POST` with `way=` starts an agent task (`build_targets.task()`:
+  "Make it a Windows app (Electron)", the way's brief plus "don't sign,
+  publish or install system software", agent auto) through `_start_task()`,
+  only while the menu offers it. Delete `app/build_targets.py` or the config
+  file and the items stay greyed as in T3.
 
 Only while the tool for that target (`android_build`, `windows_build`) is
 loaded; a native Android app gets no Windows item.
