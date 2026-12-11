@@ -235,3 +235,29 @@ def test_state_md_is_capped_and_cut_further_before_decisions(tmp_path):
     assert len(text.split("## Project state (from STATE.md)\n")[1].split("## Recent decisions")[0]) < 4100
     brief = build_brief("T", "", folder, [], budget=3000)
     assert "STATE.md cut to 1500 characters" in brief.cuts
+
+
+def test_a_tool_guide_goes_in_before_the_checklist(tmp_path):
+    folder = make_project(tmp_path)
+    brief = build_brief("Write sculta/shelf.sculta", "", folder, [], checklist=["Rendered it"],
+                        guides={"sculta": "box(sx, sy, sz) | cut(b)"})
+
+    text = brief.text
+    assert "## Tool guides" in text
+    assert "### sculta\nbox(sx, sy, sz) | cut(b)" in text
+    assert text.index("## Tool guides") < text.index("## Checklist") < text.index("## Output rules")
+
+
+def test_no_guides_means_no_guides_section(tmp_path):
+    brief = build_brief("Add jumping", "", make_project(tmp_path), [])
+    assert "## Tool guides" not in brief.text
+
+
+def test_over_budget_a_guide_is_left_out_last_with_a_note(tmp_path):
+    folder = make_project(tmp_path, decisions=8)
+    brief = build_brief("Write the part", "", folder, [], budget=900,
+                        guides={"sculta": "x" * 2000})
+
+    assert "x" * 2000 not in brief.text
+    assert "### sculta\nLeft out to fit the brief" in brief.text
+    assert brief.cuts == ["decisions cut to the first 5 lines", "sculta guide left out"]

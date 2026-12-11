@@ -11,6 +11,7 @@
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/sidebar.js?v={{ asset_version }}" defer></script>
   <script src="/static/dialogs.js?v={{ asset_version }}" defer></script>
+  <script src="/static/chat.js?v={{ asset_version }}" defer></script>
   <script src="/static/gauges/gauges.js?v={{ asset_version }}" defer></script>
   <script src="/static/gauges/dial.js?v={{ asset_version }}" defer></script>
   <script src="/static/gauges/terminal.js?v={{ asset_version }}" defer></script>
@@ -20,9 +21,9 @@
   <header class="row">
     <h1><a href="/">Agent Hub</a></h1>
     <button type="button" class="button quiet menu-button" onclick="toggleMenu()"
-            aria-controls="sidebar" aria-expanded="false">&#9776; Projects</button>
+            aria-controls="sidebar" aria-expanded="false">&#9776; Parking lot</button>
     {% set agents_down = health.values()|reject|list|length %}
-    <a class="button quiet settings-link" href="/settings{% if current_project_id %}?project={{ current_project_id }}{% endif %}"
+    <a class="button quiet settings-link" href="/settings{% if current_project_uid %}?project={{ current_project_uid }}{% endif %}"
        title="Theme, quality, agents and tools{% if current_project_id %}, this project{% endif %}">&#9881; Settings{% if agents_down %} <span class="badge">{{ agents_down }} agent{{ "s" if agents_down > 1 }} down</span>{% endif %}</a>
   </header>
   {% if disk_low %}<p class="disk-low-banner" role="status">{{ disk_low }} <a href="/settings?tab=tools">Tools &amp; disk</a></p>{% endif %}

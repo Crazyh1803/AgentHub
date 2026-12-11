@@ -15,7 +15,7 @@
     {% endfor %}
     <li class="muted">gemini: none (agy can't load a project's MCP servers yet)</li>
   </ul>
-  <form hx-post="/projects/{{ project.id }}/agent-tools" hx-target="#agent-tools" hx-swap="outerHTML">
+  <form hx-post="/projects/{{ project.uid }}/agent-tools" hx-target="#agent-tools" hx-swap="outerHTML">
     <input type="hidden" name="on" value="{{ '0' if agent_tools_on else '1' }}">
     <div class="actions">
       <button type="submit" hx-disabled-elt="this">{{ "Turn off" if agent_tools_on else "Turn on" }}</button>

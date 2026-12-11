@@ -4,7 +4,7 @@
 {% if step.worker == "agent" and step.status in ("pending", "failed") %}
 <label>Agent <span class="muted">(auto: the one with the most quota left)</span>
   <select name="agent_{{ step.number }}"
-          {% if live %}hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ step.number }}/pick" hx-trigger="change" hx-target="#plan" hx-swap="outerHTML"{% endif %}>
+          {% if live %}hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ step.number }}/pick" hx-trigger="change" hx-target="#plan" hx-swap="outerHTML"{% endif %}>
     <option value="">auto</option>
     {% for name in agents_up %}<option value="{{ name }}" {% if step.agent == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
     {% if step.agent and step.agent not in agents_up %}<option value="{{ step.agent }}" selected>{{ step.agent }} (unavailable)</option>{% endif %}
@@ -16,13 +16,61 @@
    to edit it in a draft, to read its input once approved. #}
 {% set running = plan.status == "running" %}
 {% set draft = plan.status == "draft" %}
-<div id="plan" {% if running %}hx-get="/projects/{{ project.id }}/plans/{{ plan_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<div id="plan" {% if running or summarizing or step_running %}hx-get="/projects/{{ project.uid }}/plans/{{ plan_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+{# C2: the plan as a chat: your goal, the agent's answer, and a bar once it settles. #}
+{% set kept = plan.steps|rejectattr("status", "equalto", "dropped")|list %}
+<section class="panel chat plan-chat">
+  <ol class="chat-thread">
+    <li class="bubble you"><div class="said">{{ goal or plan|plan_summary }}</div></li>
+    <li class="bubble agent{% if plan.status == 'attention' %} failed-turn{% endif %}">
+      {% if summary %}
+      <span class="who">{{ reply_to.agent if reply_to else "summary" }} · <a href="/runs/{{ plan.summary_run }}">summary run #{{ plan.summary_run }}</a></span>
+      {# R5, Report style Summary: one note for the whole plan, written when it settled. #}
+      <dl class="chat-summary">
+        {% for name, text in summary.items() %}<dt>{{ name }}</dt><dd>{{ text or "nothing said" }}</dd>{% endfor %}
+      </dl>
+      {% else %}
+      <span class="who">{{ plan.planned_by.agent }} · <a href="/runs/{{ plan.planned_by.run_id }}">run #{{ plan.planned_by.run_id }}</a></span>
+      {% if draft %}
+      <p>Here is the plan: {{ kept|length }} step{{ "s" if kept|length != 1 }}. Check them below, then approve it.</p>
+      {% elif running or step_running %}
+      <p class="muted">{{ "stopping: the last step is finishing…" if plan.status == "stopped" else "working…" }} {{ kept|selectattr("status", "equalto", "done")|list|length }} of {{ kept|length }} steps done</p>
+      {% elif summarizing %}
+      <p class="muted">writing its summary…</p>
+      {% else %}
+      <p>{% if plan.status == "done" %}Every step is done.{% elif plan.status == "attention" %}It needs you: a step failed or could not run.{% else %}The plan was stopped.{% endif %}</p>
+      <ul class="chat-steps">
+        {% for step in kept %}
+        <li>Step {{ step.number }}: {{ step.title }} · {% if step.status == "failed" %}<span class="failed">failed</span>{% else %}{{ step.status }}{% endif %}{% if step.run_id %} · <a href="/runs/{{ step.run_id }}">run #{{ step.run_id }}</a>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% endif %}
+    </li>
+  </ol>
+  {% if reply_to %}
+  {% if reply_next %}
+  <p class="muted">This conversation goes on in {% for next in reply_next %}<a href="/runs/{{ next.id }}">run #{{ next.id }}</a>{{ ", " if not loop.last }}{% endfor %}. A reply here starts another branch.</p>
+  {% endif %}
+  <form class="chat-bar" hx-post="/runs/{{ reply_to.id }}/reply" hx-target="#plan-reply-result" hx-swap="innerHTML"
+        hx-disabled-elt="find button" hx-sync="this:drop">
+    <input type="hidden" name="project" value="{{ project.uid }}">
+    <textarea name="message" rows="1" required aria-label="Your reply" placeholder="Reply about this plan…"></textarea>
+    <button type="submit">Send</button>
+  </form>
+  <p class="muted chat-hint">Starts a follow-up of {{ "the plan's summary" if reply_to.id == plan.summary_run else "run #" ~ reply_to.id }}. Enter sends, Shift+Enter starts a new line.</p>
+  <p id="plan-reply-result" class="error" role="alert"></p>
+  {% elif draft or running or step_running %}
+  <p class="muted chat-hint">You can reply here once the plan has finished.</p>
+  {% endif %}
+</section>
 <section class="panel plan-head">
   {# v0.4 L5: the one line and the status show; the rest folds under Details. #}
   <h2>Plan #{{ plan_id }}: {{ plan|plan_summary }}</h2>
   <p class="plan-status">
+    {% if summarizing %}<span class="muted">writing its summary…</span> {% endif %}
     {% if plan.status == "attention" %}<span class="failed">needs attention: a step failed</span>{% elif running and plan.single %}draft, running step {{ plan.single }}…{% elif running %}running…{% else %}{{ plan.status }}{% endif %}
-    <span class="muted">· <a href="/projects/{{ project.id }}">{{ project.name }}</a></span>
+    <span class="muted">· <a href="/projects/{{ project.uid }}">{{ project.name }}</a></span>
   </p>
   <details id="plan-details">
     <summary>Details</summary>
@@ -37,11 +85,11 @@
   {% endif %}
 </section>
 
-{% macro undo_decline(step) %}<button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/undecline"
+{% macro undo_decline(step) %}<button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/undecline"
         hx-vals='{{ {"capability": step.needs}|tojson }}' hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Undo: use the free tool after all</button>{% endmacro %}
 {% macro row_toggle(key, label) %}<button type="button" class="quiet row-toggle" aria-expanded="false" aria-controls="plan-detail-{{ key }}" data-row="{{ key }}" title="Open {{ label }}">▸</button>{% endmacro %}
 
-{% if draft %}<form class="plan-form" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/save" hx-target="#plan" hx-swap="outerHTML">{% endif %}
+{% if draft %}<form class="plan-form" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/save" hx-target="#plan" hx-swap="outerHTML">{% endif %}
 <section class="panel">
   <h2>Steps</h2>
   {% if draft %}
@@ -75,14 +123,14 @@
             <br><span class="muted">No free way: you can approve the plan anyway; this step then fails with paid-service advice (no tokens), and steps not waiting on it run.</span>
             {% endif %}
             {% if installs.get(n) and step.needs not in declined %}{% set offer = installs[n] %}
-            <br><button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/install/{{ offer.id }}"
+            <br><button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/install/{{ offer.id }}"
                     hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
                     hx-confirm="{{ offer.label }}? It downloads into ComfyUI's models folder.">{{ offer.label }}</button>
             {% if offer.why %}<span class="muted">Not automatic: {{ offer.why|join("; ") }}.</span>
             {% else %}<span class="muted">Or leave it: the hub installs it by itself when the step runs.</span>{% endif %}
             {% endif %}
             {% if declinable.get(n) %}
-            <button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/decline"
+            <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/decline"
                     hx-vals='{{ {"capability": step.needs}|tojson }}' hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
                     hx-confirm="Go on without {{ declinable[n] }}? Step {{ n }} will fail with paid-service advice; the rest of the plan runs.">Go on without it</button>
             {% endif %}
@@ -90,12 +138,12 @@
             <br><span class="muted">Proposed (run #{{ p.run_id }}): <strong>{{ p.id }}</strong>, {{ p.what }};
               {{ p.licence }}, {{ "%g"|format(p.size_gb) }} GB{% if p.source %}, source {{ p.source }}{% endif %}.</span>
             {% if p.problems %}<span class="failed">Can't accept: {{ p.problems|join(" ") }}</span>
-            {% else %}<button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/proposals/{{ p.key }}"
+            {% else %}<button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/proposals/{{ p.key }}"
                     hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
                     hx-confirm="Add {{ p.id }} to config/tool_catalog_accepted.yaml? Check its source and licence first. It stays unchecked, so it is never installed by itself.">Accept {{ p.id }}</button>{% endif %}
             {% endfor %}
             {% if research.get(n) %}
-            <br><button type="button" class="quiet" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/research/{{ n }}"
+            <br><button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/research/{{ n }}"
                     hx-params="none" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
                     hx-confirm="Claude Code searches the web for a free tool for {{ research[n] }} (uses tokens). Its proposals go to notes/tool-proposals.md; nothing is installed.">Look for a free tool (uses tokens)</button>
             {% endif %}
@@ -119,7 +167,7 @@
           {% if draft and step.status in ("pending", "failed") %}
           {% set waits = run_alone[n] %}
           {% if waits is none %}
-          <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/run" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
+          <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/run" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this"
                   {% if step.worker == "agent" %}hx-confirm="Run step {{ n }} now? It uses tokens."{% endif %}>Run</button>
           {% elif waits %}<button type="button" disabled title="Run the steps it waits for first">waits for {{ waits|join(", ") }}</button>
           {% else %}<button type="button" disabled>can't run</button>{% endif %}
@@ -168,7 +216,7 @@
           <div class="actions">
             <label class="inline"><input type="checkbox" name="delete_{{ n }}" value="1"> Delete this step</label>
             {% if step.worker != "agent" %}
-            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/agent" hx-target="#plan" hx-swap="outerHTML">Give to an agent (uses tokens)</button>
+            <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/agent" hx-target="#plan" hx-swap="outerHTML">Give to an agent (uses tokens)</button>
             {% endif %}
           </div>
           {% else %}
@@ -198,19 +246,19 @@
         <td></td>
         <td colspan="6">
           <div class="actions">
-            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/retry" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Retry step {{ n }}</button>
-            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/skip" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Skip it (steps waiting for it run anyway)</button>
+            <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/retry" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Retry step {{ n }}</button>
+            <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/skip" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Skip it (steps waiting for it run anyway)</button>
             {% if step.worker != "agent" %}
-            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/agent" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Give to an agent (uses tokens)</button>
+            <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/agent" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Give to an agent (uses tokens)</button>
             {% endif %}
             {% if step.worker == "agent" and not (step.final and step.note.startswith(no_reviewer)) %}
             {% for name in agents_up %}
-            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/retry" hx-vals='{"agent": "{{ name }}"}' hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Retry with {{ name }}</button>
+            <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/retry" hx-vals='{"agent": "{{ name }}"}' hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Retry with {{ name }}</button>
             {% endfor %}
             {% endif %}
             {% if step.final and step.note.startswith(no_reviewer) %}
             {% for name in agents_up %}
-            <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/steps/{{ n }}/reviewer" hx-vals='{"agent": "{{ name }}"}' hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Review with {{ name }}</button>
+            <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/reviewer" hx-vals='{"agent": "{{ name }}"}' hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Review with {{ name }}</button>
             {% endfor %}
             {% endif %}
           </div>
@@ -253,13 +301,13 @@
   {% if draft %}
   <div class="actions">
     <button type="submit" hx-disabled-elt="this">Save and check</button>
-    <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/run" hx-target="#plan" hx-swap="outerHTML"
+    <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/run" hx-target="#plan" hx-swap="outerHTML"
             hx-confirm="Run the rest of this plan now? Agent steps use tokens." hx-disabled-elt="this">Approve and run</button>
     <span class="muted">Save first if you changed anything: Run and Approve use the saved plan.</span>
   </div>
   {% elif plan.status in ("running", "attention") and not plan.single %}
   <div class="actions">
-    <button type="button" hx-post="/projects/{{ project.id }}/plans/{{ plan_id }}/stop" hx-target="#plan" hx-swap="outerHTML"
+    <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/stop" hx-target="#plan" hx-swap="outerHTML"
             hx-confirm="Stop this plan? The step running now finishes; nothing after it starts.">Stop the plan</button>
   </div>
   {% endif %}

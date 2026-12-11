@@ -11,7 +11,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import events, state
+from app import events, reports, state
 from app.adapters.base import Adapter, RunResult
 from app.db import connect
 from app.heavy_lock import run_with_lock
@@ -20,6 +20,7 @@ from app.settings import ROOT
 from app.procs import NO_WINDOW
 
 EXIT_HUB_ERROR = 125    # the hub itself failed (git, files), not the agent
+QUESTIONS = "questions"     # a task's status when its run asked before starting (R3)
 DIFF_ATTRIBUTES = ROOT / "config" / "gitattributes"    # file types whose text never goes in a diff
 
 
@@ -45,11 +46,14 @@ def create_task(
     return cursor.lastrowid
 
 
-def start_run(conn: sqlite3.Connection, task_id: int, agent: str, model: str | None = None) -> int:
-    """Insert the run row (so its id exists) and mark the task as running."""
+def start_run(conn: sqlite3.Connection, task_id: int, agent: str, model: str | None = None,
+              may_ask: bool = False, answers: int | None = None) -> int:
+    """Insert the run row (so its id exists) and mark the task as running.
+    `may_ask`: its brief lets it ask questions first (R3); `answers`: the run
+    whose questions it answers."""
     cursor = conn.execute(
-        "INSERT INTO runs (task_id, agent, model, started_at) VALUES (?, ?, ?, ?)",
-        (task_id, agent, model, _now()),
+        "INSERT INTO runs (task_id, agent, model, started_at, may_ask, answers) VALUES (?, ?, ?, ?, ?, ?)",
+        (task_id, agent, model, _now(), int(may_ask), answers),
     )
     conn.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (task_id,))
     conn.commit()
@@ -59,8 +63,8 @@ def start_run(conn: sqlite3.Connection, task_id: int, agent: str, model: str | N
 
 RUN_QUERY = """
 SELECT runs.*, tasks.title, tasks.description, tasks.type AS task_type,
-       tasks.agent AS asked_agent, tasks.project_id, tasks.follows_run_id,
-       projects.name AS project_name, projects.path AS project_path
+       tasks.agent AS asked_agent, tasks.project_id, tasks.follows_run_id, tasks.status AS task_status,
+       projects.name AS project_name, projects.path AS project_path, projects.uid AS project_uid
 FROM runs
 JOIN tasks ON tasks.id = runs.task_id
 JOIN projects ON projects.id = tasks.project_id
@@ -90,7 +94,7 @@ def retried_as(conn: sqlite3.Connection, run) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT runs.id, runs.agent FROM runs JOIN tasks ON tasks.id = runs.task_id "
         "WHERE tasks.project_id = ? AND tasks.title = ? AND tasks.description = ? "
-        "AND runs.id > ? ORDER BY runs.id LIMIT 1",
+        "AND runs.id > ? AND runs.agent != 'note' ORDER BY runs.id LIMIT 1",   # a captured idea (W2) is no retry
         (run["project_id"], run["title"], run["description"], run["id"]),
     ).fetchone()
 
@@ -145,6 +149,15 @@ def project_is_busy(conn: sqlite3.Connection, project_id: int) -> bool:
 
 def any_run_in_progress(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT 1 FROM runs WHERE finished_at IS NULL LIMIT 1").fetchone() is not None
+
+
+def answering_run(conn: sqlite3.Connection, run_id: int) -> int | None:
+    """The run that answers this run's questions (R3), running or finished;
+    not one fail_run() ended before it began."""
+    row = conn.execute(
+        "SELECT id FROM runs WHERE answers = ? AND NOT (exit_code IS ? AND duration_s IS NULL) "
+        "ORDER BY id LIMIT 1", (run_id, EXIT_HUB_ERROR)).fetchone()
+    return row["id"] if row else None
 
 
 def fail_run(conn: sqlite3.Connection, run_id: int, reason: str) -> None:
@@ -205,6 +218,7 @@ def execute_run(
                                "diff", "--cached", base)
             names = _git(git, folder, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", base)
             result.files_changed = names.splitlines()
+            _check_asked(run, result)       # before the report and STATE.md record it
             report = run_markdown(run, result, brief_path, route_note)
             (folder / "runs" / f"{run_id}.md").write_text(report, encoding="utf-8")
             _update_state(conn, run, result, folder)
@@ -270,7 +284,21 @@ def _update_state(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult,
     state.write_recent(folder, [this, *earlier])
 
 
+def _asked(run: sqlite3.Row, result: RunResult) -> bool:
+    """It was let ask (R3/R4), ended well, and its output is a questions block."""
+    return bool(result.exit_code == 0 and run["may_ask"] and reports.parse_questions(result.stdout))
+
+
+def _check_asked(run: sqlite3.Row, result: RunResult) -> None:
+    """Asking means changing nothing: a run that asked and changed files fails."""
+    if _asked(run, result) and result.files_changed:
+        result.exit_code = 1
+        result.stderr = (f"{result.stderr}\nHub: it asked questions but also changed files; "
+                         "check the diff, then send it again.").strip()
+
+
 def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, brief_path: str) -> None:
+    asked = _asked(run, result)
     conn.execute(
         """
         UPDATE runs SET finished_at = ?, duration_s = ?, exit_code = ?, stdout = ?, stderr = ?,
@@ -285,6 +313,8 @@ def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, 
         ),
     )
     status = "done" if result.exit_code == 0 else "failed"
+    if status == "done" and asked:
+        status = QUESTIONS      # R3: it asked instead of working
     conn.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, run["task_id"]))
     conn.commit()
 

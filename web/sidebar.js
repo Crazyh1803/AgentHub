@@ -46,10 +46,46 @@
 
   // "toggle" doesn't bubble, so listen while it travels down.
   document.addEventListener("toggle", function (event) {
-    if (!event.target.classList || !event.target.classList.contains("sidebar-group")) return;
+    var list = event.target.classList;
+    if (!list) return;
+    // A project opened from the collapsed strip (B1): show the bar in full,
+    // without changing the saved choice, so its card has room.
+    if (list.contains("side-project") && event.target.open && collapsed()) {
+      document.documentElement.classList.remove("sidebar-collapsed");
+      syncButton();
+      return;
+    }
+    if (!list.contains("sidebar-group")) return;
     document.cookie = GROUPS + "=" + closedGroups().join(".") +
       "; path=/; max-age=31536000; SameSite=Lax";
   }, true);
+
+  // The project bar (B1): a new bar never replaces a card's note while it is
+  // being typed or saved. The swap is held back and asked for again once
+  // the note is left and its save has finished.
+  var stale = false;
+
+  function noteBusy() {
+    var active = document.activeElement;
+    return Boolean((active && active.closest && active.closest("#sidebar .note")) ||
+                   document.querySelector("#sidebar .note .htmx-request"));
+  }
+
+  document.addEventListener("htmx:beforeSwap", function (event) {
+    var target = event.detail.target;
+    if (!target || target.id !== "sidebar" || !noteBusy()) return;
+    event.detail.shouldSwap = false;
+    stale = true;
+  });
+
+  function retry() {
+    if (!stale || noteBusy()) return;
+    stale = false;
+    htmx.trigger(document.body, "parking-changed");
+  }
+
+  document.addEventListener("htmx:afterRequest", function () { setTimeout(retry, 0); });
+  document.addEventListener("focusout", function () { setTimeout(retry, 0); });
 
   document.addEventListener("DOMContentLoaded", syncButton);
   document.addEventListener("htmx:afterSwap", syncButton);

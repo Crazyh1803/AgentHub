@@ -6,6 +6,8 @@ from app import launch, main
 from app.db import connect
 from conftest import FakeTool
 
+UID = "ab" * 16      # project links name the uid (app/uid_paths.py)
+
 
 def keys(found):
     return [(c.key, bool(c.problem)) for c in found]
@@ -17,8 +19,8 @@ def test_an_empty_folder_offers_nothing(tmp_path):
 
 def test_a_web_game_opens_in_the_browser(tmp_path):
     (tmp_path / "index.html").write_text("hi", encoding="utf-8")
-    (choice,) = launch.choices(tmp_path, 3, None)
-    assert (choice.key, choice.url) == ("browser", "/projects/3/play/")
+    (choice,) = launch.choices(tmp_path, UID, None)
+    assert (choice.key, choice.url) == ("browser", f"/projects/{UID}/play/")
 
 
 def test_a_godot_project_runs_in_godot_or_its_editor(tmp_path):
@@ -45,9 +47,9 @@ def test_builds_come_from_export_presets_and_the_build_folder(tmp_path):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text("x", encoding="utf-8")
     (tmp_path.parent / "outside.exe").write_text("x", encoding="utf-8")
-    found = launch.choices(tmp_path, 1, None)
+    found = launch.choices(tmp_path, UID, None)
     assert [c.key for c in found] == ["build:out/Game.exe", "build:build/web/index.html", "build:build/win/Other.exe"]
-    assert found[1].url == "/projects/1/play/build/web/index.html"
+    assert found[1].url == f"/projects/{UID}/play/build/web/index.html"
     assert launch.command(tmp_path, "build:out/Game.exe", None) == [str(tmp_path.resolve() / "out/Game.exe")]
     assert launch.command(tmp_path, "build:../outside.exe", None) is None
     assert launch.command(tmp_path, "build:build/web/index.html", None) is None    # a link, not a program
@@ -237,3 +239,79 @@ def test_set_version_is_refused_while_busy_or_without_a_version(client, settings
         refused = client.post("/projects/1/android-version", data={"code": "2", "name": name}).text
         assert "may only use letters, digits" in refused
     assert android_version.read(folder).code == 1
+
+
+# A Gradle Android app at the top of the folder, as an agent may make it (Dan, 2026-12-10).
+
+APP_GRADLE = "plugins {\n    alias(libs.plugins.android.application)\n}\n\nandroid {\n    namespace = \"x\"\n}\n"
+
+
+def _top_level_android(folder, wrapper=False):
+    (folder / "app").mkdir(parents=True, exist_ok=True)
+    (folder / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
+    (folder / "app" / "build.gradle.kts").write_text(APP_GRADLE, encoding="utf-8")
+    if wrapper:
+        (folder / WRAPPER).write_text("", encoding="utf-8")
+
+
+def test_a_gradle_app_at_the_top_is_android_and_says_when_its_wrapper_is_missing(tmp_path):
+    _top_level_android(tmp_path)
+    assert launch.android_dir(tmp_path) == "."
+    found = launch.choices(tmp_path, 1, None, android_tool=True, aab_problem="No signing file")
+    assert keys(found) == [("android:debug", True), ("android:aab", True)]
+    assert found[0].problem.startswith(f"No Gradle wrapper ({WRAPPER}) at the top of the project")
+    assert found[1].problem == found[0].problem                 # the wrapper first, then signing
+    (tmp_path / WRAPPER).write_text("", encoding="utf-8")
+    found = launch.choices(tmp_path, 1, None, android_tool=True, aab_problem="No signing file")
+    assert keys(found) == [("android:debug", False), ("android:aab", True)]
+    assert launch.build_task("android:debug", ".")["description"] == "kind=debug\ndir=."
+
+
+def test_an_android_folder_without_its_wrapper_shows_why(tmp_path):
+    _top_level_android(tmp_path / "android")
+    assert launch.android_dir(tmp_path) == "android"
+    assert launch.choices(tmp_path, 1, None, android_tool=True)[0].problem.startswith(
+        f"No Gradle wrapper ({WRAPPER}) in android/")
+
+
+def test_a_gradle_project_that_is_not_android_offers_no_builds(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
+    (tmp_path / "app" / "build.gradle.kts").write_text('plugins { application }\n', encoding="utf-8")
+    assert launch.android_dir(tmp_path) is None
+    assert launch.choices(tmp_path, 1, None, android_tool=True) == []
+
+
+def test_the_launch_route_builds_a_top_level_app_with_dir_dot(client, settings, monkeypatch, tmp_path):
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("android_build:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroid()})
+    monkeypatch.setattr(main, "tool_health", {"android_build": True})
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    folder = settings.projects_root / "Seesaw"
+    _top_level_android(folder)
+    page = client.get("/projects/1").text
+    assert "Build debug APK: No Gradle wrapper" in page
+    assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": "android:debug"}).text
+    (folder / WRAPPER).write_text("", encoding="utf-8")
+    assert client.post("/projects/1/launch", data={"key": "android:debug"}).headers["HX-Redirect"] == "/runs/1"
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT description FROM tasks").fetchone()["description"] == "kind=debug\ndir=."
+
+
+def test_a_buildable_top_level_app_beats_a_wrapperless_android_folder(tmp_path):
+    _top_level_android(tmp_path / "android")
+    _top_level_android(tmp_path, wrapper=True)
+    assert launch.android_dir(tmp_path) == "."
+
+
+def test_a_library_module_or_a_comment_is_not_an_app(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
+    gradle = tmp_path / "app" / "build.gradle.kts"
+    gradle.write_text('plugins { id("com.android.library") }\nandroid {\n}\n', encoding="utf-8")
+    assert launch.android_dir(tmp_path) is None
+    gradle.write_text('// id("com.android.application") later\nplugins { id("com.android.library") }\n',
+                      encoding="utf-8")
+    assert launch.android_dir(tmp_path) is None

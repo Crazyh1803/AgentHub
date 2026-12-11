@@ -1,0 +1,22 @@
+{# A watched folder's page (W5): what watch-only means, and Make it a hub project. #}
+<section class="panel" id="adopt">
+  <h2>Watched folder</h2>
+  <p>The hub only watches this folder: it shows on the home board with its notes, check-ins
+    and folder line, and the hub writes nothing into it. No agent, plan or tool runs here.</p>
+  <p class="muted">To work on it from the hub, make it a hub project. The hub then adds only what is
+    missing (<code>project.yaml</code>, <code>decisions.md</code>, <code>notes/</code>, <code>assets/</code>,
+    <code>runs/</code>, and a git repo if there is none), commits only those files, and keeps the card's
+    bucket and notes. Commit or stash work in progress first: each run starts by committing everything.</p>
+  {% if adopt_error %}<p class="error" role="alert">{{ adopt_error }}</p>{% endif %}
+  <form hx-post="/projects/{{ project.uid }}/adopt" hx-target="#adopt" hx-swap="outerHTML" data-working hx-disabled-elt="find button[type=submit]">
+    <label>
+      Type
+      <select name="type" required>
+        {% for type in adopt_types %}
+        <option value="{{ type.name }}" {% if type.name == project.type %}selected{% endif %}>{{ type.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Make it a hub project</button>
+  </form>
+</section>

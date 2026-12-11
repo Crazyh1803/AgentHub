@@ -7,7 +7,7 @@
 {% if version_saved %}<span class="muted" role="status">Saved.</span>{% endif %}
 <details class="version-form">
   <summary class="quiet">Set version</summary>
-  <form hx-post="/projects/{{ project.id }}/android-version" hx-target="#android-version" hx-swap="innerHTML">
+  <form hx-post="/projects/{{ project.uid }}/android-version" hx-target="#android-version" hx-swap="innerHTML">
     <label>versionCode <input name="code" type="number" min="1" max="2100000000" required
       value="{{ android_version.code }}"></label>
     <label>versionName <input name="name" type="text" maxlength="100" required

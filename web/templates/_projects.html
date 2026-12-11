@@ -5,7 +5,7 @@
   </div>
   {% if created %}
   <p class="panel created" role="status">
-    Added <a href="/projects/{{ created.id }}">{{ created.name }}</a>. It is in the sidebar now.
+    Added <a href="/projects/{{ created.uid }}">{{ created.name }}</a>. It is in the sidebar now.
     {% if created.github %}<br><span {% if not created.github.ok %}class="error"{% endif %}>{{ created.github.message }}</span>{% endif %}
   </p>
   {% endif %}

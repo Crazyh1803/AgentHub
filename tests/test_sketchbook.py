@@ -11,6 +11,8 @@ from app.adapters.base import RunResult
 from app.db import connect
 from app.projects import ensure_standing, load_types
 from app.tools.base import ParamError, Tool, parse_params
+from conftest import link, uid
+from fastapi.testclient import TestClient
 
 TYPES = load_types(main.TYPES_DIR)
 
@@ -64,7 +66,7 @@ def test_drawing_runs_comfyui_into_sketches_and_fills_the_gallery(client, settin
 
     page = client.get(f"/projects/{book}").text
     assert "New sketch" in page and "Make a plan" not in page
-    assert f'src="/projects/{book}/play/sketches/pic_101.png"' in page
+    assert f'src="{link(book)}/play/sketches/pic_101.png"' in page
     assert ">Farm</option>" in page                         # a Send to project choice
     assert ">Ideas</option>" not in page                    # never another standing project
     assert client.get(f"/projects/{book}/play/sketches/pic_101.png").content == b"png"
@@ -83,14 +85,19 @@ def test_send_to_project_copies_into_generated_never_final(client, settings, boo
     client.post(f"/projects/{book}/sketches", data={"prompt": "a fox", "count": "1"})
     for _ in range(2):
         answer = client.post(f"/projects/{book}/sketches/send",
-                             data={"image": "sketches/pic_101.png", "target": "3"}).text
+                             data={"image": "sketches/pic_101.png", "target": uid(3)}).text
     folder = settings.projects_root / "Farm" / "assets" / "generated" / "sketchbook"
     assert sorted(p.name for p in folder.iterdir()) == ["pic_101.json", "pic_101.png",
                                                         "pic_101_2.json", "pic_101_2.png"]
     assert "assets/generated/sketchbook/pic_101_2.png" in answer
+    copied_to = answer.split('href="')[1].split('"')[0]
+    assert copied_to == link(3) and TestClient(main.app).get(copied_to).status_code == 200
     assert "assets/generated/sketchbook/pic_101.png" in client.get("/projects/3").text   # indexed
     refused = client.post(f"/projects/{book}/sketches/send",
-                          data={"image": "sketches/pic_101.png", "target": str(book)}).text
+                          data={"image": "sketches/pic_101.png", "target": uid(book)}).text
+    assert "Pick a project" in refused
+    refused = client.post(f"/projects/{book}/sketches/send",
+                          data={"image": "sketches/pic_101.png", "target": "3"}).text      # an id, not a uid
     assert "Pick a project" in refused
 
 
@@ -128,3 +135,107 @@ def test_params_and_prompt_parsing():
     assert sketchbook.prompt_of("Sure!\n`prompt=a cat`") == "a cat"
     assert sketchbook.prompt_of("no params") == ""
     assert sketchbook.title("x" * 80).endswith("...")
+
+
+def test_a_sketch_s_run_page_shows_the_picture_and_takes_no_chat_reply(client, settings, book):
+    response = client.post(f"/projects/{book}/sketches", data={"prompt": "a red fox", "count": "1"})
+    run_page = response.headers["HX-Redirect"]
+    page = client.get(run_page).text
+    assert f'<img src="{link(book)}/play/sketches/pic_101.png"' in page
+    assert f'href="{link(book)}#sketches">Open in Sketchbook</a>' in page
+    assert 'class="chat-bar"' not in page                     # a tool run: no agent to talk to
+    run_id = int(run_page.rsplit("/", 1)[1])
+    refused = client.post(f"/runs/{run_id}/reply", data={"project": link(book).rsplit("/", 1)[1],
+                                                         "message": "make it blue"})
+    assert "is a tool, not an agent" in refused.text
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+
+
+def test_delete_removes_the_picture_and_its_sidecar_and_the_gallery_forgets_it(client, settings, book):
+    client.post(f"/projects/{book}/sketches", data={"prompt": "a red fox", "count": "1"})
+    folder = next(p for p in settings.projects_root.iterdir() if (p / "sketches" / "pic_101.png").is_file())
+    page = client.get(f"/projects/{book}").text
+    assert 'hx-post="' + link(book) + '/sketches/delete"' in page and "Delete this picture for good?" in page
+    answer = client.post(f"/projects/{book}/sketches/delete", data={"image": "sketches/pic_101.png"})
+    assert answer.headers["HX-Refresh"] == "true"
+    assert not (folder / "sketches" / "pic_101.png").exists() and not (folder / "sketches" / "pic_101.json").exists()
+    assert "pic_101" not in client.get(f"/projects/{book}").text
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM assets WHERE path LIKE '%pic_101%'").fetchone()[0] == 0
+
+
+def test_delete_keeps_a_shared_sidecar_for_the_other_image(tmp_path):
+    (tmp_path / "sketches").mkdir()
+    for name in ("a.png", "b.png"):
+        (tmp_path / "sketches" / name).write_bytes(b"png")
+    sidecar = tmp_path / "sketches" / "two.json"
+    sidecar.write_text(json.dumps({"prompt": "x", "images": ["sketches/a.png", "sketches/b.png"]}), encoding="utf-8")
+    sketch = sketchbook.find(tmp_path, "sketches/a.png")
+    assert sketchbook.delete(tmp_path, sketch) == ["sketches/a.png"]
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["images"] == ["sketches/b.png"]
+    assert [s["image"] for s in sketchbook.gallery(tmp_path)] == ["sketches/b.png"]
+
+
+def test_delete_refuses_anything_that_is_not_a_sketch(client, settings, book):
+    for image in ("../STATE.md", "sketches/nope.png", "STATE.md"):
+        assert client.post(f"/projects/{book}/sketches/delete", data={"image": image}).status_code == 404
+
+
+
+def test_a_sidecar_pointing_outside_sketches_is_never_listed_or_deleted(tmp_path):
+    (tmp_path / "sketches").mkdir()
+    outside = tmp_path / "STATE.md"
+    outside.write_text("keep me", encoding="utf-8")
+    (tmp_path / "secret.png").write_bytes(b"png")
+    sidecar = tmp_path / "sketches" / "evil.json"
+    sidecar.write_text(json.dumps({"prompt": "x", "images": [
+        "STATE.md", "secret.png", "sketches/../secret.png", str(tmp_path / "secret.png")]}), encoding="utf-8")
+    assert sketchbook.gallery(tmp_path) == []
+    assert sketchbook.find(tmp_path, "sketches/../secret.png") is None
+    assert sketchbook.delete(tmp_path, {"image": "sketches/../secret.png", "sidecar": "sketches/evil.json"}) == []
+    assert outside.is_file() and (tmp_path / "secret.png").is_file()
+
+
+def _two(tmp_path, second="b.png"):
+    (tmp_path / "sketches").mkdir(parents=True, exist_ok=True)
+    for name in ("a.png", second):
+        (tmp_path / "sketches" / name).write_bytes(b"x")
+    sidecar = tmp_path / "sketches" / "two.json"
+    sidecar.write_text(json.dumps({"prompt": "x", "images": ["sketches/a.png", f"sketches/{second}"]}),
+                       encoding="utf-8")
+    return sidecar
+
+
+def test_a_video_beside_the_picture_keeps_the_sidecar(tmp_path):
+    sidecar = _two(tmp_path, "clip.mp4")
+    sketchbook.delete(tmp_path, sketchbook.find(tmp_path, "sketches/a.png"))
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["images"] == ["sketches/clip.mp4"]
+
+
+def test_a_sidecar_that_cannot_be_rewritten_leaves_the_sketch_whole(tmp_path, monkeypatch):
+    sidecar = _two(tmp_path)
+    before = sidecar.read_text(encoding="utf-8")
+
+    def refuse(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(sketchbook.os, "replace", refuse)
+    with pytest.raises(OSError):
+        sketchbook.delete(tmp_path, sketchbook.find(tmp_path, "sketches/a.png"))
+    assert (tmp_path / "sketches" / "a.png").is_file() and sidecar.read_text(encoding="utf-8") == before
+    assert [p.name for p in (tmp_path / "sketches").iterdir() if p.suffix == ".tmp"] == []
+
+
+def test_a_linked_sketches_folder_or_picture_is_never_used(tmp_path):
+    import _winapi
+    elsewhere = tmp_path / "elsewhere"
+    _two(elsewhere)
+    project = tmp_path / "project"
+    project.mkdir()
+    try:
+        _winapi.CreateJunction(str(elsewhere / "sketches"), str(project / "sketches"))
+    except OSError as exc:
+        pytest.skip(f"no junctions here: {exc}")
+    assert sketchbook.gallery(project) == []
+    assert sketchbook.delete(project, {"image": "sketches/a.png", "sidecar": "sketches/two.json"}) == []
+    assert (elsewhere / "sketches" / "a.png").is_file()

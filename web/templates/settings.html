@@ -6,11 +6,11 @@
   <h2>Settings{% if project %} <span class="muted">· {{ project.name }}</span>{% endif %}</h2>
   <nav class="tabs" aria-label="Settings">
     {% for key, label in tabs.items() %}
-    <a href="/settings?tab={{ key }}{% if project %}&amp;project={{ project.id }}{% endif %}"
+    <a href="/settings?tab={{ key }}{% if project %}&amp;project={{ project.uid }}{% endif %}"
        {% if key == tab %}class="current" aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
-  {% if project %}<p><a href="/projects/{{ project.id }}">Back to {{ project.name }}</a></p>{% endif %}
+  {% if project %}<p><a href="/projects/{{ project.uid }}">Back to {{ project.name }}</a></p>{% endif %}
 </section>
 
 {% if tab == "general" %}
@@ -51,6 +51,8 @@
   <p id="hub-url-status" aria-live="polite"></p>
   <p class="muted">Folders and the rest are in <code>config/settings.yaml</code>; restart the hub after editing it.</p>
 </section>
+{% include "_reports.html" %}
+{% include "_scan_roots.html" %}
 {% elif tab == "agents" %}
 <section class="panel">
   <h2>Agents and tools</h2>
@@ -87,7 +89,7 @@
   {% include "_inventory.html" %}
 </section>
 {% elif tab == "project" %}
-{% include "_agent_tools.html" %}
+{% if not project.watch_only %}{% include "_agent_tools.html" %}{% endif %}
 {% if not standing %}{% include "_delete.html" %}{% endif %}
 {% endif %}
 {% endblock %}

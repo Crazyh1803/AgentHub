@@ -6,9 +6,11 @@ The hub looks in the project folder for:
 - `project.godot`: run in Godot, or open in the Godot editor
 - exported builds: the `export_path`s in `export_presets.cfg` that exist,
   plus any `.exe` or `index.html` under `build/`
-- `android/gradlew.bat` (`gradlew` off Windows), or a Flutter app: Build
-  debug APK and Build signed AAB, which the hub runs as an `android_build`
-  tool task, not here
+- an Android app: a Gradle project in `android/` or at the top of the folder
+  (settings.gradle(.kts) and an app/ module on the Android plugin), or a
+  Flutter app: Build debug APK and Build signed AAB, which the hub runs as an
+  `android_build` tool task, not here. Without its Gradle wrapper
+  (`gradlew.bat`, `gradlew` off Windows) both show, with the reason, unoffered
 
 A program is started detached: the hub never waits for it or reads its
 output. Godot's path is `godot.executable` in config/capabilities.yaml
@@ -31,6 +33,10 @@ ANDROID_BUILDS = {      # menu key: (the tool's kind=, label)
     "android:debug": ("debug", "Build debug APK"),
     "android:aab": ("aab", "Build signed AAB"),
 }
+# An app/ module on the Android application plugin (not the library one): by id or
+# through a version catalog alias. Comment lines don't count.
+ANDROID_MODULE = re.compile(r"com\.android\.application|plugins\.android\.application\b")
+COMMENT = re.compile(r"^\s*(//|/\*|\*).*$", re.M)
 EXPORT_PATH = re.compile(r'^export_path="([^"]+)"', re.MULTILINE)
 
 
@@ -56,14 +62,14 @@ def godot_program(capabilities_file: Path) -> str | None:
     return shutil.which("godot")
 
 
-def choices(folder: Path, project_id: int, godot: str | None,
+def choices(folder: Path, project_uid: str, godot: str | None,
             android_tool: bool = False, aab_problem: str = "") -> list[Choice]:
     """What the Play menu offers for this folder, in menu order. The Android
     builds need the android_build tool; aab_problem says why signing can't
     work yet (empty: it can)."""
     found = []
     if (folder / "index.html").is_file():
-        found.append(Choice("browser", "In the browser", url=f"/projects/{project_id}/play/"))
+        found.append(Choice("browser", "In the browser", url=f"/projects/{project_uid}/play/"))
     if (folder / "project.godot").is_file():
         problem = "" if godot else ("Godot was not found: set godot.executable in "
                                     "config/capabilities.yaml, then restart the hub")
@@ -71,20 +77,40 @@ def choices(folder: Path, project_id: int, godot: str | None,
         found.append(Choice("godot_editor", "Open in the Godot editor", problem=problem))
     for rel in builds(folder):
         if rel.endswith(".html"):
-            found.append(Choice(f"build:{rel}", f"Web build: {rel}", url=f"/projects/{project_id}/play/{rel}"))
+            found.append(Choice(f"build:{rel}", f"Web build: {rel}", url=f"/projects/{project_uid}/play/{rel}"))
         else:
             found.append(Choice(f"build:{rel}", f"Build: {rel}"))
-    if android_tool and has_android(folder):
-        found.append(Choice("android:debug", ANDROID_BUILDS["android:debug"][1]))
-        found.append(Choice("android:aab", ANDROID_BUILDS["android:aab"][1], problem=aab_problem))
+    gradle_dir = android_dir(folder) if android_tool else None
+    if gradle_dir is not None:
+        missing = wrapper_problem(folder, gradle_dir)
+        found.append(Choice("android:debug", ANDROID_BUILDS["android:debug"][1], problem=missing))
+        found.append(Choice("android:aab", ANDROID_BUILDS["android:aab"][1], problem=missing or aab_problem))
     return found
 
 
+WRAPPER = "gradlew.bat" if os.name == "nt" else "gradlew"
+ROOT_DIR = "."
+
+
 def has_android(folder: Path) -> bool:
-    """True if the folder holds an Android Gradle project with its wrapper,
-    or a Flutter app (pubspec.yaml with a flutter: section, and android/)."""
-    if (folder / ANDROID_DIR / ("gradlew.bat" if os.name == "nt" else "gradlew")).is_file():
-        return True
+    """True if the folder holds an Android app the hub can build (see android_dir)."""
+    return android_dir(folder) is not None
+
+
+def android_dir(folder: Path) -> str | None:
+    """Where the app's Gradle build lives, as the tool's dir=: "android" for a
+    Flutter app (pubspec.yaml with a flutter: section, and android/) or a
+    Gradle project in android/, "." for one at the top of the folder, else None.
+    A Gradle project is its wrapper, or settings.gradle(.kts) with an app/
+    module that uses the Android plugin (made without a wrapper yet)."""
+    if (folder / ANDROID_DIR / WRAPPER).is_file() or is_flutter(folder):
+        return ANDROID_DIR
+    found = [base for base in (ANDROID_DIR, ROOT_DIR) if _android_gradle(folder / base)]
+    ready = [base for base in found if (folder / base / WRAPPER).is_file()]
+    return (ready or found or [None])[0]        # one that can build comes first
+
+
+def is_flutter(folder: Path) -> bool:
     try:
         pubspec = (folder / "pubspec.yaml").read_text(encoding="utf-8")
     except (OSError, UnicodeError):
@@ -92,18 +118,41 @@ def has_android(folder: Path) -> bool:
     return (folder / ANDROID_DIR).is_dir() and re.search(r"^flutter:", pubspec, re.M) is not None
 
 
+def _android_gradle(base: Path) -> bool:
+    if not any((base / name).is_file() for name in ("settings.gradle", "settings.gradle.kts")):
+        return False
+    for name in ("build.gradle", "build.gradle.kts"):
+        try:
+            text = (base / "app" / name).read_text(encoding="utf-8", errors="replace")
+            if ANDROID_MODULE.search(COMMENT.sub("", text)):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def wrapper_problem(folder: Path, gradle_dir: str) -> str:
+    """Why the app can't be built yet ("" if it can): a Gradle project with no wrapper.
+    (A Flutter app builds with flutter, not a wrapper.)"""
+    if is_flutter(folder) or (folder / gradle_dir / WRAPPER).is_file():
+        return ""
+    where = "at the top of the project" if gradle_dir == ROOT_DIR else f"in {gradle_dir}/"
+    return (f"No Gradle wrapper ({WRAPPER}) {where}: add gradlew, gradlew.bat and "
+            "gradle/wrapper/ (Android Studio makes them, or copy them from another Android project)")
+
+
 def is_build(key: str) -> bool:
     """An Android build: shown in the Build menu, not the Play menu."""
     return key.startswith("android:")
 
 
-def build_task(key: str) -> dict | None:
+def build_task(key: str, gradle_dir: str = ANDROID_DIR) -> dict | None:
     """The task an Android menu choice starts, as the task form's fields;
-    None for any other key."""
+    None for any other key. `gradle_dir`: android_dir()'s answer."""
     if key not in ANDROID_BUILDS:
         return None
     kind, label = ANDROID_BUILDS[key]
-    return {"title": label, "description": f"kind={kind}\ndir={ANDROID_DIR}", "type": "other",
+    return {"title": label, "description": f"kind={kind}\ndir={gradle_dir}", "type": "other",
             "agent": "android_build", "model": "", "follows": "", "quality": ""}
 
 
@@ -142,6 +191,12 @@ def command(folder: Path, key: str, godot: str | None) -> list[str] | None:
         if rel in builds(folder) and not rel.endswith(".html"):
             return [str(folder.resolve() / rel)]
     return None
+
+
+def start_console(args: list[str], cwd: Path) -> None:
+    """Start a console program in a new console window of its own (Windows),
+    for a terminal Dan asked for (W4, app/opener.py)."""
+    subprocess.Popen(args, cwd=cwd, creationflags=subprocess.CREATE_NEW_CONSOLE)
 
 
 def start(args: list[str], cwd: Path) -> None:

@@ -1,0 +1,29 @@
+{# A Live card's check-in (W3): where it stands, the interval, Checked today. #}
+{% set d = item.due %}
+<div class="checkin-row">
+  {% if d %}
+  <span class="checkin {{ d.state }}">
+    {%- if d.state == "overdue" -%}
+      {% if d.never %}Overdue · never checked{% elif d.days_left < 0 %}Overdue {{ -d.days_left }}d{% else %}Due today{% endif %}
+    {%- elif d.state == "soon" -%}Due soon · in {{ d.days_left }}d
+    {%- else -%}OK · due in {{ d.days_left }}d{%- endif -%}
+  </span>
+  {% endif %}
+  <label class="checkin-days">
+    <span class="visually-hidden">Check-in interval for {{ item.name }}</span>
+    <select name="days" hx-post="/projects/{{ item.uid }}/cadence" hx-trigger="change"
+            hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button" hx-sync="#workbench:queue all">
+      <option value="" {% if not item.check_days %}selected{% endif %}>No check-ins</option>
+      {% for days in cadences %}
+      <option value="{{ days }}" {% if item.check_days == days %}selected{% endif %}>Every {{ days }} days</option>
+      {% endfor %}
+      {% if item.check_days and item.check_days not in cadences %}
+      <option value="{{ item.check_days }}" selected>Every {{ item.check_days }} days</option>
+      {% endif %}
+    </select>
+  </label>
+  {% if item.check_days %}
+  <button type="button" class="quiet" hx-post="/projects/{{ item.uid }}/checked"
+          hx-target="#workbench" hx-swap="outerHTML" hx-indicator="#workbench" hx-disabled-elt="#workbench input, #workbench textarea, #workbench select, #workbench button" hx-sync="#workbench:queue all">Checked today</button>
+  {% endif %}
+</div>

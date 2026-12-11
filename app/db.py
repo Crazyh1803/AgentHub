@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS projects (
     id          INTEGER PRIMARY KEY,
     name        TEXT NOT NULL UNIQUE,
     type        TEXT NOT NULL,              -- a file name in types/, without .yaml
-    status      TEXT NOT NULL DEFAULT 'active',
+    status      TEXT NOT NULL DEFAULT 'parked',  -- the workbench bucket (app/workbench.py)
     pinned      INTEGER NOT NULL DEFAULT 0,   -- 1: kept at the top of the sidebar
     path        TEXT NOT NULL UNIQUE,       -- the project folder
     created_at  TEXT NOT NULL
@@ -75,7 +75,10 @@ def init_db(conn: sqlite3.Connection) -> None:
     """Create any missing tables. Safe to run on every startup."""
     conn.executescript(SCHEMA)
     _add_missing_columns(conn)
+    conn.execute("CREATE INDEX IF NOT EXISTS runs_answers ON runs(answers)")    # R3's lookup
     _give_projects_uids(conn)
+    # Workbench home (W1): the old 'active' status means "not sorted yet".
+    conn.execute("UPDATE projects SET status = 'parked' WHERE status = 'active'")
     conn.commit()
 
 
@@ -89,6 +92,18 @@ ADDED_COLUMNS = [
     # A project's permanent identity (GH1): SQLite may give a removed
     # project's id to a new one, a uid is never reused.
     ("projects", "uid", "TEXT"),
+    # Workbench home (W1): Dan's own notes on where a project stands.
+    ("projects", "next_action", "TEXT NOT NULL DEFAULT ''"),
+    ("projects", "breadcrumb", "TEXT NOT NULL DEFAULT ''"),
+    # Workbench (W3): a Live project's check-in interval and last check.
+    ("projects", "check_days", "INTEGER"),
+    ("projects", "checked_at", "TEXT"),
+    # Workbench (W5): 1 = a folder the board only watches (app/watch.py).
+    ("projects", "watch_only", "INTEGER NOT NULL DEFAULT 0"),
+    # Ask first (R3): 1 = the hub let this run ask before starting; the run
+    # whose questions this run answers (set in the same insert as the run).
+    ("runs", "may_ask", "INTEGER NOT NULL DEFAULT 0"),
+    ("runs", "answers", "INTEGER REFERENCES runs(id) ON DELETE SET NULL"),
 ]
 
 

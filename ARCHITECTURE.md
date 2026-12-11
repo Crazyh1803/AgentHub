@@ -57,7 +57,8 @@ agent-hub/
     autoclose.py     # (added) stops the server when the last hub page is closed
     desktop.py       # (added) the hub in a pywebview window; checks the port first
     instance.py      # (added) who this hub is (/hub/instance) and stopping it (/hub/quit)
-    procs.py         # (added) NO_WINDOW: console programs start without a window
+    procs.py         # (added) NO_WINDOW: console programs start without a window;
+                     #   ProcessTree: a timeout stops the child and all it started
     router.py        # reads routing.yaml, picks the agent for a task
     limits.py        # (added, v0.4) agents resting after an "out of usage" reply; in memory
     state.py         # (added, v0.4) STATE.md: the template and the hub's Recent runs section
@@ -71,11 +72,20 @@ agent-hub/
     research.py      # (added, 2026-12-04, G4) the web-research run's brief and its locked-down Claude Code
     plans.py         # (added, v0.4 steps 3-5) plan files (runs/<id>-plan.json) and running their steps
     quality.py       # (added, v0.4 step 6b) the speed/quality setting
+    reports.py       # (added, R1) report style and Ask first
+    chat.py          # (added, C1) a run's follow-up thread as chat turns
     play.py          # (added, v0.4 W3) which project files the Play button may serve
     launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
-    sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project
+    sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
+    workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
+    crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
+    scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
+    opener.py        # (added, W4) open a project's folder in Files, VS Code or a terminal
+    watch.py         # (added, W5) watch-only projects: add, Make it a hub project, the POST guard
+    discover.py      # (added, W5) the Discover drawer: folders under the scan roots, unmapped GitHub repos
+    uid_paths.py     # (added, 2026-12-09) project links name the uid; turns it into the id before routing
     gdrive.py        # (added, S3 M1) uploads post media to Google Drive and shares it by link
     gitops.py        # (added, GH1) local git for the Git panel: branches, merge into main (GH2)
     github.py        # (added, GH3) GitHub through gh: link or create the repo, push, pull, secret guard
@@ -100,6 +110,7 @@ agent-hub/
       __init__.py    # finds every Tool subclass here; reads can_drive
       base.py        # the Tool interface + name=value parameter parsing
       openscad.py    # (v0.3 step 3) scad/*.scad -> stl/<name>.stl + .png
+      sculta.py      # (2026-12-10, SC2) sculta/*.sculta -> exact-size GLB/STL + preview PNG
       stl_preview.py # (v0.3 step 3) draws a PNG from an STL, no GPU; not a Tool
       creality_print.py # (v0.3 step 4) slicer: stl/*.stl -> gcode/<name>.gcode
       blender.py     # (v0.3 step 7) .blend -> scene info, preview PNG, GLB
@@ -128,6 +139,8 @@ agent-hub/
     gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
+    reports.yaml     # (added, R1) style: detailed|summary, ask_first: off|when_unclear
+    workbench.yaml   # (added, W1 2026-12-08) how many projects the Workbench holds (cap); W3: check-in intervals offered; W5: scan_roots
     access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
     recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
     tool_catalog.yaml  # (added, 2026-12-03, G2) per capability: free tools to install, paid ones as advice
@@ -137,7 +150,14 @@ agent-hub/
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
-      index.html     # home page: recent runs, then the add-project forms
+      index.html     # home page: the workbench board (W1), the add-project forms, then recent runs
+      _workbench.html, _workbench_notes.html  # (added, W1) the board and a card's notes
+      _parking_ideas.html, _next_line.html    # (added, W2/W1) the open ideas (under Ideas in the bar since B1), a collapsed card's Next line
+      _bar_item.html, _bar_card.html, _bar_swap.html  # (added, B1) a project in the bar, its opened card, the swap question
+      _squirrel.html, _checkin.html           # (added, W2/W3) the Squirrel bar, a Live card's check-in
+      _folder_health.html                     # (added, W4) a card's folder line and open-in buttons
+      _discover.html, _scan_roots.html, _watch_only.html  # (added, W5) the drawer, Settings' roots, a watched folder's page
+      _reports.html    # (added, R1) Settings > General: Report style and Ask first
       project.html   # one project: title bar, What next? (plan or task), tabs Plans/Run log/Assets (L4)/Git (GH1)
       _projects.html # buttons + pop-up dialogs for "New project" / "Add an existing folder"; htmx swaps it
       _recent_runs.html # (added) latest runs across all projects, on the home page
@@ -160,7 +180,7 @@ agent-hub/
       _run.html      # the run's details; reloads itself every 2 s while running
       _run_status.html # running / done / failed text
       _usage.html    # (added, v0.2) usage strip under the header, with the gauge data
-      _sidebar.html  # (added) projects sidebar on every page; htmx refreshes it
+      _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
     gauges/          # (added, v0.2) gauge styles: gauges.js (loader), dial.js, terminal.js
     vendor/
       htmx.min.js    # (added) htmx 2.0.4, vendored, no build step
@@ -168,6 +188,7 @@ agent-hub/
     autoclose.js     # (added) reports page open/close to the server
     sidebar.js       # (added) collapses the sidebar; remembered in the browser
     dialogs.js       # (added) opens the pop-up forms (<dialog>)
+    chat.js          # (added, C1) the run page's chat bar: Enter sends, the box grows
     tabs.js          # (added, v0.4 L4) [data-tabs] groups; data-remember keeps the last tab
     nudge.js         # (added, 2026-12-03) the task form's tool hint buttons
     gitpanel.js      # (added, GH6 finding) the Git panel: nothing redraws it while an action waits
@@ -220,6 +241,10 @@ One SQLite file at `db_path`, created on startup by `app/db.py` (plain
 and added to an older database at startup. Timestamps are ISO 8601 text in UTC; pages
 show them in the computer's local time (the `local_time` template filter).
 
+*(R3)* `runs.may_ask` (the hub let the run ask first) and `runs.answers`
+(the run whose questions this run answers, written in the run's own insert,
+indexed as `runs_answers`); a task's status may be `questions`.
+
 Deleting a project (`POST /projects/<id>/delete`, `delete_project()`)
 removes its row, and the foreign keys remove its tasks, runs and assets. The
 folder stays on disk unless the "also delete the folder" box is ticked, and
@@ -228,7 +253,7 @@ run in progress cannot be deleted.
 
 | Table | Columns |
 | --- | --- |
-| `projects` | `id`, `name` (unique), `type`, `status` (default `active`), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows) |
+| `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`; since 2026-12-09 also written by `app/crumbs.py` after each run or plan), `check_days` (W3: check-in interval in days, NULL: none), `checked_at` (W3: last check, UTC), `watch_only` (W5: 0/1, a folder the hub only watches) |
 | `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
 | `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `command` (tool runs: the command line the hub ran; NULL for agents) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
@@ -375,6 +400,15 @@ class RunResult:
 - `run()` never raises for a missing CLI or a timeout: it returns exit code
   127 (not found) or 124 (timed out) with the reason in `stderr`. On a
   timeout the output and log the CLI wrote before it was stopped are kept.
+  A timeout stops the whole process tree, not just the CLI: on Windows the
+  child runs in a Job Object (`ProcessTree` in `app/procs.py`), elsewhere in
+  its own process group. The child starts suspended and runs only once it is
+  in the job; if Windows refuses the job it is ended and the run fails to
+  start (127). Grandchildren (npm, gradlew's java, an agent's
+  tools) would otherwise hold the output pipes open and keep the run busy
+  forever. The pipes are read until the deadline, then for a few seconds
+  more after the stop. A run that ends normally leaves what it started
+  running (a server it started on purpose, such as ollama).
 - The time limit is `run_timeout_minutes` in the agent's `capabilities.yaml`
   entry, default 30. The hub sets it on a copy of the adapter for each run
   (`run_timeout_s()` in `app/adapters/__init__.py`), so the interface stays
@@ -411,6 +445,12 @@ The brief is plain markdown, under a size budget set per agent:
    to do the checks that apply and say in its report which it did and which it
    couldn't. Agent tasks and agent plan steps get it; Qwen steps don't (they
    only write text). Left out when the type has no checklist.
+   *(added, SC4)* 4a. Tool guides, before the checklist: for each of the
+   project type's tools that the task names as a word (`sculta`,
+   `sculta/part.sculta`) and that has a guide (`Tool.guide()`), how to write
+   its input. `app.tools.tool_guides()` picks them; agent tasks and agent
+   plan steps get them, Qwen doesn't. Over budget, the largest guide is left
+   out last of all (after decisions), with a line saying so.
 5. Output rules: what to change, what not to touch, how to report back
 
 The agent can still explore, but it starts already knowing the project.
@@ -940,6 +980,61 @@ taking the one-heavy-job lock. Their Blender halves live in
   are there, and `planner.yaml` has rules for 3D models, directional
   sprites and placeholder models.
 
+### Exact-size parts with Sculta *(2026-12-10, SC2; plan `.ai/plans/sculta-tool.md`)*
+
+`app/tools/sculta.py` runs Sculta (npm `sculta-3d`, pinned 0.4.6; Node and
+a WASM engine with no imports, no GPU) on each `sculta/<name>.sculta`, or
+the one named by `file=`: `sculta eval --strict --out ... --render ...`.
+
+- **Launch:** the hub runs `node <package>/bin/sculta.mjs`, never npm's
+  `sculta.cmd` shim. Windows hands a `.cmd` file to cmd.exe, which would
+  read `&` or `^` in a project's file names as commands (review of PR 15).
+  The package is found from the `sculta` launcher on PATH (or the
+  `executable` in capabilities.yaml); missing Sculta or Node is exit 127
+  with the npm command to install it.
+
+- **Outputs:** `format=glb` (default) or `obj` to `assets/models/`, preview
+  in `assets/previews/` (where `blender_make` writes, so `mesh_finish` and
+  `sprites` take it next); `stl`, `3mf` or `step` to `stl/`, preview beside
+  it (the openscad layout the slicer reads). `unit=` and `scene=true` pass
+  through. STL has no unit and slicers read millimetres, so an STL run
+  whose scripts aren't all in mm (Sculta's result line lacks `unit=mm`;
+  its default is metres) fails; `3mf` and `step` carry their unit.
+- **Staged outputs (review round 3):** every run writes its meshes and
+  previews into a folder of its own (`.sculta-run-<random>/`, from
+  `tempfile.mkdtemp`) and moves them into place (`os.replace`) only when
+  every script succeeded and, for STL, all are in mm. A failed run saves
+  nothing, so the project's earlier files stay as they were and no
+  half-made or wrong-size file reaches the slicer or Blender. The log ends
+  with the paths saved.
+- **Overrides:** every other `name=value` (a number or `"text"`) replaces
+  the script's own top-level `name = <number>` line, or is added at the
+  top, like openscad's `-D`. Statements are found by `statements()`, which
+  splits at newlines and `;` outside brackets, strings and comments, so an
+  indented or `a; width = 40` assignment counts and a keyword argument on
+  its own line inside a call doesn't. A name the script computes (`width =
+  2 * depth`) or sets more than once is refused as bad input, since the
+  script's own statements would undo or split the override. A script that
+  isn't UTF-8 is bad input too. The edited copy goes in the run's own
+  folder (above); the project's script is never changed. A failure while
+  preparing a run (disk, permissions) is a failed run, exit 1.
+- **Failures:** a script error (exit 1) or a solid that isn't watertight
+  (exit 3, from `--strict`) fails the run with Sculta's own message. The log
+  keeps Sculta's one line per part (size, watertight, genus, volume).
+- No heavy-job lock: a run takes milliseconds and ~10 MB. Agents may drive
+  it over MCP (`can_drive`): unlike `blender_script` it can't run other code.
+- **Where it's offered (SC3):** the `game` and `3d-print` types list it.
+  When it's a worker, `planner_brief()` adds the exact-size recipe: an agent
+  step writes `sculta/<part>.sculta`, a `sculta` step builds it, then
+  `sprites` for a 2D game (never `mesh_finish`, whose remesh rounds exact
+  edges). It has no `planner.yaml` capability or keyword rule: those hand a
+  step straight to a tool, and `sculta` needs the agent's script first.
+- **Guide (SC4):** `Sculta.guide()` reads `SKILL.md` (the language, recipes
+  and pitfalls, ~13 KB) from the installed npm package, found next to the
+  `sculta` launcher, so it matches the installed version. It is GPL-3.0, so
+  the hub reads it in place and the repo never holds a copy. The packer adds
+  it to an agent's brief when the task names `sculta` (see Context packer).
+
 ### Speed/quality setting *(v0.4 step 6b)*
 
 `app/quality.py`, `config/quality.yaml` (read at each use). Positions
@@ -961,6 +1056,176 @@ position has `models` (agent -> model) and `tools` (tool -> parameters).
 - Shipped values: res 512/1024/1536, tris 2000/5000/15000, tex
   512/1024/2048, sprite size 64/128/256; Claude Code haiku/sonnet/opus.
   Only res 1024 and tris 5000 / tex 1024 have been tried for real.
+
+### Reports and questions *(R1, Dan 2026-12-09)*
+
+`app/reports.py`, `config/reports.yaml` (read at each use), from
+`.ai/plans/conversational-reports.md`. Two values, changed in Settings >
+General (`_reports.html`, `POST /settings/reports` with `key` and `value`;
+comments kept, written beside the file and swapped in):
+- `style`: `detailed` (default, the run page as it was) or `summary` (the
+  agent's own note, *Done* / *Needs you* / *Next*, on top, the details
+  folded underneath; a plan gets one note when it settles).
+- `ask_first`: `off` (default) or `when_unclear` (before a task or a plan's
+  planner run, an agent may answer with at most 3 questions instead of
+  starting; a plan's steps never ask).
+
+A missing or unknown value is the default; a bare YAML `off` (read as
+false) is `off`.
+
+**Summary on a single task** *(R2)*: with `style: summary`, `_output_rules()`
+in `main.py` adds `reports.SUMMARY_RULE` to a single task's output rules (not
+Ollama's, which only writes text; plan steps come in R5). The agent ends its
+reply with a `SUMMARY` ... `END SUMMARY` block of `Done:`, `Needs you:` and
+`Next:` lines, so there is no extra call and nothing new is stored:
+`reports.parse_summary()` reads the last complete block (one cut off before
+`END SUMMARY` doesn't count) from the run's stdout when the page is drawn,
+through bullets, bold and a heading. In Summary style, when an agent's
+finished run has one (never a tool run), `_run.html` shows it on top with a Reply button (the existing
+follow-up), and folds the rest of the page into `<details id="run-details">`.
+A run without one (a tool, an older run, an agent that left it out), and
+every run in Detailed style, keeps the page as it was.
+
+**Questions before a single task** *(R3)*: with `ask_first: when_unclear`,
+`_output_rules()` also puts `reports.ASK_RULE` first: if something only the
+sender can decide is unclear, the agent changes nothing and replies with a
+`QUESTIONS` ... `END QUESTIONS` block of at most 3. `_may_ask()` decides,
+and `start_run(..., may_ask=)` records it in `runs.may_ask`, so words in the
+task's own text never count. If such a run holds a complete block but also
+changed files, `_check_asked()` fails it, before its report and STATE.md are
+written (exit code 1, "it asked questions
+but also changed files" in stderr). When it ends with exit code 0 and a
+complete block and changed nothing, `_save_result()` sets its task's status to `questions`
+(`runs.QUESTIONS`) instead of `done`; run lists say "has questions". The
+run page reads them with `reports.parse_questions()`, shows them on top with
+one answer box and folds the rest (questions win over a summary).
+`POST /runs/<id>/answer` (`answers`) starts the same task again through
+`_start_task()`: same title, type and asked agent (the model only with a
+named agent), following the run, with `reports.answered()` adding the
+questions and answers to the description, and `answers=<run>` so the new
+run row records which run it answers in its own insert (an ordinary Follow
+up never does). `runs.answering_run()` finds it, running or finished, but
+not one `fail_run()` ended before it began. The route holds `_answering` throughout, so an answer sent twice (a stale
+page, a retry) goes to the run that answered; one that could not start
+leaves the form. The form carries the project's uid, checked against the
+run's project and again against the project row it loads (ids SQLite
+reused), and an answer is refused when the run's brief can't be read
+(nothing to tell a planner run from a task by). A task whose followed run has status `questions` gets no ASK_RULE, so
+a task asks once. Once answered, the page links the answering run instead
+of the form. Plan steps never ask (their
+briefs don't use `_output_rules()`).
+
+**The planner asks first** *(R4)*: `start_planner()` uses the same
+`_may_ask()`; when it may, `planner.planner_brief(..., ask=)` adds
+`reports.PLAN_ASK_RULE` ("## Before you plan") before the answer format,
+whose "no other text" then allows the QUESTIONS block, and the run is
+started with `may_ask`. `plans.save_new_plan(..., may_ask=)` then
+takes a complete QUESTIONS block as an answer: no plan file and no
+`Plan error`, so the run ends `questions` as above. A planner run is known by
+its brief starting with `planner.HEADING`; answering it calls
+`start_planner(..., answers=<run>)` with the answered description, so the
+new planner run follows the asking one, may not ask again, and keeps the
+title `Plan: <first line>`. A planner not let ask that answers with
+questions still fails with `Plan error`, as before. The phone can't answer
+yet (R6).
+
+**One summary for a whole plan** *(R5)*: in Summary style a plan's agent
+steps also get the SUMMARY rule (`_prepare_step()` uses `_output_rules()`,
+never leave to ask). `plans.finish(..., summarize=)` takes a hook that, once
+the plan settles `done` or `attention`, runs after the loop and outside
+`plans._lock`, with the project still claimed, before `plan_settled` is
+announced. While it runs the plan file holds `summarizing`, and the plan page keeps
+polling ("writing its summary…") while that is set and the project is still
+claimed (`plans.is_active()`), so a restart mid-summary never polls forever.
+Running or retrying a plan drops `summary_run` and `summarizing`.
+`main._summarize_plan()` returns None in Detailed style or with no agent
+that has `read_only_args` (only Claude Code: `--restricted
+--strict-mcp-config --tools ""`, no tools and no MCP servers; Codex's
+read-only sandbox still loads its configured MCP servers, so it has none),
+since the steps' output is in its brief. Otherwise it runs that agent with those args only
+(no agent tools, no access grants), routes a `docs` step, uses the planner's model
+(`planner.yaml` `models`), and runs a task "Plan <id>: summary" following the
+plan's last run, whose brief (`reports.plan_summary_brief()`) lists each step
+with its status, note and `reports.step_report()` (the step's own SUMMARY,
+else the last 1,500 characters of its output) and asks for one SUMMARY
+block. The run id is saved as `summary_run` in the plan file. Any exception
+is printed and returns None (a summary run already recorded is ended with
+`fail_run()`), so a summary never stops a plan settling or leaves the
+project busy. The plan page, in
+Summary style, parses that run's output (only a run of this project that
+ended with exit code 0) and shows it above the plan with a Reply button.
+
+**Phone and breadcrumb** *(R6, Dan 2026-12-09)*: `plans._announce()` adds
+`report` (the summary run's Done / Needs you / Next, or None) to
+`plan_settled`. In Summary style (`reports.load()`, read at each use):
+- `app/phone/notify.py` adds the Done / Needs you / Next lines to a finished
+  run's message (from its own SUMMARY block, `reports.run_summary()`: an
+  agent's run only, never a tool run's log or a note) and to a settled plan's (from
+  `report`). This is the one exception to "no agent text on the phone" (Dan
+  chose it, with a guard): each line is one line, cut to
+  `reports.PHONE_LINE_CHARS` (300) and passed through `reports.redact()`,
+  which replaces with `[hidden]` PEM blocks, credentials in URLs, `Bearer` /
+  `Basic` credentials, values of password/secret/token/key/authorization
+  settings (quoted keys too, as in JSON), well-known key formats (sk-, ghp_,
+  xox, AKIA, AIza, glpat-, hf_, JWTs) and any 32+ character run mixing
+  letters and digits. A guard, not a guarantee.
+- A run whose task status is `questions` (any style) sends "Run N has
+  questions: <title>", its questions made safe the same way, and "Reply to
+  this message with your answers." (kind `approval_waiting`).
+- `app/crumbs.py` adds the same lines to the breadcrumb (local, so not
+  redacted, each cut to 200 characters); a run with questions says "has
+  questions" and lists them.
+
+**Answering from the phone** *(R6)*: `commands.QUESTIONS_MESSAGE` matches
+that message; a reply to it (any text, "yes" or one starting with "/"
+included) is `Command("answer")`, with the message's Project line.
+`Chat._answer()` checks that the run still has that title, that project and
+status `questions` (a run id SQLite gave again would have to match all
+three) and its project's uid, then shows "Answer
+run N's questions and start it again?" with Start / Cancel, like every
+token-spending command. Start calls `Hub.answer(project, run_id, text)`:
+`phone_hub()`'s `answer()` calls `main.answer_run()`, the same function
+behind `POST /runs/<id>/answer`, so the phone gets the same checks, asks-once
+rule and "already answered" result.
+
+**The run page as a chat** *(C1, Dan 2026-12-09; `.ai/plans/chat-view.md`)*:
+`app/chat.py` `thread(conn, run_id, style, is_tool)` walks `tasks.follows_run_id`
+back within one project (at most `MAX_TURNS` = 20; the page links to the
+earlier part) and makes each run a `Turn`: a "you" bubble (the task's
+description or title, or, for a run that answers another (`runs.answers`), just
+the text under `## Answers`) and an agent bubble (working…, its questions, its
+SUMMARY in Summary style, else its whole output; failures and changed files
+noted; a planner run links its plan). `_run.html` shows the thread first in both
+styles, then the usage-limit retry, then the chat bar; the run's record (and
+its output, when the bubble shows a summary or questions) folds under
+"Details". The bar (`web/chat.js`: Enter sends, Shift+Enter is a new line, the
+box grows) posts to `POST /runs/<id>/reply` (`message`, `project` uid):
+`main.reply_run()` answers waiting questions through `answer_run()`, else
+starts a follow-up at once: title "Follow-up: <title>", the message as its
+description, same type, agent and model (auto, so routing picks, if the agent
+is resting). The bar is hidden while the run or its pipeline is going (the poll
+would wipe what you type), once questions are answered, and on runs with no agent
+to talk to: tool runs (a sketch, a build; they have their own buttons, and
+`reply_run()` refuses them) and captured ideas. Images a run made (`chat.pictures()`:
+png/jpg/webp/gif among its changed files still on disk, at most 4) show in its
+bubble through `/projects/<uid>/play/`, and a Sketchbook run links to its gallery
+("Open in Sketchbook": Again, Change prompt and Send to project are there); a run that has later turns says where the conversation goes on.
+
+**The plan page as a chat** *(C2)*: `_plan.html` opens with the same bubbles:
+your goal (`chat.request_only()`: the plan's description without the planner's
+questions and answers) and the agent's answer: "Here is the plan: N steps"
+(draft), "working… k of N steps done", "writing its summary…", the plan's
+SUMMARY (Summary style) or, otherwise, whether it is done / needs you / was
+stopped with one line per step and its run. Once the plan is done, needs
+attention or was stopped (and is not writing its summary), the chat bar posts to
+`POST /runs/<id>/reply` for `main._plan_reply_target()`'s run: the summary run
+if it exited 0, else the step that ran last (highest run id: steps can run out
+of order; this project's, finished, an agent's, never a tool's), else the planner run itself. A stopped plan
+whose step's run is still going keeps polling and shows no bar until it ends (a run
+failed at a restart counts as ended). A summary run (`Plan <id>: summary`, even one
+that failed before it was saved) is never listed as a reply. So a
+reply is a follow-up of that run, and its run page carries on the chat. The plan
+table, Details and approval stay below, unchanged.
 
 ### Printer (Moonraker) *(v0.3 step 6)*
 
@@ -1453,12 +1718,20 @@ keeping output. Godot's path is `godot.executable` in
 `config/capabilities.yaml` (empty: `godot` on PATH); while it can't be
 found the menu shows why instead of the two Godot items.
 
-**Android builds** *(added, Dan 2026-12-06)*. A folder with
-`android/gradlew.bat` (`gradlew` off Windows) also gets **Build debug APK**
-and **Build signed AAB**, while the `android_build` tool is loaded
-(`_play_choices()` in `app/main.py`; delete the tool and they go). They are
-not started detached: `launch.build_task()` turns the key into a task form
-(agent `android_build`, description `kind=debug|aab` and `dir=android`,
+**Android builds** *(added, Dan 2026-12-06)*. A folder with an Android app
+(`launch.android_dir()`: a Flutter app or a Gradle project in `android/`, or,
+since 2026-12-10, one at the top of the folder: `settings.gradle(.kts)` and an
+`app/build.gradle(.kts)` on the Android application plugin, by id or version
+catalog alias, never the library plugin or a comment; a folder that has its
+wrapper comes first) also gets **Build debug APK** and **Build signed AAB**,
+while the `android_build` tool is loaded (`_play_choices()` in `app/main.py`;
+delete the tool and they go). A Gradle project without its wrapper
+(`gradlew.bat`, `gradlew` off Windows) shows both with the reason
+(`launch.wrapper_problem()`) instead of a button. They are not started
+detached: `launch.build_task()` turns the key into a task form (agent
+`android_build`, description `kind=debug|aab` and `dir=<android_dir()>`,
+`android` or `.`, and the version box reads and writes that folder's
+`app/build.gradle(.kts)`,
 type `other`), the route sends it through `_start_task()` like any tool
 task (busy rule, `can_drive`, health), and htmx goes to the run page
 (`HX-Redirect`). While the tool's `signing_problem()` names something
@@ -1591,6 +1864,17 @@ project the hub keeps. Still five concepts: it is an ordinary project.
     (non-standing) project's `assets/generated/sketchbook/`, never over a
     file and never into `assets/final/`, then rescans that project. Not
     committed there: its next run's snapshot commits it.
+  - **Delete** *(Dan 2026-12-10)* (`.../sketches/delete`, `sketchbook.delete()`)
+    asks first, then removes the image for good and its sidecar once no image
+    it lists is left (else it drops that image from the sidecar's `images`),
+    rescans the Sketchbook's assets and reloads the page. Only a sketch the
+    gallery lists (`sketchbook.find()`), never another file: the gallery takes
+    only outputs written as `sketches/<name>` (ComfyUI's image and video
+    types), plain files in a `sketches/` that is a real folder, never a symlink
+    or junction (a sidecar's paths are never trusted). Deletes hold one lock;
+    a sidecar that keeps another output is rewritten first (a unique temp file,
+    then `os.replace`), so a failure there leaves the sketch whole. Its run stays in
+    the run log; the run page just shows no picture.
 
 ## Google Drive links *(added, S3 step M1, Dan 2026-12-02)*
 
@@ -1904,6 +2188,25 @@ address; `main.hub_url()` returns the value in memory, and saving it needs
 no restart. `app/phone/links.py` builds page links from it and returns None
 when it is empty.
 
+**Project links by uid (2026-12-09).** SQLite may give a deleted project's
+id to the next new one; the uid never is. So every project link a page,
+redirect or phone message writes is `/projects/<uid>[/...]`, and
+`app/uid_paths.py`, ASGI middleware outside `watch.Guard`, rewrites it to
+`/projects/<id>[/...]` before routing: the routes keep `project_id: int`.
+A segment FastAPI would read as an int (`5`, `+5`, `5.0`) is refused (404),
+so an old link can't reach a project that took its id; an unknown uid is
+404 too. Literal routes (`POST /projects`, `/projects/import`) pass
+untouched. The asked uid is kept in `uid_paths.asked_uid` (a ContextVar)
+and `_project_or_404()` refuses a row without it, so a project deleted and
+its id reused between the lookup and the route is not acted on. A redirect
+Starlette builds from the rewritten path (trailing slash) is turned back to
+the uid. Forms that name another project (the board's swap choice, Send to
+project's target) and Settings' `?project=` send the uid too; only the
+sidebar's `?current=` highlight still uses the id. Tests: the
+`client` fixture (`UidClient` in `conftest.py`) turns `/projects/<id>` into
+the uid so route tests stay readable, `conftest.link(id)` is a project's
+link as pages write it, and `tests/test_uid_paths.py` uses a plain client.
+
 **Same-origin check (PA2).** `app/same_origin.py` is ASGI middleware with
 two checks, before any route runs:
 - **Host:** any request whose Host is not a loopback name (any port) or
@@ -1943,7 +2246,8 @@ code calls `emit()` and nothing happens unless someone listens.
   Python's view of the Windows list alone can't verify Telegram's chain.
 - `notify.py`: an event to `(kind, text)`, then a queue and a sender
   thread (one retry). Text is title, project, agent, exit code, file names
-  and a `hub_url` link: never output, stderr or reports. A finished
+  and a `hub_url` link: never output, stderr or reports (except, since R6,
+  summary lines and questions, made safe: see Reports and questions). A finished
   planner run whose plan file is a draft reads "Plan ready for your
   approval" with the plan link.
 - `bot.py`: `config/telegram.local.yaml` (git-ignored; copy
@@ -2070,7 +2374,56 @@ beside the content (above it in windows narrower than 48rem).
   is a class on `<html>`, kept in the browser's `localStorage` (not the
   database); `base.html` applies it before the page draws.
 
-*(added)* With the sidebar listing the projects, the home page no longer has
+### The bar is the Parking lot *(B1, Dan 2026-12-09)*
+
+The sidebar is now the Parking lot; the board keeps only Workbench and Live
+(`workbench.ON_BOARD`). `workbench.bar()` sorts the sidebar's rows (which
+now carry `status`):
+
+- Standing projects (Ideas, Sketchbook) first, with no group heading.
+- Parked projects, grouped by type exactly as above (`sidebar_groups()`).
+- On ice, one last group (key `on-ice`, closable like the others).
+- Workbench and Live projects are not in the bar.
+
+Each project still looks as before. Its name is the `<summary>` of a
+`<details class="side-project">`; each opening loads `GET /projects/<uid>/bar`
+(`_bar_card.html`) fresh, so a failed load is tried again:
+
+- First an **Open project** link.
+- Then the card's notes (`_workbench_notes.html` with `sync` = `closest
+  .side-project` and `note_ids` = `bar-`, since there is no `#workbench`).
+- Then the folder line and the move buttons.
+- The Ideas project opens into its newest open ideas (`PARKING_IDEAS`); the
+  Sketchbook opens into its link alone.
+
+Moves from the bar post `place=bar` to `POST /projects/<uid>/bucket`:
+
+- Success answers empty with `HX-Trigger: projects-changed`, so the bar and
+  the board both reload.
+- A full Workbench answers `_bar_swap.html` into the card's result line.
+- A refused move answers its error there too.
+
+When things reload:
+
+- Board moves answer with `HX-Trigger: parking-changed`, and the Squirrel
+  bar with `squirrel-saved, parking-changed`; the bar listens for both.
+- The 10-second refresh skips while any card is open, so a note being typed
+  is never replaced. `sidebar.js` holds back any new bar (poll, event or
+  pin) while a note in the bar has focus or is saving, and asks for it
+  again once the note is left and saved. A card's moves queue behind its
+  note saves (`hx-sync`).
+- A swap whose other project was deleted answers an error in the card,
+  not a 404.
+
+How the bar is drawn:
+
+- It widens to `--sidebar-open-width` (default 20rem) while a card is open.
+- Opening a project from the collapsed strip shows the bar in full without
+  changing the saved choice.
+- The phone menu button reads "Parking lot".
+
+*(added)* (Since W1 the home page opens with the Workbench board; see that
+section. What follows is below it.) With the sidebar listing the projects, the home page no longer has
 a projects table. It shows the 10 latest runs across all projects
 (`recent_runs()`), each linking to its run and its project. Above them, two
 buttons open the add-project forms as pop-up dialogs; the sidebar's `+`
@@ -2079,6 +2432,131 @@ an error opens again (`data-reopen`). While any of those runs is still
 going, the list reloads itself from `GET /runs/recent` every 3 s. Adding a
 project shows a link to it. Optional theme variables: `--backdrop` (behind
 a dialog) and `--add-icon` (the sidebar's `+`).
+
+## Workbench board *(added, W1, Dan 2026-12-08)*
+
+The home page opens with a board (`.ai/plans/workbench-home.md`, from Dan's
+"Workbench OS" design). Still five concepts: a bucket is a project's `status`,
+the notes are project columns.
+
+- **Buckets** (`app/workbench.py`, `BUCKETS`): Workbench, Parked, On ice, Live.
+  Any other status (the old `active`) shows as Parked. Standing projects
+  (Ideas, Sketchbook) are not on the board. Cards are most recently active first.
+- **Cap:** `config/workbench.yaml` `cap` (default 3, read at each use).
+  `POST /projects/<id>/bucket` (`bucket`, optional `swap_with`) moves a card and
+  returns `_workbench.html`. Onto a full Workbench it raises `WorkbenchFull`
+  and the board comes back asking which Workbench project makes room; that one
+  takes the newcomer's old bucket. The other buckets have no cap.
+- **Notes:** each card has Next 15 minutes (one line, 200 characters) and a
+  Breadcrumb (2000). They save on change (blur) or Ctrl+Enter to
+  `POST /projects/<id>/note` (`field`, `text`), which returns a fading
+  "Saved". Workbench cards show them open, other cards behind Notes. These are
+  Dan's words; STATE.md's Next stays the agents' section.
+- **Auto breadcrumb** *(2026-12-09)*: `app/crumbs.py` listens on
+  `app/events.py` (started and stopped in the lifespan). On `run_finished`
+  and `plan_settled` it replaces the breadcrumb, Dan's own text included (his
+  choice: the newest wins), with one line, "9 Dec, run 333: <title> (agent,
+  done|failed)." plus "Asked: <description>" when it differs from the title,
+  or "9 Dec, plan 308 done|needs you: <summary>", and then "Next (STATE.md):
+  <first line under `## Next`>" when there is one. No tokens. A plan's steps
+  are not announced, so a whole plan writes once, when it settles. Dan can
+  type over it as before.
+- **Squirrel bar** *(W2)*: one line at the top of the board. `POST /squirrel`
+  (`text`) calls `ideas.capture()`, which saves the idea in the standing Ideas
+  project as a new thread with no agent call: a `docs` task with status `done`
+  and a finished run whose agent is `note` (exit 0, no output). The title is
+  the first line, cut at a word to 80 characters; the whole text (4000 max) is
+  the description when longer. The bar (`_squirrel.html`) sits above the
+  board, not in it, so a board refresh never clears a draft; on success the
+  response's `HX-Trigger: squirrel-saved` clears it, on an error it stays.
+  The Ideas page shows a captured idea's whole text at once, and
+  `runs.retried_as()` skips `note` runs. Reply, Ask Qwen and Make this a project work on a captured
+  idea as on any other; code that looks up a run's agent already checks it is
+  an adapter or tool, so `note` runs are never retried or counted.
+- **Parking lot** *(W2)*: the Parked column. Above its projects it lists the
+  newest open ideas (`ideas.open_ideas()`: threads not promoted, at most
+  `PARKING_IDEAS` = 8), each linking to its thread on the Ideas page, plus
+  "All N ideas" when there are more. Only run ids, titles and follow-ups are read for it.
+- **Check-ins** *(W3)*: a Live card has a badge, an interval list and
+  Checked today (`_checkin.html`). `POST /projects/<id>/cadence` (`days`, one
+  of `config/workbench.yaml` `cadences`, default 30/60/90/180/365, or empty
+  for none) sets `check_days`; the first interval also sets `checked_at` to
+  now, so a new interval is not overdue at once. `POST /projects/<id>/checked`
+  sets `checked_at` to now. `workbench.due()`: whole days since `checked_at`;
+  Overdue at the interval (or never checked), Due soon at 85% of it, else OK.
+  The badge says its state in words ("Overdue 4d", "Due soon · in 5d",
+  "OK · due in 42d"). Live sorts by days left, projects with no interval
+  last, and its heading counts the overdue ones. The interval stays when a
+  project leaves Live; only Live shows it.
+  Clearing an interval starts no clock. `cadences` must be a list of whole
+  days (1-3650), else the defaults. Every control that replaces the board has
+  `hx-indicator="#workbench"` and `hx-disabled-elt` (every input, textarea,
+  select and button on the board), and `base.css` stops clicks on the board
+  while `#workbench.htmx-request`, so no click or note save is queued on a
+  control about to go. A Live card with no readable last check says
+  "Overdue · never checked".
+- **Folder line** *(W4)*: each card loads `GET /projects/<id>/health` after the
+  board draws (`hx-trigger="load"`), so a slow folder never holds the board.
+  `scanner.health()` walks the folder to depth 4, skipping build and cache
+  folders (`SKIP_DIRS`) and stopping at 20,000 entries ("partial"), for the
+  newest file time and the kinds of work (`KINDS`: Godot, OpenSCAD, STL,
+  Flutter...). A repo gets one `git status --porcelain=v2 --branch` with a 2 s
+  timeout (`GIT_OPTIONAL_LOCKS=0`, no prompt, `-c core.fsmonitor=false` so a
+  repo's config never starts a program): branch, uncommitted files,
+  commits ahead of upstream. Results stay in memory for 5 minutes; Rescan
+  (`?fresh=1`, also on a missing folder) looks again; an older scan never
+  replaces a newer one in the cache. Nothing is stored. A missing folder (moved,
+  drive unplugged) shows "Folder not found" instead of an error.
+- **Open in** *(W4)*: Files, VS Code and Terminal buttons post to
+  `POST /projects/<id>/open` (`target`). `opener.open_folder()` only opens the
+  project's own folder (looked up by id; no path comes from the request),
+  through `launch.start()`: `explorer.exe` (`xdg-open`/`open` elsewhere);
+  VS Code's `Code.exe` found next to the `code.cmd` on PATH, so a folder name
+  never passes through cmd.exe; Windows Terminal `wt -d`, else (or for a
+  folder with `;`, which wt reads as a command separator) a new PowerShell console
+  (`launch.start_console()`: `launch.py` is where windows meant to be seen start). VS Code's button hides when it is not installed. From
+  the phone these open on the laptop.
+- **Watch-only projects** *(W5, `app/watch.py`)*: a projects row with
+  `watch_only = 1` for a folder Dan wants on the board without making it a
+  hub project. The hub writes nothing into it and never deletes it
+  (`delete_project()` refuses the folder; Settings offers only "forget").
+  `watch.Guard`, a middleware, answers 409 to every
+  `POST /projects/<id>/<action>` on one except the board's own (`ALLOWED`:
+  bucket, note, cadence, checked, open, pin, delete, adopt), and to every
+  `GET /projects/<id>/<page>` but `health` (`ALLOWED_GET`): no Play (a cloned
+  repo's HTML on the hub's own address could act on the hub), Git panel or
+  assets, so no route can write there or serve its files by mistake. It
+  matches the request against the app's routes and reads the id with
+  pydantic's int validator, as FastAPI does, so "+5" or "5.0" can't get past; `_start_task()` and `start_planner()` refuse it too
+  (the phone calls them directly) and the phone and Send to project don't
+  list it. Its page shows only `_watch_only.html`: **Make it a hub project**
+  (`POST .../adopt`, `watch.adopt()`, under `_admission` with the project
+  claimed) runs `import_project(..., adopt_id=)`: it adds what is missing and
+  updates the same row in place (uid re-checked under the lock; id, uid and card kept; name rule as for any
+  import), and a folder with no repo gets one whose first commit holds only
+  the hub's files, never what was there. On failure the hub's files are
+  removed and the row stays watched. Cards say "watched".
+- **Discover drawer** *(W5, `app/discover.py`)*: a `<details>` under the board,
+  loaded on first open (`GET /discover`). Folders straight under the scan
+  roots that aren't projects (no hidden, build or `*.worktrees` folders), each
+  with Watch (type guessed from its name, bucket). `POST /discover/watch`
+  accepts only a folder the drawer itself offers. GitHub repos come from
+  `gh repo list` (owner from `config/github.yaml`, archived left out), minus
+  any repo a project or found folder has as its origin (read from
+  `.git/config`, no git run). **Clone and watch** (`POST /discover/clone`)
+  runs `gh repo clone` into a new folder under a scan root and watches it;
+  **Park as idea** captures `GitHub: owner/name` into Ideas. If gh is
+  missing or signed out the drawer says so and still lists folders. A change
+  answers `HX-Trigger: projects-changed`, so the board and sidebar reload.
+- **Scan roots** *(W5)*: `config/workbench.yaml` `scan_roots` (default
+  `~/Coding`, `~/AgentHubProjects`), edited in Settings > General
+  (`_scan_roots.html`, `POST /settings/scan-roots/add|remove`):
+  `discover.change_roots()` reads, changes and saves under a lock;
+  `save_roots()` rewrites only that value (one line, or a block list's lines), written beside the file and
+  swapped in. A root must be an existing absolute folder.
+- The board reloads from `GET /workbench` on the `projects-changed` event, so a
+  new project appears (in Parked) without a page reload. Recent runs move
+  below the add-project buttons.
 
 ## Closing with the browser *(added)*
 

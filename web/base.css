@@ -558,6 +558,65 @@ table.files td {
   text-decoration: underline;
 }
 
+/* The project bar (B1): a project's name opens its card in place. */
+.sidebar-item {
+  align-items: flex-start;
+}
+
+.side-project {
+  flex: 1;
+  min-width: 0;
+}
+
+.side-project > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.side-project > summary::-webkit-details-marker {
+  display: none;
+}
+
+.side-project > summary:hover .side-name,
+.side-project[open] > summary .side-name {
+  text-decoration: underline;
+}
+
+.side-card {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.25rem 0.5rem 0.75rem;
+  font-size: 0.9em;
+}
+
+.side-card p {
+  margin: 0;
+}
+
+.side-card .move {
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.sidebar .side-card button {
+  padding: 0.2rem 0.45rem;
+  border: 1px solid var(--sidebar-border, var(--muted));
+}
+
+.sidebar-standing {
+  margin-bottom: 0.5rem;
+}
+
+/* A card needs room for its notes: the bar widens while one is open.
+   Themes can set --sidebar-open-width. Narrow screens keep the full width. */
+.sidebar:has(.side-project[open]) {
+  flex-basis: var(--sidebar-open-width, 20rem);
+}
+
 .side-name {
   flex: 1;
   overflow: hidden;
@@ -640,6 +699,11 @@ table.files td {
   display: inline;
 }
 
+.sidebar-collapsed .side-card {
+  display: none;
+}
+
+.sidebar-collapsed .side-project > summary,
 .sidebar-collapsed .sidebar-item > a {
   justify-content: center;
   padding: 0.35rem 0;
@@ -661,7 +725,8 @@ table.files td {
   }
 
   .sidebar,
-  .sidebar-collapsed .sidebar {
+  .sidebar-collapsed .sidebar,
+  .sidebar:has(.side-project[open]) {
     position: static;
     flex-basis: auto;
     max-height: none;
@@ -936,7 +1001,8 @@ nav.tabs button[aria-selected="true"] {
   margin: 0 0 0.5rem;
 }
 
-#plan-details summary {
+#plan-details summary,
+#run-details > summary {
   cursor: pointer;
   color: var(--muted);
 }
@@ -1047,6 +1113,333 @@ form.git-new {
   align-items: center;
   gap: 0.5rem;
   max-width: none;
+}
+
+/* Workbench board on the home page (W1): Workbench left, other buckets beside it. */
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.bucket-col h3 {
+  margin: 0 0 0.75rem;
+}
+
+.bucket-side .bucket-col + .bucket-col {
+  margin-top: 1.5rem;
+}
+
+.card {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 1rem;
+  border-left: 3px solid var(--muted);
+}
+
+.bucket-workbench .card {
+  border-left-color: var(--accent);
+}
+
+.card p,
+.card details {
+  margin: 0;
+}
+
+.card .move {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.card .move button {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.85em;
+}
+
+.note input,
+.note textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.saved {
+  color: var(--muted);
+  animation: saved-fade 2s ease-out forwards;
+}
+
+@keyframes saved-fade {
+  0%, 60% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (max-width: 48rem) {
+  .board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .saved {
+    animation: none;
+  }
+}
+
+/* Squirrel bar and the Parking lot's ideas (W2). */
+.squirrel {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.squirrel-row {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.squirrel-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.parking-ideas {
+  margin: 0 0 1rem;
+  padding-left: 1.25rem;
+}
+
+.parking-ideas li + li {
+  margin-top: 0.35rem;
+}
+
+/* Live check-ins (W3): the badge differs by words as well as colour. */
+.checkin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.checkin {
+  padding: 0.1rem 0.4rem;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.checkin.soon {
+  border-color: var(--text);
+  color: var(--text);
+}
+
+.checkin.overdue {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: bold;
+}
+
+.checkin-days select {
+  padding: 0.25rem 0.5rem;
+}
+
+/* A card's folder line (W4). */
+.folder-health {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.folder-health p {
+  margin: 0;
+}
+
+.git-dirty {
+  color: var(--accent);
+}
+
+.open-in {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.open-in button {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.85em;
+}
+
+/* While a board action is out, the board takes no more input (W3 review):
+   its answer replaces every control, so a queued click or note save would be
+   lost. The controls are also disabled (hx-disabled-elt), which stops the
+   keyboard too. */
+#workbench.htmx-request .board,
+#workbench.htmx-request .swap {
+  pointer-events: none;
+  opacity: 0.7;
+}
+
+/* Discover drawer and scan roots (W5). */
+#discover > summary {
+  cursor: pointer;
+}
+
+#discover > summary h2 {
+  display: inline;
+  margin: 0;
+}
+
+.found {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--bg);
+}
+
+.found-name {
+  display: grid;
+  flex: 1 1 18rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.found select,
+.found button {
+  padding: 0.25rem 0.5rem;
+}
+
+.scan-roots li + li {
+  margin-top: 0.35rem;
+}
+
+/* C1: a run's thread as a chat. */
+.chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bubble {
+  max-width: min(46rem, 90%);
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+
+.bubble.you {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+}
+
+.bubble.agent {
+  align-self: flex-start;
+  border: 1px solid color-mix(in srgb, var(--muted) 45%, transparent);
+  background: var(--bg);
+}
+
+.bubble.failed-turn {
+  border-color: var(--accent);
+}
+
+.bubble .who {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+.bubble .said {
+  white-space: pre-wrap;
+}
+
+.bubble p:last-child,
+.bubble ol:last-child,
+.bubble dl:last-child {
+  margin-bottom: 0;
+}
+
+.chat-summary dt {
+  font-weight: 600;
+}
+
+.chat-summary dd {
+  margin: 0 0 0.5rem;
+}
+
+.chat-output {
+  max-height: 24rem;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  white-space: pre-wrap;
+}
+
+.chat-bar {
+  display: flex;
+  max-width: none;
+  align-items: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border: 1px solid var(--muted);
+  border-radius: calc(var(--radius) * 1.5);
+  background: var(--bg);
+}
+
+.chat-bar:focus-within {
+  border-color: var(--accent);
+}
+
+.chat-bar textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 1.5rem;
+  max-height: 14rem;
+  padding: 0.25rem 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  resize: none;
+}
+
+.chat-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.chat-pictures img {
+  display: block;
+  max-width: min(20rem, 100%);
+  max-height: 20rem;
+  border-radius: var(--radius);
+}
+
+.chat-steps {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.chat-hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.85em;
 }
 
 /* Phones (PA3): one column, content first, the projects list behind the

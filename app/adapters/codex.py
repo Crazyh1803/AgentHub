@@ -21,6 +21,9 @@ class Codex(Adapter):
     # workspace-write lets it edit files inside the project folder, sandboxed.
     # (--full-auto meant the same but was removed from codex-cli by 0.166.)
     run_args = ["exec", "--sandbox", "workspace-write"]
+    # No read_only_args: --sandbox read-only still loads the MCP servers in
+    # ~/.codex/config.toml (and `-c mcp_servers={}` doesn't remove them), so
+    # Codex never writes a plan summary (R5).
     # The trailing "-" tells `codex exec` to read the prompt from stdin; it
     # comes after any --model flag.
     stdin_args = ["-"]

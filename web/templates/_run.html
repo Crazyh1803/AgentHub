@@ -1,5 +1,84 @@
 {# While the run (or its pipeline) is going this section reloads itself every 2 seconds. #}
 <div id="run" {% if run.finished_at is none or pipeline_running %}hx-get="/runs/{{ run.id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {# C1: the thread as a chat, oldest turn first; the record of this run folds below. #}
+  <section class="panel chat">
+    <h2>{{ run.title }}</h2>
+    <p class="muted"><a href="/projects/{{ run.project_uid }}">{{ run.project_name }}</a> · run #{{ run.id }} · {% include "_run_status.html" %}</p>
+    {% if earlier %}<p class="muted"><a href="/runs/{{ earlier }}">Earlier in this conversation</a></p>{% endif %}
+    <ol class="chat-thread">
+      {% for t in turns %}
+      <li class="bubble you">
+        {% if t.answered %}<span class="who">Your answers</span>{% endif %}
+        <div class="said">{{ t.you }}</div>
+      </li>
+      <li class="bubble agent{% if t.failed %} failed-turn{% endif %}">
+        <span class="who">{{ t.run.agent }}{% if t.run.id != run.id %} · <a href="/runs/{{ t.run.id }}">run #{{ t.run.id }}</a>{% endif %}</span>
+        {% if t.working %}
+        <p class="muted">working…</p>
+        {% elif t.questions %}
+        <p>Before it {{ "writes the plan" if is_planner and t.run.id == run.id else "starts" }}, it asks:</p>
+        <ol>{% for question in t.questions %}<li>{{ question }}</li>{% endfor %}</ol>
+        {% if t.run.id == run.id and files_changed %}<p class="failed">It changed files anyway: {{ files_changed|join(", ") }}.</p>{% endif %}
+        {% elif t.summary %}
+        <dl class="chat-summary">
+          {% for name, text in t.summary.items() %}<dt>{{ name }}</dt><dd>{{ text or "nothing said" }}</dd>{% endfor %}
+        </dl>
+        {% else %}
+        {% if t.failed %}<p class="failed">Failed (exit code {{ t.run.exit_code }}).</p>{% endif %}
+        <pre class="chat-output">{{ t.output or "(no output)" }}</pre>
+        {% endif %}
+        {% if t.pictures %}
+        <div class="chat-pictures">
+          {% for rel in t.pictures %}{% set url = "/projects/" ~ run.project_uid ~ "/play/" ~ (rel|urlencode) %}<a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="{{ rel }}" loading="lazy"></a>{% endfor %}
+        </div>
+        {% if is_sketch %}<p><a class="button" href="/projects/{{ run.project_uid }}#sketches">Open in Sketchbook</a> <span class="muted">Again, Change prompt and Send to project are there.</span></p>{% endif %}
+        {% endif %}
+        {% if t.plan_id %}<p><a class="button" href="/projects/{{ run.project_uid }}/plans/{{ t.plan_id }}">Open plan #{{ t.plan_id }}</a></p>{% endif %}
+        {% if t.files and not t.working %}<p class="muted">Changed: {{ t.files|join(", ") }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% if limited %}
+    <div class="limit-retry">
+      <p class="error" role="alert">{{ run.agent }} hit its usage limit, so this task did not run.
+        {% if retried %}It was sent again as <a href="/runs/{{ retried.id }}">run #{{ retried.id }}</a> ({{ retried.agent }}).
+        {% elif not retry_agents %}No other agent is available right now.{% endif %}</p>
+      {% if retry_agents %}
+      <form hx-post="/projects/{{ run.project_uid }}/tasks" hx-target="#retry-result" hx-swap="innerHTML">
+        <input type="hidden" name="title" value="{{ run.title }}">
+        <input type="hidden" name="description" value="{{ run.description }}">
+        <input type="hidden" name="type" value="{{ run.task_type }}">
+        <input type="hidden" name="follows_run_id" value="{{ run.follows_run_id or '' }}">
+        {% for name in retry_agents %}
+        <button type="submit" name="agent" value="{{ name }}">Retry with {{ name }}</button>
+        {% endfor %}
+      </form>
+      <div id="retry-result"></div>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% if answered_by %}
+    <p class="muted">You answered in <a href="/runs/{{ answered_by }}">run #{{ answered_by }}</a>.</p>
+    {% elif next_runs %}
+    <p class="muted">This conversation goes on in {% for next in next_runs %}<a href="/runs/{{ next.id }}">run #{{ next.id }}</a>{{ ", " if not loop.last }}{% endfor %}. A reply here starts another branch.</p>
+    {% endif %}
+    {% if run.finished_at is not none and not pipeline_running and not answered_by and can_reply %}
+    <form class="chat-bar" hx-post="/runs/{{ run.id }}/reply" hx-target="#reply-result" hx-swap="innerHTML"
+      hx-disabled-elt="find button" hx-sync="this:drop">
+      <input type="hidden" name="project" value="{{ run.project_uid }}">
+      <textarea name="message" rows="1" required aria-label="Your reply"
+        placeholder="{{ 'Answer the questions…' if questions else 'Reply to ' ~ run.agent ~ '…' }}"></textarea>
+      <button type="submit">{{ "Answer" if questions else "Send" }}</button>
+    </form>
+    <p class="muted chat-hint">{% if questions %}{{ "The plan is written" if is_planner else "The task runs again" }} with your answers. It won't ask a second time.{% else %}Starts a follow-up with {{ run.agent }}. Enter sends, Shift+Enter starts a new line.{% endif %}</p>
+    <p id="reply-result" class="error" role="alert"></p>
+    {% elif pipeline_running %}
+    <p class="muted">The pipeline is still going: you can reply when it stops.</p>
+    {% endif %}
+  </section>
+
+  <details id="run-details">
+    <summary>Details: {{ "output, " if summary or questions }}diff and the brief</summary>
   <section class="panel">
     <h2>Run #{{ run.id }}: {{ run.title }}</h2>
     <dl>
@@ -11,9 +90,9 @@
       {% elif pipeline_running and run.finished_at is not none %}
       <dt>Next</dt><dd class="muted">the pipeline is starting the next step…</dd>
       {% endif %}
-      <dt>Project</dt><dd><a href="/projects/{{ run.project_id }}">{{ run.project_name }}</a></dd>
+      <dt>Project</dt><dd><a href="/projects/{{ run.project_uid }}">{{ run.project_name }}</a></dd>
       {% if plan_id %}
-      <dt>Plan</dt><dd><a class="button" href="/projects/{{ run.project_id }}/plans/{{ plan_id }}">Open plan #{{ plan_id }}</a> <span class="muted">Check the steps, then approve.</span></dd>
+      <dt>Plan</dt><dd><a class="button" href="/projects/{{ run.project_uid }}/plans/{{ plan_id }}">Open plan #{{ plan_id }}</a> <span class="muted">Check the steps, then approve.</span></dd>
       {% endif %}
       <dt>Status</dt><dd>{% include "_run_status.html" %}</dd>
       {% if is_tool %}
@@ -31,36 +110,19 @@
       <dt>Files changed</dt><dd>{% for path in files_changed %}<code>{{ path }}</code>{{ ", " if not loop.last }}{% else %}none{% endfor %}</dd>
       {% endif %}
     </dl>
-    {% if limited %}
-    <div class="limit-retry">
-      <p class="error" role="alert">{{ run.agent }} hit its usage limit, so this task did not run.
-        {% if retried %}It was sent again as <a href="/runs/{{ retried.id }}">run #{{ retried.id }}</a> ({{ retried.agent }}).
-        {% elif not retry_agents %}No other agent is available right now.{% endif %}</p>
-      {% if retry_agents %}
-      <form hx-post="/projects/{{ run.project_id }}/tasks" hx-target="#retry-result" hx-swap="innerHTML">
-        <input type="hidden" name="title" value="{{ run.title }}">
-        <input type="hidden" name="description" value="{{ run.description }}">
-        <input type="hidden" name="type" value="{{ run.task_type }}">
-        <input type="hidden" name="follows_run_id" value="{{ run.follows_run_id or '' }}">
-        {% for name in retry_agents %}
-        <button type="submit" name="agent" value="{{ name }}">Retry with {{ name }}</button>
-        {% endfor %}
-      </form>
-      <div id="retry-result"></div>
-      {% endif %}
-    </div>
-    {% endif %}
     {% if run.finished_at is not none %}
-    <p><a class="button" href="/projects/{{ run.project_id }}?follow={{ run.id }}#task">Follow up</a>
+    <p><a class="button" href="/projects/{{ run.project_uid }}?follow={{ run.id }}#task">Follow up</a>
       <span class="muted">Refine this result in a new task that carries this thread.</span></p>
     {% endif %}
   </section>
 
   {% if run.finished_at is not none %}
+  {% if summary or questions %}{# otherwise the output is already in the chat #}
   <section class="panel">
     <h2>Output</h2>
     <pre class="block">{{ run.stdout or "(no output)" }}</pre>
   </section>
+  {% endif %}
   {% if run.diff %}
   <section class="panel">
     <h2>Diff</h2>
@@ -79,4 +141,5 @@
     <h2>{{ "Parameters" if is_tool else "Brief sent" }}</h2>
     <pre class="block">{{ brief or "(not written yet)" }}</pre>
   </section>
+  </details>
 </div>

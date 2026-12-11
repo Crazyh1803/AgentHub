@@ -69,7 +69,8 @@ def _find(folder: Path, gradle_dir: str = "android") -> _Match | None:
         return _Match(version, text, flutter.span("code"), flutter.span("name"))
 
     base = gradle_dir.replace("\\", "/").strip("/") or "android"
-    for file in (f"{base}/app/build.gradle", f"{base}/app/build.gradle.kts"):
+    prefix = "" if base == "." else f"{base}/"      # "." : a Gradle project at the top
+    for file in (f"{prefix}app/build.gradle", f"{prefix}app/build.gradle.kts"):
         text = _read_text(folder, file)
         fields = {}
         for field in _GRADLE_FIELD.finditer(text):

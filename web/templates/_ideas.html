@@ -2,7 +2,7 @@
 <section id="new-idea" class="panel">
   <h2>New idea</h2>
   <p class="muted">Qwen answers on this computer, so spitballing costs no tokens{% if not qwen_up %} (Ollama isn't running right now: start it, or use Give to agent){% endif %}. Give to agent sends it to an agent through the router and uses tokens.</p>
-  <form hx-post="/projects/{{ project.id }}/tasks" hx-target="#new-idea" hx-swap="outerHTML">
+  <form hx-post="/projects/{{ project.uid }}/tasks" hx-target="#new-idea" hx-swap="outerHTML">
     <input type="hidden" name="type" value="docs">
     <input type="hidden" name="error_slot" value="idea-error-new">
     <p class="error" role="alert" id="idea-error-new"></p>
@@ -40,6 +40,7 @@
     <p>Became a project:
       {% if made[1] %}<a href="/projects/{{ made[1] }}">{{ made[0] }}</a>{% else %}{{ made[0] }} <span class="muted">(no longer in the hub)</span>{% endif %}</p>
     {% endif %}
+    {% if thread.runs|length == 1 and last.agent == "note" and last.description %}<div class="idea-reply mine">{{ last.description }}</div>{% endif %}
     {% if last.stdout %}<div class="idea-reply">{{ last.stdout }}</div>{% endif %}
     {% if thread.runs|length > 1 %}
     <details>
@@ -52,7 +53,7 @@
     </details>
     {% endif %}
     {% if last.finished_at is not none %}
-    <form hx-post="/projects/{{ project.id }}/tasks" hx-target="#idea-{{ thread.root }}" hx-swap="outerHTML">
+    <form hx-post="/projects/{{ project.uid }}/tasks" hx-target="#idea-{{ thread.root }}" hx-swap="outerHTML">
       <input type="hidden" name="type" value="docs">
       <input type="hidden" name="title" value="Follow-up: {{ thread.title }}">
       <input type="hidden" name="follows_run_id" value="{{ last.id }}">
@@ -66,7 +67,7 @@
         <button type="submit" name="agent" value="ollama" hx-disabled-elt="this">Reply</button>
         <button type="submit" name="agent" value="auto" class="quiet" hx-disabled-elt="this" title="Uses tokens">Give to agent</button>
         {% if not made %}
-        <button type="button" class="quiet" hx-get="/projects/{{ project.id }}/ideas/{{ thread.root }}/promote"
+        <button type="button" class="quiet" hx-get="/projects/{{ project.uid }}/ideas/{{ thread.root }}/promote"
                 hx-target="#promote-{{ thread.root }}" hx-swap="innerHTML">Make this a project</button>
         {% endif %}
       </div>

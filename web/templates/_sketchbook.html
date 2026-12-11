@@ -7,23 +7,26 @@
   <div class="sketch-grid">
     {% for sketch in sketches %}
     <figure class="sketch">
-      <a href="/projects/{{ project.id }}/play/{{ sketch.image }}" target="_blank" rel="noopener">
-        <img src="/projects/{{ project.id }}/play/{{ sketch.image }}" alt="{{ sketch.prompt }}" loading="lazy">
+      <a href="/projects/{{ project.uid }}/play/{{ sketch.image|urlencode }}" target="_blank" rel="noopener">
+        <img src="/projects/{{ project.uid }}/play/{{ sketch.image|urlencode }}" alt="{{ sketch.prompt }}" loading="lazy">
       </a>
       <figcaption>
         <p>{{ sketch.prompt }}</p>
         <p class="muted">seed {{ sketch.seed }}{% if sketch.workflow %} · {{ sketch.workflow }}{% endif %}</p>
-        <form class="actions" hx-post="/projects/{{ project.id }}/sketches/again" hx-target="#sketch-form" hx-swap="outerHTML show:top">
+        <form class="actions" hx-post="/projects/{{ project.uid }}/sketches/again" hx-target="#sketch-form" hx-swap="outerHTML show:top">
           <input type="hidden" name="image" value="{{ sketch.image }}">
           <button type="submit" hx-disabled-elt="this" title="The same prompt with a new seed">Again</button>
-          <button type="button" class="quiet" hx-get="/projects/{{ project.id }}/sketches/edit"
+          <button type="button" class="quiet" hx-get="/projects/{{ project.uid }}/sketches/edit"
                   hx-vals='{"image": "{{ sketch.image }}"}' hx-target="#sketch-form" hx-swap="outerHTML show:top">Change prompt</button>
+          <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/sketches/delete"
+                  hx-vals='{{ {"image": sketch.image}|tojson }}' hx-disabled-elt="this"
+                  hx-confirm="Delete this picture for good? Its settings file goes too once no other picture uses it.">Delete</button>
         </form>
         {% if send_targets %}
-        <form class="actions" hx-post="/projects/{{ project.id }}/sketches/send" hx-target="next .sent">
+        <form class="actions" hx-post="/projects/{{ project.uid }}/sketches/send" hx-target="next .sent">
           <input type="hidden" name="image" value="{{ sketch.image }}">
           <select name="target" aria-label="Project">
-            {% for row in send_targets %}<option value="{{ row.id }}">{{ row.name }}</option>{% endfor %}
+            {% for row in send_targets %}<option value="{{ row.uid }}">{{ row.name }}</option>{% endfor %}
           </select>
           <button type="submit" class="quiet" hx-disabled-elt="this">Send to project</button>
         </form>
