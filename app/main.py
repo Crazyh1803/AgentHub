@@ -63,6 +63,7 @@ from app.projects import (
 from app.router import AUTO, load_routing, pick_agent, pick_tool
 from app.runs import (
     QUESTIONS,
+    add_note,
     answering_run,
     any_run_in_progress,
     create_task,
@@ -2893,8 +2894,7 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
     except OSError:
         brief = ""
     is_tool = _is_tool(run)
-    failed = run["finished_at"] is not None and run["exit_code"] != 0
-    fix_why_not = _fix_why_not(run, is_tool) if failed and is_tool else None
+    fix_why_not = _fix_why_not(run, is_tool)
     style = reports.load(REPORTS_FILE).style
     summary = questions = None      # R2, R3: only an agent's finished run
     if run["finished_at"] is not None and not is_tool:
@@ -2933,7 +2933,8 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
         "is_sketch": run["project_path"] is not None and _is_sketch(run),
         # M1: a failed tool run can go to an agent, then run again.
         "fix_why_not": fix_why_not,
-        "can_fix": failed and fix_why_not is None,
+        "can_fix": fix_why_not is None,
+        "failed_tool": is_tool and run["finished_at"] is not None and run["exit_code"] != 0,
     }
 
 
@@ -3061,6 +3062,8 @@ def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str 
         with closing(connect(settings.db_path)) as conn:
             row = _project_or_404(conn, run["project_id"])
         params = _previous_params(row, run)
+        if not run["brief_path"] or not (Path(row["path"]) / run["brief_path"]).is_file():
+            return None, "This run's parameters can't be read (runs/<id>-brief.md), so it can't be run again the same way."
         form = task_form(fixretry.fix_title(run["title"]),
                          fixretry.fix_description(run["agent"], params, run["exit_code"], run["stdout"], run["stderr"]),
                          "code", AUTO, "", str(run_id))
@@ -3071,12 +3074,15 @@ def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str 
             with closing(connect(settings.db_path)) as conn:
                 done = get_run(conn, fix_id)
                 current = get_project(conn, row["id"])
-            if not fixretry.should_retry(done) or current is None or current["uid"] != row["uid"]:
+            if not fixretry.should_retry(done) or fixretry.signs(tool, params):
+                return
+            if current is None or current["uid"] != row["uid"]:
                 return
             again = task_form(fixretry.retry_title(title), params, task_type, tool, "", str(fix_id))
             new_id, plan = _start_task(_Now(), current, again)
-            if new_id is None:
-                print(f"Agent Hub: Fix and retry could not run {tool} again: {plan['error']}", file=sys.stderr)
+            if new_id is None:      # shown on the fix's page, not lost in the console
+                with closing(connect(settings.db_path)) as conn:
+                    add_note(conn, fix_id, f"Fix and retry: {tool} was not run again: {plan['error']}")
 
         new_id, plan = _start_task(_Then(background, retry), row, form)
         return new_id, plan["error"]

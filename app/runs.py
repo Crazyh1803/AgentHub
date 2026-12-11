@@ -170,6 +170,13 @@ def fail_run(conn: sqlite3.Connection, run_id: int, reason: str) -> None:
     _announce(conn, run_id, None)
 
 
+def add_note(conn: sqlite3.Connection, run_id: int, note: str) -> None:
+    """Add a line to a finished run's stderr, shown on its page."""
+    conn.execute("UPDATE runs SET stderr = TRIM(COALESCE(stderr, '') || char(10) || ?) WHERE id = ?",
+                 (note, run_id))
+    conn.commit()
+
+
 def fail_unfinished_runs(conn: sqlite3.Connection) -> int:
     """At startup: a run with no end time was cut off when the hub stopped."""
     cursor = conn.execute(

@@ -57,7 +57,7 @@
       {% endif %}
     </div>
     {% endif %}
-    {% if can_fix and not next_runs %}
+    {% if failed_tool and can_fix and not next_runs %}
     <form class="fix-retry" hx-post="/runs/{{ run.id }}/fix" hx-target="#fix-result" hx-swap="innerHTML"
       hx-disabled-elt="find button" hx-sync="this:drop">
       <input type="hidden" name="project" value="{{ run.project_uid }}">
@@ -65,7 +65,7 @@
       <span class="muted">An agent reads the log and fixes the project (uses tokens), then the hub runs {{ run.agent }} again with the same parameters.</span>
     </form>
     <p id="fix-result" class="error" role="alert"></p>
-    {% elif fix_why_not and not next_runs %}
+    {% elif failed_tool and fix_why_not and not next_runs %}
     <p class="muted">{{ fix_why_not }}</p>
     {% endif %}
     {% if answered_by %}

@@ -145,3 +145,80 @@ def test_the_cap_stops_after_two_fixes(broken, monkeypatch):
     assert row(5)["title"] == "Retry: Render" and row(5)["exit_code"] == 1
     assert "2 fixes already" in fix(broken, 5).text
     assert "2 fixes already" in broken.get("/runs/5").text
+
+
+# --- review round 1 -----------------------------------------------------------------
+
+def test_signed_bundles_wait_for_dan():
+    assert fixretry.signs("android_build", "kind=aab\ndir=android")
+    assert not fixretry.signs("android_build", "kind=debug")
+    assert not fixretry.signs("windows_build", "kind=aab")
+    assert "Dan checks your change" in fixretry.fix_description("android_build", "kind=aab", 1, "", "")
+
+
+def test_only_a_failed_tool_run_can_be_fixed(broken, monkeypatch):
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
+    broken.post("/projects/1/tasks", data={"title": "Render", "description": "width=40",
+                                           "type": "other", "agent": "faketool"})
+    assert row(2)["exit_code"] == 0
+    assert "worked" in fix(broken, 2).text and row(3) is None
+    assert 'hx-post="/runs/2/fix"' not in broken.get("/runs/2").text
+    assert "nothing to fix" not in broken.get("/runs/2").text       # no reason shown on a good run
+
+
+def test_a_failed_agent_run_shows_no_fix_button_and_is_refused(broken, monkeypatch):
+    class Failing(FixingAgent):
+        def run(self, brief, workdir):
+            result = super().run(brief, workdir)
+            result.exit_code = 1
+            return result
+    monkeypatch.setattr(main, "adapters", {"claude_code": Failing(fix=False)})
+    broken.post("/projects/1/tasks", data={"title": "Think", "description": "x", "type": "code",
+                                           "agent": "claude_code"})
+    assert row(2)["exit_code"] == 1
+    assert 'hx-post="/runs/2/fix"' not in broken.get("/runs/2").text
+    assert "Only a hub tool run" in fix(broken, 2).text and row(3) is None
+
+
+def test_a_run_whose_parameters_are_gone_is_refused(broken, monkeypatch, settings):  # noqa: F811
+    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    next(settings.projects_root.glob("*/runs/1-brief.md")).unlink()
+    assert "parameters can&#x27;t be read" in fix(broken, 1).text and row(2) is None
+
+
+def test_a_signed_bundle_is_fixed_but_not_run_again(broken, monkeypatch):
+    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    monkeypatch.setattr(fixretry, "signs", lambda tool, params: True)
+    fix(broken, 1)
+    assert row(2)["title"] == "Fix: Render" and row(3) is None
+
+
+def test_a_retry_that_cannot_start_says_why_on_the_fix(broken, monkeypatch):
+    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    monkeypatch.setattr(main, "_start_task", _refuse_second(main._start_task))
+    fix(broken, 1)
+    assert row(3) is None
+    assert "faketool was not run again: tool is gone" in row(2)["stderr"]
+    assert "was not run again" in broken.get("/runs/2").text
+
+
+def _refuse_second(real):
+    calls = []
+
+    def start(background, project, form, *args, **kwargs):
+        calls.append(form["title"])
+        if len(calls) > 1:
+            return None, {"error": "tool is gone"}
+        return real(background, project, form, *args, **kwargs)
+    return start
+
+
+def test_a_run_with_no_parameters_can_still_be_fixed(client, fake_tool, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(main, "tools", {"faketool": NeedsFixTool()})
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": False})
+    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    client.post("/projects/1/tasks", data={"title": "Render", "description": "", "type": "other",
+                                           "agent": "faketool"})
+    assert row(1)["exit_code"] == 1
+    fix(client, 1)
+    assert row(3)["title"] == "Retry: Render" and row(3)["exit_code"] == 0

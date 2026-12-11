@@ -38,6 +38,13 @@ def attempts(chain: list[dict]) -> int:
     return count
 
 
+def signs(tool: str, params: str) -> bool:
+    """A run that loads signing passwords (a signed Android bundle): after a
+    fix, Dan checks the change before it runs again, never the hub on its own."""
+    values = dict(line.split("=", 1) for line in params.splitlines() if "=" in line)
+    return tool == "android_build" and values.get("kind", "").strip() == "aab"
+
+
 def why_not(run, is_tool: bool, chain: list[dict], max_attempts: int = MAX_ATTEMPTS) -> str | None:
     """Why this run can't be fixed and retried, or None if it can."""
     if not is_tool:
@@ -74,12 +81,14 @@ def retry_title(run_title: str) -> str:
 def fix_description(tool: str, params: str, exit_code, stdout: str | None, stderr: str | None) -> str:
     """The fix task's request to the agent."""
     shown = params.strip() or "(none)"
+    then = (f"this build signs, so Dan checks your change and then runs `{tool}` again."
+            if signs(tool, params) else
+            f"when you finish, the hub runs `{tool}` again with the same parameters.")
     return (
         f"The hub's `{tool}` tool failed on this project (exit code {exit_code}).\n\n"
         f"Parameters it ran with:\n```\n{shown}\n```\n\n"
         "Find the cause in the log below and fix it in the project with the smallest "
-        "change that works. Don't run the build or the tool yourself: when you finish, "
-        f"the hub runs `{tool}` again with the same parameters.\n\n"
+        f"change that works. Don't run the build or the tool yourself: {then}\n\n"
         "If the cause is outside the project (a missing SDK or program, a setting on "
         "this computer, or a bug in the hub's own tool), change nothing and say what "
         "is wrong and what Dan should do.\n\n"

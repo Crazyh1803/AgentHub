@@ -1267,14 +1267,22 @@ concepts: a Fix and a Retry are ordinary tasks and runs in the same thread.
   the run already has a follow-up. Refused, with the reason shown instead: a
   hub error (exit 125: the hub's fault, not the project's), or
   `MAX_ATTEMPTS` (2) fixes already in this run's chain (counted back through
-  Fix/Retry runs to the first plain run).
+  Fix/Retry runs to the first plain run, by title), or a run whose brief file
+  (its parameters) is gone. The route refuses whatever the page wouldn't offer:
+  a run that worked, is still going, or was an agent's.
 - **Fix:** an agent task (`code`, routed `auto`) following the failed run,
   with `no_ask` so it never stops to ask first. It runs through `_Then`, an
   `add_task()` wrapper that calls back with the run id when the job ends.
 - **Retry:** if the fix exited 0 and changed files (`should_retry()`), the
   same tool runs with the failed run's parameters (its brief file), following
   the fix, on the same background thread (`_Now`). Otherwise the thread stops
-  at the fix, whose output says why.
+  at the fix, whose output says why. If the retry can't start (the project
+  busy, the tool gone), `runs.add_note()` puts the reason in the fix run's
+  stderr, on its page.
+- **Signed builds** (`signs()`: `android_build kind=aab`) are fixed but never
+  rerun by the hub: the retry would run agent-changed Gradle code with the
+  keystore passwords loaded. The request tells the agent Dan checks the change
+  and runs it again.
 - Not yet: starting on its own after a failure (M2), plans (M2).
 
 ## Pipeline *(added, v0.3 step 5)*
