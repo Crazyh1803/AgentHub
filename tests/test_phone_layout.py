@@ -16,6 +16,17 @@ def test_the_manifest_is_served_as_a_manifest(client):
     assert manifest["start_url"] == "/" and manifest["display"] == "standalone"
 
 
+def test_every_icon_the_hub_names_is_served(client):
+    manifest = client.get("/manifest.webmanifest").json()
+    page = client.get("/").text
+    sources = [icon["src"] for icon in manifest["icons"]]
+    sources += ["/static/icons/favicon-32.png", "/static/icons/apple-touch-icon.png"]
+    assert any(icon.get("purpose") == "maskable" for icon in manifest["icons"])
+    for src in sources:
+        assert client.get(src).headers["content-type"] == "image/png", src
+    assert 'href="/static/icons/favicon-32.png"' in page
+
+
 def test_the_phone_css_has_no_raw_colours(client):
     css = client.get("/static/base.css").text
     phone = css[css.index("/* Phones (PA3)"):]
