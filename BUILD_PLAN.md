@@ -692,6 +692,31 @@ from the hub yet), then L3-L6.
 
 - Later items from the spec: local AI installer wizard, MCP server,
   theme sharing
+- **To try (Dan, 2026-12-10): Sculta** (formerly Forma,
+  github.com/wrong-nebula/sculta), a free, GPL-3.0 headless 3D modeller
+  for agents (`npm install sculta-3d`; CLI and MCP; exports GLB, OBJ, STL,
+  3MF, STEP). Use it *alongside* Blender, not instead: Sculta for
+  exact-shape parts (route b), Blender for textures, remesh/bake, LODs,
+  sprites and rigging. Its own benchmark claims ~80x faster start-up,
+  ~3.5x fewer tokens and Haiku 6/6 on 6 tasks (after its v0.2 fixes), all
+  self-reported. No image textures or rigging; still young (v0.4.6).
+  - Trial 2026-12-10 (Haiku 5.5, 5 runs per arm, one exact-size crate:
+    open top, bevels, two handle slots; scored by the same Blender
+    import check): Sculta 5/5 pass vs Blender-only 3/5 (both Blender
+    misses were built 1000x too big, mm used as metres, and the model
+    called them done). Sculta ~1.9x fewer output tokens (3.5k vs 6.7k),
+    ~0.65x the cost, ~40 s vs ~67 s model time; tool run ~0.1 s vs
+    ~2.5 s. Neither was reliably right first try: every Sculta run hit
+    the same bevel-then-shell error and fixed it from Sculta's message.
+    Its GLBs import into Blender cleanly. Verdict: worth adding for
+    exact-size hard-surface parts, Blender for the rest. Small sample,
+    one part type that suits Sculta
+  - [x] Integrated 2026-12-10 (Dan: "let's start getting this integrated"),
+    steps SC1-SC5 in `.ai/plans/sculta-tool.md`: the `sculta` tool
+    (`app/tools/sculta.py`), offered in game and 3d-print projects with a
+    planner recipe, and Sculta's own guide in the brief of an agent that
+    writes a `.sculta` script. SC6 (install from the Tools panel) waits
+    for Dan
 - **Last, before going public:** Grok adapter (xAI API, paid per token).
   Only once Dan decides to spend on it; the browser fallback in the spec
   stays out (official APIs and CLIs only, rule 7).

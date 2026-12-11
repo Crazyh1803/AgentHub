@@ -110,6 +110,7 @@ agent-hub/
       __init__.py    # finds every Tool subclass here; reads can_drive
       base.py        # the Tool interface + name=value parameter parsing
       openscad.py    # (v0.3 step 3) scad/*.scad -> stl/<name>.stl + .png
+      sculta.py      # (2026-12-10, SC2) sculta/*.sculta -> exact-size GLB/STL + preview PNG
       stl_preview.py # (v0.3 step 3) draws a PNG from an STL, no GPU; not a Tool
       creality_print.py # (v0.3 step 4) slicer: stl/*.stl -> gcode/<name>.gcode
       blender.py     # (v0.3 step 7) .blend -> scene info, preview PNG, GLB
@@ -444,6 +445,12 @@ The brief is plain markdown, under a size budget set per agent:
    to do the checks that apply and say in its report which it did and which it
    couldn't. Agent tasks and agent plan steps get it; Qwen steps don't (they
    only write text). Left out when the type has no checklist.
+   *(added, SC4)* 4a. Tool guides, before the checklist: for each of the
+   project type's tools that the task names as a word (`sculta`,
+   `sculta/part.sculta`) and that has a guide (`Tool.guide()`), how to write
+   its input. `app.tools.tool_guides()` picks them; agent tasks and agent
+   plan steps get them, Qwen doesn't. Over budget, the largest guide is left
+   out last of all (after decisions), with a line saying so.
 5. Output rules: what to change, what not to touch, how to report back
 
 The agent can still explore, but it starts already knowing the project.
@@ -972,6 +979,61 @@ taking the one-heavy-job lock. Their Blender halves live in
   (concept image → model3d → mesh_finish, then sprites) when those tools
   are there, and `planner.yaml` has rules for 3D models, directional
   sprites and placeholder models.
+
+### Exact-size parts with Sculta *(2026-12-10, SC2; plan `.ai/plans/sculta-tool.md`)*
+
+`app/tools/sculta.py` runs Sculta (npm `sculta-3d`, pinned 0.4.6; Node and
+a WASM engine with no imports, no GPU) on each `sculta/<name>.sculta`, or
+the one named by `file=`: `sculta eval --strict --out ... --render ...`.
+
+- **Launch:** the hub runs `node <package>/bin/sculta.mjs`, never npm's
+  `sculta.cmd` shim. Windows hands a `.cmd` file to cmd.exe, which would
+  read `&` or `^` in a project's file names as commands (review of PR 15).
+  The package is found from the `sculta` launcher on PATH (or the
+  `executable` in capabilities.yaml); missing Sculta or Node is exit 127
+  with the npm command to install it.
+
+- **Outputs:** `format=glb` (default) or `obj` to `assets/models/`, preview
+  in `assets/previews/` (where `blender_make` writes, so `mesh_finish` and
+  `sprites` take it next); `stl`, `3mf` or `step` to `stl/`, preview beside
+  it (the openscad layout the slicer reads). `unit=` and `scene=true` pass
+  through. STL has no unit and slicers read millimetres, so an STL run
+  whose scripts aren't all in mm (Sculta's result line lacks `unit=mm`;
+  its default is metres) fails; `3mf` and `step` carry their unit.
+- **Staged outputs (review round 3):** every run writes its meshes and
+  previews into a folder of its own (`.sculta-run-<random>/`, from
+  `tempfile.mkdtemp`) and moves them into place (`os.replace`) only when
+  every script succeeded and, for STL, all are in mm. A failed run saves
+  nothing, so the project's earlier files stay as they were and no
+  half-made or wrong-size file reaches the slicer or Blender. The log ends
+  with the paths saved.
+- **Overrides:** every other `name=value` (a number or `"text"`) replaces
+  the script's own top-level `name = <number>` line, or is added at the
+  top, like openscad's `-D`. Statements are found by `statements()`, which
+  splits at newlines and `;` outside brackets, strings and comments, so an
+  indented or `a; width = 40` assignment counts and a keyword argument on
+  its own line inside a call doesn't. A name the script computes (`width =
+  2 * depth`) or sets more than once is refused as bad input, since the
+  script's own statements would undo or split the override. A script that
+  isn't UTF-8 is bad input too. The edited copy goes in the run's own
+  folder (above); the project's script is never changed. A failure while
+  preparing a run (disk, permissions) is a failed run, exit 1.
+- **Failures:** a script error (exit 1) or a solid that isn't watertight
+  (exit 3, from `--strict`) fails the run with Sculta's own message. The log
+  keeps Sculta's one line per part (size, watertight, genus, volume).
+- No heavy-job lock: a run takes milliseconds and ~10 MB. Agents may drive
+  it over MCP (`can_drive`): unlike `blender_script` it can't run other code.
+- **Where it's offered (SC3):** the `game` and `3d-print` types list it.
+  When it's a worker, `planner_brief()` adds the exact-size recipe: an agent
+  step writes `sculta/<part>.sculta`, a `sculta` step builds it, then
+  `sprites` for a 2D game (never `mesh_finish`, whose remesh rounds exact
+  edges). It has no `planner.yaml` capability or keyword rule: those hand a
+  step straight to a tool, and `sculta` needs the agent's script first.
+- **Guide (SC4):** `Sculta.guide()` reads `SKILL.md` (the language, recipes
+  and pitfalls, ~13 KB) from the installed npm package, found next to the
+  `sculta` launcher, so it matches the installed version. It is GPL-3.0, so
+  the hub reads it in place and the repo never holds a copy. The packer adds
+  it to an agent's brief when the task names `sculta` (see Context packer).
 
 ### Speed/quality setting *(v0.4 step 6b)*
 
