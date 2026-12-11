@@ -221,25 +221,32 @@ def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> None:
             usage.note = ("Claude Code's status line sent no rate_limits (it sent: "
                           f"{', '.join(map(str, data['fields']))}).")
         return
-    found = False
+    found, stale = False, []
     for slot, name in STATUSLINE_WINDOWS:
         reading = limits.get(slot)
         percent = reading.get("used_percentage") if isinstance(reading, dict) else None
         if not isinstance(percent, (int, float)) or isinstance(percent, bool):
             continue
-        window = next(w for w in usage.windows if w.name == name)
         resets_at = _reset_time(reading.get("resets_at"))
+        if resets_at is not None and resets_at <= now:
+            # The window reset after this reading, and nothing has said how much
+            # was used since: unknown (or the estimate), never a healthy 0%.
+            stale.append(name)
+            continue
+        window = next(w for w in usage.windows if w.name == name)
         window.resets_at = _iso(resets_at)
         window.limit_estimate = None
-        if resets_at is not None and resets_at <= now:
-            window.pct_used = 0.0       # the window has reset since this reading
-        else:
-            window.pct_used = min(max(float(percent) / 100, 0.0), 1.0)
+        window.pct_used = min(max(float(percent) / 100, 0.0), 1.0)
         found = True
     if found:
         usage.confidence = "measured"
         usage.note = (f"Quota as of {data.get('saved_at')}, from the Claude Code status line; "
                       "it updates while an interactive Claude Code session is open.")
+    if stale:
+        usage.note = (f"{' and '.join(stale)}: the status-line reading from {data.get('saved_at')} "
+                      "is out of date (that window has reset since), so it isn't used. It updates "
+                      "while `claude` is open in a terminal; the desktop app and `claude -p` don't run "
+                      "the status line." + (" " + usage.note if found else ""))
 
 
 # ---------------------------------------------------------------- Codex

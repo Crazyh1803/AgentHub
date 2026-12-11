@@ -2774,9 +2774,11 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   and the blob's top-level field names to a snapshot file, atomically, and
   prints `5h N% | 7d N%`. It never raises, so it can't break the status line.
 - The `claude_logs` reader reads that file when `usage.snapshot` is set.
-  Each window it covers takes the measured percent and reset time (a passed
-  reset reads as 0%) and replaces the `limits` estimate; confidence becomes
-  `measured`. Tokens still come from the logs. A missing or unreadable
+  Each window it covers takes the measured percent and reset time and
+  replaces the `limits` estimate; confidence becomes `measured`. *(Dan
+  2026-12-11)* A window whose reset has passed is out of date, not 0%: it is
+  skipped (unknown, or the estimate if `limits` has one) and the note says the
+  reading is old and what refreshes it, so routing never trusts it. Tokens still come from the logs. A missing or unreadable
   snapshot leaves the log-based reading as it was.
 - The snapshot only updates while an interactive Claude Code session is
   open (`claude -p` runs don't drive the status line), so the note gives its

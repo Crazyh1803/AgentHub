@@ -163,12 +163,27 @@ def test_claude_status_line_snapshot_gives_measured_quota(tmp_path):
     assert "status line" in usage.note
 
 
-def test_claude_snapshot_window_that_has_reset_reads_as_empty(tmp_path):
-    caps = snapshot_config(tmp_path, {"rate_limits": {
+def test_claude_snapshot_window_that_has_reset_is_unknown_not_empty(tmp_path):
+    caps = snapshot_config(tmp_path, {"saved_at": "2026-11-20T06:12:01+00:00", "rate_limits": {
         "five_hour": {"used_percentage": 95, "resets_at": int((NOW - timedelta(minutes=1)).timestamp())}}})
     usage = read_usage(caps, NOW)["claude_code"]
-    assert usage.windows[0].pct_used == 0.0 and usage.windows[1].pct_used is None
-    assert not usage.near_limit
+    assert usage.windows[0].pct_used is None and usage.windows[1].pct_used is None
+    assert usage.windows[0].resets_at is None
+    assert usage.confidence == "unknown" and usage.tightest is None      # routing sees no percent
+    assert "5h: the status-line reading from 2026-11-20T06:12:01+00:00 is out of date" in usage.note
+
+
+def test_a_stale_snapshot_window_keeps_the_estimate_and_a_fresh_one_is_measured(tmp_path):
+    past, future = NOW - timedelta(days=1), NOW + timedelta(days=3)
+    caps = snapshot_config(tmp_path, {"saved_at": "x", "rate_limits": {
+        "five_hour": {"used_percentage": 1, "resets_at": int(past.timestamp())},
+        "seven_day": {"used_percentage": 40, "resets_at": int(future.timestamp())}}},
+        claude_limits="    limits:\n      5h: 1000\n")
+    usage = read_usage(caps, NOW)["claude_code"]
+    five, week = usage.windows
+    assert five.limit_estimate == 1000 and five.pct_used == min(five.tokens_used / 1000, 1.0)
+    assert week.pct_used == 0.4 and usage.confidence == "measured"
+    assert usage.note.startswith("5h: the status-line reading") and "Quota as of x" in usage.note
 
 
 def test_claude_missing_or_odd_snapshot_falls_back_to_logs(tmp_path):
