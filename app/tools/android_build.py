@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -50,6 +51,86 @@ SYMLINK_HINT = ("Flutter needs Windows Developer Mode to build apps with plugins
                 "Settings > System > For developers > Developer Mode, then build again.")
 
 
+# T1 (Dan 2026-12-10): a Gradle project made without its wrapper gets the standard
+# one from here, free, with no agent. The version is android_build's gradle_version.
+WRAPPER_TEMPLATE = Path(__file__).parent / "templates" / "gradle-wrapper"
+WRAPPER_PROPERTIES = "gradle/wrapper/gradle-wrapper.properties"
+GRADLE_VERSION = "9.6.0"          # for Android Gradle plugin 9
+GRADLE_FOR_AGP8 = "8.14.3"        # Gradle 9.6 breaks some plugin 8.x builds
+_AGP = re.compile(r"""^\s*agp\s*=\s*["'](\d+)\.|com\.android\.application["']\)?\s+version\s+["'](\d+)\.""", re.M)
+
+
+def gradle_for(base: Path, default: str = GRADLE_VERSION) -> str:
+    """The Gradle version for the Android plugin the project at base declares
+    (version catalog `agp = "x"` or `id 'com.android.application' version 'x'`):
+    plugin 8 or older gets GRADLE_FOR_AGP8, else `default`."""
+    for rel in ("gradle/libs.versions.toml", "build.gradle", "build.gradle.kts",
+                "settings.gradle", "settings.gradle.kts"):
+        try:
+            found = _AGP.search((base / rel).read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        if found:
+            return GRADLE_FOR_AGP8 if int(found.group(1) or found.group(2)) < 9 else default
+    return default
+_GRADLE_VERSION = re.compile(r"\d+\.\d+(\.\d+)?(-rc-\d+)?")
+
+
+def add_wrapper(project: Path, gradle_dir: str, version: str = GRADLE_VERSION) -> list[str]:
+    """Put the standard Gradle wrapper in project/gradle_dir ("android" or "."),
+    for Gradle `version`. Never writes over a file, never through a link
+    (symlink or junction), never outside the project. The launchers go last,
+    so a wrapper cut short has no launcher and the menu still offers it.
+    Returns the paths written, relative to the project."""
+    if not _GRADLE_VERSION.fullmatch(version):
+        raise ParamError(f"gradle_version {version!r} is not a Gradle version like 9.6.0")
+    root = project.resolve()
+    base = project / gradle_dir
+    if ".." in Path(gradle_dir).parts or not base.resolve().is_relative_to(root) or not base.is_dir():
+        raise ParamError(f"dir={gradle_dir} must be a folder inside the project")
+    written = []
+    for rel in (WRAPPER_PROPERTIES, "gradle/wrapper/gradle-wrapper.jar", "gradlew", "gradlew.bat"):
+        target = base / rel
+        for step in [base, *(base / part for part in _prefixes(rel))]:
+            if _linked(step):
+                raise ParamError(f"{step.relative_to(project).as_posix()} is a link; not added")
+        if target.is_file():
+            continue                          # a file of the project's own: kept
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if _linked(target.parent):
+            raise ParamError(f"{target.parent.relative_to(project).as_posix()} is a link; not added")
+        if rel == WRAPPER_PROPERTIES:
+            data = (WRAPPER_TEMPLATE / (rel + ".template")).read_text(encoding="utf-8")
+            data = data.replace("{version}", version).encode("utf-8")
+        else:
+            data = (WRAPPER_TEMPLATE / rel).read_bytes()
+        # Staged under a unique name, then linked in: a cut-short copy never
+        # sits at the real name, and the link never replaces a file.
+        fd, staged = tempfile.mkstemp(dir=target.parent, prefix=".hub-", suffix=".part")
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+            if rel == "gradlew":
+                os.chmod(staged, 0o755)       # run directly off Windows
+            os.link(staged, target)
+        except FileExistsError:
+            raise ParamError(f"{target.relative_to(project).as_posix()} is in the way; not added") from None
+        finally:
+            Path(staged).unlink(missing_ok=True)
+        written.append(target.relative_to(root).as_posix())
+    return written
+
+
+def _prefixes(rel: str) -> list[str]:
+    """Every path on the way to rel: "a/b/c" -> ["a", "a/b", "a/b/c"]."""
+    parts = rel.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+
+
+def _linked(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
+
+
 class AndroidBuild(Tool):
     name = "android_build"
     executable = "gradlew"
@@ -58,6 +139,7 @@ class AndroidBuild(Tool):
         self.sdk_env: dict[str, str] = {}
         self.signing_file = ROOT / SIGNING_FILE
         self.flutter = "flutter"        # the entry's flutter: path, else on PATH
+        self.gradle_version = GRADLE_VERSION     # for a wrapper the hub adds (T1)
 
     def configure(self, entry: dict) -> None:
         self.sdk_env = {
@@ -75,6 +157,9 @@ class AndroidBuild(Tool):
         chosen = entry.get("signing_file")
         chosen = chosen.strip() if isinstance(chosen, str) and chosen.strip() else SIGNING_FILE
         self.signing_file = ROOT / Path(chosen).expanduser()
+        version = entry.get("gradle_version")
+        self.gradle_version = (version.strip() if isinstance(version, str) and version.strip()
+                               else GRADLE_VERSION)
         flutter = entry.get("flutter")
         self.flutter = (str(Path(flutter.strip()).expanduser())
                         if isinstance(flutter, str) and flutter.strip() else "flutter")
