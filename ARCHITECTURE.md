@@ -2363,9 +2363,30 @@ now pick another agent, and passes the confirmed agent to `_start_task()` /
 routing picks another. `/plan` keeps `type=` and `agent=` in its goal.
 Typed answers (Beeper shows no buttons, Dan 2026-12-08): "yes", "no" or a
 choice's number answer the question they reply to (`Chat._asked`, by
-message id), else the latest (`Chat._latest`), through the same `_press()`
-as its buttons, so they are single-use and expire alike. A reply to a run
-message is always a follow-up. The bot's `Project` carries the uid and path, and
+message id), else the latest open one (`Chat._open_latest()`), through the
+same `_press()` as its buttons, so they are single-use and expire alike. A
+reply to a run message is always a follow-up.
+
+**Plan buttons (PA6).** `approve_plan()` and `plan_step()` in `main.py` are
+the plan page's Approve and step buttons, moved out of their routes so
+`phone_hub()` calls the same code (never `htmx`, so a step that installs a
+tool still starts only from the page; only retry and skip). For an
+approval_waiting message, `notify.plan_offer()` reads the plan (a draft, or
+its first failed step) with `plans.fingerprint()`, a hash of the whole plan
+file; `Chat.offer()` keeps it as a pending `plan_action` and gives the
+buttons (and a link button, Open) and hint; `Chat.bind()` ties the sent
+message to it. Approve / Retry / Skip run once, and only if the fingerprint
+is unchanged: `approve_plan()` / `plan_step()` take it as `expect` and
+`plans.start_unchanged()` checks it again under the plan lock as the plan
+is written as started, so a web edit in between is never overwritten.
+"approve" is a plan word only and "yes" a task word only. With two plan
+messages open, a typed answer must be a reply to one. The other way round,
+the plan page's Save (and Give to agent on a draft) writes only if the
+saved plan still has the fingerprint it was read with
+(`plans.write_draft_unchanged()`), so an approval that landed meanwhile is
+never overwritten. An offer's token is made when its message is sent, and
+dropped if the send fails. A plan message becomes the latest question only when no other
+is open. `plan_settled` now carries the plan's `folder`. The bot's `Project` carries the uid and path, and
 `phone_hub()` refuses one whose id now names another project. A reply is a
 follow-up only if the run's title still matches the message. `Bot` passes
 only Dan's private chat to it, and a button counts only when both its
@@ -2373,6 +2394,20 @@ message's chat and its presser are Dan.
 
 Deleting `app/phone/`, the phone section of `main.py` (`phone_hub()`, its
 import) and the lifespan line removes the bot.
+
+**Keep awake (PA7).** `app/keep_awake.py`, started from the lifespan with
+`settings.keep_awake` (`phone.keep_awake`: `plugged_in`, the default, or
+`off`; YAML's bare `off` reads as false and counts as off). One watcher
+thread asks Windows not to sleep
+(`SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`) while
+`main._hub_working()` (a run in progress, or a plan or pipeline running) and
+`GetSystemPowerStatus().ACLineStatus == 1`, and lets go otherwise. Windows
+ties the request to the calling thread, so the watcher makes every call. It
+checks every 15 s, at once on `run_started` / `run_finished` /
+`plan_settled`, and again 2 s after (a plan or pipeline lets go of its
+project just after its last event); a failed check lets go, and a call
+Windows refuses (returns 0) is logged and tried again at the next check. Not Windows: `NoPower`, nothing happens. It is not part of
+`app/phone/`: deleting the module and its lifespan line removes it.
 
 ## Themes
 

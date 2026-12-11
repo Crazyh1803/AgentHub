@@ -32,6 +32,7 @@ input), and Approve runs only what is left.
 """
 
 import dataclasses
+import hashlib
 import json
 import os
 import threading
@@ -80,12 +81,24 @@ def read_plan(folder: Path, plan_id: int, project_id: int | None = None) -> dict
         plan = json.loads(plan_path(folder, plan_id).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if plan.get("status") == RUNNING and project_id is not None and not is_active(project_id):
+    if project_id is not None and not is_active(project_id):
+        _recover(plan)
+    return plan
+
+
+def _recover(plan: dict) -> None:
+    """A plan left `running` by a hub restart, as it reads (read_plan)."""
+    if plan.get("status") == RUNNING:
         plan["status"] = DRAFT if plan.pop("single", None) else ATTENTION
         for step in plan["steps"]:
             if step["status"] == RUNNING:
                 step["status"], step["note"] = FAILED, "the hub stopped while this step ran"
-    return plan
+
+
+def fingerprint(plan: dict) -> str:
+    """A short hash of the whole plan: a phone message about it is stale
+    once this changes (PA6)."""
+    return hashlib.sha256(json.dumps(plan, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
 def write_plan(folder: Path, plan_id: int, plan: dict) -> None:
@@ -268,26 +281,51 @@ def any_active() -> bool:
         return bool(_active)
 
 
-def start_unchanged(folder: Path, plan_id: int, project_id: int, plan: dict) -> bool:
+def start_unchanged(folder: Path, plan_id: int, project_id: int, plan: dict,
+                    expect: str | None = None) -> bool:
     """Write the plan as started, under the lock, only if what was declined
-    (G5) is still what the person saw; else release the claim and False."""
+    (G5) is still what the person saw, and (`expect`, the phone, PA6) the
+    whole saved plan still has that fingerprint; else release the claim
+    and False."""
     with _lock:
-        current = read_plan(folder, plan_id, project_id)
-        if current is None or current.get("declined", []) != plan.get("declined", []):
+        current = read_plan(folder, plan_id)
+        if current is not None:     # the caller's claim is the only run: a `running` file is left over
+            _recover(current)
+        if (current is None or current.get("declined", []) != plan.get("declined", [])
+                or (expect is not None and fingerprint(current) != expect)):
             _active.discard(project_id)
             return False
         write_plan(folder, plan_id, plan)
         return True
 
 
-def write_keeping_declined(folder: Path, plan_id: int, project_id: int, plan: dict) -> None:
-    """Write a draft back (an approval that didn't start) keeping what was
-    declined in the saved file meanwhile (G5), never a stale copy of it."""
+def write_draft_unchanged(folder: Path, plan_id: int, project_id: int, plan: dict, read_as: str) -> bool:
+    """Write an edited draft, under the lock, only if the saved plan is still
+    the one the edit started from (`read_as`, its fingerprint) and isn't
+    running: an approval that landed meanwhile (the phone, PA6, or another
+    tab) is never overwritten. False if it changed."""
     with _lock:
         current = read_plan(folder, plan_id, project_id)
-        if current is not None:
-            plan["declined"] = current.get("declined", [])
+        if current is None or fingerprint(current) != read_as or project_id in _active:
+            return False
         write_plan(folder, plan_id, plan)
+        return True
+
+
+def write_keeping_declined(folder: Path, plan_id: int, project_id: int, plan: dict,
+                           read_as: str) -> bool:
+    """Write a draft back (a recheck, an approval that didn't start) only if
+    the saved plan is still the one read (`read_as`, its fingerprint) and
+    isn't running, so an approval that landed meanwhile (the phone, PA6, or
+    another tab) is never overwritten. What was declined (G5) is kept from
+    the saved file. False if it changed."""
+    with _lock:
+        current = read_plan(folder, plan_id, project_id)
+        if current is None or fingerprint(current) != read_as or project_id in _active:
+            return False
+        plan["declined"] = current.get("declined", [])
+        write_plan(folder, plan_id, plan)
+        return True
 
 
 def claim(project_id: int) -> bool:
@@ -433,13 +471,13 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                 if summary_run is not None:
                     plan["summary_run"] = summary_run
                 write_plan(folder, plan_id, plan)
-        _announce(db_path, project_id, plan_id, plan)
+        _announce(db_path, project_id, folder, plan_id, plan)
     finally:
         with _lock:
             _active.discard(project_id)
 
 
-def _announce(db_path: Path, project_id: int, plan_id: int, plan: dict) -> None:
+def _announce(db_path: Path, project_id: int, folder: Path, plan_id: int, plan: dict) -> None:
     """A `plan_settled` event (app/events.py) for a plan that is done or needs Dan."""
     if plan["status"] not in (DONE, ATTENTION):
         return
@@ -451,7 +489,8 @@ def _announce(db_path: Path, project_id: int, plan_id: int, plan: dict) -> None:
         report = reports.parse_summary(run["stdout"])
     events.emit("plan_settled", project_id=project_id, project_name=row["name"] if row else "",
                 project_uid=row["uid"] if row else None,
-                plan_id=plan_id, status=plan["status"], summary=summary(plan), report=report)
+                plan_id=plan_id, status=plan["status"], summary=summary(plan), report=report,
+                folder=folder)
 
 
 def set_declined(folder: Path, plan_id: int, project_id: int, capability: str, declined: bool) -> str | None:

@@ -99,6 +99,16 @@ its window open. With `run-browser.bat`, untick **Settings > General > Stop
 the hub when its last browser tab closes** and restart the hub, or closing
 the last tab (on the laptop or the phone) stops it.
 
+While a run, plan or pipeline is going and the laptop is plugged in, the
+hub keeps it from going to sleep, so work started from the phone finishes.
+On battery it sleeps as usual, and the screen still turns off. To turn
+this off, set it in `config/settings.yaml`:
+
+```yaml
+phone:
+  keep_awake: off
+```
+
 The hub refuses any form post sent by another website (`app/same_origin.py`),
 from the phone and from the laptop alike. To turn phone access off again:
 `tailscale serve reset`.
@@ -142,6 +152,15 @@ answer instead: **yes** to start, **no** to cancel, or the number of a
 choice. Send it as a reply to a question to answer that one; otherwise it
 goes to the latest question. A reply to a "Run ... finished" message is
 always a follow-up.
+
+**Plans from the phone.** "Plan ready for your approval" comes with
+**Approve and run** (or type **approve**; "yes" is only for tasks). "Plan needs you" (a step failed)
+comes with **Retry step N** and **Skip step N** (or type **retry** /
+**skip**). Both have **Leave it** (**no**) and **Open**. They do what the
+plan page's buttons do, once, and only if the plan hasn't changed since the
+message: otherwise the bot says so and does nothing. A step that installs a
+tool still starts only from the plan page. With two plans waiting, reply
+to the one you mean.
 
 ## Using it
 
@@ -270,7 +289,7 @@ installed and logged in (`claude auth status`, `codex login status`).
 
 | File | What it holds |
 | --- | --- |
-| `config/settings.yaml` | Projects folder, database path, theme, close-with-browser switch, phone address (`hub_url`) |
+| `config/settings.yaml` | Projects folder, database path, theme, close-with-browser switch, phone address (`hub_url`), keep-awake (`phone: keep_awake`) |
 | `config/routing.yaml` | Default agent per task type, and the fallback order |
 | `config/capabilities.yaml` | Per agent: brief size budget (`brief_budget_chars`) and time limit for a run (`run_timeout_minutes`, default 30). Per tool: program path, presets, addresses, and who may run it (`can_drive`) |
 | `types/*.yaml` | Project types: folders to create and default agents |
