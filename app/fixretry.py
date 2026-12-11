@@ -10,6 +10,8 @@ Only the rules live here; app/main.py starts the runs. Deleting this file
 and its route and button removes the feature.
 """
 
+from app.tools.base import ParamError, parse_params
+
 FIX_PREFIX = "Fix: "
 RETRY_PREFIX = "Retry: "
 MAX_ATTEMPTS = 2        # fixes per failure before the hub stops and shows them all
@@ -41,8 +43,12 @@ def attempts(chain: list[dict]) -> int:
 def signs(tool: str, params: str) -> bool:
     """A run that loads signing passwords (a signed Android bundle): after a
     fix, Dan checks the change before it runs again, never the hub on its own."""
-    values = dict(line.split("=", 1) for line in params.splitlines() if "=" in line)
-    return tool == "android_build" and values.get("kind", "").strip() == "aab"
+    if tool != "android_build":
+        return False
+    try:
+        return parse_params(params).get("kind", "debug") == "aab"     # the builder's own parser
+    except ParamError:
+        return True         # can't tell: treat it as signing
 
 
 def why_not(run, is_tool: bool, chain: list[dict], max_attempts: int = MAX_ATTEMPTS) -> str | None:

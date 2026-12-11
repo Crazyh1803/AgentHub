@@ -3006,7 +3006,22 @@ def _chain(run, limit: int = 12) -> list[dict]:
 
 
 def _fix_why_not(run, is_tool: bool) -> str | None:
-    return fixretry.why_not(run, is_tool, _chain(run))
+    """Why the page won't offer Fix and retry, and the route refuses it."""
+    why = fixretry.why_not(run, is_tool, _chain(run))
+    if why is None and _saved_params(run) is None:
+        why = "This run's parameters can't be read (runs/<id>-brief.md), so it can't be run again the same way."
+    return why
+
+
+def _saved_params(run) -> str | None:
+    """A tool run's parameters from its brief file; None if the file is missing or unreadable."""
+    if not run["brief_path"] or not run["project_path"]:
+        return None
+    try:
+        text = (Path(run["project_path"]) / run["brief_path"]).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return tool_rewrite.previous_params(text)
 
 
 @app.post("/runs/{run_id}/fix", response_class=HTMLResponse)
@@ -3061,8 +3076,8 @@ def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str 
             return None, "This run already has a follow-up: open it below."
         with closing(connect(settings.db_path)) as conn:
             row = _project_or_404(conn, run["project_id"])
-        params = _previous_params(row, run)
-        if not run["brief_path"] or not (Path(row["path"]) / run["brief_path"]).is_file():
+        params = _saved_params(run)
+        if params is None:      # gone since the page was drawn
             return None, "This run's parameters can't be read (runs/<id>-brief.md), so it can't be run again the same way."
         form = task_form(fixretry.fix_title(run["title"]),
                          fixretry.fix_description(run["agent"], params, run["exit_code"], run["stdout"], run["stderr"]),
@@ -3077,6 +3092,10 @@ def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str 
             if not fixretry.should_retry(done) or fixretry.signs(tool, params):
                 return
             if current is None or current["uid"] != row["uid"]:
+                return
+            if tool not in tools:       # a recipe removed meanwhile: never let routing pick an agent
+                with closing(connect(settings.db_path)) as conn:
+                    add_note(conn, fix_id, f"Fix and retry: {tool} was not run again: it is no longer a tool.")
                 return
             again = task_form(fixretry.retry_title(title), params, task_type, tool, "", str(fix_id))
             new_id, plan = _start_task(_Now(), current, again)

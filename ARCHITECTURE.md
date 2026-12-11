@@ -1278,8 +1278,10 @@ concepts: a Fix and a Retry are ordinary tasks and runs in the same thread.
   the fix, on the same background thread (`_Now`). Otherwise the thread stops
   at the fix, whose output says why. If the retry can't start (the project
   busy, the tool gone), `runs.add_note()` puts the reason in the fix run's
-  stderr, on its page.
-- **Signed builds** (`signs()`: `android_build kind=aab`) are fixed but never
+  stderr, on its page. A tool removed meanwhile (a recipe) is not rerun, never
+  routed to an agent instead.
+- **Signed builds** (`signs()`: `android_build kind=aab`, read with the tools'
+  own `parse_params()`; unreadable parameters count as signing) are fixed but never
   rerun by the hub: the retry would run agent-changed Gradle code with the
   keystore passwords loaded. The request tells the agent Dan checks the change
   and runs it again.

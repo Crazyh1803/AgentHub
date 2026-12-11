@@ -153,6 +153,8 @@ def test_signed_bundles_wait_for_dan():
     assert fixretry.signs("android_build", "kind=aab\ndir=android")
     assert not fixretry.signs("android_build", "kind=debug")
     assert not fixretry.signs("windows_build", "kind=aab")
+    assert fixretry.signs("android_build", "kind = aab")             # as the builder reads it
+    assert fixretry.signs("android_build", "not parameters")         # can't tell: assume it signs
     assert "Dan checks your change" in fixretry.fix_description("android_build", "kind=aab", 1, "", "")
 
 
@@ -222,3 +224,19 @@ def test_a_run_with_no_parameters_can_still_be_fixed(client, fake_tool, monkeypa
     assert row(1)["exit_code"] == 1
     fix(client, 1)
     assert row(3)["title"] == "Retry: Render" and row(3)["exit_code"] == 0
+
+
+def test_a_tool_removed_during_the_fix_is_not_replaced_by_an_agent(broken, monkeypatch):
+    class Removing(FixingAgent):
+        def run(self, brief, workdir):
+            monkeypatch.setattr(main, "tools", {})
+            return super().run(brief, workdir)
+    monkeypatch.setattr(main, "adapters", {"claude_code": Removing()})
+    fix(broken, 1)
+    assert row(3) is None and "no longer a tool" in row(2)["stderr"]
+
+
+def test_a_missing_brief_hides_the_button(broken, settings):  # noqa: F811
+    next(settings.projects_root.glob("*/runs/1-brief.md")).unlink()
+    page = broken.get("/runs/1").text
+    assert 'hx-post="/runs/1/fix"' not in page and "t be read (runs/&lt;id&gt;-brief.md)" in page
