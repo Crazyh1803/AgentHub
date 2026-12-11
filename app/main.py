@@ -2240,12 +2240,12 @@ def pin_project(
 def usage_refresh(request: Request) -> HTMLResponse:
     """The panel's Refresh: ask Claude Code for its quota (free, a few
     seconds; skipped if an ask is already going), then re-read every gauge."""
-    claude_quota.refresh(CAPABILITIES_FILE, wait=False)
-    return usage_panel(request, refresh=True)
+    problem = claude_quota.refresh(CAPABILITIES_FILE, wait=False)
+    return usage_panel(request, refresh=True, problem=problem)
 
 
 @app.get("/usage", response_class=HTMLResponse)
-def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
+def usage_panel(request: Request, refresh: bool = False, problem: str | None = None) -> HTMLResponse:
     """The usage strip under the header; it reloads itself every minute.
     Never runs Claude Code itself: that is POST /usage/refresh."""
     readings = current_usage(force=refresh)
@@ -2254,7 +2254,8 @@ def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
         agent: usage.to_json() | {"available": health.get(agent, False)}
         for agent, usage in readings.items()
     }
-    context = {"usage": readings, "gauge_data": gauge_data}
+    context = {"usage": readings, "gauge_data": gauge_data,
+               "usage_problem": f"Claude's quota wasn't refreshed: {problem}" if problem else None}
     return templates.TemplateResponse(request, "_usage.html", context)
 
 

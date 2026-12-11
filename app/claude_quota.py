@@ -48,7 +48,8 @@ class QuotaError(Exception):
 
 
 class NotLocal(QuotaError):
-    """The reply came from a model, not the CLI's own /usage."""
+    """The command ran but its reply can't be shown to be the CLI's own
+    /usage (a model's answer, no JSON, or no answer in time)."""
 
 
 def settings(capabilities_file: Path) -> tuple[str, Path] | None:
@@ -166,12 +167,14 @@ def ask(command: str, snapshot: Path, now: datetime | None = None, run=subproces
                         "--tools", "", "--model", "haiku"],
                        capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=empty,
                        stdin=subprocess.DEVNULL, timeout=TIMEOUT_S, shell=False, creationflags=NO_WINDOW)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise QuotaError(f"{command} -p /usage failed: {type(exc).__name__}") from None
+    except subprocess.TimeoutExpired:
+        raise NotLocal(f"{command} -p /usage gave no answer in {TIMEOUT_S} s") from None
+    except OSError as exc:      # never started
+        raise QuotaError(f"{command} -p /usage could not start: {exc}") from None
     try:
         data = json.loads(done.stdout or "")
     except ValueError:
-        raise QuotaError(f"{command} -p /usage printed no JSON (exit code {done.returncode})") from None
+        raise NotLocal(f"{command} -p /usage printed no JSON (exit code {done.returncode})") from None
     now = now or datetime.now(timezone.utc)
     limits = _kept(snapshot, now) | parse(data, now)     # a window /usage left out keeps its reading
     try:
@@ -192,11 +195,11 @@ def refresh(capabilities_file: Path, then: Callable[[], object] | None = None, w
         return problem
     if found is None:
         return None
-    if _stopped:
-        return _stopped[0]
     if not _asking.acquire(blocking=wait):
         return None
     try:
+        if _stopped:            # checked under the lock: never one more ask after a stop
+            return _stopped[0]
         ask(*found)
         problem = None
     except NotLocal as exc:

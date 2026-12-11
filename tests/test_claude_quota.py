@@ -89,8 +89,13 @@ def test_ask_problems_are_quota_errors(tmp_path, monkeypatch):
     with pytest.raises(QuotaError, match="not on PATH"):
         claude_quota.ask("claude", tmp_path / "s.json", NOW)
     monkeypatch.setattr(claude_quota.shutil, "which", lambda name: "claude")
-    with pytest.raises(QuotaError, match="no JSON"):
+    with pytest.raises(claude_quota.NotLocal, match="no JSON"):
         claude_quota.ask("claude", tmp_path / "s.json", NOW, run=fake_run("Error: not logged in"))
+
+    def slow(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, 45)
+    with pytest.raises(claude_quota.NotLocal, match="no answer"):
+        claude_quota.ask("claude", tmp_path / "s.json", NOW, run=slow)
     assert not (tmp_path / "s.json").exists()
 
 
@@ -181,3 +186,7 @@ def test_polling_the_panel_never_asks_and_refresh_is_a_post(client, monkeypatch)
     assert 'hx-post="/usage/refresh"' in response.text
     assert client.post("/usage/refresh", headers={"Origin": "https://evil.example"}).status_code == 403
     assert asked == [False]
+
+    monkeypatch.setattr(claude_quota, "refresh", lambda caps, then=None, wait=True: "claude is not on PATH")
+    assert "quota wasn&#39;t refreshed: claude is not on PATH" in client.post("/usage/refresh").text
+    assert "refreshed" not in client.get("/usage").text

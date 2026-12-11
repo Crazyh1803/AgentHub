@@ -2794,7 +2794,10 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   --model haiku` from an empty temp folder, which the CLI answers itself
   (`local_command: usage`, 0 turns, $0); any other reply is refused, never
   parsed, and stops asking until the hub restarts (a CLI that sent `/usage`
-  to a model costs one small call at most: no project instructions, Haiku). "Current session" -> `five_hour`,
+  to a model costs one small call at most: no project instructions, Haiku).
+  No JSON or no answer in 45 s can't be shown to be free either, so they stop
+  it too; the stop is checked under the ask lock. Refresh shows the problem
+  in the panel. "Current session" -> `five_hour`,
   "Current week (all models)" -> `seven_day`; reset times like
   `Dec 12, 4:59pm (Europe/Berlin)` use zoneinfo, else (no tzdata on Windows)
   this computer's own zone; a time-only reset already past moves to the next
