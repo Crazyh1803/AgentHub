@@ -157,7 +157,7 @@ Tests (Windows calls mocked): on while busy and plugged in; off while busy on
 battery; released when the charger is unplugged mid-run; released when
 idle.
 
-**PA8. Real check.** Away from the laptop, on mobile data: get a "run
+**PA8. Real check. Done by Dan.** Away from the laptop, on mobile data: get a "run
 finished" message, open its link, start a task with `/new`, approve a plan step
 with a button, and confirm a message from another chat does nothing. Record it
 in BUILD_PLAN.md like GH6.

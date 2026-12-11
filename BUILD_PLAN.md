@@ -909,4 +909,4 @@ open questions: `.ai/plans/phone-access.md`.
 - [x] PA5. Bot commands: `/status`, `/runs`, `/new`, `/plan`, reply = follow-up (real check: Dan, from the phone)
 - [x] PA6. Approve / Run / Skip buttons on plan steps; stale messages refused (real check: Dan, from the phone)
 - [x] PA7. Keep the laptop awake while runs are active, only on AC power (real check: Dan, a long run while plugged in)
-- [ ] PA8. Real check from the phone on mobile data
+- [x] PA8. Real check from the phone on mobile data (done by Dan)
