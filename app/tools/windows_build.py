@@ -3,9 +3,10 @@
 What runs depends on the project, found by kind_of():
 - electron: an Electron app (electron in package.json) runs its own Windows
   script (npm run build:win or dist:win), else the project's
-  node_modules/.bin/electron-builder --win, else its dist or build script;
-  the app is looked for in dist/ (or electron-builder.yml's directories:
-  output:). A run that makes no Windows app fails.
+  node_modules/.bin/electron-builder --win, else its dist or build script
+  (one that runs a packager first); the app is looked for in dist/ (or
+  electron-builder.yml's directories: output:, or out/make/ for Electron
+  Forge). A run that makes no Windows app fails.
 - flutter: a Flutter app with a windows/ folder runs flutter build windows.
 - godot: a Godot game with a "Windows Desktop" preset in export_presets.cfg
   runs godot --headless --export-release with that preset's export_path.
@@ -41,6 +42,8 @@ _FIELD = re.compile(r'^(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*$', re.M)
 WINDOWS_SCRIPTS = ("build:win", "dist:win")     # an Electron app's own Windows build: first
 OTHER_SCRIPTS = ("dist", "build")                # after electron-builder: may build only the web part
 PACKAGER = re.compile(r"electron-(builder|forge|packager)")   # a dist/build script that packages
+FORGE = re.compile(r"electron-forge")
+FORGE_FOUND = ("squirrel.windows/*/*.exe", "wix/*/*.msi", "appx/*/*.appx", "zip/win32/*/*.zip")
 
 
 @dataclass
@@ -156,13 +159,16 @@ class WindowsBuild(Tool):
                                  "project folder first")
             outputs = _inside(project, _electron_output(project))
             found = ("*.exe", "*.msi", "*.appx", "*.zip", "*/*.exe")     # installer, or win-unpacked/App.exe
-            scripts = package.get("scripts") if isinstance(package.get("scripts"), dict) else {}
+            scripts = _scripts(package)
             builder = project / "node_modules" / ".bin" / ("electron-builder.cmd" if os.name == "nt"
                                                            else "electron-builder")
             script = next((n for n in WINDOWS_SCRIPTS if isinstance(scripts.get(n), str)), None)
             if script is None and builder.is_file():
                 return Build(kind, str(builder), ["--win", "--publish", "never"], outputs, found)
-            script = script or next((n for n in OTHER_SCRIPTS if isinstance(scripts.get(n), str)), None)
+            script = script or _packaging_script(scripts) or next(
+                (n for n in OTHER_SCRIPTS if isinstance(scripts.get(n), str)), None)
+            if script is not None and FORGE.search(scripts[script]):
+                outputs, found = project / "out" / "make", FORGE_FOUND     # Forge's own make folder
             if script is None:
                 raise ParamError("No build script (build:win, dist or build) and no electron-builder "
                                  "in the project: add one, then npm install")
@@ -223,13 +229,23 @@ def _package(folder: Path) -> dict | None:
 
 def _electron_set_up(folder: Path, package: dict) -> bool:
     """A Windows build is set up: electron-builder, its config, or a Windows script."""
-    scripts = package.get("scripts") if isinstance(package.get("scripts"), dict) else {}
+    scripts = _scripts(package)
     return (_depends(package, "electron-builder")
             or any((folder / name).is_file() for name in ("electron-builder.yml", "electron-builder.yaml"))
             or isinstance(package.get("build"), dict)
             or any(isinstance(scripts.get(name), str) for name in WINDOWS_SCRIPTS)
-            or any(isinstance(scripts.get(name), str) and PACKAGER.search(scripts[name])
-                   for name in OTHER_SCRIPTS))
+            or _packaging_script(scripts) is not None)
+
+
+def _scripts(package: dict) -> dict:
+    return package.get("scripts") if isinstance(package.get("scripts"), dict) else {}
+
+
+def _packaging_script(scripts: dict) -> str | None:
+    """The first dist / build script that runs a packager, shared by the menu
+    and the build, so the script that put the button there is the one run."""
+    return next((name for name in OTHER_SCRIPTS
+                 if isinstance(scripts.get(name), str) and PACKAGER.search(scripts[name])), None)
 
 
 def _depends(package: dict, name: str) -> bool:
