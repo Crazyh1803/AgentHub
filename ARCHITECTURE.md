@@ -97,6 +97,7 @@ agent-hub/
     access.py        # (added, 2026-12-03) per-project extra folders and commands for agent runs
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
     usage_tap.py     # (added, v0.2) Claude Code status-line command: saves Claude's quota
+    claude_quota.py  # (added, 2026-12-11) asks `claude -p /usage` (free) for Claude's quota, same snapshot
     heavy_lock.py    # (added) one heavy local job at a time, shared with agent-kit's lock
     adapters/
       __init__.py    # (added) finds every Adapter subclass in this folder
@@ -2786,6 +2787,23 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   it is unofficial and needs the login token.
 - The user adds the `statusLine` entry to `~/.claude/settings.json`
   themselves (README); the hub never edits CLI settings.
+- *(Dan 2026-12-11)* **Asked on demand** (`app/claude_quota.py`): the
+  status line only runs in a terminal `claude` session, so with the desktop
+  app and `claude -p` it never updated. With `usage.ask: claude` set, the hub
+  runs `claude -p /usage --output-format json --max-turns 1 --tools ""`,
+  which the CLI answers itself (`local_command: usage`, 0 turns, $0); any
+  other reply is refused, never parsed. "Current session" -> `five_hour`,
+  "Current week (all models)" -> `seven_day`; reset times like
+  `Dec 12, 4:59pm (Europe/Berlin)` use zoneinfo, else (no tzdata on Windows)
+  this computer's own zone. The numbers go to the same snapshot file, with
+  `source: claude /usage`, so the reader above is unchanged.
+  - When: at startup (background thread), on the panel's Refresh (waits,
+    a few seconds), after a `run_finished` event whose agent reads
+    `claude_logs`, and on every `plan_settled` (plan steps don't announce
+    themselves). Background asks never queue: one at a time, the rest
+    skipped. Each ask then re-reads the gauges (`current_usage(force=True)`).
+  - Problems (not on PATH, no JSON, not the free command) are printed and
+    leave the last reading; it never raises. Tests turn it off in conftest.
 
 *(added)* v0.2 step 4, the local model worker (`app/adapters/ollama.py`):
 

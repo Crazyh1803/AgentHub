@@ -170,7 +170,7 @@ def test_claude_snapshot_window_that_has_reset_is_unknown_not_empty(tmp_path):
     assert usage.windows[0].pct_used is None and usage.windows[1].pct_used is None
     assert usage.windows[0].resets_at is None
     assert usage.confidence == "unknown" and usage.tightest is None      # routing sees no percent
-    assert "5h: the status-line reading from 2026-11-20T06:12:01+00:00 is out of date" in usage.note
+    assert "5h: the reading from 2026-11-20T06:12:01+00:00 (the Claude Code status line) is out of date" in usage.note
 
 
 def test_a_stale_snapshot_window_keeps_the_estimate_and_a_fresh_one_is_measured(tmp_path):
@@ -183,7 +183,7 @@ def test_a_stale_snapshot_window_keeps_the_estimate_and_a_fresh_one_is_measured(
     five, week = usage.windows
     assert five.limit_estimate == 1000 and five.pct_used == min(five.tokens_used / 1000, 1.0)
     assert week.pct_used == 0.4 and usage.confidence == "measured"
-    assert usage.note.startswith("5h: the status-line reading") and "Quota as of x" in usage.note
+    assert usage.note.startswith("5h: the reading from x") and "Quota as of x" in usage.note
 
 
 def test_a_snapshot_reset_that_is_missing_or_unreadable_is_unknown(tmp_path):

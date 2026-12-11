@@ -23,6 +23,8 @@ claude_code:
     reader: claude_logs
     logs: ~/.claude/projects
     snapshot: ~/.claude/usage_snapshot.json   # real quota, saved by app/usage_tap.py (status line)
+    ask: claude                 # also ask `claude -p /usage` (free, no tokens) at start, on Refresh,
+                                # after a Claude run and when a plan ends (app/claude_quota.py); empty: off
     limits:                     # fallback estimate in tokens (cache reads not counted);
       5h:                       # empty: the gauge shows tokens but no percent
       week:

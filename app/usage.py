@@ -242,15 +242,14 @@ def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> None:
         window.limit_estimate = None
         window.pct_used = min(max(float(percent) / 100, 0.0), 1.0)
         found = True
+    source = data.get("source") or "the Claude Code status line"
     if found:
         usage.confidence = "measured"
-        usage.note = (f"Quota as of {data.get('saved_at')}, from the Claude Code status line; "
-                      "it updates while an interactive Claude Code session is open.")
+        usage.note = f"Quota as of {data.get('saved_at')}, from {source}."
     if stale:
-        usage.note = (f"{' and '.join(stale)}: the status-line reading from {data.get('saved_at')} "
-                      "is out of date (that window has reset since), so it isn't used. It updates "
-                      "while `claude` is open in a terminal; the desktop app and `claude -p` don't run "
-                      "the status line." + (" " + usage.note if found else ""))
+        usage.note = (f"{' and '.join(stale)}: the reading from {data.get('saved_at')} ({source}) "
+                      "is out of date (that window has reset since), so it isn't used. Press "
+                      "Refresh to ask Claude Code again." + (" " + usage.note if found else ""))
 
 
 # ---------------------------------------------------------------- Codex
