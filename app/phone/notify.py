@@ -91,9 +91,10 @@ def plan_offer(event: str, data: dict) -> dict | None:
         run, folder = data["run"], data.get("folder")
         if run.get("exit_code") != 0 or folder is None:
             return None
-        project_id, plan_id = run["project_id"], run["id"]
+        project_id, uid, plan_id = run["project_id"], run.get("project_uid"), run["id"]
     elif event == "plan_settled" and data.get("status") == "attention" and data.get("folder"):
-        project_id, plan_id, folder = data["project_id"], data["plan_id"], data["folder"]
+        project_id, uid, plan_id, folder = (data["project_id"], data.get("project_uid"), data["plan_id"],
+                                            data["folder"])
     else:
         return None
     try:
@@ -102,7 +103,7 @@ def plan_offer(event: str, data: dict) -> dict | None:
         return None
     if not plan:
         return None
-    spec = {"project_id": project_id, "plan_id": plan_id, "status": plan.get("status"),
+    spec = {"project_id": project_id, "project_uid": uid, "plan_id": plan_id, "status": plan.get("status"),
             "fingerprint": fingerprint(plan), "step": None}
     if plan.get("status") == DRAFT:
         return spec

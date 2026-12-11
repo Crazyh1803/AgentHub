@@ -341,8 +341,9 @@ class Chat:
     def offer(self, spec: dict) -> tuple[str, list, str] | None:
         """For the notifier: (hint text, buttons, token) for a plan_offer()
         spec, or None if its project is gone."""
-        project = next((p for p in self._hub.projects() if p.id == spec["project_id"]), None)
-        if project is None:
+        project = next((p for p in self._hub.projects() if p.id == spec["project_id"]
+                        and p.uid == spec.get("project_uid")), None)
+        if project is None:     # gone, or its id reused by another project since
             return None
         pending = Pending("plan_action", project, spec.get("step_title", ""), "", {},
                           plan_id=spec["plan_id"], step=spec.get("step"), fingerprint=spec["fingerprint"])

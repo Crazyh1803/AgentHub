@@ -81,12 +81,18 @@ def read_plan(folder: Path, plan_id: int, project_id: int | None = None) -> dict
         plan = json.loads(plan_path(folder, plan_id).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if plan.get("status") == RUNNING and project_id is not None and not is_active(project_id):
+    if project_id is not None and not is_active(project_id):
+        _recover(plan)
+    return plan
+
+
+def _recover(plan: dict) -> None:
+    """A plan left `running` by a hub restart, as it reads (read_plan)."""
+    if plan.get("status") == RUNNING:
         plan["status"] = DRAFT if plan.pop("single", None) else ATTENTION
         for step in plan["steps"]:
             if step["status"] == RUNNING:
                 step["status"], step["note"] = FAILED, "the hub stopped while this step ran"
-    return plan
 
 
 def fingerprint(plan: dict) -> str:
@@ -282,7 +288,9 @@ def start_unchanged(folder: Path, plan_id: int, project_id: int, plan: dict,
     whole saved plan still has that fingerprint; else release the claim
     and False."""
     with _lock:
-        current = read_plan(folder, plan_id, project_id)
+        current = read_plan(folder, plan_id)
+        if current is not None:     # the caller's claim is the only run: a `running` file is left over
+            _recover(current)
         if (current is None or current.get("declined", []) != plan.get("declined", [])
                 or (expect is not None and fingerprint(current) != expect)):
             _active.discard(project_id)

@@ -101,6 +101,8 @@ class KeepAwake:
         again_at = None         # a second check soon after a nudge
         while not self._stop.is_set():
             self._wake.clear()      # before the check: a nudge during it is kept for the wait
+            if self._stop.is_set():     # a stop() just before the clear: its wake was erased
+                break
             self.check()
             wait = self._interval if again_at is None else max(0.0, again_at - time.monotonic())
             nudged = self._wake.wait(wait)

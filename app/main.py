@@ -1997,8 +1997,8 @@ def approve_plan(background, project, plan_id: int, htmx: bool = False,
             error = "The plan has no steps to run."
         if error:
             if expect is None:      # the phone only reports why; the page shows the recheck
-                if not plans.write_keeping_declined(folder, plan_id, project_id, plan, read_as):
-                    error = DRAFT_CHANGED
+                # Not written if the plan changed meanwhile: the page then shows the saved one.
+                plans.write_keeping_declined(folder, plan_id, project_id, plan, read_as)
         else:
             plan["approved_at"] = plans.now()
             error = _start_plan(background, project, plan_id, plan, htmx=htmx, expect=expect, read_as=read_as)

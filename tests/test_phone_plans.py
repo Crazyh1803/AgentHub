@@ -57,7 +57,7 @@ def talk():
 
 def offered(chat, client, step=None):
     """The notifier's part: offer, send with the buttons, bind. The message id."""
-    spec = {"project_id": 1, "plan_id": 7, "status": "attention" if step else "draft",
+    spec = {"project_id": 1, "project_uid": "uid-1", "plan_id": 7, "status": "attention" if step else "draft",
             "fingerprint": "abc", "step": step, "step_title": "Crop sprites" if step else ""}
     hint, buttons, token = chat.offer(spec)
     message_id = client.send(DAN, "Plan message" + hint, buttons)
@@ -399,3 +399,20 @@ def test_a_web_start_never_overwrites_an_approval_that_landed_meanwhile(hub, set
     page = hub.post(f"/projects/1/plans/{plan_id}/{path}").text
     assert "The plan changed meanwhile" in page
     assert plans.read_plan(folder, plan_id) == approved
+
+
+@pytest.mark.parametrize("single, path", [(None, "steps/1/retry"), (1, "run")])
+def test_a_plan_left_running_by_a_restart_can_be_started_from_the_web(hub, settings, monkeypatch,  # noqa: F811
+                                                                     single, path):
+    """Review 2026-12-11: the page reads a plan left `running` as recovered;
+    the start must compare against that, not the raw file it claimed."""
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
+    plan_id = make_plan(hub)
+    folder = Path(main.phone_hub().projects()[0].path)
+    left = plans.read_plan(folder, plan_id) | {"status": plans.RUNNING}
+    left["steps"][0]["status"] = plans.RUNNING
+    if single:
+        left["single"] = single
+    plans.write_plan(folder, plan_id, left)
+    page = hub.post(f"/projects/1/plans/{plan_id}/{path}").text
+    assert "changed meanwhile" not in page

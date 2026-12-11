@@ -578,7 +578,7 @@ def test_summary_style_sums_up_the_settled_plan_once(plan_hub, config, settings)
 def test_a_summary_that_fails_never_stops_the_plan_settling(plan_hub, config, settings, monkeypatch):
     reports.save("style", "summary", config)
     seen = []
-    monkeypatch.setattr(plans, "_announce", lambda db, pid, plan_id, plan: seen.append(plan["status"]))
+    monkeypatch.setattr(plans, "_announce", lambda db, pid, folder, plan_id, plan: seen.append(plan["status"]))
 
     def broken(*args):
         raise RuntimeError("brief broke")
