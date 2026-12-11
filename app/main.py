@@ -2236,12 +2236,18 @@ def pin_project(
     return templates.TemplateResponse(request, "_sidebar.html", context)
 
 
+@app.post("/usage/refresh", response_class=HTMLResponse)
+def usage_refresh(request: Request) -> HTMLResponse:
+    """The panel's Refresh: ask Claude Code for its quota (free, a few
+    seconds; skipped if an ask is already going), then re-read every gauge."""
+    claude_quota.refresh(CAPABILITIES_FILE, wait=False)
+    return usage_panel(request, refresh=True)
+
+
 @app.get("/usage", response_class=HTMLResponse)
 def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
     """The usage strip under the header; it reloads itself every minute.
-    Refresh also asks Claude Code for its quota first (free, a few seconds)."""
-    if refresh:
-        claude_quota.refresh(CAPABILITIES_FILE)
+    Never runs Claude Code itself: that is POST /usage/refresh."""
     readings = current_usage(force=refresh)
     # What the gauges draw (web/gauges/): each reading plus the health check.
     gauge_data = {

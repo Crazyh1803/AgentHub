@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -37,10 +38,17 @@ LINE = re.compile(r"\s*Current\s+([^:]+?):\s*(\d+(?:\.\d+)?)%\s*used(?:\s*\W+\s*
 RESET = re.compile(r"(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)\s*\(([^)]+)\)", re.I)
 
 _asking = threading.Lock()      # one ask at a time; a second one meanwhile is skipped
+# Set when a reply was not the free local command (a CLI that sent /usage to a
+# model): no more asks until the hub restarts, so that can cost one call at most.
+_stopped: list[str] = []
 
 
 class QuotaError(Exception):
     pass
+
+
+class NotLocal(QuotaError):
+    """The reply came from a model, not the CLI's own /usage."""
 
 
 def settings(capabilities_file: Path) -> tuple[str, Path] | None:
@@ -48,7 +56,7 @@ def settings(capabilities_file: Path) -> tuple[str, Path] | None:
     claude_logs with both `ask` and `snapshot` set; None if it's off."""
     try:
         data = yaml.safe_load(capabilities_file.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
+    except (OSError, ValueError, yaml.YAMLError):
         return None
     for entry in data.values() if isinstance(data, dict) else ():
         usage = entry.get("usage") if isinstance(entry, dict) else None
@@ -87,20 +95,23 @@ def reset_time(text: str, now: datetime) -> datetime | None:
     except Exception:
         tz = None
 
+    def utc(naive: datetime) -> datetime:
+        return (naive.replace(tzinfo=tz) if tz else naive.astimezone()).astimezone(timezone.utc)
+
     def at(year: int) -> datetime:
+        return utc(datetime(year, datetime.strptime(month.title(), "%b").month, int(day), hour, minute))
+
+    try:
         if month:
-            naive = datetime(year, datetime.strptime(month.title(), "%b").month, int(day), hour, minute)
+            moment = at(now.year)
+            if abs((moment - now).days) > 180:      # around new year
+                moment = at(now.year + (1 if moment < now else -1))
         else:
             local = now.astimezone(tz) if tz else now.astimezone()
             naive = datetime(local.year, local.month, local.day, hour, minute)
-        return (naive.replace(tzinfo=tz) if tz else naive.astimezone()).astimezone(timezone.utc)
-
-    try:
-        moment = at(now.year)
-        if month and abs((moment - now).days) > 180:        # around new year
-            moment = at(now.year + (1 if moment < now else -1))
-        elif not month and moment < now:
-            moment += timedelta(days=1)
+            moment = utc(naive)
+            if moment < now:        # tomorrow: the next local day, then to UTC (daylight saving)
+                moment = utc(naive + timedelta(days=1))
     except (ValueError, OverflowError, OSError):
         return None
     return moment
@@ -111,21 +122,34 @@ def parse(data, now: datetime) -> dict:
     json`. Raises QuotaError unless it was the free local command."""
     if not isinstance(data, dict) or data.get("local_command") != "usage" or data.get("num_turns") != 0 \
             or data.get("total_cost_usd") != 0 or not isinstance(data.get("result"), str):
-        raise QuotaError("the reply was not Claude Code's own /usage (it may have gone to the model)")
+        raise NotLocal("the reply was not Claude Code's own /usage (it may have gone to the model)")
     limits = {}
     for line in data["result"].splitlines():
         match = LINE.match(line)
         slot = SLOTS.get(match.group(1).strip().lower()) if match else None
         if slot is None:
             continue
-        reading = {"used_percentage": float(match.group(2))}
         resets = reset_time(match.group(3), now) if match.group(3) else None
-        if resets is not None:
-            reading["resets_at"] = int(resets.timestamp())
-        limits[slot] = reading
+        if resets is None:          # a percent with no readable reset can't be dated: not used
+            continue
+        limits[slot] = {"used_percentage": float(match.group(2)), "resets_at": int(resets.timestamp())}
     if not limits:
-        raise QuotaError("/usage gave no session or week percent")
+        raise QuotaError("/usage gave no session or week percent with a reset time")
     return limits
+
+
+def _kept(snapshot: Path, now: datetime) -> dict:
+    """The windows of the saved snapshot that haven't reset yet."""
+    try:
+        old = json.loads(snapshot.read_text(encoding="utf-8")).get("rate_limits")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    kept = {}
+    for slot, reading in (old.items() if isinstance(old, dict) else ()):
+        resets = reading.get("resets_at") if isinstance(reading, dict) else None
+        if isinstance(resets, (int, float)) and not isinstance(resets, bool) and resets > now.timestamp():
+            kept[slot] = reading
+    return kept
 
 
 def ask(command: str, snapshot: Path, now: datetime | None = None, run=subprocess.run) -> None:
@@ -135,9 +159,13 @@ def ask(command: str, snapshot: Path, now: datetime | None = None, run=subproces
     if exe is None:
         raise QuotaError(f"{command} is not on PATH")
     try:
-        done = run([exe, "-p", "/usage", "--output-format", "json", "--max-turns", "1", "--tools", ""],
-                   capture_output=True, text=True, encoding="utf-8", errors="replace",
-                   stdin=subprocess.DEVNULL, timeout=TIMEOUT_S, shell=False, creationflags=NO_WINDOW)
+        # From an empty folder on the smallest model: if a CLI ever sent /usage
+        # to a model, no project instructions ride along and it costs least.
+        with tempfile.TemporaryDirectory(prefix="hub-usage-") as empty:
+            done = run([exe, "-p", "/usage", "--output-format", "json", "--max-turns", "1",
+                        "--tools", "", "--model", "haiku"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=empty,
+                       stdin=subprocess.DEVNULL, timeout=TIMEOUT_S, shell=False, creationflags=NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise QuotaError(f"{command} -p /usage failed: {type(exc).__name__}") from None
     try:
@@ -145,7 +173,7 @@ def ask(command: str, snapshot: Path, now: datetime | None = None, run=subproces
     except ValueError:
         raise QuotaError(f"{command} -p /usage printed no JSON (exit code {done.returncode})") from None
     now = now or datetime.now(timezone.utc)
-    limits = parse(data, now)
+    limits = _kept(snapshot, now) | parse(data, now)     # a window /usage left out keeps its reading
     try:
         save(snapshot, {"saved_at": now.isoformat(timespec="seconds"), "source": SOURCE, "rate_limits": limits})
     except OSError as exc:
@@ -156,14 +184,25 @@ def refresh(capabilities_file: Path, then: Callable[[], object] | None = None, w
     """Ask once if it's on, then call `then` (the hub re-reads its gauges).
     Returns the problem, or None. With wait=False a second call while one is
     asking is skipped. Never raises."""
-    found = settings(capabilities_file)
+    try:
+        found = settings(capabilities_file)
+    except Exception as exc:        # a bad path or file: keep the last reading
+        found, problem = None, f"usage.ask settings: {type(exc).__name__}: {exc}"
+        print(f"Agent Hub: Claude usage not refreshed: {problem}", file=sys.stderr)
+        return problem
     if found is None:
         return None
+    if _stopped:
+        return _stopped[0]
     if not _asking.acquire(blocking=wait):
         return None
     try:
         ask(*found)
         problem = None
+    except NotLocal as exc:
+        problem = f"{exc}; asking is off until the hub restarts"
+        _stopped.append(problem)
+        print(f"Agent Hub: Claude usage not refreshed: {problem}", file=sys.stderr)
     except QuotaError as exc:
         problem = str(exc)
         print(f"Agent Hub: Claude usage not refreshed: {problem}", file=sys.stderr)

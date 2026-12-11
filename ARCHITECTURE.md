@@ -2790,15 +2790,21 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
 - *(Dan 2026-12-11)* **Asked on demand** (`app/claude_quota.py`): the
   status line only runs in a terminal `claude` session, so with the desktop
   app and `claude -p` it never updated. With `usage.ask: claude` set, the hub
-  runs `claude -p /usage --output-format json --max-turns 1 --tools ""`,
-  which the CLI answers itself (`local_command: usage`, 0 turns, $0); any
-  other reply is refused, never parsed. "Current session" -> `five_hour`,
+  runs `claude -p /usage --output-format json --max-turns 1 --tools ""
+  --model haiku` from an empty temp folder, which the CLI answers itself
+  (`local_command: usage`, 0 turns, $0); any other reply is refused, never
+  parsed, and stops asking until the hub restarts (a CLI that sent `/usage`
+  to a model costs one small call at most: no project instructions, Haiku). "Current session" -> `five_hour`,
   "Current week (all models)" -> `seven_day`; reset times like
   `Dec 12, 4:59pm (Europe/Berlin)` use zoneinfo, else (no tzdata on Windows)
-  this computer's own zone. The numbers go to the same snapshot file, with
-  `source: claude /usage`, so the reader above is unchanged.
-  - When: at startup (background thread), on the panel's Refresh (waits,
-    a few seconds), after a `run_finished` event whose agent reads
+  this computer's own zone; a time-only reset already past moves to the next
+  local day before converting. A percent without a readable reset is dropped.
+  The numbers go to the same snapshot file, with `source: claude /usage`, so
+  the reader above is unchanged; a window the reply left out keeps its saved
+  reading while that hasn't reset.
+  - When: at startup (background thread), on the panel's Refresh
+    (`POST /usage/refresh`, same-origin checked; skipped if an ask is going;
+    the minute poll `GET /usage` never asks), after a `run_finished` event whose agent reads
     `claude_logs`, and on every `plan_settled` (plan steps don't announce
     themselves). Background asks never queue: one at a time, the rest
     skipped. Each ask then re-reads the gauges (`current_usage(force=True)`).

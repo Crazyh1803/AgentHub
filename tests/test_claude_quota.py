@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app import claude_quota, events
+from app import claude_quota, events, main
 from app.claude_quota import QuotaError
 from app.usage import read_usage
 
@@ -35,6 +35,8 @@ def test_anything_but_the_free_local_command_is_refused(change):
         claude_quota.parse(FREE | change, NOW)
     with pytest.raises(QuotaError, match="no session or week"):
         claude_quota.parse(FREE | {"result": "nothing here"}, NOW)
+    with pytest.raises(QuotaError, match="no session or week"):        # a percent with no readable reset
+        claude_quota.parse(FREE | {"result": "Current session: 5% used \u00b7 resets whenever"}, NOW)
 
 
 def test_reset_times():
@@ -67,8 +69,10 @@ def test_ask_runs_the_free_command_and_saves_a_snapshot_the_reader_uses(tmp_path
     snap = tmp_path / "snap.json"
     claude_quota.ask("claude", snap, NOW, run=fake_run(FREE, calls))
     argv, kwargs = calls[0]
-    assert argv == ["C:/bin/claude.exe", "-p", "/usage", "--output-format", "json", "--max-turns", "1", "--tools", ""]
+    assert argv == ["C:/bin/claude.exe", "-p", "/usage", "--output-format", "json", "--max-turns", "1",
+                    "--tools", "", "--model", "haiku"]
     assert kwargs["shell"] is False and kwargs["stdin"] is subprocess.DEVNULL
+    assert "hub-usage-" in kwargs["cwd"]                    # an empty folder, not a project
     saved = json.loads(snap.read_text(encoding="utf-8"))
     assert saved["source"] == "claude /usage" and saved["rate_limits"]["seven_day"]["used_percentage"] == 84.0
 
@@ -133,3 +137,47 @@ def test_listener_asks_after_claude_runs_and_plans_only(tmp_path, monkeypatch):
         assert asked == [1, 1]
     finally:
         events.unsubscribe(listen)
+
+
+def test_a_window_left_out_keeps_its_unexpired_reading(tmp_path, monkeypatch):
+    monkeypatch.setattr(claude_quota.shutil, "which", lambda name: "claude")
+    snap = tmp_path / "snap.json"
+    later = int(NOW.timestamp()) + 3600
+    snap.write_text(json.dumps({"rate_limits": {"seven_day": {"used_percentage": 60, "resets_at": later},
+                                                "five_hour": {"used_percentage": 9, "resets_at": later}}}),
+                    encoding="utf-8")
+    only_session = FREE | {"result": "Current session: 30% used \u00b7 resets 5pm (UTC)"}
+    claude_quota.ask("claude", snap, NOW, run=fake_run(only_session))
+    saved = json.loads(snap.read_text(encoding="utf-8"))["rate_limits"]
+    assert saved["five_hour"]["used_percentage"] == 30.0 and saved["seven_day"]["used_percentage"] == 60
+
+
+def test_a_reply_from_a_model_stops_asking_until_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr(claude_quota, "settings", lambda caps: ("claude", tmp_path / "snap.json"))
+    monkeypatch.setattr(claude_quota, "_stopped", [])
+    monkeypatch.setattr(claude_quota.shutil, "which", lambda name: "claude")
+    calls = []
+    real_ask = claude_quota.ask
+    monkeypatch.setattr(claude_quota, "ask", lambda cmd, snap: real_ask(
+        cmd, snap, NOW, run=fake_run(FREE | {"num_turns": 1, "total_cost_usd": 0.01}, calls)))
+    assert "off until the hub restarts" in claude_quota.refresh(Path("x"))
+    assert "off until the hub restarts" in claude_quota.refresh(Path("x"))
+    assert len(calls) == 1
+
+
+def test_bad_settings_never_raise(monkeypatch):
+    monkeypatch.setattr(claude_quota, "settings", lambda caps: (_ for _ in ()).throw(RuntimeError("no home")))
+    assert "no home" in claude_quota.refresh(Path("x"))
+
+
+def test_polling_the_panel_never_asks_and_refresh_is_a_post(client, monkeypatch):
+    asked = []
+    monkeypatch.setattr(claude_quota, "refresh", lambda caps, then=None, wait=True: asked.append(wait))
+    client.get("/usage")
+    client.get("/usage?refresh=true")
+    assert asked == []
+    response = client.post("/usage/refresh")
+    assert response.status_code == 200 and asked == [False]         # never queues behind another ask
+    assert 'hx-post="/usage/refresh"' in response.text
+    assert client.post("/usage/refresh", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert asked == [False]
