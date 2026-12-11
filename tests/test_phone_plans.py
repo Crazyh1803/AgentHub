@@ -86,8 +86,8 @@ def test_a_draft_offers_approve_leave_and_open(talk):
     text, buttons = client.sent[-1][1], client.sent[-1][2]
     assert text.endswith("Reply approve to run it, or no to leave it.")
     assert [label for row in buttons for label, _ in row] == ["Approve and run", "Leave it", "Open"]
-    assert buttons[-1][0][1] == f"{BASE}/projects/1/plans/7"
-    assert keyboard(buttons)["inline_keyboard"][-1][0] == {"text": "Open", "url": f"{BASE}/projects/1/plans/7"}
+    assert buttons[-1][0][1] == f"{BASE}/projects/uid-1/plans/7"
+    assert keyboard(buttons)["inline_keyboard"][-1][0] == {"text": "Open", "url": f"{BASE}/projects/uid-1/plans/7"}
     approve = data_of(client, message_id)[0]
     press(chat, approve, message_id)
     press(chat, approve, message_id)            # pressed twice, or a redelivered update
@@ -126,7 +126,7 @@ def test_a_changed_plan_does_nothing(talk):
     press(chat, data_of(client, message_id)[0], message_id)
     assert fake.calls == []
     assert client.edits[-1][1].startswith("Plan 7 changed since this message, so I did nothing")
-    assert f"{BASE}/projects/1/plans/7" in client.edits[-1][1]
+    assert f"{BASE}/projects/uid-1/plans/7" in client.edits[-1][1]
 
 
 def test_a_vanished_plan_says_so(talk):
@@ -379,4 +379,23 @@ def test_a_web_save_never_overwrites_an_approval_that_landed_meanwhile(hub, sett
     monkeypatch.setattr(main.plans, "recheck", recheck_then_phone_approves)
     page = hub.post(f"/projects/1/plans/{plan_id}/save", data={"title_1": "Edited"}).text
     assert "approved or edited elsewhere" in page
+    assert plans.read_plan(folder, plan_id) == approved
+
+
+@pytest.mark.parametrize("path", ["steps/1/run", "run"])
+def test_a_web_start_never_overwrites_an_approval_that_landed_meanwhile(hub, settings, monkeypatch, path):  # noqa: F811
+    """Review 2026-12-11: Run one step and Approve read the draft, the phone
+    approved meanwhile; neither the recheck nor the start may write the old
+    draft over it."""
+    plan_id = make_plan(hub)
+    folder = Path(main.phone_hub().projects()[0].path)
+    approved = plans.read_plan(folder, plan_id) | {"status": "done", "approved_at": "now"}
+    real_recheck = plans.recheck
+
+    def recheck_then_phone_approves(*args):
+        real_recheck(*args)
+        plans.write_plan(folder, plan_id, approved)
+    monkeypatch.setattr(main.plans, "recheck", recheck_then_phone_approves)
+    page = hub.post(f"/projects/1/plans/{plan_id}/{path}").text
+    assert "The plan changed meanwhile" in page
     assert plans.read_plan(folder, plan_id) == approved

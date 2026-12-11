@@ -1815,7 +1815,7 @@ def plan_step(background, project, plan_id: int, number: int, action: str, form:
         else:
             step["reviewer"], step["status"] = form["agent"], plans.PENDING
             step["note"] = f"{form['agent']} picked on the plan page, though it worked on this plan"
-            error = _start_plan(background, project, plan_id, plan, htmx=htmx)
+            error = _start_plan(background, project, plan_id, plan, htmx=htmx, read_as=read_as)
     elif plan["status"] == plans.DRAFT and action == "agent":
         plans.unroute(step)
         step["worker"] = "agent"
@@ -1838,7 +1838,7 @@ def plan_step(background, project, plan_id: int, number: int, action: str, form:
             step.pop("reviewer", None)
         step.pop("install_tried", None)     # Retry may install again
         step["status"] = plans.SKIPPED if action == "skip" else plans.PENDING
-        error = _start_plan(background, project, plan_id, plan, htmx=htmx, expect=expect)
+        error = _start_plan(background, project, plan_id, plan, htmx=htmx, expect=expect, read_as=read_as)
     else:
         error = "That step can't be changed now."
     return error
@@ -1909,10 +1909,12 @@ def accept_proposal(request: Request, project_id: int, plan_id: int, key: str) -
     elif plan["status"] != plans.DRAFT:
         error = "Accept it while the plan is a draft."
     else:
+        read_as = plans.fingerprint(plan)
         try:
             proposals.accept(found["entry"], found["capability"], toolfinder.ACCEPTED_FILE, plans.now())
             plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
-            plans.write_plan(Path(project["path"]), plan_id, plan)
+            if not plans.write_draft_unchanged(Path(project["path"]), plan_id, project["id"], plan, read_as):
+                error = DRAFT_CHANGED
         except (ValueError, OSError, planner.PlanError) as exc:
             error = str(exc)
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
@@ -1969,7 +1971,8 @@ def approve_plan(background, project, plan_id: int, htmx: bool = False,
     project_id = project["id"]
     folder = Path(project["path"])
     plan = _plan_or_404(project, plan_id)
-    if expect is not None and plans.fingerprint(plan) != expect:
+    read_as = plans.fingerprint(plan)
+    if expect is not None and read_as != expect:
         return PLAN_CHANGED
     error = None
     if plan["status"] != plans.DRAFT:
@@ -1994,10 +1997,11 @@ def approve_plan(background, project, plan_id: int, htmx: bool = False,
             error = "The plan has no steps to run."
         if error:
             if expect is None:      # the phone only reports why; the page shows the recheck
-                plans.write_keeping_declined(folder, plan_id, project_id, plan)
+                if not plans.write_keeping_declined(folder, plan_id, project_id, plan, read_as):
+                    error = DRAFT_CHANGED
         else:
             plan["approved_at"] = plans.now()
-            error = _start_plan(background, project, plan_id, plan, htmx=htmx, expect=expect)
+            error = _start_plan(background, project, plan_id, plan, htmx=htmx, expect=expect, read_as=read_as)
             if error and expect is not None and error.startswith("The plan changed meanwhile"):
                 error = PLAN_CHANGED
     return error
@@ -3527,11 +3531,14 @@ def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict
     once the steps it waits for are done. Why not, or None."""
     if plan["status"] != plans.DRAFT:
         return "Only a step of a draft runs on its own; this plan is approved."
+    read_as = plans.fingerprint(plan)
     try:   # tools may have stopped or started since the plan was saved
         plans.recheck(plan, plans.raw_steps(plan), _plan_checker(project))
     except planner.PlanError as exc:
         return str(exc)
-    plans.write_keeping_declined(Path(project["path"]), plan_id, project["id"], plan)
+    if not plans.write_keeping_declined(Path(project["path"]), plan_id, project["id"], plan, read_as):
+        return DRAFT_CHANGED
+    read_as = plans.fingerprint(plan)       # as just written
     step = next((s for s in plan["steps"] if s["number"] == number), None)
     waits = plans.can_run_alone(plan, step) if step else []
     if waits:
@@ -3541,13 +3548,15 @@ def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict
         return f"Step {number} can't run now{note}."
     step["status"] = plans.PENDING
     step.pop("install_tried", None)
-    return _start_plan(background, project, plan_id, plan, single=number, htmx=htmx)
+    return _start_plan(background, project, plan_id, plan, single=number, htmx=htmx, read_as=read_as)
 
 
 def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
-                single: int | None = None, htmx: bool = False, expect: str | None = None) -> str | None:
+                single: int | None = None, htmx: bool = False, expect: str | None = None,
+                read_as: str | None = None) -> str | None:
     """Mark the plan running and start it in the background; why not, or
-    None. With `single`, only that step runs and the plan stays a draft.
+    None. `read_as` (the web) or `expect` (the phone): the fingerprint of the
+    plan as read; it starts only if the saved plan is still that one. With `single`, only that step runs and the plan stays a draft.
     A step that installs a tool by itself (G3b) starts only from the plan
     page (`htmx`), never from a cross-site form."""
     folder = Path(project["path"])
@@ -3570,8 +3579,8 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
     plan.pop("summarizing", None)
     if single is not None:
         plan["single"] = single
-    if not plans.start_unchanged(folder, plan_id, project["id"], plan, expect):
-        return "The plan changed meanwhile (a free tool was declined or taken back). Check it and start it again."
+    if not plans.start_unchanged(folder, plan_id, project["id"], plan, expect if expect is not None else read_as):
+        return "The plan changed meanwhile (approved, edited or a free tool declined). Check it and start it again."
     background.add_task(plans.finish, settings.db_path, project["id"], folder, plan_id,
                         lambda step, plan: _prepare_step(project, step, plan),
                         lambda: _rescan(project["id"], folder),

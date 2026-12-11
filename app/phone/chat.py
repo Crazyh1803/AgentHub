@@ -37,6 +37,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from app import reports
 from app.phone import commands
 from app.phone.commands import Command, Hub, Project
 from app.phone.links import plan_link, run_link
@@ -113,13 +114,13 @@ class Chat:
             self._say("That question is no longer open. Send the command again." if question is not None
                       else "Nothing is waiting for an answer. Send /help to see what I can do.")
             return True
+        if pending.kind == "plan_action" and question is None and self._open_offers() > 1:
+            self._say("More than one plan is waiting. Reply to that plan's message with your "
+                      "answer, or use its buttons.")
+            return True
         if word in NO:
             notice = self._press("c", token, "", None)
         elif pending.kind == "plan_action":
-            if question is None and self._open_offers() > 1:
-                self._say("More than one plan is waiting. Reply to that plan's message with your "
-                          "answer, or use its buttons.")
-                return True
             if pending.step is None and word == "approve":
                 notice = self._press("a", token, "", None)
             elif pending.step is not None and word in ("retry", "skip"):
@@ -351,7 +352,7 @@ class Chat:
         else:
             buttons = [[(f"Retry step {pending.step}", f"r:{token}"), (f"Skip step {pending.step}", f"k:{token}")],
                        [("Leave it", f"c:{token}")]]
-        if link := plan_link(self._hub_url(), project.id, pending.plan_id):
+        if link := plan_link(self._hub_url(), project.uid, pending.plan_id):
             buttons.append([("Open", link)])
         return self._plan_hint(pending), buttons, token
 
@@ -398,13 +399,13 @@ class Chat:
     def _plan_hint(pending: Pending) -> str:
         if pending.step is None:
             return "\n\nReply approve to run it, or no to leave it."
-        title = f": {pending.words}" if pending.words else ""
+        title = f": {reports.phone_line(pending.words)}" if pending.words else ""     # planner-written
         return f"\n\nReply retry or skip (step {pending.step}{title}), or no to leave it."
 
     def _plan_action(self, kind: str, pending: Pending) -> str:
         """Approve, Retry or Skip, if the plan is still as the message showed."""
         project, plan_id = pending.project, pending.plan_id
-        link = plan_link(self._hub_url(), project.id, plan_id)
+        link = plan_link(self._hub_url(), project.uid, plan_id)
         now = self._hub.plan_fingerprint(project, plan_id)
         if now is None:
             return f"Plan {plan_id} is gone."

@@ -304,14 +304,20 @@ def write_draft_unchanged(folder: Path, plan_id: int, project_id: int, plan: dic
         return True
 
 
-def write_keeping_declined(folder: Path, plan_id: int, project_id: int, plan: dict) -> None:
-    """Write a draft back (an approval that didn't start) keeping what was
-    declined in the saved file meanwhile (G5), never a stale copy of it."""
+def write_keeping_declined(folder: Path, plan_id: int, project_id: int, plan: dict,
+                           read_as: str) -> bool:
+    """Write a draft back (a recheck, an approval that didn't start) only if
+    the saved plan is still the one read (`read_as`, its fingerprint) and
+    isn't running, so an approval that landed meanwhile (the phone, PA6, or
+    another tab) is never overwritten. What was declined (G5) is kept from
+    the saved file. False if it changed."""
     with _lock:
         current = read_plan(folder, plan_id, project_id)
-        if current is not None:
-            plan["declined"] = current.get("declined", [])
+        if current is None or fingerprint(current) != read_as or project_id in _active:
+            return False
+        plan["declined"] = current.get("declined", [])
         write_plan(folder, plan_id, plan)
+        return True
 
 
 def claim(project_id: int) -> bool:
