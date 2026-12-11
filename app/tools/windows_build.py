@@ -42,7 +42,7 @@ _FIELD = re.compile(r'^(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*$', re.M)
 WINDOWS_SCRIPTS = ("build:win", "dist:win")     # an Electron app's own Windows build: first
 OTHER_SCRIPTS = ("dist", "build")                # after electron-builder: may build only the web part
 PACKAGER = re.compile(r"electron-(builder|forge|packager)")   # a dist/build script that packages
-FORGE = re.compile(r"electron-forge")
+FORGE = re.compile(r"electron-forge\s+make\b")      # Forge itself makes the app
 FORGE_FOUND = ("squirrel.windows/*/*.exe", "wix/*/*.msi", "appx/*/*.appx", "zip/win32/*/*.zip")
 
 
@@ -168,7 +168,7 @@ class WindowsBuild(Tool):
             script = script or _packaging_script(scripts) or next(
                 (n for n in OTHER_SCRIPTS if isinstance(scripts.get(n), str)), None)
             if script is not None and FORGE.search(scripts[script]):
-                outputs, found = project / "out" / "make", FORGE_FOUND     # Forge's own make folder
+                outputs, found = _inside(project, f"{_forge_out(package)}/make"), FORGE_FOUND
             if script is None:
                 raise ParamError("No build script (build:win, dist or build) and no electron-builder "
                                  "in the project: add one, then npm install")
@@ -235,6 +235,15 @@ def _electron_set_up(folder: Path, package: dict) -> bool:
             or isinstance(package.get("build"), dict)
             or any(isinstance(scripts.get(name), str) for name in WINDOWS_SCRIPTS)
             or _packaging_script(scripts) is not None)
+
+
+def _forge_out(package: dict) -> str:
+    """Forge's outDir from package.json's config.forge, else out. (A
+    forge.config.js can set it too; that is code, so it isn't read.)"""
+    config = package.get("config") if isinstance(package.get("config"), dict) else {}
+    forge = config.get("forge") if isinstance(config.get("forge"), dict) else {}
+    out = forge.get("outDir")
+    return out.strip() if isinstance(out, str) and out.strip() else "out"
 
 
 def _scripts(package: dict) -> dict:

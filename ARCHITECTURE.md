@@ -854,10 +854,13 @@ packager; `kind_of()` picks it and `kind=` can name it:
   Windows app of): the project's
   own `build:win` or `dist:win` script through `npm run`, else
   `node_modules/.bin/electron-builder --win --publish never`, else its `dist`
-  or `build` script. Needs `node_modules/` (`npm install`); the app
+  or `build` script (one that runs a packager first; the Build menu and the
+  build pick the same script). Needs `node_modules/` (`npm install`); the app
   (`*.exe`/`.msi`/`.appx`/`.zip`, or `*/*.exe` such as `win-unpacked/`) is
   looked for in `directories.output` (electron-builder.yml, or package.json's
-  `build`), default `dist/`.
+  `build`), default `dist/`. A script that runs `electron-forge make` is looked
+  for in Forge's `make/` folder (`config.forge.outDir` in package.json, default
+  `out/`), which must stay inside the project.
 - `flutter` (a Flutter app with `windows/`): `flutter build windows --release`;
   the app is `build/windows/<x64|arm64>/runner/Release/*.exe`.
 - `godot` (`project.godot` and a "Windows Desktop" preset in
