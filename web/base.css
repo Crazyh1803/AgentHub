@@ -895,6 +895,22 @@ label.inline {
   gap: 0.4rem;
 }
 
+/* Make it an Android / Windows app (T4): the confirm, across the header. */
+.play-menu #make-panel {
+  flex-basis: 100%;
+}
+
+.make-target {
+  max-width: 40rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.make-target fieldset {
+  display: grid;
+  gap: 0.5rem;
+}
+
 /* Settings (v0.4 L3): tabs as links, and the header's gear. */
 nav.tabs {
   display: flex;
