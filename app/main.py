@@ -32,7 +32,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
-from app import chat, crumbs, discover, opener, scanner, uid_paths, watch, workbench
+from app import chat, claude_quota, crumbs, discover, events, opener, scanner, uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -163,6 +163,10 @@ def current_usage(force: bool = False) -> dict:
         return _usage["readings"]
 
 
+def _reread_usage() -> None:
+    current_usage(force=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_folders(settings)
@@ -182,7 +186,12 @@ async def lifespan(app: FastAPI):
         watch_browser()
     stop_phone = phone_bot.start(lambda: hub_url(), hub=phone_hub())   # only with config/telegram.local.yaml (PA4-5)
     stop_crumbs = crumbs.start(settings.db_path)     # breadcrumbs after runs and plans
+    # Claude's real quota (app/claude_quota.py): now, after Claude runs and when plans end.
+    quota_listener = claude_quota.listener(CAPABILITIES_FILE, _reread_usage)
+    events.subscribe(quota_listener)
+    claude_quota.in_background(CAPABILITIES_FILE, _reread_usage)
     yield
+    events.unsubscribe(quota_listener)
     stop_crumbs()
     if stop_phone:
         stop_phone()
@@ -2227,16 +2236,26 @@ def pin_project(
     return templates.TemplateResponse(request, "_sidebar.html", context)
 
 
+@app.post("/usage/refresh", response_class=HTMLResponse)
+def usage_refresh(request: Request) -> HTMLResponse:
+    """The panel's Refresh: ask Claude Code for its quota (free, a few
+    seconds; skipped if an ask is already going), then re-read every gauge."""
+    problem = claude_quota.refresh(CAPABILITIES_FILE, wait=False)
+    return usage_panel(request, refresh=True, problem=problem)
+
+
 @app.get("/usage", response_class=HTMLResponse)
-def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
-    """The usage strip under the header; it reloads itself every minute."""
+def usage_panel(request: Request, refresh: bool = False, problem: str | None = None) -> HTMLResponse:
+    """The usage strip under the header; it reloads itself every minute.
+    Never runs Claude Code itself: that is POST /usage/refresh."""
     readings = current_usage(force=refresh)
     # What the gauges draw (web/gauges/): each reading plus the health check.
     gauge_data = {
         agent: usage.to_json() | {"available": health.get(agent, False)}
         for agent, usage in readings.items()
     }
-    context = {"usage": readings, "gauge_data": gauge_data}
+    context = {"usage": readings, "gauge_data": gauge_data,
+               "usage_problem": f"Claude's quota wasn't refreshed: {problem}" if problem else None}
     return templates.TemplateResponse(request, "_usage.html", context)
 
 
