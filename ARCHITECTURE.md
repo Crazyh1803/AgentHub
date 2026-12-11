@@ -803,6 +803,81 @@ scratch files in `%TEMP%\crealityprint_model`, as the GUI does.
   `%TEMP%\agent-hub\creality_print\`. The merged copy keeps the system
   preset's own `inherits`, which the CLI does resolve.
 
+### Build targets: ready, one piece short, not set up *(T3, Dan 2026-12-10)*
+
+The Build menu shows each target (Android, Windows) a project can have, in
+one of three states:
+
+- **Ready**: Build debug APK / Build signed AAB, Build Windows app.
+- **One piece short**: the same items, greyed out with what's missing, plus a
+  free fix where the hub has one (Add Gradle wrapper).
+- **Not set up**: **Make it an Android app** / **Make it a Windows app**
+  (`launch.MAKE_ANDROID`, `MAKE_WINDOWS`), greyed out with what it would take
+  for this kind of app (`launch.app_kind()`: flutter, godot, electron, web,
+  android, or None for a project that isn't an app, which gets neither: web
+  needs an `index.html` in `WEB_PAGES` or a browser framework in `WEB_DEPS`,
+  Flutter needs `flutter` in `pubspec.yaml` and `lib/main.dart` (shared with
+  windows_build), and a native Android app at the top wins over a web page; a Godot game with an Android
+  export preset gets a greyed **Build Android app** instead (`GODOT_ANDROID`);
+  `ANDROID_WAY`, `WINDOWS_WAY`). The launch route never starts them.
+  *(T4)* Where `config/build_targets.yaml` has a recipe for the target and
+  kind, the item is a button (`main._play_choices()`): `POST
+  /projects/{id}/make/{target}/ask` (a POST: it runs the local model, so the
+  same-origin check covers it) shows a confirm (`_make_target.html`) that
+  says it uses agent tokens and lists the ways, the first chosen, or, with
+  more than one way, the one the local model recommends
+  (`app/build_targets.py`: `question()`, `read_pick()`; Qwen through
+  `_ask_qwen()`, free; without Qwen or a clear answer the first way, saying
+  why). `POST` with `way=` starts an agent task (`build_targets.task()`:
+  "Make it a Windows app (Electron)", the way's brief plus "don't sign,
+  publish or install system software", agent auto) through `_start_task()`,
+  only while the menu offers it; a recipe's `done:` replaces the default
+  closing line. Delete `app/build_targets.py` (imported optionally) or the
+  config file and the items stay greyed as in T3.
+
+Only while the tool for that target (`android_build`, `windows_build`) is
+loaded; a native Android app gets no Windows item.
+
+### Windows build *(T2, Dan 2026-12-10)*
+
+`app/tools/windows_build.py` makes a Windows app with the project's own
+packager; `kind_of()` picks it and `kind=` can name it:
+
+- `tauri` (`src-tauri/tauri.conf.json`, T4): its `build:win` script, else
+  `node_modules/.bin/tauri build`; the installer is in
+  `src-tauri/target/[<target triple>/]release/bundle/` (`nsis/*.exe`,
+  `msi/*.msi`).
+- `electron` (electron or electron-builder in `package.json`, with a Windows
+  build set up: electron-builder, its config file or `build` section, a
+  `build:win`/`dist:win` script, or a `dist`/`build` script that runs
+  electron-builder, Forge or Packager; without one it is a web app to make a
+  Windows app of): the project's
+  own `build:win` or `dist:win` script through `npm run`, else
+  `node_modules/.bin/electron-builder --win --publish never`, else its `dist`
+  or `build` script (one that runs a packager first; the Build menu and the
+  build pick the same script). Needs `node_modules/` (`npm install`); the app
+  (`*.exe`/`.msi`/`.appx`/`.zip`, or `*/*.exe` such as `win-unpacked/`) is
+  looked for in `directories.output` (electron-builder.yml, or package.json's
+  `build`), default `dist/`. A script that runs `electron-forge make` is looked
+  for in Forge's `make/` folder (`config.forge.outDir` in package.json, default
+  `out/`), which must stay inside the project.
+- `flutter` (a Flutter app with `windows/`): `flutter build windows --release`;
+  the app is `build/windows/<x64|arm64>/runner/Release/*.exe`.
+- `godot` (`project.godot` and a "Windows Desktop" preset in
+  `export_presets.cfg`): `godot --headless --export-release` to the preset's
+  `export_path`, which must stay inside the project. Godot comes from the
+  tool's `godot:` setting or Godot's own entry.
+
+It installs and downloads nothing. `problem(folder)` tells the Build menu
+what's missing (None: no Windows build at all; "": ready), and the menu
+shows **Build Windows app** (`launch.WINDOWS_BUILD`) with it; the launch
+route starts it as a `windows_build` tool task (`launch.windows_task()`,
+`kind=<kind_of()>`) like the Android builds. A run reports the newest
+app file there (a `.zip` only with an `.exe` inside) that is new or changed against a snapshot taken before it
+started; a build that exits 0 but makes none fails (e.g. a script that built
+only the web part). Making a project a
+Windows app is an agent's job (plan step T4).
+
 ### Android build
 
 `app/tools/android_build.py` runs the project's `gradlew.bat` on Windows
@@ -1727,7 +1802,19 @@ wrapper comes first) also gets **Build debug APK** and **Build signed AAB**,
 while the `android_build` tool is loaded (`_play_choices()` in `app/main.py`;
 delete the tool and they go). A Gradle project without its wrapper
 (`gradlew.bat`, `gradlew` off Windows) shows both with the reason
-(`launch.wrapper_problem()`) instead of a button. They are not started
+(`launch.wrapper_problem()`) instead of a button. *(T1, Dan 2026-12-10)* It also gets
+**Add Gradle wrapper (free, no agent)** (`launch.ADD_WRAPPER`): `POST
+/projects/{id}/android/wrapper` copies the standard wrapper from
+`app/tools/templates/gradle-wrapper/` into that folder
+(`android_build.add_wrapper()`: never over a file, never through a symlink or
+junction, never outside the project, launchers last so a cut-short copy is
+still offered; a wrapper counts only with its `gradle/wrapper/gradle-wrapper.jar`;
+each file staged under a unique name and linked in, so a cut-short copy never
+sits at the real name; Gradle version by `gradle_for()`: 8.14.3 for Android
+Gradle plugin 8 or older, else the tool's optional `gradle_version:`, default
+9.6.0; ready means launcher, jar and `gradle-wrapper.properties`), only while the menu offers it and nothing runs in the project, then the
+page reloads with the builds ready. Plan for Android/Windows targets:
+`.ai/plans/build-targets.md`. They are not started
 detached: `launch.build_task()` turns the key into a task form (agent
 `android_build`, description `kind=debug|aab` and `dir=<android_dir()>`,
 `android` or `.`, and the version box reads and writes that folder's

@@ -527,3 +527,86 @@ def test_a_build_with_nothing_to_do_says_the_file_is_already_current(project, ru
     assert result.exit_code == 0
     assert ("Nothing changed since the last build" in result.stdout) is said
     assert ("app-debug.apk is dated 2026-12-06 20:19." in result.stdout) is said
+
+
+# T1 (Dan 2026-12-10): the hub adds the standard Gradle wrapper itself.
+
+def test_add_wrapper_puts_the_standard_wrapper_where_the_app_is(tmp_path):
+    from app.tools.android_build import add_wrapper
+    written = add_wrapper(tmp_path, ".", "9.6.0")
+    assert written == ["gradle/wrapper/gradle-wrapper.properties", "gradle/wrapper/gradle-wrapper.jar",
+                       "gradlew", "gradlew.bat"]                 # the launchers last
+    if os.name != "nt":
+        assert os.access(tmp_path / "gradlew", os.X_OK)
+    props = (tmp_path / "gradle/wrapper/gradle-wrapper.properties").read_text(encoding="utf-8")
+    assert "gradle-9.6.0-all.zip" in props and "{version}" not in props
+    assert (tmp_path / "gradle/wrapper/gradle-wrapper.jar").stat().st_size > 1000
+    assert b"\r\n" in (tmp_path / "gradlew.bat").read_bytes()
+
+
+def test_add_wrapper_never_writes_over_a_file_or_leaves_the_project(tmp_path):
+    from app.tools.android_build import add_wrapper
+    (tmp_path / "android").mkdir()
+    (tmp_path / "android" / "gradlew").write_text("mine", encoding="utf-8")
+    written = add_wrapper(tmp_path, "android", "9.6.0")
+    assert "android/gradlew" not in written and len(written) == 3
+    assert (tmp_path / "android" / "gradlew").read_text(encoding="utf-8") == "mine"
+    for bad in ("..", "missing"):
+        with pytest.raises(ParamError):
+            add_wrapper(tmp_path, bad, "9.6.0")
+    with pytest.raises(ParamError):
+        add_wrapper(tmp_path, ".", "9.6.0\ndistributionUrl=http://x")
+
+
+def test_add_wrapper_never_writes_through_a_linked_folder(tmp_path):
+    from app.tools.android_build import add_wrapper
+    _winapi = pytest.importorskip("_winapi")
+    project, outside = tmp_path / "p", tmp_path / "outside"
+    (project / "gradle").mkdir(parents=True)
+    outside.mkdir()
+    _winapi.CreateJunction(str(outside), str(project / "gradle" / "wrapper"))
+    with pytest.raises(ParamError, match="is a link"):
+        add_wrapper(project, ".", "9.6.0")
+    assert list(outside.iterdir()) == [] and not (project / "gradlew").exists()
+
+
+def test_a_wrapper_cut_short_is_still_offered_and_finishes(tmp_path):
+    from app import launch
+    from app.tools.android_build import add_wrapper
+    (tmp_path / "app").mkdir()
+    (tmp_path / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
+    (tmp_path / "app" / "build.gradle.kts").write_text('plugins { id("com.android.application") }\n',
+                                                        encoding="utf-8")
+    (tmp_path / launch.WRAPPER).write_text("", encoding="utf-8")       # launcher but no jar
+    assert launch.wrapper_problem(tmp_path, ".")
+    assert "gradle/wrapper/gradle-wrapper.jar" in add_wrapper(tmp_path, ".", "9.6.0")
+    assert launch.wrapper_problem(tmp_path, ".") == ""
+
+
+def test_a_wrapper_without_its_properties_is_not_ready(tmp_path):
+    from app import launch
+    (tmp_path / "gradle" / "wrapper").mkdir(parents=True)
+    (tmp_path / "gradle" / "wrapper" / "gradle-wrapper.jar").write_bytes(b"jar")
+    (tmp_path / launch.WRAPPER).write_text("", encoding="utf-8")
+    assert launch.wrapper_problem(tmp_path, ".")
+
+
+def test_add_wrapper_leaves_no_staged_files(tmp_path):
+    from app.tools.android_build import add_wrapper
+    add_wrapper(tmp_path, ".", "9.6.0")
+    assert not [p for p in tmp_path.rglob("*.part")]
+
+
+@pytest.mark.parametrize("files, wanted", [
+    ({"gradle/libs.versions.toml": '[versions]\nagp = "9.5.3"\n'}, "9.6.0"),
+    ({"gradle/libs.versions.toml": '[versions]\nagp = "8.7.3"\n'}, "8.14.3"),
+    ({"build.gradle": "plugins {\n    id 'com.android.application' version '8.7.3' apply false\n}\n"}, "8.14.3"),
+    ({"build.gradle.kts": 'plugins {\n    id("com.android.application") version "8.2.0" apply false\n}\n'}, "8.14.3"),
+    ({}, "9.6.0"),
+])
+def test_the_gradle_version_suits_the_android_plugin(tmp_path, files, wanted):
+    from app.tools.android_build import gradle_for
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    assert gradle_for(tmp_path) == wanted

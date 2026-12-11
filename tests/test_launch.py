@@ -92,9 +92,17 @@ def test_the_launch_route_starts_only_what_the_menu_offers(client, settings, mon
 WRAPPER = "gradlew.bat" if os.name == "nt" else "gradlew"
 
 
+def _wrap(base):
+    """A Gradle wrapper as the hub checks it: the launcher and its jar."""
+    (base / "gradle" / "wrapper").mkdir(parents=True, exist_ok=True)
+    (base / "gradle" / "wrapper" / "gradle-wrapper.jar").write_bytes(b"jar")
+    (base / "gradle" / "wrapper" / "gradle-wrapper.properties").write_text("", encoding="utf-8")
+    (base / WRAPPER).write_text("", encoding="utf-8")
+
+
 def _android(folder):
     (folder / "android").mkdir(parents=True, exist_ok=True)
-    (folder / "android" / WRAPPER).write_text("", encoding="utf-8")
+    _wrap(folder / "android")
 
 
 def test_an_android_project_offers_both_builds_only_with_the_tool(tmp_path):
@@ -251,17 +259,17 @@ def _top_level_android(folder, wrapper=False):
     (folder / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
     (folder / "app" / "build.gradle.kts").write_text(APP_GRADLE, encoding="utf-8")
     if wrapper:
-        (folder / WRAPPER).write_text("", encoding="utf-8")
+        _wrap(folder)
 
 
 def test_a_gradle_app_at_the_top_is_android_and_says_when_its_wrapper_is_missing(tmp_path):
     _top_level_android(tmp_path)
     assert launch.android_dir(tmp_path) == "."
     found = launch.choices(tmp_path, 1, None, android_tool=True, aab_problem="No signing file")
-    assert keys(found) == [("android:debug", True), ("android:aab", True)]
-    assert found[0].problem.startswith(f"No Gradle wrapper ({WRAPPER}) at the top of the project")
-    assert found[1].problem == found[0].problem                 # the wrapper first, then signing
-    (tmp_path / WRAPPER).write_text("", encoding="utf-8")
+    assert keys(found) == [("android:wrapper", False), ("android:debug", True), ("android:aab", True)]
+    assert found[1].problem.startswith(f"No Gradle wrapper ({WRAPPER}) at the top of the project")
+    assert found[2].problem == found[1].problem                 # the wrapper first, then signing
+    _wrap(tmp_path)
     found = launch.choices(tmp_path, 1, None, android_tool=True, aab_problem="No signing file")
     assert keys(found) == [("android:debug", False), ("android:aab", True)]
     assert launch.build_task("android:debug", ".")["description"] == "kind=debug\ndir=."
@@ -270,7 +278,7 @@ def test_a_gradle_app_at_the_top_is_android_and_says_when_its_wrapper_is_missing
 def test_an_android_folder_without_its_wrapper_shows_why(tmp_path):
     _top_level_android(tmp_path / "android")
     assert launch.android_dir(tmp_path) == "android"
-    assert launch.choices(tmp_path, 1, None, android_tool=True)[0].problem.startswith(
+    assert launch.choices(tmp_path, 1, None, android_tool=True)[1].problem.startswith(
         f"No Gradle wrapper ({WRAPPER}) in android/")
 
 
@@ -294,7 +302,7 @@ def test_the_launch_route_builds_a_top_level_app_with_dir_dot(client, settings, 
     page = client.get("/projects/1").text
     assert "Build debug APK: No Gradle wrapper" in page
     assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": "android:debug"}).text
-    (folder / WRAPPER).write_text("", encoding="utf-8")
+    _wrap(folder)
     assert client.post("/projects/1/launch", data={"key": "android:debug"}).headers["HX-Redirect"] == "/runs/1"
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT description FROM tasks").fetchone()["description"] == "kind=debug\ndir=."
@@ -315,3 +323,123 @@ def test_a_library_module_or_a_comment_is_not_an_app(tmp_path):
     gradle.write_text('// id("com.android.application") later\nplugins { id("com.android.library") }\n',
                       encoding="utf-8")
     assert launch.android_dir(tmp_path) is None
+
+
+class FakeAndroidWithVersion(FakeAndroid):
+    gradle_version = "9.6.0"
+
+
+def test_the_add_gradle_wrapper_button_makes_the_builds_work(client, settings, monkeypatch, tmp_path):
+    caps = tmp_path / "capabilities.yaml"
+    caps.write_text("android_build:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroidWithVersion()})
+    monkeypatch.setattr(main, "tool_health", {"android_build": True})
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    folder = settings.projects_root / "Seesaw"
+    _top_level_android(folder)
+    page = client.get("/projects/1").text
+    assert "Add Gradle wrapper (free, no agent)" in page and "/android/wrapper" in page
+    response = client.post("/projects/1/android/wrapper")
+    assert response.headers["HX-Refresh"] == "true"
+    assert (folder / WRAPPER).is_file() and (folder / "gradle" / "wrapper" / "gradle-wrapper.jar").is_file()
+    page = client.get("/projects/1").text
+    assert "Add Gradle wrapper" not in page and "No Gradle wrapper" not in page
+    assert "can't be added" in client.post("/projects/1/android/wrapper").text   # offered no more
+
+
+def test_the_wrapper_button_is_refused_while_a_run_is_going(client, settings, monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroidWithVersion()})
+    monkeypatch.setattr(main, "tool_health", {"android_build": True})
+    client.post("/projects", data={"name": "Seesaw", "type": "game"})
+    folder = settings.projects_root / "Seesaw"
+    _top_level_android(folder)
+    monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
+    assert "already has a run" in client.post("/projects/1/android/wrapper").text
+    assert not (folder / WRAPPER).exists()
+
+
+# T3 (Dan 2026-12-10): Android and Windows targets a project isn't set up for yet.
+
+def _kind_folder(root, name, files):
+    folder = root / name
+    for rel, text in files.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(text, encoding="utf-8")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def test_what_kind_of_app_a_project_is(tmp_path):
+    cases = {
+        "web": {"index.html": ""},
+        "node": {"package.json": '{"devDependencies": {"vite": "5"}}'},
+        "nested": {"src/web/index.html": ""},
+        "cli": {"package.json": '{"bin": {"tool": "cli.js"}, "dependencies": {"yargs": "1"}}'},
+        "dart": {"pubspec.yaml": "name: x\ndependencies:\n  path: any\n", "lib/x.dart": ""},
+        "electron": {"package.json": '{"devDependencies": {"electron": "1"}}'},
+        "godot": {"project.godot": ""},
+        "flutter": {"pubspec.yaml": "name: x\nflutter:\n", "lib/main.dart": ""},
+        "flutter-sdk": {"pubspec.yaml": "name: x\ndependencies:\n  flutter:\n    sdk: flutter\n",
+                        "lib/main.dart": ""},
+        "flutter-lib": {"pubspec.yaml": "name: x\nflutter:\n", "lib/x.dart": ""},
+        "native-page": {"settings.gradle.kts": "", "index.html": "",
+                        "app/build.gradle.kts": 'plugins { id("com.android.application") }'},
+        "android": {"settings.gradle.kts": "", "app/build.gradle.kts": 'plugins { id("com.android.application") }'},
+        "print": {"part.stl": ""},
+    }
+    kinds = {name: launch.app_kind(_kind_folder(tmp_path, name, files)) for name, files in cases.items()}
+    assert kinds == {"web": "web", "node": "web", "nested": "web", "cli": None, "dart": None,
+                     "flutter-sdk": "flutter", "flutter-lib": None, "native-page": "android",
+                     "electron": "electron", "godot": "godot",
+                     "flutter": "flutter", "android": "android", "print": None}
+
+
+def test_a_web_app_shows_both_targets_as_not_set_up(tmp_path):
+    folder = _kind_folder(tmp_path, "web", {"index.html": ""})
+    found = launch.choices(folder, "u", None, android_tool=True, windows_tool=True)
+    items = {c.key: c for c in found if launch.is_build(c.key)}
+    assert list(items) == ["android:make", "windows:make"]
+    assert items["android:make"].label == "Make it an Android app"
+    assert "a web app, so Capacitor would wrap it" in items["android:make"].problem
+    assert "a web app, so Electron would wrap it" in items["windows:make"].problem
+    assert launch.choices(folder, "u", None) == [c for c in found if not launch.is_build(c.key)]  # no tools
+
+
+def test_a_ready_target_shows_its_build_not_make_it(tmp_path):
+    folder = _kind_folder(tmp_path, "both", {"index.html": ""})
+    _android(folder)
+    found = launch.choices(folder, "u", None, android_tool=True, windows_problem="", windows_tool=True)
+    keys_found = [c.key for c in found if launch.is_build(c.key)]
+    assert keys_found == ["android:debug", "android:aab", "windows:build"]
+
+
+def test_a_native_android_app_or_a_print_gets_no_make_it(tmp_path):
+    native = _kind_folder(tmp_path, "native", {"settings.gradle.kts": "",
+                                                "app/build.gradle.kts": 'plugins { id("com.android.application") }'})
+    assert "windows:make" not in [c.key for c in launch.choices(native, "u", None, android_tool=True,
+                                                                windows_tool=True)]
+    printed = _kind_folder(tmp_path, "print", {"part.stl": ""})
+    assert launch.choices(printed, "u", None, android_tool=True, windows_tool=True) == []
+
+
+def test_make_it_shows_on_the_page_and_is_not_a_launch(client, settings, monkeypatch):
+    from app.tools.windows_build import WindowsBuild
+    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroid(), "windows_build": WindowsBuild()})
+    client.post("/projects", data={"name": "Seesaw", "type": "website"})
+    (settings.projects_root / "Seesaw" / "index.html").write_text("", encoding="utf-8")
+    page = client.get("/projects/1").text
+    assert "Build</summary>" in page
+    assert "/make/android" in page and "/make/windows" in page          # T4: buttons to a confirm
+    for key in ("android:make", "windows:make"):
+        assert "can&#39;t be started now" in client.post("/projects/1/launch", data={"key": key}).text
+
+
+def test_a_godot_game_with_an_android_preset_is_not_told_to_add_one(tmp_path):
+    folder = _kind_folder(tmp_path, "g", {"project.godot": ""})
+    assert "android:make" in [c.key for c in launch.choices(folder, "u", None, android_tool=True)]
+    (folder / "export_presets.cfg").write_text('[preset.0]\nname="Android"\nplatform = "Android"\n',
+                                               encoding="utf-8")
+    items = {c.key: c for c in launch.choices(folder, "u", None, android_tool=True)}
+    assert "android:make" not in items
+    assert "hub doesn't run Godot's Android export yet" in items["android:godot"].problem

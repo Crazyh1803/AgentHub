@@ -4,6 +4,13 @@
   <li>
     {% if choice.problem %}
     <span class="muted">{{ choice.label }}: {{ choice.problem }}</span>
+    {% elif choice.key in ("android:make", "windows:make") %}
+    <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/make/{{ choice.key.split(':')[0] }}/ask"
+            hx-target="#make-panel" hx-swap="innerHTML" hx-indicator="#make-asking"
+            hx-disabled-elt="this">{{ choice.label }}&hellip;</button>
+    {% elif choice.key == "android:wrapper" %}
+    <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/android/wrapper"
+            hx-target="#play-status" hx-swap="innerHTML" hx-disabled-elt="this">{{ choice.label }}</button>
     {% elif choice.url %}
     <a href="{{ choice.url }}" target="_blank" rel="noopener">{{ choice.label }}</a>
     {% else %}
@@ -32,4 +39,6 @@
   </details>
   {% endif %}
   <span id="play-status" aria-live="polite"></span>
+  <span id="make-asking" class="htmx-indicator muted">Asking Qwen which way suits this app&hellip;</span>
+  <div id="make-panel" aria-live="polite"></div>
 </div>
