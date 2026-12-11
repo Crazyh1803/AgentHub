@@ -200,7 +200,10 @@ STATUSLINE_WINDOWS = (("five_hour", "5h"), ("seven_day", "week"))
 
 def _reset_time(value) -> datetime | None:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return datetime.fromtimestamp(value, timezone.utc)
+        try:
+            return datetime.fromtimestamp(value, timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
     return _time(value)
 
 
@@ -228,9 +231,10 @@ def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> None:
         if not isinstance(percent, (int, float)) or isinstance(percent, bool):
             continue
         resets_at = _reset_time(reading.get("resets_at"))
-        if resets_at is not None and resets_at <= now:
-            # The window reset after this reading, and nothing has said how much
-            # was used since: unknown (or the estimate), never a healthy 0%.
+        if resets_at is None or resets_at <= now:
+            # The window reset after this reading (or its reset can't be read, so
+            # its age can't be told), and nothing has said how much was used
+            # since: unknown (or the estimate), never a healthy 0%.
             stale.append(name)
             continue
         window = next(w for w in usage.windows if w.name == name)

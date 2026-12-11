@@ -2776,7 +2776,7 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
 - The `claude_logs` reader reads that file when `usage.snapshot` is set.
   Each window it covers takes the measured percent and reset time and
   replaces the `limits` estimate; confidence becomes `measured`. *(Dan
-  2026-12-11)* A window whose reset has passed is out of date, not 0%: it is
+  2026-12-11)* A window whose reset has passed (or is missing or unreadable) is out of date, not 0%: it is
   skipped (unknown, or the estimate if `limits` has one) and the note says the
   reading is old and what refreshes it, so routing never trusts it. Tokens still come from the logs. A missing or unreadable
   snapshot leaves the log-based reading as it was.

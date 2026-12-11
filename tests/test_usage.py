@@ -186,6 +186,15 @@ def test_a_stale_snapshot_window_keeps_the_estimate_and_a_fresh_one_is_measured(
     assert usage.note.startswith("5h: the status-line reading") and "Quota as of x" in usage.note
 
 
+def test_a_snapshot_reset_that_is_missing_or_unreadable_is_unknown(tmp_path):
+    for reset in (None, "not a time", 10**20):
+        reading = {"used_percentage": 30} | ({} if reset is None else {"resets_at": reset})
+        caps = snapshot_config(tmp_path, {"saved_at": "x", "rate_limits": {"five_hour": reading}},
+                               claude_limits="    limits:\n      5h: 1000\n")
+        five = read_usage(caps, NOW)["claude_code"].windows[0]
+        assert five.limit_estimate == 1000 and five.pct_used != 0.3
+
+
 def test_claude_missing_or_odd_snapshot_falls_back_to_logs(tmp_path):
     for snap in (None, {"rate_limits": None, "fields": ["model"]}, ["not", "a", "dict"]):
         usage = read_usage(snapshot_config(tmp_path, snap), NOW)["claude_code"]
