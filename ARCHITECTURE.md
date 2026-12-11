@@ -78,6 +78,7 @@ agent-hub/
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
+    fixretry.py      # (added, M1, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
@@ -1250,6 +1251,42 @@ Klipper/Moonraker printer works). `url` under `printer` in
   temperatures from `/printer/objects/query`, read-only, refreshed every
   10 s.
 - **Agents** don't get it (`can_drive: [hub]`).
+
+## Fix and retry *(added, M1, Dan 2026-12-11)*
+
+`.ai/plans/self-maintenance.md`. A failed hub tool run (a build, a model) can
+go to an agent and then run again, instead of just failing. Still five
+concepts: a Fix and a Retry are ordinary tasks and runs in the same thread.
+
+- **Rules:** `app/fixretry.py` (deletable with its route and button): titles
+  (`Fix: <title>`, `Retry: <title>`, never piled up), the agent's request (the
+  tool, its parameters and the last 150 lines of output and of stderr; don't
+  run the tool yourself; if the cause is outside the project, change nothing
+  and say so), the attempt count and `why_not()`.
+- **Button:** the run page of a finished tool run with a non-zero exit shows
+  **Fix and retry** (`POST /runs/<id>/fix`, `fix_run()` in `main.py`), unless
+  the run already has a follow-up. Refused, with the reason shown instead: a
+  hub error (exit 125: the hub's fault, not the project's), or
+  `MAX_ATTEMPTS` (2) fixes already in this run's chain (counted back through
+  Fix/Retry runs to the first plain run, by title), or a run whose brief file
+  (its parameters) is gone. The route refuses whatever the page wouldn't offer:
+  a run that worked, is still going, or was an agent's.
+- **Fix:** an agent task (`code`, routed `auto`) following the failed run,
+  with `no_ask` so it never stops to ask first. It runs through `_Then`, an
+  `add_task()` wrapper that calls back with the run id when the job ends.
+- **Retry:** if the fix exited 0 and changed files (`should_retry()`), the
+  same tool runs with the failed run's parameters (its brief file), following
+  the fix, on the same background thread (`_Now`). Otherwise the thread stops
+  at the fix, whose output says why. If the retry can't start (the project
+  busy, the tool gone), `runs.add_note()` puts the reason in the fix run's
+  stderr, on its page. A tool removed meanwhile (a recipe) is not rerun, never
+  routed to an agent instead.
+- **Signed builds** (`signs()`: `android_build kind=aab`, read with the tools'
+  own `parse_params()`; unreadable parameters count as signing) are fixed but never
+  rerun by the hub: the retry would run agent-changed Gradle code with the
+  keystore passwords loaded. The request tells the agent Dan checks the change
+  and runs it again.
+- Not yet: starting on its own after a failure (M2), plans (M2).
 
 ## Pipeline *(added, v0.3 step 5)*
 

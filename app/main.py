@@ -32,7 +32,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, proposals, research, same_origin
-from app import chat, claude_quota, crumbs, discover, events, opener, scanner, uid_paths, watch, workbench
+from app import chat, claude_quota, crumbs, discover, events, fixretry, opener, scanner, uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -63,6 +63,7 @@ from app.projects import (
 from app.router import AUTO, load_routing, pick_agent, pick_tool
 from app.runs import (
     QUESTIONS,
+    add_note,
     answering_run,
     any_run_in_progress,
     create_task,
@@ -2724,7 +2725,8 @@ def _plan_task(conn, project, form: dict) -> dict:
     model, notes, error = _pick_model(form, route)
     if error:
         return plan | {"error": error}
-    may_ask = _may_ask(route.agent, followed)
+    # A fix (app/fixretry.py) runs unattended: it never stops to ask.
+    may_ask = not form.get("no_ask") and _may_ask(route.agent, followed)
     brief = build_brief(
         form["title"],
         form["description"],
@@ -2911,6 +2913,7 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
     except OSError:
         brief = ""
     is_tool = _is_tool(run)
+    fix_why_not = _fix_why_not(run, is_tool)
     style = reports.load(REPORTS_FILE).style
     summary = questions = None      # R2, R3: only an agent's finished run
     if run["finished_at"] is not None and not is_tool:
@@ -2947,6 +2950,10 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
         # a tool run (a sketch, a build) has its own buttons, and no agent to talk to.
         "can_reply": run["agent"] != ideas.NOTE_AGENT and not is_tool,
         "is_sketch": run["project_path"] is not None and _is_sketch(run),
+        # M1: a failed tool run can go to an agent, then run again.
+        "fix_why_not": fix_why_not,
+        "can_fix": fix_why_not is None,
+        "failed_tool": is_tool and run["finished_at"] is not None and run["exit_code"] != 0,
     }
 
 
@@ -3002,6 +3009,121 @@ def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[
     # The bar names the agent: never send it to another one quietly.
     new_id, plan = _start_task(background, row, form, expect_agent=None if agent == AUTO else agent)
     return new_id, plan["error"]
+
+
+# --- Fix and retry (M1, Dan 2026-12-11; app/fixretry.py) --------------------------
+
+def _chain(run, limit: int = 12) -> list[dict]:
+    """The run, then the run it follows, and so on back (at most `limit`)."""
+    chain, seen = [], set()
+    with closing(connect(settings.db_path)) as conn:
+        while run is not None and run["id"] not in seen and len(chain) < limit:
+            seen.add(run["id"])
+            chain.append({"id": run["id"], "title": run["title"]})
+            run = get_run(conn, run["follows_run_id"]) if run["follows_run_id"] else None
+    return chain
+
+
+def _fix_why_not(run, is_tool: bool) -> str | None:
+    """Why the page won't offer Fix and retry, and the route refuses it."""
+    why = fixretry.why_not(run, is_tool, _chain(run))
+    if why is None and _saved_params(run) is None:
+        why = "This run's parameters can't be read (runs/<id>-brief.md), so it can't be run again the same way."
+    return why
+
+
+def _saved_params(run) -> str | None:
+    """A tool run's parameters from its brief file; None if the file is missing or unreadable."""
+    if not run["brief_path"] or not run["project_path"]:
+        return None
+    try:
+        text = (Path(run["project_path"]) / run["brief_path"]).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return tool_rewrite.previous_params(text)
+
+
+@app.post("/runs/{run_id}/fix", response_class=HTMLResponse)
+def fix_and_retry(background: BackgroundTasks, run_id: int, project: str = Form("")) -> Response:
+    """Fix and retry a failed tool run: an agent fixes the project, then the
+    hub runs the same tool again. `project` is the page's project uid."""
+    new_id, error = fix_run(background, run_id, project)
+    if new_id is None:
+        return HTMLResponse(escape(error))
+    return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
+
+
+class _Then:
+    """`add_task()` that runs `after(run id)` once a run's job is done, on the
+    same thread (`_schedule()` passes the run id first)."""
+
+    def __init__(self, background, after):
+        self.background, self.after = background, after
+
+    def add_task(self, fn, *args) -> None:
+        def both():
+            try:
+                fn(*args)
+            finally:
+                self.after(args[0])
+        self.background.add_task(both)
+
+
+class _Now:
+    """`add_task()` that runs the job here and now (for a caller already in a background job)."""
+
+    def add_task(self, fn, *args) -> None:
+        fn(*args)
+
+
+_fixing = threading.Lock()      # one fix per failed run, even pressed twice
+
+
+def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str | None]:
+    """Start the fix of a failed tool run (app/fixretry.py): an agent follow-up
+    that never asks first; when it worked and changed files, the same tool
+    runs again with the same parameters, following the fix.
+    (fix run id, None) or (None, why not)."""
+    with _fixing:
+        context = _run_context(run_id, with_thread=False)
+        run = context["run"]
+        if project_uid != run["project_uid"]:
+            return None, "This page is out of date: open the run again."
+        if context["fix_why_not"]:
+            return None, context["fix_why_not"]
+        if context["next_runs"]:
+            return None, "This run already has a follow-up: open it below."
+        with closing(connect(settings.db_path)) as conn:
+            row = _project_or_404(conn, run["project_id"])
+        params = _saved_params(run)
+        if params is None:      # gone since the page was drawn
+            return None, "This run's parameters can't be read (runs/<id>-brief.md), so it can't be run again the same way."
+        form = task_form(fixretry.fix_title(run["title"]),
+                         fixretry.fix_description(run["agent"], params, run["exit_code"], run["stdout"], run["stderr"]),
+                         "code", AUTO, "", str(run_id))
+        form["no_ask"] = True
+        tool, title, task_type = run["agent"], run["title"], run["task_type"]
+
+        def retry(fix_id: int) -> None:
+            with closing(connect(settings.db_path)) as conn:
+                done = get_run(conn, fix_id)
+                current = get_project(conn, row["id"])
+            if not fixretry.should_retry(done) or fixretry.signs(tool, params):
+                return
+            if current is None or current["uid"] != row["uid"]:
+                return
+            if tool not in tools:       # a recipe removed meanwhile: never let routing pick an agent
+                with closing(connect(settings.db_path)) as conn:
+                    add_note(conn, fix_id, f"Fix and retry: {tool} was not run again: it is no longer a tool.")
+                return
+            again = task_form(fixretry.retry_title(title), params, task_type, tool, "", str(fix_id))
+            new_id, plan = _start_task(_Now(), current, again)
+            if new_id is None:      # shown on the fix's page, not lost in the console
+                with closing(connect(settings.db_path)) as conn:
+                    add_note(conn, fix_id, f"Fix and retry: {tool} was not run again: {plan['error']}")
+
+        new_id, plan = _start_task(_Then(background, retry), row, form)
+        return new_id, plan["error"]
 
 
 _answering = threading.Lock()   # one answer per question run, even sent twice
