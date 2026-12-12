@@ -1,6 +1,7 @@
 """PA3: the phone layout's hooks and the home-screen manifest."""
 
 import json
+import re
 
 
 def test_pages_link_the_manifest_and_have_the_menu_button(client):
@@ -19,12 +20,12 @@ def test_the_manifest_is_served_as_a_manifest(client):
 def test_every_icon_the_hub_names_is_served(client):
     manifest = client.get("/manifest.webmanifest").json()
     page = client.get("/").text
-    sources = [icon["src"] for icon in manifest["icons"]]
-    sources += ["/static/icons/favicon-32.png", "/static/icons/apple-touch-icon.png"]
+    linked = re.findall(r'<link rel="(?:icon|apple-touch-icon)"[^>]*href="([^"]+)"', page)
+    assert len(linked) == 2, linked
+    sources = [icon["src"] for icon in manifest["icons"]] + linked
     assert any(icon.get("purpose") == "maskable" for icon in manifest["icons"])
     for src in sources:
         assert client.get(src).headers["content-type"] == "image/png", src
-    assert 'href="/static/icons/favicon-32.png"' in page
 
 
 def test_the_phone_css_has_no_raw_colours(client):
