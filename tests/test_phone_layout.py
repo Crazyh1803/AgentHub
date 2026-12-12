@@ -22,10 +22,15 @@ def test_every_icon_the_hub_names_is_served(client):
     page = client.get("/").text
     linked = re.findall(r'<link rel="(?:icon|apple-touch-icon)"[^>]*href="([^"]+)"', page)
     assert len(linked) == 2, linked
-    sources = [icon["src"] for icon in manifest["icons"]] + linked
     assert any(icon.get("purpose") == "maskable" for icon in manifest["icons"])
-    for src in sources:
-        assert client.get(src).headers["content-type"] == "image/png", src
+    declared = {icon["src"]: icon["sizes"] for icon in manifest["icons"]}
+    declared |= dict.fromkeys(linked, None)
+    for src, sizes in declared.items():
+        response = client.get(src)
+        assert response.status_code == 200 and response.content[:8] == b"\x89PNG\r\n\x1a\n", src
+        width = int.from_bytes(response.content[16:20], "big")
+        height = int.from_bytes(response.content[20:24], "big")
+        assert sizes in (None, f"{width}x{height}"), (src, sizes, width, height)
 
 
 def test_the_phone_css_has_no_raw_colours(client):
