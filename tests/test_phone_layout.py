@@ -20,12 +20,14 @@ def test_the_manifest_is_served_as_a_manifest(client):
 def test_every_icon_the_hub_names_is_served(client):
     manifest = client.get("/manifest.webmanifest").json()
     page = client.get("/").text
-    linked = re.findall(r'<link rel="(?:icon|apple-touch-icon)"[^>]*href="([^"]+)"', page)
-    assert len(linked) == 2, linked
+    links = re.findall(r'<link rel="(icon|apple-touch-icon)"([^>]*)>', page)
+    assert sorted(rel for rel, _ in links) == ["apple-touch-icon", "icon"], links
     assert any(icon.get("purpose") == "maskable" for icon in manifest["icons"])
-    declared = {icon["src"]: icon["sizes"] for icon in manifest["icons"]}
-    declared |= dict.fromkeys(linked, None)
-    for src, sizes in declared.items():
+    declared = [(icon["src"], icon["sizes"]) for icon in manifest["icons"]]
+    for _, attrs in links:
+        sizes = re.search(r'sizes="([^"]+)"', attrs)
+        declared.append((re.search(r'href="([^"]+)"', attrs)[1], sizes and sizes[1]))
+    for src, sizes in declared:
         response = client.get(src)
         assert response.status_code == 200 and response.content[:8] == b"\x89PNG\r\n\x1a\n", src
         width = int.from_bytes(response.content[16:20], "big")
