@@ -247,9 +247,25 @@ def execute_run(
             result.stderr = f"{result.stderr}\nHub error{own}: {detail}".strip()
             # Always the hub's exit code, so the failure reads as the hub's (M5), never the project's.
             result.exit_code = EXIT_HUB_ERROR
+            _reconcile(conn, run, result, folder, brief_path, route_note)
         _save_result(conn, run, result, brief_path)
         if announce:
             _announce(conn, run_id, folder)
+
+
+def _reconcile(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, folder: Path,
+               brief_path: str, route_note: str) -> None:
+    """After a hub failure late in the run (the final stage or commit): the
+    run's report and STATE.md were already written with the run's own exit
+    code; write them again with the hub error, where that still works."""
+    report = folder / "runs" / f"{run['id']}.md"
+    if not report.exists():
+        return
+    try:
+        report.write_text(run_markdown(run, result, brief_path, route_note), encoding="utf-8")
+        _update_state(conn, run, result, folder)
+    except Exception:       # noqa: BLE001 (the database still has the truth)
+        pass
 
 
 def _announce(conn: sqlite3.Connection, run_id: int, folder: Path | None) -> None:

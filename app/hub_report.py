@@ -22,7 +22,10 @@ HUB_ERROR = fixretry.HUB_ERROR
 LOG_LINES = 80
 TITLE_PREFIX = "Hub error: "
 _TRACEBACK = "Traceback (most recent call last)"
-_FRAME = re.compile(r'\s+File "([^"]+)", line \d+')
+# A traceback's heading on a line of its own (or after the hub's "Hub error: "),
+# and its frame lines exactly as Python prints them.
+_HEADING = re.compile(r"(?:Hub error[^:]*: )?Traceback \(most recent call last\):")
+_FRAME = re.compile(r'  File "([^"]+)", line \d+(?:, in .+)?')
 
 
 def is_hub_side(run, hub_root: Path = ROOT) -> bool:
@@ -67,7 +70,7 @@ def _hub_frame(text: str | None, hub_root: Path) -> bool:
     app = _folded(str(hub_root / "app"))
     inside = False
     for line in text.splitlines():
-        if _TRACEBACK in line:         # also after "Hub error: " on the same line
+        if _HEADING.fullmatch(line.rstrip()):
             inside = True
             continue
         if not inside:
@@ -75,7 +78,7 @@ def _hub_frame(text: str | None, hub_root: Path) -> bool:
         if not line.startswith((" ", "\t")):
             inside = False          # the exception line ends this traceback
             continue
-        frame = _FRAME.match(line)
+        frame = _FRAME.fullmatch(line.rstrip())
         if frame and _folded(frame.group(1)).startswith(app + "/"):
             return True
     return False

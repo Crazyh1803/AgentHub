@@ -198,3 +198,51 @@ def test_an_out_of_range_report_id_is_ignored(hub_client, settings):
     for value in (2**63, 2**70, -1, 0):
         answer = hub_client.get(f"/projects/{hub}?report={value}")
         assert answer.status_code == 200 and "Hub error: run" not in answer.text
+
+
+def test_dashed_and_equals_signed_passwords_are_hidden_in_the_report():
+    run = fake_run(exit_code=125, command="apksigner sign --ks-pass=pass:abc123 app.apk",
+                   stderr="keytool -storepass -mysecret -keypass -other\n")
+    text = hub_report.description(run)
+    assert "abc123" not in text and "-mysecret" not in text and "-other" not in text
+
+
+def test_a_quoted_traceback_in_a_diagnostic_is_not_a_hub_frame():
+    quoted = (PROJECT_TRACEBACK
+              + "log: earlier we saw Traceback (most recent call last):\n"
+              + f'    File "{ROOT / "app" / "main.py"}", line 3, in f\n')
+    assert not hub_report.is_hub_side(fake_run(stderr=quoted))
+    real = f'Hub error: Traceback (most recent call last):\n  File "{ROOT / "app" / "runs.py"}", line 9, in g\nKeyError: 1\n'
+    assert hub_report.is_hub_side(fake_run(stderr=real))
+
+
+def test_a_failed_final_commit_rewrites_the_run_report_and_state(hub_client, settings, monkeypatch):
+    from app import runs
+    from app.runs import EXIT_HUB_ERROR, RunError, execute_run
+    real_commit = runs._commit
+
+    def commit(git, folder, message):
+        if message.startswith("hub: run "):
+            raise RunError("commit refused")
+        return real_commit(git, folder, message)
+
+    monkeypatch.setattr(runs, "_commit", commit)
+    with closing(connect(settings.db_path)) as conn:
+        folder = create_project(conn, settings.projects_root, load_types(ROOT / "types")["utility"], "Tool")
+        project_id = conn.execute("SELECT id FROM projects WHERE name = 'Tool'").fetchone()[0]
+        run_id = start_run(conn, create_task(conn, project_id, "Build it", "", "code", "auto"), "android_build")
+    execute_run(settings.db_path, run_id, FailsThenHubFails(), "", folder)
+    report = (folder / "runs" / f"{run_id}.md").read_text(encoding="utf-8")
+    assert f"Exit code: {EXIT_HUB_ERROR}" in report and "commit refused" in report
+    assert f"Exit code: 1\n" not in report            # not the tool's own code any more
+
+
+def test_a_hub_side_plan_step_is_never_fixed_by_the_projects_agent(hub_client, settings, monkeypatch):
+    run_id, _ = failed_run(settings, exit_code=1, stderr=HUB_TRACEBACK)
+    monkeypatch.setattr(main, "_is_tool", lambda run: True)
+    monkeypatch.setattr(main, "_saved_params", lambda run: "")
+    monkeypatch.setattr(main.fixretry, "load_config", lambda: main.fixretry.Config(auto=True, max_attempts=2))
+    monkeypatch.setattr(main, "_start_task", lambda *a, **k: pytest.fail("sent to the project's agent"))
+    with closing(connect(settings.db_path)) as conn:
+        project = conn.execute("SELECT * FROM projects WHERE name = 'Tool'").fetchone()
+    assert main._fix_plan_step(project, run_id, lambda: True, False) == (None, [])

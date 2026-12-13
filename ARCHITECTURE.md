@@ -1540,14 +1540,17 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
 - **Report to Hub Maintenance** *(M5, app/hub_report.py)*: a finished,
   failed run is the hub's own failure (`is_hub_side()`) when it exited
   125 (Hub error) or its output has a Python traceback with a frame in
-  the hub's own `app/` folder: only `File "...", line N` lines between a
-  traceback's heading and its exception line count, paths normalized and
+  the hub's own `app/` folder: only frame lines exactly as Python prints
+  them (`  File "...", line N, in f`) after a heading on a line of its own
+  (or after "Hub error: "), up to the exception line, count, paths normalized and
   compared as Windows does (either slash, any case); a project's own
   `app/`, or a hub path quoted elsewhere in the log, doesn't count.
   `execute_run()` makes the first case reliable: any exception, not only
   RunError or OSError, finishes the run as a hub error (125) with the
   traceback on it, and a hub failure after a run that had already failed
-  still exits 125 ("Hub error (the run itself exited 1): ..."). Outside Hub
+  still exits 125 ("Hub error (the run itself exited 1): ..."); the run's
+  report (runs/<id>.md) and STATE.md, already written, are written again
+  with the hub error where that still works (`runs._reconcile()`). Outside Hub
   Maintenance such a run never goes to the project's agent: Fix and
   retry is refused on the page (`_fix_why_not()`), automatically
   (`_auto_fix()`) and in plans (`_fix_plan_step()`), via `_hub_side()`.
@@ -1558,7 +1561,8 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   output and errors (each whole stream redacted before its tail is cut,
   so a PEM block that began earlier is still hidden), and what to do, all
   through `reports.redact()`, which also hides secret options given with
-  a space (`--password "two words"`, `--ks-pass pass:x`). An out-of-range
+  a space or `=` (`--password "two words"`, `--ks-pass=pass:x`,
+  `-storepass -dashed`). An out-of-range
   `report` id is ignored.
   Nothing is sent until Dan sends the form; `report` is ignored on other
   projects and for an ordinary failure.
