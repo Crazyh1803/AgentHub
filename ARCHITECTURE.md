@@ -1529,9 +1529,13 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   starts the hub again with its own command line (`restart.command()`:
   `sys.executable` + `sys.orig_argv[1:]`, so `pythonw -m app.desktop` or
   `python -m uvicorn ...`) in the hub's folder, without run-browser.bat's
-  one-time `HUB_LAUNCH_ID`. pythonw keeps its own log (data/hub.log); a
-  console Python's messages, and the helper's own lines, go to
-  data/hub-restart.log.
+  one-time `HUB_LAUNCH_ID`. The restarted hub gets explicit handles to
+  data/hub-restart.log (never the helper's own, whose reader has gone),
+  so a restarted desktop window logs there, not data/hub.log. The helper
+  holds the old process (`watch()`: a Windows handle) before it says
+  READY: only "no such process" counts as gone, and one it may not watch
+  means no READY, so no stop. A helper that starts but stays silent is
+  killed before its pipe is closed, so the hub never waits on it.
 - Not yet: Report to Hub Maintenance (M5).
 - **Stays on its branch** *(M3 review)*: at startup `_check_hub_projects()`
   prints why if the folder is no longer the hub's own `hub/maintenance`

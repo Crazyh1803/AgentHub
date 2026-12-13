@@ -6,8 +6,9 @@ hub (only when Dan presses it, never on its own) starts a small helper,
 as /hub/quit does. The helper waits until the old process has gone and its
 port is free, then starts the hub again with the command line it was
 started with (`pythonw -m app.desktop` from run.bat, `python -m uvicorn
-...` from run-browser.bat), in the hub's folder. If the old hub never
-stops, the helper starts nothing, so there are never two hubs.
+...` from run-browser.bat), in the hub's folder, its messages going to
+data/hub-restart.log. If the old hub never stops, or can't be watched,
+the helper starts nothing, so there are never two hubs.
 
 Deleting this file, its route and button leaves the hub as it was.
 """
@@ -58,11 +59,18 @@ def start_helper(pid: int, host: str, port: int, again: list[str], log: Path) ->
                     args, creationflags=NO_WINDOW | _GROUP | subprocess.CREATE_BREAKAWAY_FROM_JOB, **options)
             except OSError as exc:      # it would end with the hub: no restart
                 raise OSError(f"the restart helper can't leave the hub's process job ({exc})") from exc
-    said = _first_line(helper, READY_S)
-    helper.stdout.close()
+    said, reader = _first_line(helper, READY_S)
     if said != READY:
         if helper.poll() is None:
-            helper.kill()
+            helper.kill()       # first: a reader still waiting gets its end of file
+        try:
+            helper.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+    reader.join(5)
+    if not reader.is_alive():   # never close a pipe a reader still holds
+        helper.stdout.close()
+    if said != READY:
         raise OSError(f"the restart helper didn't start (it said {said!r}); see {log}")
 
 
@@ -79,10 +87,16 @@ def main(argv: list[str], helper: bool = False) -> int:
     if not again:
         print("no command", flush=True)
         return 2
+    try:
+        old = watch(pid)            # before READY: a hub it can't watch means no restart
+    except OSError as exc:
+        print(f"can't watch the hub: {exc}", flush=True)
+        _say(log, f"can't watch the hub (process {pid}): {exc}")
+        return 1
     print(READY, flush=True)
     if helper:
         _quiet()
-    if not wait_for_exit(pid, WAIT_EXIT_S):
+    if not wait_for_exit(old, WAIT_EXIT_S):
         _say(log, f"the hub (process {pid}) didn't stop within {WAIT_EXIT_S} s: nothing started")
         return 1
     if not wait_for_port(host, port, WAIT_PORT_S):
@@ -97,14 +111,15 @@ def main(argv: list[str], helper: bool = False) -> int:
     return 0
 
 
-def _first_line(helper: subprocess.Popen, timeout_s: float) -> str:
-    """The helper's first line, or "" if it said nothing in time."""
-    lines: list[str] = []
+def _first_line(helper: subprocess.Popen, timeout_s: float) -> tuple[str, threading.Thread]:
+    """The helper's first line ("" if it said nothing in time), and the
+    thread reading it, which may still be waiting."""
+    lines: list = []
     reader = threading.Thread(target=lambda: lines.append(helper.stdout.readline()), daemon=True)
     reader.start()
     reader.join(timeout_s)
     raw = lines[0] if lines else b""
-    return (raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw).strip()
+    return (raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw).strip(), reader
 
 
 def _quiet() -> None:
@@ -117,40 +132,63 @@ def _quiet() -> None:
 
 
 def launch(again: list[str], log: Path) -> subprocess.Popen:
-    """Start the hub on its own. pythonw (the desktop window) writes its own
-    log; a console Python (the browser hub) gets `log` for its messages."""
-    windowless = Path(again[0]).name.lower() == "pythonw.exe"
-    if windowless:
-        output = subprocess.DEVNULL if sys.platform != "win32" else None
-    else:
-        log.parent.mkdir(parents=True, exist_ok=True)
-        output = open(log, "a", encoding="utf-8")      # noqa: SIM115 (handed to the child)
-    try:
+    """Start the hub on its own, its messages to `log` (the desktop
+    window's pythonw then writes there, not data/hub.log): explicit
+    handles, never the helper's own, whose reader has gone."""
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as output:
         return subprocess.Popen(again, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output,
-                                stderr=subprocess.STDOUT if output is not None else None,
-                                close_fds=True, creationflags=NO_WINDOW | _GROUP | _DETACHED, env=_env())
-    finally:
-        if output not in (None, subprocess.DEVNULL):
-            output.close()
+                                stderr=subprocess.STDOUT, close_fds=True,
+                                creationflags=NO_WINDOW | _GROUP | _DETACHED, env=_env())
 
 
-def wait_for_exit(pid: int, timeout_s: float) -> bool:
-    """True once process `pid` has ended (or never was), within the time."""
+class Watched:
+    """The old hub, held so its end can be waited for (Windows: a handle to
+    the process, so its id can't be reused meanwhile)."""
+
+    def __init__(self, pid: int, handle=None):
+        self.pid, self.handle = pid, handle
+
+
+ERROR_INVALID_PARAMETER = 87        # OpenProcess: no process has that id
+
+
+def watch(pid: int) -> Watched | None:
+    """Hold process `pid`; None only when it is surely gone. Raises
+    OSError when it can't be watched (say, access denied)."""
     if sys.platform == "win32":
         import ctypes
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel32.OpenProcess.restype = ctypes.c_void_p
         handle = kernel32.OpenProcess(0x00100000, False, pid)      # SYNCHRONIZE
-        if not handle:
-            return True
+        if handle:
+            return Watched(pid, handle)
+        error = ctypes.get_last_error()
+        if error == ERROR_INVALID_PARAMETER:
+            return None
+        raise OSError(f"Windows refused to let it watch process {pid} (error {error})")
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    return Watched(pid)                 # PermissionError: it exists, owned by someone else
+
+
+def wait_for_exit(old: Watched | None, timeout_s: float) -> bool:
+    """True once the watched process has ended, within the time."""
+    if old is None:
+        return True
+    if sys.platform == "win32":
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         try:
-            return kernel32.WaitForSingleObject(ctypes.c_void_p(handle), int(timeout_s * 1000)) == 0
+            return kernel32.WaitForSingleObject(ctypes.c_void_p(old.handle), int(timeout_s * 1000)) == 0
         finally:
-            kernel32.CloseHandle(ctypes.c_void_p(handle))
+            kernel32.CloseHandle(ctypes.c_void_p(old.handle))
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         try:
-            os.kill(pid, 0)
+            os.kill(old.pid, 0)
         except ProcessLookupError:
             return True
         except PermissionError:

@@ -218,3 +218,40 @@ def test_a_refused_restart_answers_beside_the_button(hub_client, settings, monke
     monkeypatch.setattr(main.instance, "code_version", lambda: "main (0000000)")
     page = hub_client.get(f"/projects/{uid}/hub-merge").text
     assert 'hx-target="#restart-status"' in page and 'id="restart-status"' in page
+
+
+def test_a_silent_helper_is_ended_and_the_hub_stops_nothing(tmp_path, monkeypatch):
+    fake = tmp_path / "fakeroot"
+    (fake / "app").mkdir(parents=True)
+    (fake / "app" / "__init__.py").write_text("", encoding="utf-8")
+    (fake / "app" / "restart.py").write_text("import time\ntime.sleep(120)\n", encoding="utf-8")
+    monkeypatch.setattr(restart, "ROOT", fake)       # `-m app.restart` is this silent one
+    monkeypatch.setattr(restart, "READY_S", 2)
+    started = time.monotonic()
+    with pytest.raises(OSError, match="didn't start"):
+        restart.start_helper(main.os.getpid(), "127.0.0.1", free_port(), ["x"], tmp_path / "log")
+    assert time.monotonic() - started < 20
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows process access")
+def test_a_hub_it_may_not_watch_means_no_ready_and_no_start(tmp_path, capsys):
+    marker = tmp_path / "started.txt"
+    code = restart.main(["4", "127.0.0.1", str(free_port()), str(tmp_path / "log"), "--",
+                         *marker_command(marker)])          # 4: Windows' System process
+    assert code == 1 and not marker.exists()
+    assert restart.READY not in capsys.readouterr().out
+    assert "can't watch" in (tmp_path / "log").read_text(encoding="utf-8")
+
+
+def test_a_process_id_that_does_not_exist_is_gone():
+    assert restart.watch(999_999_99) is None
+    assert restart.wait_for_exit(None, 0)
+
+
+def test_the_new_hub_writes_to_the_log_even_from_pythonw(tmp_path):
+    exe = main.Path(sys.executable)
+    windowless = exe.parent / "pythonw.exe"
+    python = str(windowless if windowless.is_file() else exe)
+    log = tmp_path / "log"
+    restart.launch([python, "-c", "import sys; print('hub says hi'); sys.stdout.flush()"], log).wait(30)
+    assert "hub says hi" in log.read_text(encoding="utf-8")
