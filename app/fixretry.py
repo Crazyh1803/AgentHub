@@ -6,10 +6,22 @@ the project; then the hub runs the same tool again with the same parameters,
 as a follow-up of the fix. One thread: failed run -> Fix -> Retry -> Fix ...
 Still five concepts: each step is an ordinary task and run.
 
+M2 (Dan 2026-12-13): by default a failed tool run starts this by itself,
+and a failed tool step in a plan tries it before the plan needs attention.
+`fix_and_retry: {auto, max_attempts}` in config/settings.yaml; the button
+stays either way.
+
 Only the rules live here; app/main.py starts the runs. Deleting this file
 and its route and button removes the feature.
 """
 
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+from app import limits
+from app.settings import SETTINGS_FILE
 from app.tools.base import ParamError, parse_params
 
 FIX_PREFIX = "Fix: "
@@ -17,6 +29,27 @@ RETRY_PREFIX = "Retry: "
 MAX_ATTEMPTS = 2        # fixes per failure before the hub stops and shows them all
 LOG_LINES = 150         # the end of the failed run's log given to the agent
 HUB_ERROR = 125         # runs.EXIT_HUB_ERROR: the hub failed, not the project
+
+
+@dataclass(frozen=True)
+class Config:
+    auto: bool = True               # a failed tool run fixes itself, without a click
+    max_attempts: int = MAX_ATTEMPTS
+
+
+def load_config(path: Path = SETTINGS_FILE) -> Config:
+    """`fix_and_retry:` in config/settings.yaml, read at each use; anything
+    missing or bad keeps the default."""
+    try:
+        raw = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("fix_and_retry") or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, AttributeError):
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    auto = raw.get("auto", True)
+    tries = raw.get("max_attempts", MAX_ATTEMPTS)
+    return Config(auto if isinstance(auto, bool) else True,
+                  tries if isinstance(tries, int) and not isinstance(tries, bool) and tries >= 0 else MAX_ATTEMPTS)
 
 
 def base_title(title: str) -> str:
@@ -64,6 +97,15 @@ def why_not(run, is_tool: bool, chain: list[dict], max_attempts: int = MAX_ATTEM
     if attempts(chain) >= max_attempts:
         return f"This failure has had {max_attempts} fixes already. Look at the attempts, then fix it by hand."
     return None
+
+
+def auto_why_not(run, is_tool: bool, chain: list[dict], config: Config) -> str | None:
+    """Why this run won't be fixed without a click, or None if it will (M2)."""
+    if not config.auto:
+        return "Automatic fix and retry is off (config/settings.yaml fix_and_retry)."
+    if run["finished_at"] is not None and limits.hit_limit(run["exit_code"], run["stdout"], run["stderr"]):
+        return "This run hit a usage limit: fixing the project won't help."
+    return why_not(run, is_tool, chain, config.max_attempts)
 
 
 def log_tail(stdout: str | None, stderr: str | None, lines: int = LOG_LINES) -> str:

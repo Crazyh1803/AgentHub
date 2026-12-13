@@ -78,7 +78,7 @@ agent-hub/
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
-    fixretry.py      # (added, M1, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again
+    fixretry.py      # (added, M1-M2, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again; automatic by default
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
@@ -1286,7 +1286,23 @@ concepts: a Fix and a Retry are ordinary tasks and runs in the same thread.
   rerun by the hub: the retry would run agent-changed Gradle code with the
   keystore passwords loaded. The request tells the agent Dan checks the change
   and runs it again.
-- Not yet: starting on its own after a failure (M2), plans (M2).
+- **Automatic** *(M2, Dan 2026-12-13)*: `fix_and_retry: {auto, max_attempts}`
+  in `config/settings.yaml`, read at each use by `fixretry.load_config()`
+  (default on, 2 fixes; `max_attempts` also caps the button). When a tool
+  run's job ends in `_run_and_rescan()`, `_auto_fix()` starts `fix_run()` on
+  its own thread (`_Threads`) unless `auto_why_not()` says no: auto off, a
+  usage-limit reply, or anything `why_not()` refuses. A failed retry comes
+  back the same way, so the cap ends the chain; the last retry then gets a
+  note "stopped after N fixes". A fix that can't start (no agent, the
+  project busy) leaves a note on the failed run. Runs of an active plan are
+  skipped here: the plan fixes its own steps.
+- **Plans** *(M2)*: `plans.finish()` takes `fix(failed run id)`. A failed
+  step run (not an install phase, plan still running) goes to
+  `_fix_plan_step()`, which runs Fix then Retry right away on the plan's
+  thread with `_start_task(plan_owned=True)` (the plan holds the project, so
+  its busy state doesn't count), up to the cap. If a retry works, the step is
+  `done` with that run and the note "failed, then fixed and run again";
+  otherwise it fails and the plan goes to `attention` as before.
 
 ## Pipeline *(added, v0.3 step 5)*
 

@@ -1384,3 +1384,43 @@ def test_a_plan_that_needs_attention_says_so(hub, monkeypatch, settings):
     hub.post(f"/projects/1/plans/{make_plan(hub)}/run")
     assert notify.message(*heard[-1], "")[0] == notify.APPROVAL
     assert heard[-1][1]["status"] == "attention"
+
+
+# --- M2: a failed tool step fixes itself before the plan needs attention ----------
+
+class FailsUntilFixed(FakeTool):
+    script = ("import pathlib, sys; ok = pathlib.Path('fixed.txt').exists(); "
+              "print('rendered' if ok else 'error: one bad line'); sys.exit(0 if ok else 1)")
+
+
+class Fixer(FakeAgent):
+    def run(self, brief, workdir):
+        (workdir / "fixed.txt").write_text("fixed\n", encoding="utf-8")
+        return super().run(brief, workdir)
+
+
+def test_a_failed_tool_step_is_fixed_and_run_again_before_attention(hub, monkeypatch, settings):
+    from app import fixretry
+    monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(True, 2))
+    monkeypatch.setattr(main, "tools", {"faketool": FailsUntilFixed()})
+    main.adapters["codex"] = Fixer()
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    first = plan["steps"][0]
+    assert plan["status"] == "done" and first["status"] == "done"
+    assert "fixed and run again" in first["note"]
+    with closing(connect(settings.db_path)) as conn:
+        retry = get_run(conn, first["run_id"])
+        fix = get_run(conn, retry["follows_run_id"])
+    assert retry["title"].startswith("Retry: Plan") and retry["exit_code"] == 0
+    assert fix["title"].startswith("Fix: Plan") and fix["agent"] == "codex"
+
+
+def test_with_auto_off_a_failed_tool_step_still_needs_attention(hub, monkeypatch, settings):
+    monkeypatch.setattr(main, "tools", {"faketool": FailsUntilFixed()})
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert plan["status"] == "attention" and plan["steps"][0]["status"] == "failed"

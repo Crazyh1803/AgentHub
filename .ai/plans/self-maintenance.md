@@ -57,6 +57,8 @@ project page (task form, Make a plan, runs, Git panel).
 
 1. Automatic fix (M2) spends tokens without a click. Default `auto: true`
    with 2 attempts, or a button only?
+   **Decided (Dan, 2026-12-13): automatic by default, with the button as
+   well.** `auto: true`, `max_attempts: 2`.
 2. Merging into the running hub: always ask (planned), never automatic?
 3. The worktree shares the hub's `.gitignore`. Proposed: the hub-only files
    live in the worktree but are ignored through the worktree's own exclude

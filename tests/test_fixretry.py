@@ -12,6 +12,8 @@ from app.adapters.base import RunResult
 from app.db import connect
 from app.runs import get_run
 
+REAL_LOAD_CONFIG = fixretry.load_config     # conftest swaps it out for every test
+
 
 # --- the rules ------------------------------------------------------------------
 
@@ -240,3 +242,99 @@ def test_a_missing_brief_hides_the_button(broken, settings):  # noqa: F811
     next(settings.projects_root.glob("*/runs/1-brief.md")).unlink()
     page = broken.get("/runs/1").text
     assert 'hx-post="/runs/1/fix"' not in page and "t be read (runs/&lt;id&gt;-brief.md)" in page
+
+
+# --- M2: automatic (Dan 2026-12-13) -------------------------------------------------
+
+def test_the_setting_defaults_to_automatic_and_ignores_bad_values(tmp_path):
+    config = tmp_path / "settings.yaml"
+    assert REAL_LOAD_CONFIG(tmp_path / "missing.yaml") == fixretry.Config(True, 2)
+    config.write_text("fix_and_retry:\n  auto: false\n  max_attempts: 3\n", encoding="utf-8")
+    assert REAL_LOAD_CONFIG(config) == fixretry.Config(False, 3)
+    config.write_text("fix_and_retry:\n  auto: maybe\n  max_attempts: -1\n", encoding="utf-8")
+    assert REAL_LOAD_CONFIG(config) == fixretry.Config(True, 2)
+    config.write_text("fix_and_retry: [1, 2]\n", encoding="utf-8")
+    assert REAL_LOAD_CONFIG(config) == fixretry.Config(True, 2)
+
+
+def test_auto_why_not():
+    failed = {"finished_at": "x", "exit_code": 1, "stdout": "error: bad line", "stderr": ""}
+    chain = [{"title": "Render"}]
+    assert fixretry.auto_why_not(failed, True, chain, fixretry.Config(True, 2)) is None
+    assert "off" in fixretry.auto_why_not(failed, True, chain, fixretry.Config(False, 2))
+    limited = failed | {"stderr": "You've hit your usage limit"}
+    assert "usage limit" in fixretry.auto_why_not(limited, True, chain, fixretry.Config(True, 2))
+    assert "hub tool" in fixretry.auto_why_not(failed, False, chain, fixretry.Config(True, 2))
+
+
+class _JoinedThreads:
+    """main._Threads for a test: real threads, all joined by `wait()`."""
+
+    started = []
+
+    def add_task(self, fn, *args):
+        import threading
+        thread = threading.Thread(target=fn, args=args, daemon=True)
+        type(self).started.append(thread)
+        thread.start()
+
+    @classmethod
+    def wait(cls):
+        while cls.started:
+            cls.started.pop(0).join(timeout=30)
+
+
+@pytest.fixture
+def automatic(client, fake_tool, monkeypatch):  # noqa: F811
+    """`broken` with automatic fix and retry on; the failing run is not started yet."""
+    monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(True, 2))
+    monkeypatch.setattr(main, "_Threads", _JoinedThreads)
+    _JoinedThreads.started = []
+    monkeypatch.setattr(main, "tools", {"faketool": NeedsFixTool()})
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": False})
+    return client
+
+
+def render(client):
+    client.post("/projects/1/tasks", data={"title": "Render", "description": "width=40",
+                                           "type": "other", "agent": "faketool"})
+    _JoinedThreads.wait()
+
+
+def test_a_failed_tool_run_fixes_itself_and_runs_again(automatic, monkeypatch):
+    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    render(automatic)
+    assert row(1)["exit_code"] == 1
+    assert (row(2)["title"], row(2)["follows_run_id"]) == ("Fix: Render", 1)
+    assert (row(3)["title"], row(3)["exit_code"], row(3)["follows_run_id"]) == ("Retry: Render", 0, 2)
+    assert row(4) is None
+
+
+def test_automatic_fixes_stop_at_the_cap_with_a_note(automatic, monkeypatch):
+    class StillBroken(FixingAgent):
+        def run(self, brief, workdir):
+            (workdir / "scad" / f"try{len(self.briefs)}.txt").write_text("x", encoding="utf-8")
+            self.fix = False
+            return super().run(brief, workdir)
+    monkeypatch.setattr(main, "adapters", {"claude_code": StillBroken()})
+    render(automatic)
+    titles = [row(n)["title"] for n in range(1, 6)]
+    assert titles == ["Render", "Fix: Render", "Retry: Render", "Fix: Render", "Retry: Render"]
+    assert row(6) is None
+    assert "stopped after 2 fixes" in automatic.get("/runs/5").text
+
+
+def test_with_auto_off_nothing_starts_but_the_button_stays(automatic, monkeypatch):
+    monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(False, 2))
+    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    render(automatic)
+    assert row(2) is None
+    assert 'hx-post="/runs/1/fix"' in automatic.get("/runs/1").text
+
+
+def test_a_fix_that_cannot_start_says_why_on_the_failed_run(automatic, monkeypatch):
+    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    monkeypatch.setattr(main, "health", {"claude_code": False, "codex": False})
+    render(automatic)
+    assert row(2) is None
+    assert "Automatic fix and retry didn&#39;t start" in automatic.get("/runs/1").text
