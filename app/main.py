@@ -3314,6 +3314,11 @@ def run_hub_tests(background: BackgroundTasks, run_id: int, project: str = Form(
     Hub Maintenance's branch as it is now, run with Dan's own permissions,
     so only after Dan has read the changes. The result is a note on this
     run. `project` is the page's project uid."""
+    with _admission:        # never while a merge changes the hub's files; reserved before it ends
+        return _reserve_hub_tests(background, run_id, project)
+
+
+def _reserve_hub_tests(background: BackgroundTasks, run_id: int, project: str) -> HTMLResponse:
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
         row = get_project(conn, run["project_id"]) if run is not None else None
@@ -3326,13 +3331,13 @@ def run_hub_tests(background: BackgroundTasks, run_id: int, project: str = Form(
         return HTMLResponse(escape(why))
     if instance.quitting.is_set():
         return HTMLResponse("Agent Hub is stopping.")
-    if hub_tests.busy():
-        return HTMLResponse("The hub's tests are already running; try again when they finish.")
     folder = Path(row["path"])
     try:
         commit = hub_tests.head(folder)
     except (OSError, subprocess.SubprocessError) as exc:
         return HTMLResponse(escape(f"Couldn't read the branch: {exc}"))
+    if not hub_tests.reserve():
+        return HTMLResponse("The hub's tests are already running; try again when they finish.")
     background.add_task(_hub_tests_job, run_id, folder, commit)
     return HTMLResponse(escape(f"The hub's tests are running on {commit[:7]} (about 20 minutes). "
                                "The result appears on this run."))
@@ -3344,9 +3349,11 @@ def hub_merge_panel(request: Request, project_id: int) -> HTMLResponse:
 
 
 @app.post("/projects/{project_id}/hub-merge", response_class=HTMLResponse)
-def hub_merge_now(request: Request, project_id: int, commit: str = Form("")) -> HTMLResponse:
-    """M4b: merge the confirmed hub/maintenance commit into the running hub's branch."""
-    return _hub_merge_action(request, project_id, "merge", commit)
+def hub_merge_now(request: Request, project_id: int, commit: str = Form(""), target: str = Form(""),
+                  tip: str = Form("")) -> HTMLResponse:
+    """M4b: merge the confirmed hub/maintenance commit into the confirmed
+    running branch, still at the confirmed tip."""
+    return _hub_merge_action(request, project_id, "merge", (commit, target, tip))
 
 
 @app.post("/projects/{project_id}/hub-merge/bring-in", response_class=HTMLResponse)
@@ -3355,7 +3362,8 @@ def hub_merge_bring_in(request: Request, project_id: int) -> HTMLResponse:
     return _hub_merge_action(request, project_id, "bring_in")
 
 
-def _hub_merge_action(request: Request, project_id: int, action: str | None, commit: str = "") -> HTMLResponse:
+def _hub_merge_action(request: Request, project_id: int, action: str | None,
+                      confirmed: tuple[str, str, str] = ("", "", "")) -> HTMLResponse:
     """Draw Hub Maintenance's Merge into the hub panel, after `action` if any.
     Merging changes the running hub's own files, so it waits until nothing
     runs anywhere, and holds the admission lock so nothing starts meanwhile.
@@ -3375,11 +3383,11 @@ def _hub_merge_action(request: Request, project_id: int, action: str | None, com
             context["error"] = why
         elif action == "merge":
             if busy or _hub_working() or any(_claimed):
-                context["error"] = ("Something is running (a run, plan, pipeline or git action): merging "
-                                    "changes the hub's own files, so wait for it to finish.")
+                context["error"] = ("Something is running (a run, plan, pipeline, the hub's tests or a git "
+                                    "action): merging changes the hub's own files, so wait for it to finish.")
             else:
                 try:
-                    context["notice"] = hub_merge.merge(hub_project.HUB_ROOT, _hub_test_results(), commit)
+                    context["notice"] = hub_merge.merge(hub_project.HUB_ROOT, _hub_test_results(), *confirmed)
                 except ProjectError as exc:
                     context["error"] = str(exc)
         elif action == "bring_in":
@@ -3411,6 +3419,14 @@ def _hub_test_results() -> Path:
 
 
 def _hub_tests_job(run_id: int, folder: Path, commit: str) -> None:
+    """Holds the reservation made by the button until the result is noted."""
+    try:
+        _note_hub_tests(run_id, folder, commit)
+    finally:
+        hub_tests.release()
+
+
+def _note_hub_tests(run_id: int, folder: Path, commit: str) -> None:
     try:
         line = hub_tests.note(hub_tests.run_tests(folder, commit, _hub_test_results()))
     except hub_tests.Stopped:

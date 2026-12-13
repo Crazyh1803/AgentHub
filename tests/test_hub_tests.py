@@ -245,9 +245,11 @@ def test_the_button_refuses_a_folder_off_its_branch_a_wrong_project_and_a_busy_s
     with closing(connect(settings.db_path)) as conn:
         run = run_in(conn, settings, FakeAgent())
     assert "another project" in press(hub_client, run["id"], "not-its-uid")
-    monkeypatch.setattr(hub_tests, "busy", lambda: True)
-    assert "already running" in press(hub_client, run["id"], hub_uid(settings))
-    monkeypatch.setattr(hub_tests, "busy", lambda: False)
+    assert hub_tests.reserve()
+    try:
+        assert "already running" in press(hub_client, run["id"], hub_uid(settings))
+    finally:
+        hub_tests.release()
     git(hub_folder(settings), "switch", "-c", "elsewhere")
     assert "hub/maintenance" in press(hub_client, run["id"], hub_uid(settings))
 

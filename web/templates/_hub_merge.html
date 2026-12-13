@@ -19,9 +19,9 @@
   <div class="actions">
     {% if not merge.why_not %}
     <button type="button"
-            hx-post="/projects/{{ project.uid }}/hub-merge" hx-vals='{"commit": {{ merge.commit|tojson }}}'
+            hx-post="/projects/{{ project.uid }}/hub-merge" hx-vals='{"commit": {{ merge.commit|tojson }}, "target": {{ merge.target|tojson }}, "tip": {{ merge.tip|tojson }}}'
             hx-target="#hub-merge" hx-swap="outerHTML" hx-disabled-elt="this"
-            hx-confirm="Merge hub/maintenance ({{ merge.commit[:7] }}) into {{ merge.target }}, the branch the running hub uses? The hub keeps running the old code until it restarts.">Merge into the hub</button>
+            hx-confirm="Merge hub/maintenance ({{ merge.commit[:7] }}) into {{ merge.target }} ({{ merge.tip[:7] }}), the branch the running hub uses? The hub keeps running the old code until it restarts.">Merge into the hub</button>
     {% endif %}
     {% if merge.behind %}
     <button type="button" class="quiet"

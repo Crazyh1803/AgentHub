@@ -28,6 +28,7 @@ TIMEOUT_S = 60 * 60     # the whole suite took 19 minutes on the laptop (2026-12
 TAIL_LINES = 60
 PREFIX = "agenthub-tests-"          # the throwaway checkouts' folders, in the temp folder
 _one_at_a_time = threading.Lock()
+_reserved = threading.Lock()          # reserve(): from the button's click to the noted result
 _running: ProcessTree | None = None   # the suite's pytest, while one runs
 _stopping = threading.Event()         # the hub is closing: no suite starts, a running one ends
 
@@ -66,8 +67,19 @@ def passed(results: Path, commit: str) -> bool:
     return result is not None and result["passed"] is True
 
 
+def reserve() -> bool:
+    """Hold the hub's tests for a suite about to start (the button), so a
+    merge (M4b) sees them busy from the click on. False if already held."""
+    return _reserved.acquire(blocking=False)
+
+
+def release() -> None:
+    if _reserved.locked():
+        _reserved.release()
+
+
 def busy() -> bool:
-    return _one_at_a_time.locked()
+    return _reserved.locked() or _one_at_a_time.locked()
 
 
 def start() -> None:

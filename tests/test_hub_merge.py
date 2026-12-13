@@ -42,6 +42,12 @@ def post(client, settings, path="", data=None, htmx=True):
     return client.post(f"/projects/{uid(settings)}/hub-merge{path}", data=data or {}, headers=headers)
 
 
+def confirm(hub_repo, commit):
+    """What the panel's button sends: the commit, the running branch and its tip."""
+    return {"commit": commit, "target": git(hub_repo, "symbolic-ref", "--short", "HEAD") or "main",
+            "tip": git(hub_repo, "rev-parse", "HEAD")}
+
+
 def agent_commit(settings):
     with closing(connect(settings.db_path)) as conn:
         run_in(conn, settings, FakeAgent())         # adds src/hello.txt on hub/maintenance
@@ -56,9 +62,9 @@ def test_nothing_to_merge_at_first(hub_client, settings):
 def test_untested_or_failed_work_cannot_be_merged(hub_client, settings, hub_repo):
     commit = agent_commit(settings)
     assert "isn&#39;t tested yet" in panel(hub_client, settings)
-    assert "isn&#39;t tested yet" in post(hub_client, settings, data={"commit": commit}).text
+    assert "isn&#39;t tested yet" in post(hub_client, settings, data=confirm(hub_repo, commit)).text
     mark_tested(settings, commit, passed=False)
-    assert "tests failed" in post(hub_client, settings, data={"commit": commit}).text
+    assert "tests failed" in post(hub_client, settings, data=confirm(hub_repo, commit)).text
     assert "hello.txt" not in git(hub_repo, "ls-tree", "-r", "--name-only", "main")
 
 
@@ -68,7 +74,7 @@ def test_tested_work_merges_into_the_running_branch_exactly_as_tested(hub_client
     page = panel(hub_client, settings)
     assert "Merge into the hub</button>" in page and "hx-confirm" in page and "9 passed" in page
     before = git(hub_repo, "rev-parse", "main")
-    answer = post(hub_client, settings, data={"commit": commit}).text
+    answer = post(hub_client, settings, data=confirm(hub_repo, commit)).text
     assert "Merged hub/maintenance" in answer and "restarts" in answer
     assert git(hub_repo, "rev-parse", "main^1") == before and git(hub_repo, "rev-parse", "main^2") == commit
     assert git(hub_repo, "rev-parse", "main^{tree}") == git(hub_repo, "rev-parse", f"{commit}^{{tree}}")
@@ -79,18 +85,18 @@ def test_a_merge_needs_the_panels_button_the_commit_shown_and_a_quiet_hub(hub_cl
                                                                           monkeypatch):
     commit = agent_commit(settings)
     mark_tested(settings, commit)
-    assert post(hub_client, settings, data={"commit": commit}, htmx=False).status_code == 403
-    assert "isn&#39;t a commit" in post(hub_client, settings, data={"commit": "main"}).text
-    assert "isn&#39;t on hub/maintenance" in post(hub_client, settings, data={"commit": "0" * 40}).text
+    assert post(hub_client, settings, data=confirm(hub_repo, commit), htmx=False).status_code == 403
+    assert "isn&#39;t a commit" in post(hub_client, settings, data=confirm(hub_repo, "main")).text
+    assert "isn&#39;t on hub/maintenance" in post(hub_client, settings, data=confirm(hub_repo, "0" * 40)).text
     with monkeypatch.context() as patched:
         patched.setattr(main, "_hub_working", lambda: True)
-        assert "Something is running" in post(hub_client, settings, data={"commit": commit}).text
+        assert "Something is running" in post(hub_client, settings, data=confirm(hub_repo, commit)).text
     old = git(hub_repo, "rev-parse", "main")
     (hub_folder(settings) / "src" / "more.txt").write_text("x", encoding="utf-8")
     git(hub_folder(settings), "add", "src/more.txt")
     git(hub_folder(settings), "commit", "-m", "more")
     mark_tested(settings, git(hub_folder(settings), "rev-parse", "HEAD"))
-    assert "moved on" in post(hub_client, settings, data={"commit": commit}).text
+    assert "moved on" in post(hub_client, settings, data=confirm(hub_repo, commit)).text
     assert git(hub_repo, "rev-parse", "main") == old
 
 
@@ -109,7 +115,7 @@ def test_a_running_branch_that_moved_on_must_be_brought_in_and_tested_first(hub_
     assert git(hub_folder(settings), "status", "--porcelain") == ""
     new = git(hub_folder(settings), "rev-parse", "HEAD")
     mark_tested(settings, new)
-    assert "Merged" in post(hub_client, settings, data={"commit": new}).text
+    assert "Merged" in post(hub_client, settings, data=confirm(hub_repo, new)).text
 
 
 def test_a_conflict_bringing_in_is_undone(hub_client, settings, hub_repo):
@@ -128,8 +134,8 @@ def test_a_merge_git_refuses_in_the_running_checkout_changes_nothing(hub_client,
     mark_tested(settings, commit)
     (hub_repo / "src" / "hello.txt").write_text("Dan's untracked file\n", encoding="utf-8")
     old = git(hub_repo, "rev-parse", "main")
-    answer = post(hub_client, settings, data={"commit": commit}).text
-    assert "git refused the merge, so nothing changed" in answer
+    answer = post(hub_client, settings, data=confirm(hub_repo, commit)).text
+    assert "git refused the merge" in answer and "nothing changed" in answer
     assert git(hub_repo, "rev-parse", "main") == old
     assert (hub_repo / "src" / "hello.txt").read_text(encoding="utf-8") == "Dan's untracked file\n"
     assert subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=hub_repo).returncode != 0
@@ -149,3 +155,57 @@ def test_only_hub_maintenance_has_the_panel(hub_client, settings):
     assert hub_client.get(f"/projects/{other}/hub-merge").status_code == 404
     assert "/hub-merge" not in hub_client.get(f"/projects/{other}").text
     assert "/hub-merge" in hub_client.get(f"/projects/{uid(settings)}").text
+
+
+def test_the_merge_goes_only_to_the_branch_and_tip_that_were_confirmed(hub_client, settings, hub_repo):
+    commit = agent_commit(settings)
+    mark_tested(settings, commit)
+    shown = confirm(hub_repo, commit)
+    (hub_repo / "src" / "cli.txt").write_text("committed from a terminal\n", encoding="utf-8")
+    git(hub_repo, "add", "-A")
+    git(hub_repo, "commit", "-m", "a terminal commit after the page was drawn")
+    moved = git(hub_repo, "rev-parse", "main")
+    assert "has moved" in post(hub_client, settings, data=shown).text
+    git(hub_repo, "switch", "-c", "other")
+    assert "has moved" in post(hub_client, settings, data={**confirm(hub_repo, commit), "target": "main"}).text
+    assert git(hub_repo, "rev-parse", "main") == moved and git(hub_repo, "rev-parse", "other") == moved
+
+
+def test_an_ignored_file_in_the_way_is_never_overwritten(hub_client, settings, hub_repo):
+    commit = agent_commit(settings)
+    mark_tested(settings, commit)
+    ignore = hub_repo.parent / "dan-ignore"
+    ignore.write_text("src/hello.txt\n", encoding="utf-8")
+    git(hub_repo, "config", "--worktree", "core.excludesFile", str(ignore))
+    (hub_repo / "src" / "hello.txt").write_text("Dan's ignored file\n", encoding="utf-8")
+    old = git(hub_repo, "rev-parse", "main")
+    answer = post(hub_client, settings, data=confirm(hub_repo, commit)).text
+    assert "git refused the merge" in answer and "nothing changed" in answer
+    assert git(hub_repo, "rev-parse", "main") == old
+    assert (hub_repo / "src" / "hello.txt").read_text(encoding="utf-8") == "Dan's ignored file\n"
+
+
+def test_bring_in_never_throws_away_a_merge_already_in_progress(hub_client, settings, hub_repo):
+    folder = hub_folder(settings)
+    (folder / "src" / "app.py").write_text("print('maintenance')\n", encoding="utf-8")
+    git(folder, "commit", "-am", "maintenance edit")
+    (hub_repo / "src" / "app.py").write_text("print('dan')\n", encoding="utf-8")
+    git(hub_repo, "commit", "-am", "dan edit")
+    git(folder, "merge", "main")                                    # conflicts; resolved by hand, not committed
+    (folder / "src" / "app.py").write_text("print('resolved')\n", encoding="utf-8")
+    answer = post(hub_client, settings, "/bring-in").text
+    assert "in the middle of a merge" in answer
+    assert subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=folder).returncode == 0
+    assert (folder / "src" / "app.py").read_text(encoding="utf-8") == "print('resolved')\n"
+
+
+def test_no_merge_while_the_hubs_tests_are_reserved(hub_client, settings, hub_repo):
+    from app import hub_tests
+    commit = agent_commit(settings)
+    mark_tested(settings, commit)
+    assert hub_tests.reserve()
+    try:
+        assert "Something is running" in post(hub_client, settings, data=confirm(hub_repo, commit)).text
+    finally:
+        hub_tests.release()
+    assert "Merged" in post(hub_client, settings, data=confirm(hub_repo, commit)).text

@@ -1471,17 +1471,27 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   offered only when the commit's tests passed (`hub_tests.result_for()`)
   and the running branch has no commit hub/maintenance lacks, so the
   merged tree is exactly the tested one. `POST .../hub-merge` (htmx only,
-  `hx-confirm` first) takes the sha the page showed and `merge()` checks
-  again: still hub/maintenance's tip, tests passed, nothing behind, no
-  merge already in progress. It runs `git merge --no-ff` in the running
-  checkout under `_admission`, refused while anything runs anywhere
-  (`_hub_working()`, any `_claimed`), since it changes the hub's own files.
-  A merge git refuses (say an untracked or edited file in the way) or that
-  conflicts is aborted: nothing changes. The running hub keeps its old
-  code until it restarts (M4c). When the running branch moved on, **Bring
-  in <branch>** (`POST .../hub-merge/bring-in`, `bring_in()`) merges it
-  into hub/maintenance in the worktree, while that project is claimed; a
-  conflict is aborted. The new commit then needs its own test run.
+  `hx-confirm` first) takes the sha, running branch and its tip the page
+  showed, and `merge()` checks again: still on that branch at that tip,
+  the sha still hub/maintenance's tip, tests passed, nothing behind, no
+  merge in progress. It makes the merge commit from the tested commit's
+  own tree (`git commit-tree <sha>^{tree} -p <tip> -p <sha>`) and
+  fast-forwards the running checkout to it (`merge --ff-only
+  --no-overwrite-ignore`), so git refuses if the branch moved meanwhile
+  and never overwrites a file in the way, ignored ones included; it then
+  checks the branch holds the merge. A failure or timeout reports what
+  the branch now holds (`_where()`). It runs under `_admission`, refused
+  while anything runs anywhere (`_hub_working()`, which counts the hub's
+  tests from the button's click: `hub_tests.reserve()` is taken under
+  `_admission` too, and released once the result is noted; any
+  `_claimed`), since it changes the hub's own files. The running hub keeps
+  its old code until it restarts (M4c). When the running branch moved on,
+  **Bring in <branch>** (`POST .../hub-merge/bring-in`, `bring_in()`)
+  merges it into hub/maintenance in the worktree while that project is
+  claimed (`--no-overwrite-ignore`). It is refused while a merge is
+  already in progress there, so hand-made resolutions are never thrown
+  away; a merge that fails is aborted, and if aborting fails the notice
+  says so. The new commit then needs its own test run.
 - Not yet: Restart hub (M4c); Report to Hub Maintenance (M5).
 - **Stays on its branch** *(M3 review)*: at startup `_check_hub_projects()`
   prints why if the folder is no longer the hub's own `hub/maintenance`

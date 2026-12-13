@@ -24,13 +24,14 @@ MOST_SHOWN = 30
 
 
 def state(root: Path, results: Path) -> dict:
-    """What the panel shows: {"target", "commit", "commits" (one-line
+    """What the panel shows: {"target", "tip" (its commit), "commit", "commits" (one-line
     summaries, newest first), "behind" (the running branch's commits
     hub/maintenance lacks), "tests" (a hub_tests result or None),
     "why_not" (None when Merge may be pressed)}. Raises ProjectError."""
     target = running_branch(root)
     ref = f"refs/heads/{target}"      # never a tag of the same name
     commit = _git(root, "rev-parse", "--verify", BRANCH_REF).strip()
+    tip = _git(root, "rev-parse", "--verify", ref).strip()
     commits = _lines(_git(root, "log", f"--max-count={MOST_SHOWN}", "--format=%h %s", f"{ref}..{commit}"))
     behind = _lines(_git(root, "log", f"--max-count={MOST_SHOWN}", "--format=%h %s", f"{commit}..{ref}"))
     tests = hub_tests.result_for(results, commit)
@@ -45,19 +46,25 @@ def state(root: Path, results: Path) -> dict:
                    "press Run the hub's tests.")
     elif not tests["passed"]:
         why_not = f"The hub's tests failed on {commit[:7]}: {tests['summary']}"
-    return {"target": target, "commit": commit, "commits": commits, "behind": behind,
+    return {"target": target, "tip": tip, "commit": commit, "commits": commits, "behind": behind,
             "tests": tests, "why_not": why_not}
 
 
-def merge(root: Path, results: Path, commit: str) -> str:
-    """Merge `commit` (the one Dan confirmed) into the running branch, in
-    the running checkout. Checked again here: it is still on hub/maintenance,
-    its tests passed and the running branch has nothing it lacks. A merge
-    git refuses or that conflicts is undone. Returns the notice; raises
-    ProjectError."""
-    if not hub_tests.is_sha(commit):
+def merge(root: Path, results: Path, commit: str, target: str, tip: str) -> str:
+    """Merge `commit` into `target`, the running branch at `tip`: all three
+    as Dan confirmed them on the page. Checked again here: the running
+    checkout is still on `target` at `tip`, `commit` is still
+    hub/maintenance's tip, its tests passed and `target` has nothing it
+    lacks. The merge commit is made from the tested commit's own tree
+    (`commit-tree`), then the checkout fast-forwards to it: git refuses
+    that if the branch moved, and never overwrites a file in the way, an
+    ignored one included. Returns the notice; raises ProjectError."""
+    if not (hub_tests.is_sha(commit) and hub_tests.is_sha(tip)):
         raise ProjectError("That isn't a commit.")
     now = state(root, results)
+    if (now["target"], now["tip"]) != (target, tip):
+        raise ProjectError(f"The running hub has moved (it is on {now['target']} at {now['tip'][:7]}) "
+                           "since the page was drawn: look again.")
     if not _is_ancestor(root, commit, BRANCH_REF):
         raise ProjectError("That commit isn't on hub/maintenance.")
     if commit != now["commit"]:
@@ -66,13 +73,16 @@ def merge(root: Path, results: Path, commit: str) -> str:
         raise ProjectError(now["why_not"])
     if _git_ok(root, "rev-parse", "-q", "--verify", "MERGE_HEAD"):
         raise ProjectError("The hub's checkout is in the middle of another merge: finish or abort it first.")
-    target = now["target"]
     message = f"Merge hub/maintenance ({commit[:7]}) into {target}"
-    done = _run(root, "merge", "--no-ff", "--no-edit", "-m", message, commit)
+    merged = _git(root, "commit-tree", f"{commit}^{{tree}}", "-p", tip, "-p", commit, "-m", message).strip()
+    try:
+        done = _run(root, "merge", "--ff-only", "--no-overwrite-ignore", merged)
+    except ProjectError as exc:
+        raise ProjectError(f"{exc}. {_where(root, target, tip, merged)}") from exc
     if done.returncode != 0:
-        if _git_ok(root, "rev-parse", "-q", "--verify", "MERGE_HEAD"):
-            _run(root, "merge", "--abort")
-        raise ProjectError(f"git refused the merge, so nothing changed: {_last_words(done)}")
+        raise ProjectError(f"git refused the merge: {_last_words(done)}. {_where(root, target, tip, merged)}")
+    if _tip(root, target) != merged:
+        raise ProjectError(f"The merge finished, but {_where(root, target, tip, merged)}")
     count = len(now["commits"])
     return (f"Merged hub/maintenance ({commit[:7]}, {count} commit{'' if count == 1 else 's'}) into "
             f"{target}. The running hub still uses the old code until it restarts.")
@@ -80,15 +90,54 @@ def merge(root: Path, results: Path, commit: str) -> str:
 
 def bring_in(folder: Path, root: Path) -> str:
     """Merge the running branch into hub/maintenance, in Hub Maintenance's
-    worktree. A conflict is undone. Returns the notice; raises ProjectError."""
+    worktree. Refused while a merge is already in progress there (its
+    resolutions are never thrown away). A merge that fails is aborted, and
+    the notice says if that didn't work. Returns the notice; raises
+    ProjectError."""
     target = running_branch(root)
-    done = _run(folder, "merge", "--no-edit", "-m", f"Bring {target} into hub/maintenance", f"refs/heads/{target}")
-    if done.returncode != 0:
-        if _git_ok(folder, "rev-parse", "-q", "--verify", "MERGE_HEAD"):
-            _run(folder, "merge", "--abort")
-        raise ProjectError(f"git couldn't bring in {target}, so nothing changed: {_last_words(done)}")
-    return (f"Brought {target} into hub/maintenance. Run the hub's tests on it (from its latest run) "
-            "before merging.")
+    if _merging(folder):
+        raise ProjectError("Hub Maintenance's folder is in the middle of a merge: finish or abort it first.")
+    try:
+        done = _run(folder, "merge", "--no-edit", "--no-overwrite-ignore",
+                    "-m", f"Bring {target} into hub/maintenance", f"refs/heads/{target}")
+        failed = None if done.returncode == 0 else _last_words(done)
+    except ProjectError as exc:
+        failed = str(exc)
+    if failed is None:
+        return (f"Brought {target} into hub/maintenance. Run the hub's tests on it (from its latest run) "
+                "before merging.")
+    if _merging(folder):
+        try:
+            aborted = _run(folder, "merge", "--abort").returncode == 0 and not _merging(folder)
+        except ProjectError:
+            aborted = False
+        if not aborted:
+            raise ProjectError(f"git couldn't bring in {target} ({failed}), and undoing it failed: "
+                               f"run `git merge --abort` in {folder}, or ask for help.")
+    raise ProjectError(f"git couldn't bring in {target}, so nothing changed: {failed}")
+
+
+def _merging(folder: Path) -> bool:
+    return _git_ok(folder, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+
+
+def _tip(root: Path, branch: str) -> str:
+    try:
+        done = _run(root, "rev-parse", "-q", "--verify", f"refs/heads/{branch}")
+    except ProjectError:
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def _where(root: Path, target: str, tip: str, merged: str) -> str:
+    """After a merge that failed or timed out: what the branch now holds."""
+    now = _tip(root, target)
+    if now == tip:
+        return f"{target} is unchanged, so nothing changed."
+    if now == merged:
+        return f"{target} now has the merge."
+    return (f"{target} is now at {now[:7] or 'an unknown commit'}: check the hub's checkout "
+            "(`git status`) before going on.")
 
 
 def running_branch(root: Path) -> str:
