@@ -33,7 +33,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, same_origin
-from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_project, hub_tests, opener, scanner
+from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
@@ -3336,6 +3336,73 @@ def run_hub_tests(background: BackgroundTasks, run_id: int, project: str = Form(
     background.add_task(_hub_tests_job, run_id, folder, commit)
     return HTMLResponse(escape(f"The hub's tests are running on {commit[:7]} (about 20 minutes). "
                                "The result appears on this run."))
+
+
+@app.get("/projects/{project_id}/hub-merge", response_class=HTMLResponse)
+def hub_merge_panel(request: Request, project_id: int) -> HTMLResponse:
+    return _hub_merge_action(request, project_id, None)
+
+
+@app.post("/projects/{project_id}/hub-merge", response_class=HTMLResponse)
+def hub_merge_now(request: Request, project_id: int, commit: str = Form("")) -> HTMLResponse:
+    """M4b: merge the confirmed hub/maintenance commit into the running hub's branch."""
+    return _hub_merge_action(request, project_id, "merge", commit)
+
+
+@app.post("/projects/{project_id}/hub-merge/bring-in", response_class=HTMLResponse)
+def hub_merge_bring_in(request: Request, project_id: int) -> HTMLResponse:
+    """M4b: the running hub's branch into hub/maintenance, so it can be tested and merged."""
+    return _hub_merge_action(request, project_id, "bring_in")
+
+
+def _hub_merge_action(request: Request, project_id: int, action: str | None, commit: str = "") -> HTMLResponse:
+    """Draw Hub Maintenance's Merge into the hub panel, after `action` if any.
+    Merging changes the running hub's own files, so it waits until nothing
+    runs anywhere, and holds the admission lock so nothing starts meanwhile.
+    Bringing in only touches Hub Maintenance's worktree: it waits for that
+    project alone. Actions come only from the panel's htmx buttons."""
+    if action is not None and not _htmx(request):
+        raise HTTPException(status_code=403, detail="Use the panel's buttons.")
+    context = {"error": None, "notice": None, "merge": None}
+    with _admission, closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        if project["type"] != hub_project.TYPE:
+            raise HTTPException(status_code=404, detail="Only Hub Maintenance merges into the hub.")
+        context["project"] = project
+        why = _hub_why_not(project)
+        busy = _busy(conn, project_id)
+        if action is not None and why:
+            context["error"] = why
+        elif action == "merge":
+            if busy or _hub_working() or any(_claimed):
+                context["error"] = ("Something is running (a run, plan, pipeline or git action): merging "
+                                    "changes the hub's own files, so wait for it to finish.")
+            else:
+                try:
+                    context["notice"] = hub_merge.merge(hub_project.HUB_ROOT, _hub_test_results(), commit)
+                except ProjectError as exc:
+                    context["error"] = str(exc)
+        elif action == "bring_in":
+            if busy:
+                context["error"] = "A run, plan, pipeline or git action is in progress here. Wait for it to finish."
+            else:
+                _claimed.add(project_id)
+    if action == "bring_in" and project_id in _claimed and context["error"] is None:
+        try:
+            context["notice"] = hub_merge.bring_in(Path(project["path"]), hub_project.HUB_ROOT)
+        except ProjectError as exc:
+            context["error"] = str(exc)
+        finally:
+            with _admission:
+                _claimed.discard(project_id)
+    try:
+        if why is None:
+            context["merge"] = hub_merge.state(hub_project.HUB_ROOT, _hub_test_results())
+        else:
+            context["error"] = context["error"] or why
+    except ProjectError as exc:
+        context["error"] = context["error"] or str(exc)
+    return templates.TemplateResponse(request, "_hub_merge.html", context)
 
 
 def _hub_test_results() -> Path:

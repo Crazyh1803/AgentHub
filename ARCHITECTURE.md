@@ -82,6 +82,7 @@ agent-hub/
     fixretry.py      # (added, M1-M2, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again; automatic by default
     hub_project.py   # (added, M3, 2026-12-13) Hub Maintenance: a worktree of the hub's repo, its records excluded
     hub_tests.py     # (added, M4a, 2026-12-13) the hub's tests for Hub Maintenance, on a button
+    hub_merge.py     # (added, M4b, 2026-12-13) Merge into the hub: only tested code, only when asked
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
@@ -1462,8 +1463,26 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   work for keep-awake (`_hub_working()`). Checkouts left by a hub that
   stopped mid-suite anyway are removed at startup (`_check_hub_projects()`
   -> `hub_tests.clean_up()`) and before each suite.
-- Not yet: Merge into the hub, Restart hub (M4b, M4c); Report to Hub
-  Maintenance (M5).
+- **Merge into the hub** *(M4b, app/hub_merge.py)*: a panel on Hub
+  Maintenance's page (`_hub_merge.html`, loaded from `GET
+  /projects/{id}/hub-merge`) shows hub/maintenance's commit, the branch
+  the running hub is on (`running_branch()`; a detached hub has nothing to
+  merge into), the commits to merge and the commit's test result. Merge is
+  offered only when the commit's tests passed (`hub_tests.result_for()`)
+  and the running branch has no commit hub/maintenance lacks, so the
+  merged tree is exactly the tested one. `POST .../hub-merge` (htmx only,
+  `hx-confirm` first) takes the sha the page showed and `merge()` checks
+  again: still hub/maintenance's tip, tests passed, nothing behind, no
+  merge already in progress. It runs `git merge --no-ff` in the running
+  checkout under `_admission`, refused while anything runs anywhere
+  (`_hub_working()`, any `_claimed`), since it changes the hub's own files.
+  A merge git refuses (say an untracked or edited file in the way) or that
+  conflicts is aborted: nothing changes. The running hub keeps its old
+  code until it restarts (M4c). When the running branch moved on, **Bring
+  in <branch>** (`POST .../hub-merge/bring-in`, `bring_in()`) merges it
+  into hub/maintenance in the worktree, while that project is claimed; a
+  conflict is aborted. The new commit then needs its own test run.
+- Not yet: Restart hub (M4c); Report to Hub Maintenance (M5).
 - **Stays on its branch** *(M3 review)*: at startup `_check_hub_projects()`
   prints why if the folder is no longer the hub's own `hub/maintenance`
   worktree (else refreshes its excludes), and `_hub_why_not()` refuses a

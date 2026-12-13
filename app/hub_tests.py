@@ -52,7 +52,7 @@ def head(folder: Path) -> str:
 
 def result_for(results: Path, commit: str) -> dict | None:
     """The recorded result for this commit, or None (also for a malformed one)."""
-    if not _is_sha(commit):
+    if not is_sha(commit):
         return None
     try:
         result = json.loads((results / f"{commit}.json").read_text(encoding="utf-8"))
@@ -91,7 +91,7 @@ def run_tests(folder: Path, commit: str, results: Path) -> dict:
     a result; raises Stopped when the hub closed meanwhile, ValueError for
     a commit that isn't a full sha, and subprocess.SubprocessError or
     OSError for git trouble."""
-    if not _is_sha(commit):
+    if not is_sha(commit):
         raise ValueError(f"not a commit: {commit!r}")
     with _one_at_a_time:            # saved before the next one looks for it
         earlier = result_for(results, commit)
@@ -212,7 +212,7 @@ def _env() -> dict:
     return env
 
 
-def _is_sha(commit) -> bool:
+def is_sha(commit) -> bool:
     return isinstance(commit, str) and len(commit) == 40 and all(c in "0123456789abcdef" for c in commit)
 
 

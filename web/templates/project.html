@@ -30,6 +30,11 @@
 </div>
 {% endif %}
 
+{% if project.type == "hub" %}
+<section id="hub-merge" class="panel" hx-get="/projects/{{ project.uid }}/hub-merge" hx-trigger="load" hx-swap="outerHTML">
+  <h2>Merge into the hub</h2><p class="muted">Reading hub/maintenance...</p>
+</section>
+{% endif %}
 {% if pipeline_steps %}{% include "_pipeline.html" %}{% endif %}
 {% if posts is defined %}{% include "_publish.html" %}{% endif %}
 {% if has_printer %}{% include "_printer.html" %}{% endif %}

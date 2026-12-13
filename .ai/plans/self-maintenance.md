@@ -52,7 +52,10 @@ project page (task form, Make a plan, runs, Git panel).
 - **M4. Tests after each run, Merge into the hub, Restart hub.**
   **M4a done (2026-12-13): the hub's tests run on a button only** (Dan's
   call after review: they run agent-written code with Dan's permissions,
-  so never before Dan has read the changes). M4b Merge, M4c Restart next.
+  so never before Dan has read the changes).
+  **M4b done (2026-12-13): Merge into the hub** merges hub/maintenance's
+  tip only after Dan confirms, only if its tests passed and the running
+  branch has nothing it lacks (Bring in <branch> first). M4c Restart next.
 - **M5. Report to Hub Maintenance** from a run that failed on the hub's side.
 - ARCHITECTURE.md updated in each step that changes structure.
 

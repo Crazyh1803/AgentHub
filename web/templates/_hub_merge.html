@@ -1,0 +1,34 @@
+{# M4b: Hub Maintenance's Merge into the hub. Every action swaps this section. #}
+<section id="hub-merge" class="panel">
+  <h2>Merge into the hub</h2>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if notice %}<p aria-live="polite">{{ notice }}</p>{% endif %}
+  {% if merge %}
+  <p>
+    <code>hub/maintenance</code> is at <code>{{ merge.commit[:7] }}</code>; the running hub is on
+    <strong><code>{{ merge.target }}</code></strong>.
+    {% if merge.tests %}
+    <span class="muted">· tests {{ "passed" if merge.tests.passed else "failed" }}: {{ merge.tests.summary }}</span>
+    {% else %}<span class="muted">· not tested yet</span>{% endif %}
+  </p>
+  {% if merge.commits %}
+  <p class="muted">To merge ({{ merge.commits|length }}{% if merge.commits|length >= 30 %}+{% endif %}):</p>
+  <ul>{% for line in merge.commits %}<li><code>{{ line }}</code></li>{% endfor %}</ul>
+  {% endif %}
+  {% if merge.why_not %}<p class="muted">{{ merge.why_not }}</p>{% endif %}
+  <div class="actions">
+    {% if not merge.why_not %}
+    <button type="button"
+            hx-post="/projects/{{ project.uid }}/hub-merge" hx-vals='{"commit": {{ merge.commit|tojson }}}'
+            hx-target="#hub-merge" hx-swap="outerHTML" hx-disabled-elt="this"
+            hx-confirm="Merge hub/maintenance ({{ merge.commit[:7] }}) into {{ merge.target }}, the branch the running hub uses? The hub keeps running the old code until it restarts.">Merge into the hub</button>
+    {% endif %}
+    {% if merge.behind %}
+    <button type="button" class="quiet"
+            hx-post="/projects/{{ project.uid }}/hub-merge/bring-in"
+            hx-target="#hub-merge" hx-swap="outerHTML" hx-disabled-elt="this"
+            hx-confirm="Merge {{ merge.target }} into hub/maintenance ({{ merge.behind|length }} commit(s))?">Bring in {{ merge.target }}</button>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>

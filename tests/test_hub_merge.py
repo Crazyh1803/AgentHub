@@ -1,0 +1,151 @@
+"""M4b: Merge into the hub merges only tested code, only when asked."""
+
+import json
+import subprocess
+from contextlib import closing
+
+import pytest
+from conftest import FakeAgent
+from test_hub_project import hub_client, hub_repo, run_in  # noqa: F401 (fixtures)
+
+from app import main
+from app.db import connect
+
+
+def git(folder, *args):
+    return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True).stdout.strip()
+
+
+def hub_folder(settings):
+    return settings.projects_root / "Hub Maintenance"
+
+
+def uid(settings):
+    with closing(connect(settings.db_path)) as conn:
+        return conn.execute("SELECT uid FROM projects WHERE type = 'hub'").fetchone()[0]
+
+
+def mark_tested(settings, commit, passed=True):
+    results = settings.db_path.parent / "hub-tests"
+    results.mkdir(parents=True, exist_ok=True)
+    (results / f"{commit}.json").write_text(json.dumps(
+        {"commit": commit, "passed": passed, "summary": "9 passed" if passed else "1 failed", "tail": ""}),
+        encoding="utf-8")
+
+
+def panel(client, settings):
+    return client.get(f"/projects/{uid(settings)}/hub-merge").text
+
+
+def post(client, settings, path="", data=None, htmx=True):
+    headers = {"HX-Request": "true"} if htmx else {}
+    return client.post(f"/projects/{uid(settings)}/hub-merge{path}", data=data or {}, headers=headers)
+
+
+def agent_commit(settings):
+    with closing(connect(settings.db_path)) as conn:
+        run_in(conn, settings, FakeAgent())         # adds src/hello.txt on hub/maintenance
+    return git(hub_folder(settings), "rev-parse", "HEAD")
+
+
+def test_nothing_to_merge_at_first(hub_client, settings):
+    page = panel(hub_client, settings)
+    assert "Nothing to merge" in page and "Merge into the hub</button>" not in page
+
+
+def test_untested_or_failed_work_cannot_be_merged(hub_client, settings, hub_repo):
+    commit = agent_commit(settings)
+    assert "isn&#39;t tested yet" in panel(hub_client, settings)
+    assert "isn&#39;t tested yet" in post(hub_client, settings, data={"commit": commit}).text
+    mark_tested(settings, commit, passed=False)
+    assert "tests failed" in post(hub_client, settings, data={"commit": commit}).text
+    assert "hello.txt" not in git(hub_repo, "ls-tree", "-r", "--name-only", "main")
+
+
+def test_tested_work_merges_into_the_running_branch_exactly_as_tested(hub_client, settings, hub_repo):
+    commit = agent_commit(settings)
+    mark_tested(settings, commit)
+    page = panel(hub_client, settings)
+    assert "Merge into the hub</button>" in page and "hx-confirm" in page and "9 passed" in page
+    before = git(hub_repo, "rev-parse", "main")
+    answer = post(hub_client, settings, data={"commit": commit}).text
+    assert "Merged hub/maintenance" in answer and "restarts" in answer
+    assert git(hub_repo, "rev-parse", "main^1") == before and git(hub_repo, "rev-parse", "main^2") == commit
+    assert git(hub_repo, "rev-parse", "main^{tree}") == git(hub_repo, "rev-parse", f"{commit}^{{tree}}")
+    assert "Nothing to merge" in answer
+
+
+def test_a_merge_needs_the_panels_button_the_commit_shown_and_a_quiet_hub(hub_client, settings, hub_repo,
+                                                                          monkeypatch):
+    commit = agent_commit(settings)
+    mark_tested(settings, commit)
+    assert post(hub_client, settings, data={"commit": commit}, htmx=False).status_code == 403
+    assert "isn&#39;t a commit" in post(hub_client, settings, data={"commit": "main"}).text
+    assert "isn&#39;t on hub/maintenance" in post(hub_client, settings, data={"commit": "0" * 40}).text
+    with monkeypatch.context() as patched:
+        patched.setattr(main, "_hub_working", lambda: True)
+        assert "Something is running" in post(hub_client, settings, data={"commit": commit}).text
+    old = git(hub_repo, "rev-parse", "main")
+    (hub_folder(settings) / "src" / "more.txt").write_text("x", encoding="utf-8")
+    git(hub_folder(settings), "add", "src/more.txt")
+    git(hub_folder(settings), "commit", "-m", "more")
+    mark_tested(settings, git(hub_folder(settings), "rev-parse", "HEAD"))
+    assert "moved on" in post(hub_client, settings, data={"commit": commit}).text
+    assert git(hub_repo, "rev-parse", "main") == old
+
+
+def test_a_running_branch_that_moved_on_must_be_brought_in_and_tested_first(hub_client, settings, hub_repo):
+    commit = agent_commit(settings)
+    mark_tested(settings, commit)
+    (hub_repo / "src" / "dan.txt").write_text("Dan's own change\n", encoding="utf-8")
+    git(hub_repo, "add", "-A")
+    git(hub_repo, "commit", "-m", "Dan's change on main")
+    page = panel(hub_client, settings)
+    assert "has commits hub/maintenance doesn" in page and "Bring in main</button>" in page
+    assert "Merge into the hub</button>" not in page
+    answer = post(hub_client, settings, "/bring-in").text
+    assert "Brought main into hub/maintenance" in answer and "tested yet" in answer
+    assert (hub_folder(settings) / "src" / "dan.txt").is_file()
+    assert git(hub_folder(settings), "status", "--porcelain") == ""
+    new = git(hub_folder(settings), "rev-parse", "HEAD")
+    mark_tested(settings, new)
+    assert "Merged" in post(hub_client, settings, data={"commit": new}).text
+
+
+def test_a_conflict_bringing_in_is_undone(hub_client, settings, hub_repo):
+    (hub_folder(settings) / "src" / "app.py").write_text("print('maintenance')\n", encoding="utf-8")
+    git(hub_folder(settings), "commit", "-am", "maintenance edit")
+    (hub_repo / "src" / "app.py").write_text("print('dan')\n", encoding="utf-8")
+    git(hub_repo, "commit", "-am", "dan edit")
+    answer = post(hub_client, settings, "/bring-in").text
+    assert "couldn&#39;t bring in main" in answer
+    assert git(hub_folder(settings), "status", "--porcelain") == ""
+    assert (hub_folder(settings) / "src" / "app.py").read_text(encoding="utf-8") == "print('maintenance')\n"
+
+
+def test_a_merge_git_refuses_in_the_running_checkout_changes_nothing(hub_client, settings, hub_repo):
+    commit = agent_commit(settings)
+    mark_tested(settings, commit)
+    (hub_repo / "src" / "hello.txt").write_text("Dan's untracked file\n", encoding="utf-8")
+    old = git(hub_repo, "rev-parse", "main")
+    answer = post(hub_client, settings, data={"commit": commit}).text
+    assert "git refused the merge, so nothing changed" in answer
+    assert git(hub_repo, "rev-parse", "main") == old
+    assert (hub_repo / "src" / "hello.txt").read_text(encoding="utf-8") == "Dan's untracked file\n"
+    assert subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=hub_repo).returncode != 0
+
+
+def test_a_detached_running_hub_has_nothing_to_merge_into(hub_client, settings, hub_repo):
+    git(hub_repo, "switch", "--detach", "main")
+    assert "isn&#39;t on a branch" in panel(hub_client, settings)
+
+
+def test_only_hub_maintenance_has_the_panel(hub_client, settings):
+    from app.projects import create_project, load_types
+    from app.settings import ROOT
+    with closing(connect(settings.db_path)) as conn:
+        create_project(conn, settings.projects_root, load_types(ROOT / "types")["utility"], "Tool")
+        other = conn.execute("SELECT uid FROM projects WHERE name = 'Tool'").fetchone()[0]
+    assert hub_client.get(f"/projects/{other}/hub-merge").status_code == 404
+    assert "/hub-merge" not in hub_client.get(f"/projects/{other}").text
+    assert "/hub-merge" in hub_client.get(f"/projects/{uid(settings)}").text
