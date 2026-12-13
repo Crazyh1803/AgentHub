@@ -50,6 +50,9 @@ project page (task form, Make a plan, runs, Git panel).
   `CLAUDE.md` / `ARCHITECTURE.md`. Hub files (`project.yaml`, `runs/`,
   `notes/`) stay out of the hub's git history (open question 3).
 - **M4. Tests after each run, Merge into the hub, Restart hub.**
+  **M4a done (2026-12-13): the hub's tests run on a button only** (Dan's
+  call after review: they run agent-written code with Dan's permissions,
+  so never before Dan has read the changes). M4b Merge, M4c Restart next.
 - **M5. Report to Hub Maintenance** from a run that failed on the hub's side.
 - ARCHITECTURE.md updated in each step that changes structure.
 

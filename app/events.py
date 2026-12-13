@@ -8,8 +8,6 @@ reported on stderr and never breaks the caller.
 Events:
     run_started    {"run_id"}   (recorded; it may still fail to start)
     run_finished   {"run": dict of the run row, "folder": Path | None}
-    run_committed  {"run_id", "folder": Path, "commit": the sha the run left}, after the
-                   run is saved, for every run (plan steps too) the hub didn't fail
     plan_settled   {"project_id", "project_name", "project_uid", "plan_id", "status",
                     "summary" (the plan's one line), "report" (R6: its summary run's
                     {"Done", "Needs you", "Next"}, or None), "folder" (PA6)}

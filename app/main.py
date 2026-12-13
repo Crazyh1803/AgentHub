@@ -226,14 +226,12 @@ async def lifespan(app: FastAPI):
         # Claude's real quota (app/claude_quota.py): now, after Claude runs and when plans end.
         quota_listener = claude_quota.listener(CAPABILITIES_FILE, _reread_usage)
         events.subscribe(quota_listener)
-        hub_tests.start()
-        events.subscribe(_on_run_committed)      # M4a: the hub's tests after Hub Maintenance runs
+        hub_tests.start()           # M4a: the hub's tests may run (button only)
         claude_quota.in_background(CAPABILITIES_FILE, _reread_usage)
         try:
             yield
         finally:
             events.unsubscribe(quota_listener)
-            events.unsubscribe(_on_run_committed)
             hub_tests.stop()        # ends a running suite with everything it started
             stop_crumbs()
             if stop_phone:
@@ -3101,7 +3099,15 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
         "fix_why_not": fix_why_not,
         "can_fix": fix_why_not is None,
         "failed_tool": is_tool and run["finished_at"] is not None and run["exit_code"] != 0,
+        # M4a: Run the hub's tests, on Hub Maintenance's runs (button only).
+        "hub_run": run["finished_at"] is not None and _project_type(run) == hub_project.TYPE,
     }
+
+
+def _project_type(run) -> str | None:
+    with closing(connect(settings.db_path)) as conn:
+        row = get_project(conn, run["project_id"])
+    return row["type"] if row is not None else None
 
 
 def _is_sketch(run) -> bool:
@@ -3302,25 +3308,34 @@ def _auto_fix(run_id: int) -> None:
         print(f"Agent Hub: automatic fix of run {run_id} failed: {exc}", file=sys.stderr)
 
 
-def _on_run_committed(event: str, data: dict) -> None:
-    if event == "run_committed":
-        _test_hub(data["run_id"], data["folder"], data["commit"], _Threads())
-
-
-def _test_hub(run_id: int, folder: Path, commit: str, background) -> None:
-    """M4a: after a run in Hub Maintenance (plan steps too), the hub's tests
-    on the commit that run left, on their own thread (app/hub_tests.py); the
-    result is a note on the run. Never raises: it runs at the end of a run."""
+@app.post("/runs/{run_id}/hub-tests", response_class=HTMLResponse)
+def run_hub_tests(background: BackgroundTasks, run_id: int, project: str = Form("")) -> HTMLResponse:
+    """M4a, button only (Dan, 2026-12-13): the hub's whole test suite on
+    Hub Maintenance's branch as it is now, run with Dan's own permissions,
+    so only after Dan has read the changes. The result is a note on this
+    run. `project` is the page's project uid."""
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+        row = get_project(conn, run["project_id"]) if run is not None else None
+    if run is None or row is None or row["uid"] != project:
+        return HTMLResponse("This run is gone, or belongs to another project now.")
+    if row["type"] != hub_project.TYPE:
+        return HTMLResponse("Only Hub Maintenance runs the hub's tests.")
+    why = _hub_why_not(row)
+    if why:
+        return HTMLResponse(escape(why))
+    if instance.quitting.is_set():
+        return HTMLResponse("Agent Hub is stopping.")
+    if hub_tests.busy():
+        return HTMLResponse("The hub's tests are already running; try again when they finish.")
+    folder = Path(row["path"])
     try:
-        with closing(connect(settings.db_path)) as conn:
-            run = get_run(conn, run_id)
-            project = get_project(conn, run["project_id"]) if run is not None else None
-        if (project is None or project["type"] != hub_project.TYPE or Path(project["path"]) != folder
-                or _hub_why_not(project) is not None or instance.quitting.is_set()):
-            return
-        background.add_task(_hub_tests_job, run_id, folder, commit)
-    except Exception as exc:
-        print(f"Agent Hub: the hub's tests after run {run_id} didn't start: {exc}", file=sys.stderr)
+        commit = hub_tests.head(folder)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return HTMLResponse(escape(f"Couldn't read the branch: {exc}"))
+    background.add_task(_hub_tests_job, run_id, folder, commit)
+    return HTMLResponse(escape(f"The hub's tests are running on {commit[:7]} (about 20 minutes). "
+                               "The result appears on this run."))
 
 
 def _hub_test_results() -> Path:

@@ -12,7 +12,7 @@ import pytest
 from conftest import FakeAgent
 from test_hub_project import hub_client, hub_repo, run_in  # noqa: F401 (fixtures)
 
-from app import events, hub_tests, main
+from app import hub_tests
 from app.db import connect
 from app.projects import create_project, load_types
 from app.runs import create_task, execute_run, get_run, start_run
@@ -199,31 +199,27 @@ def test_checkouts_left_by_a_stopped_hub_are_removed_and_others_kept(repo, tmp_p
     assert "mine" in listed and hub_tests.PREFIX not in listed
 
 
-class Now:
-    def add_task(self, fn, *args):
-        fn(*args)
-
-
 def hub_folder(settings):
     return settings.projects_root / "Hub Maintenance"
 
 
-def test_every_run_reports_its_commit_plan_steps_too(hub_client, settings):
-    seen = []
-    events.subscribe(listener := lambda event, data: seen.append((event, data)))
-    try:
-        with closing(connect(settings.db_path)) as conn:
-            task_id = create_task(conn, 1, "Step", "", "code", "auto")
-            run_id = start_run(conn, task_id, "fake")
-            execute_run(settings.db_path, run_id, FakeAgent(), "brief", hub_folder(settings),
-                        announce=False)                     # as plans.py runs a step
-    finally:
-        events.unsubscribe(listener)
-    committed = [data for event, data in seen if event == "run_committed"]
-    assert committed == [{"run_id": run_id, "folder": hub_folder(settings), "commit": head(hub_folder(settings))}]
+def hub_uid(settings):
+    with closing(connect(settings.db_path)) as conn:
+        return conn.execute("SELECT uid FROM projects WHERE type = 'hub'").fetchone()[0]
 
 
-def test_a_hub_maintenance_run_gets_the_test_result_for_its_own_commit(hub_client, settings, monkeypatch):
+def press(client, run_id, uid):
+    return client.post(f"/runs/{run_id}/hub-tests", data={"project": uid}, headers={"HX-Request": "true"}).text
+
+
+def test_a_run_never_starts_the_hub_tests_by_itself(hub_client, settings, monkeypatch):
+    monkeypatch.setattr(hub_tests, "run_tests", lambda *a: pytest.fail("tested without a click"))
+    with closing(connect(settings.db_path)) as conn:
+        run = run_in(conn, settings, FakeAgent())
+    assert run["exit_code"] == 0
+
+
+def test_the_button_tests_the_branch_as_it_is_and_notes_the_result(hub_client, settings, monkeypatch):
     seen = []
 
     def fake(folder, commit, results):
@@ -233,37 +229,38 @@ def test_a_hub_maintenance_run_gets_the_test_result_for_its_own_commit(hub_clien
     monkeypatch.setattr(hub_tests, "run_tests", fake)
     with closing(connect(settings.db_path)) as conn:
         run = run_in(conn, settings, FakeAgent())
-        commit = head(hub_folder(settings))
-        (hub_folder(settings) / "later.txt").write_text("x", encoding="utf-8")
-        commit_all(hub_folder(settings), "a later run")               # the branch moved on first
-        main._test_hub(run["id"], hub_folder(settings), commit, Now())
-        assert seen == [(hub_folder(settings), commit, settings.db_path.parent / "hub-tests")]
+    page = hub_client.get(f"/runs/{run['id']}").text
+    assert "Run the hub's tests" in page
+    commit = head(hub_folder(settings))
+    answer = press(hub_client, run["id"], hub_uid(settings))
+    assert f"running on {commit[:7]}" in answer
+    assert seen == [(hub_folder(settings), commit, settings.db_path.parent / "hub-tests")]
+    with closing(connect(settings.db_path)) as conn:
         assert f"Hub tests passed on {commit[:7]}: 3 passed" in get_run(conn, run["id"])["stderr"]
 
 
-def test_the_listener_starts_the_tests(hub_client, settings, monkeypatch):
-    started = []
-    monkeypatch.setattr(main, "_test_hub", lambda *a: started.append(a[:3]))
-    main._on_run_committed("run_committed", {"run_id": 4, "folder": hub_folder(settings), "commit": "c"})
-    main._on_run_committed("run_finished", {"run": {}, "folder": None})
-    assert started == [(4, hub_folder(settings), "c")]
-
-
-def test_no_tests_for_a_hub_maintenance_folder_off_its_branch(hub_client, settings, monkeypatch):
+def test_the_button_refuses_a_folder_off_its_branch_a_wrong_project_and_a_busy_suite(hub_client, settings,
+                                                                                     monkeypatch):
     monkeypatch.setattr(hub_tests, "run_tests", lambda *a: pytest.fail("tested"))
     with closing(connect(settings.db_path)) as conn:
         run = run_in(conn, settings, FakeAgent())
+    assert "another project" in press(hub_client, run["id"], "not-its-uid")
+    monkeypatch.setattr(hub_tests, "busy", lambda: True)
+    assert "already running" in press(hub_client, run["id"], hub_uid(settings))
+    monkeypatch.setattr(hub_tests, "busy", lambda: False)
     git(hub_folder(settings), "switch", "-c", "elsewhere")
-    main._test_hub(run["id"], hub_folder(settings), "c", Now())
+    assert "hub/maintenance" in press(hub_client, run["id"], hub_uid(settings))
 
 
-def test_other_projects_get_no_hub_tests(client, settings, monkeypatch):
+def test_other_projects_have_no_hub_tests_button(client, settings, monkeypatch):
     monkeypatch.setattr(hub_tests, "run_tests", lambda *a: pytest.fail("tested"))
     with closing(connect(settings.db_path)) as conn:
-        folder = create_project(conn, settings.projects_root, load_types(ROOT / "types")["utility"], "Tool")
-        project_id = conn.execute("SELECT id FROM projects WHERE name = 'Tool'").fetchone()[0]
-        run_id = start_run(conn, create_task(conn, project_id, "T", "", "code", "auto"), "fake")
-    main._test_hub(run_id, folder, "c", Now())
+        create_project(conn, settings.projects_root, load_types(ROOT / "types")["utility"], "Tool")
+        project = conn.execute("SELECT id, uid FROM projects WHERE name = 'Tool'").fetchone()
+        run_id = start_run(conn, create_task(conn, project["id"], "T", "", "code", "auto"), "fake")
+        execute_run(settings.db_path, run_id, FakeAgent(), "brief", settings.projects_root / "Tool")
+    assert "Run the hub's tests" not in client.get(f"/runs/{run_id}").text
+    assert "Only Hub Maintenance" in press(client, run_id, project["uid"])
 
 
 def test_a_git_failure_is_a_note_not_a_crash(hub_client, settings, monkeypatch):
@@ -273,5 +270,6 @@ def test_a_git_failure_is_a_note_not_a_crash(hub_client, settings, monkeypatch):
     monkeypatch.setattr(hub_tests, "run_tests", broken)
     with closing(connect(settings.db_path)) as conn:
         run = run_in(conn, settings, FakeAgent())
-        main._test_hub(run["id"], hub_folder(settings), head(hub_folder(settings)), Now())
+    press(hub_client, run["id"], hub_uid(settings))
+    with closing(connect(settings.db_path)) as conn:
         assert "Hub tests didn't run" in get_run(conn, run["id"])["stderr"]

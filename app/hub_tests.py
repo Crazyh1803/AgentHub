@@ -1,15 +1,16 @@
-"""The hub's own tests after each Hub Maintenance run (M4a, .ai/plans/self-maintenance.md).
+"""The hub's own tests for Hub Maintenance (M4a, .ai/plans/self-maintenance.md).
 
-After a run in Hub Maintenance (a plan's steps too: runs.execute_run emits
-`run_committed` with the commit the run left) the hub runs its test suite
-(`pytest -q`) on that commit, in a throwaway detached worktree of it, so a
-task started meanwhile can't change the files under the tests. One suite at
-a time; a commit already tested isn't tested again. Results are kept in
-the hub's own data folder (data/hub-tests/<commit>.json), never in the
-worktree an agent can write to, and `passed()` tells Merge into the hub
-(M4b) whether a commit passed. `stop()` ends a suite when the hub closes.
+Button only (Dan, 2026-12-13): the suite runs agent-written tests with
+Dan's own permissions, so it never starts by itself. "Run the hub's tests"
+on a Hub Maintenance run (main.py) runs `pytest -q` on the branch's commit
+at that moment, in a throwaway detached worktree of it, so a task started
+meanwhile can't change the files under the tests. One suite at a time; a
+commit already tested isn't tested again. Results are kept in the hub's
+own data folder (data/hub-tests/<commit>.json), never in the worktree an
+agent can write to, and `passed()` tells Merge into the hub (M4b) whether
+a commit passed. `stop()` ends a suite when the hub closes.
 
-Deleting this file and its listener in main.py leaves runs as they were.
+Deleting this file, its route and button leaves runs as they were.
 """
 
 import json
@@ -42,6 +43,11 @@ def python_exe() -> str:
     if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").is_file():
         return str(exe.parent / "python.exe")
     return str(exe)
+
+
+def head(folder: Path) -> str:
+    """The commit `folder` is on. Raises subprocess.CalledProcessError or OSError."""
+    return _git(folder, "rev-parse", "HEAD").stdout.strip()
 
 
 def result_for(results: Path, commit: str) -> dict | None:

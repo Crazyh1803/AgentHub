@@ -200,16 +200,13 @@ def execute_run(
 
     Brief file, snapshot commit, agent, diff, runs/<id>.md, run commit, then
     the result is saved. Never raises: a hub failure is recorded on the run.
-    Then `run_committed` with the commit the run left (always, unless the
-    hub failed), and a `run_finished` event (app/events.py), unless
-    `announce` is False (a plan's steps: the plan announces itself when it
-    settles).
+    Then a `run_finished` event (app/events.py), unless `announce` is False
+    (a plan's steps: the plan announces itself when it settles).
     """
     with closing(connect(db_path)) as conn:
         run = get_run(conn, run_id)
         brief_path = f"runs/{run_id}-brief.md"
         result = None
-        commit = ""
         try:
             git = shutil.which("git")
             if git is None:
@@ -234,7 +231,6 @@ def execute_run(
             _update_state(conn, run, result, folder)
             _stage(git, folder)
             _commit(git, folder, f"hub: run {run_id} - {run['title']}")
-            commit = _git(git, folder, "rev-parse", "HEAD").strip()
         except (RunError, OSError) as exc:
             if result is None:
                 now = datetime.now(timezone.utc)
@@ -245,8 +241,6 @@ def execute_run(
             result.stderr = f"{result.stderr}\nHub error: {exc}".strip()
             result.exit_code = result.exit_code or EXIT_HUB_ERROR
         _save_result(conn, run, result, brief_path)
-        if commit:          # every run, plan steps too; not one the hub failed
-            events.emit("run_committed", run_id=run_id, folder=folder, commit=commit)
         if announce:
             _announce(conn, run_id, folder)
 

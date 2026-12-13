@@ -81,7 +81,7 @@ agent-hub/
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
     fixretry.py      # (added, M1-M2, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again; automatic by default
     hub_project.py   # (added, M3, 2026-12-13) Hub Maintenance: a worktree of the hub's repo, its records excluded
-    hub_tests.py     # (added, M4a, 2026-12-13) the hub's tests after each Hub Maintenance run
+    hub_tests.py     # (added, M4a, 2026-12-13) the hub's tests for Hub Maintenance, on a button
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
@@ -1436,21 +1436,20 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   makes those.
 - **Conventions:** agents read CLAUDE.md, the v0.1 spec and ARCHITECTURE.md
   first and never add the records above to the hub's history.
-- **Tests after each run** *(M4a, app/hub_tests.py)*: `execute_run()`
-  emits `run_committed {run_id, folder, commit}` after saving any run the
-  hub didn't fail (plan steps and pipeline steps too, whatever `announce`
-  says), with the sha it captured right after the run's own commit. The
-  listener `_on_run_committed()` (subscribed in the lifespan) calls
-  `_test_hub()`, which for Hub Maintenance only (folder still on its
-  branch, hub not stopping) starts `hub_tests.run_tests(folder, run_id,
-  commit)` on its own thread: so the result belongs to that run's commit
-  even if a later run moved the branch first. It runs `pytest -q` with the
+- **Run the hub's tests** *(M4a, app/hub_tests.py; button only, Dan
+  2026-12-13)*: the suite runs agent-written tests with Dan's own
+  permissions and environment, so it never starts by itself. A finished
+  Hub Maintenance run's page (`hub_run` in `_run_context()`) has the
+  button; `POST /runs/{id}/hub-tests` (the page's project uid; Hub
+  Maintenance only, folder still on its branch, hub not stopping, no suite
+  already running) starts `hub_tests.run_tests(folder, commit, results)`
+  on the branch's commit at that moment. It runs `pytest -q` with the
   hub's own Python (python.exe beside pythonw.exe) in a throwaway detached
   worktree of the commit (temp folder `agenthub-tests-*`), so uncommitted
   edits and later runs aren't tested. One suite at a time (a lock held
-  until the result is saved, so a second request for the same commit
-  reuses it); a commit already tested isn't run again. 60-minute cap,
-  after which pytest's whole process tree is ended (`procs.ProcessTree`).
+  until the result is saved); a commit already tested isn't run again.
+  60-minute cap, after which pytest's whole process tree is ended
+  (`procs.ProcessTree`).
   The result goes to the hub's data folder, `data/hub-tests/<sha>.json`
   (commit, passed, summary, last 60 lines), never the worktree an agent
   can write to, and a note on the run ("Hub tests passed on abc1234:
@@ -1463,8 +1462,6 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   work for keep-awake (`_hub_working()`). Checkouts left by a hub that
   stopped mid-suite anyway are removed at startup (`_check_hub_projects()`
   -> `hub_tests.clean_up()`) and before each suite.
-- **Not sandboxed** (open, Dan to decide): the suite runs agent-written
-  tests with the user's own permissions and environment.
 - Not yet: Merge into the hub, Restart hub (M4b, M4c); Report to Hub
   Maintenance (M5).
 - **Stays on its branch** *(M3 review)*: at startup `_check_hub_projects()`
