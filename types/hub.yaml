@@ -17,7 +17,7 @@ tools: [git]
 conventions: >-
   This folder is Agent Hub's own code: a git worktree of the hub's repo on
   its own branch, not the copy that is running. Before any change read
-  CLAUDE.md, SPEC.md and ARCHITECTURE.md and follow them; ARCHITECTURE.md is
+  CLAUDE.md, "Agent Hub — v0.1 Spec.md" and ARCHITECTURE.md and follow them; ARCHITECTURE.md is
   the source of truth for structure, and a structural change updates it in
   the same change. Keep to the stack (Python 3.12, FastAPI, SQLite, plain
   HTML/CSS with htmx or Alpine.js, no build step) and the five concepts.

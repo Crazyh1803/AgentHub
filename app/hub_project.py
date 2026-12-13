@@ -14,6 +14,7 @@ Deleting this file, types/hub.yaml and its call in main.py removes the
 project type.
 """
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -40,7 +41,7 @@ def prepare(folder: Path, root: Path | None = None) -> None:
         raise ProjectError(f"the hub's folder {root} is not a git repo, so it has no code to maintain here")
     if folder.exists():
         if not _is_worktree_of(folder, root):
-            raise ProjectError(f"{folder} exists and is not a worktree of the hub's repo: move it away")
+            raise ProjectError(f"{folder} exists and is not the hub's own {BRANCH} worktree: move it away")
     else:
         branch_exists = _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{BRANCH}", check=False)
         args = ["worktree", "add", str(folder), BRANCH] if branch_exists else \
@@ -50,20 +51,47 @@ def prepare(folder: Path, root: Path | None = None) -> None:
 
 
 def exclude(folder: Path) -> None:
-    """Ignore HUB_FILES in this worktree only."""
+    """Ignore HUB_FILES in this worktree only. `core.excludesFile` replaces
+    the user's global excludes here, so their rules (an ignored .env, say)
+    are copied in first, as they are now."""
     _git(folder, "config", "extensions.worktreeConfig", "true")
     private = Path(_git(folder, "rev-parse", "--absolute-git-dir"))
     excludes = private / EXCLUDE_NAME
-    excludes.write_text("# The hub's records of Hub Maintenance (app/hub_project.py)\n"
-                        + "\n".join(HUB_FILES) + "\n", encoding="utf-8")
+    try:
+        kept = _global_excludes(folder, excludes)
+        excludes.write_text("# The hub's records of Hub Maintenance (app/hub_project.py)\n"
+                            + "\n".join(HUB_FILES) + "\n" + kept, encoding="utf-8")
+    except OSError as exc:
+        raise ProjectError(f"the excludes file {excludes} could not be written: {exc}") from None
     _git(folder, "config", "--worktree", "core.excludesFile", excludes.as_posix())
 
 
+def _global_excludes(folder: Path, ours: Path) -> str:
+    """The user's own global exclude rules (git's default file if none is
+    set), to keep in ours; "" if there are none."""
+    named = _git(folder, "config", "--global", "--path", "--get", "core.excludesFile", check=False)
+    if named:
+        path = Path(named).expanduser()
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+        path = Path(base) / "git" / "ignore"
+    if not path.is_file() or path.resolve() == ours.resolve():
+        return ""
+    return f"# Kept from {path.as_posix()}\n" + path.read_text(encoding="utf-8", errors="replace").rstrip("\n") + "\n"
+
+
 def _is_worktree_of(folder: Path, root: Path) -> bool:
+    """`folder` is a linked worktree of the hub's repo (never its running
+    checkout or another clone) and is on BRANCH."""
     mine = _git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False)
     hub = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False)
+    own = _git(folder, "rev-parse", "--path-format=absolute", "--git-dir", check=False)
     top = _git(folder, "rev-parse", "--show-toplevel", check=False)
-    return bool(mine) and mine == hub and bool(top) and Path(top).resolve() == folder.resolve()
+    hub_top = _git(root, "rev-parse", "--show-toplevel", check=False)
+    return (bool(mine) and mine == hub and own != mine          # linked, not the main checkout
+            and bool(top) and Path(top).resolve() == folder.resolve()
+            and Path(top).resolve() != Path(hub_top).resolve()
+            and _git(folder, "branch", "--show-current", check=False) == BRANCH)
 
 
 def _git(folder: Path, *args: str, check: bool = True) -> str:

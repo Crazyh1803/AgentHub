@@ -1407,7 +1407,9 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
 - **Created at startup:** `ensure_standing(..., prepare)` calls
   `main._prepare_standing()` before adding a standing project; for `hub` it
   runs `hub_project.prepare()`: make the worktree (or check an existing
-  folder is that worktree, else refuse), then the excludes. A hub that
+  folder is a linked worktree of the hub's repo on `hub/maintenance`, never
+  the running checkout or another branch, else refuse), then the excludes.
+  A write failure there is a problem too, never a crash at startup. A hub that
   isn't a git repo, or a foreign folder of that name, is a printed problem
   and the hub starts without the project. The type has `worktree: hub`: called
   without `prepare`, `ensure_standing()` skips it, so it is never made as
@@ -1416,13 +1418,18 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   decisions.md, STATE.md, notes/, assets/ and runs/ are excluded in that
   worktree only: `extensions.worktreeConfig` on the repo, and
   `core.excludesFile` (per worktree) pointing at `hub-exclude` in the
-  worktree's private git folder. The hub's .gitignore and its other
+  worktree's private git folder. That setting replaces the user's global
+  excludes in this worktree, so their rules (an ignored `.env`) are copied
+  into `hub-exclude` when it is written. The hub's .gitignore and its other
   checkouts are unchanged. So `import_project()` commits only files the
   repo doesn't ignore (`_not_ignored()`; none here), and `execute_run()`
   commits only when something is staged (`runs._commit()`): a run that
   changed no code makes no commit, and one that did commits only code on
   `hub/maintenance`.
-- **Conventions:** agents read CLAUDE.md, SPEC.md and ARCHITECTURE.md
+- **Forms:** `POST /projects` and `POST /projects/import` refuse a
+  standing type (as `promote_idea` and adopt already did): only startup
+  makes those.
+- **Conventions:** agents read CLAUDE.md, the v0.1 spec and ARCHITECTURE.md
   first and never add the records above to the hub's history.
 - Not yet: tests after each run, Merge into the hub, Restart hub (M4);
   Report to Hub Maintenance (M5). Until M4, don't use the Git panel's

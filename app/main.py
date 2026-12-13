@@ -630,7 +630,7 @@ def new_project(
     error = created = None
     with closing(connect(settings.db_path)) as conn:
         try:
-            if type not in types:
+            if type not in types or is_standing(types[type]):     # the hub keeps those (M3)
                 raise ProjectError("Pick a project type.")
             folder = create_project(conn, settings.projects_root, types[type], name, goal)
             project_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
@@ -665,7 +665,7 @@ def add_existing_folder(
     import_error = created = None
     with closing(connect(settings.db_path)) as conn:
         try:
-            if type not in types:
+            if type not in types or is_standing(types[type]):     # the hub keeps those (M3)
                 raise ProjectError("Pick a project type.")
             path = import_project(conn, types[type], folder, name, goal)
             project_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]

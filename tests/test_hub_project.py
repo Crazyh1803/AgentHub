@@ -53,7 +53,8 @@ def standing(conn, settings, hub_repo):
 def test_the_hub_type_is_standing_and_points_agents_at_the_rules():
     hub = TYPES["hub"]
     assert hub["standing"] and hub["label"] == "Hub Maintenance"
-    assert all(name in hub["conventions"] for name in ("CLAUDE.md", "SPEC.md", "ARCHITECTURE.md"))
+    for name in ("CLAUDE.md", "Agent Hub — v0.1 Spec.md", "ARCHITECTURE.md"):
+        assert name in hub["conventions"] and (ROOT / name).is_file()     # it names files that exist
 
 
 def test_prepare_makes_a_worktree_on_its_own_branch_that_ignores_the_hubs_records(hub_repo, tmp_path):
@@ -74,7 +75,7 @@ def test_prepare_makes_a_worktree_on_its_own_branch_that_ignores_the_hubs_record
 def test_prepare_refuses_a_folder_that_is_not_the_hubs_worktree_and_a_hub_without_git(hub_repo, tmp_path):
     foreign = tmp_path / "Hub Maintenance"
     foreign.mkdir()
-    with pytest.raises(ProjectError, match="not a worktree"):
+    with pytest.raises(ProjectError, match="not the hub's own"):
         hub_project.prepare(foreign, hub_repo)
     with pytest.raises(ProjectError, match="not a git repo"):
         hub_project.prepare(tmp_path / "new", tmp_path / "no-repo")
@@ -129,3 +130,45 @@ def test_a_runs_commit_on_the_branch_holds_only_code(conn, settings, hub_repo):
     files = git(hub_repo, "diff", "--name-only", "main", hub_project.BRANCH)
     assert files == "src/hello.txt"
     assert "hello.txt" not in git(hub_repo, "ls-tree", "-r", "--name-only", "main")
+
+
+def test_prepare_refuses_the_running_checkout_and_a_worktree_on_another_branch(hub_repo, tmp_path):
+    with pytest.raises(ProjectError, match="not the hub's own"):
+        hub_project.prepare(hub_repo, hub_repo)                     # the running copy itself
+    other = tmp_path / "other"
+    git(hub_repo, "worktree", "add", "-b", "elsewhere", str(other), "HEAD")
+    with pytest.raises(ProjectError, match="not the hub's own"):
+        hub_project.prepare(other, hub_repo)
+
+
+def test_the_users_global_excludes_still_apply_in_the_worktree(hub_repo, tmp_path, monkeypatch):
+    ignore = tmp_path / "global-ignore"
+    ignore.write_text(".env\n", encoding="utf-8")
+    config = tmp_path / "global.gitconfig"
+    config.write_text(f"[core]\n\texcludesFile = {ignore.as_posix()}\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    folder = tmp_path / "Hub Maintenance"
+    hub_project.prepare(folder, hub_repo)
+    (folder / ".env").write_text("SECRET=1", encoding="utf-8")
+    (folder / "runs").mkdir()
+    (folder / "runs" / "1.md").write_text("x", encoding="utf-8")
+    assert git(folder, "check-ignore", ".env", "runs/1.md") == ".env\nruns/1.md"
+
+
+def test_an_excludes_file_that_cannot_be_written_is_a_problem_not_a_crash(conn, settings, hub_repo, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise PermissionError("denied")
+    monkeypatch.setattr(hub_project.Path, "write_text", refuse)
+    problems = standing(conn, settings, hub_repo)
+    assert len(problems) == 1 and "could not be written" in problems[0]
+    assert get_project(conn, 1) is None
+
+
+@pytest.mark.parametrize("route, field", [("/projects", "name"), ("/projects/import", "folder")])
+def test_the_forms_never_make_a_standing_project(client, settings, route, field):
+    value = "Sneaky" if field == "name" else str(settings.projects_root)
+    page = client.post(route, data={field: value, "type": "hub"}).text
+    assert "Pick a project type" in page
+    with closing(connect(settings.db_path)) as conn:
+        assert get_project(conn, 1) is None
+    assert not (settings.projects_root / "Sneaky").exists()
