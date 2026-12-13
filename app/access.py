@@ -34,8 +34,10 @@ class Access:
     full: bool = False
 
 
-def for_project(name: str, path: Path | None = None) -> Access:
-    """The project's entry, keyed by its name; empty if none or no file."""
+def for_project(name: str, path: Path | None = None, project_folder: Path | None = None) -> Access:
+    """The project's entry, keyed by its name; empty if none or no file.
+    Full access also needs the entry's `project_folder` to be the project's
+    own folder, so another project given the same name doesn't inherit it."""
     path = path or CONFIG_FILE
     if not path.is_file():
         return Access()
@@ -43,7 +45,17 @@ def for_project(name: str, path: Path | None = None) -> Access:
     entry = (data.get("projects") or {}).get(name) or {}
     folders = tuple(Path(str(f)).expanduser() for f in entry.get("folders") or [])
     commands = tuple(str(c).strip() for c in entry.get("commands") or [] if str(c).strip())
-    return Access(folders, commands, entry.get("full_access") is True)
+    return Access(folders, commands, entry.get("full_access") is True
+                  and _same_folder(entry.get("project_folder"), project_folder))
+
+
+def _same_folder(configured, actual: Path | None) -> bool:
+    if not configured or actual is None:
+        return False
+    try:
+        return Path(str(configured)).expanduser().resolve() == Path(actual).expanduser().resolve()
+    except OSError:
+        return False
 
 
 def extend(agent: str, args: list[str], access: Access) -> list[str]:

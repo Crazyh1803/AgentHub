@@ -2160,7 +2160,9 @@ the agents' own limits instead, because runs kept reporting they couldn't
 run Godot or the build: Claude Code gets `--permission-mode
 bypassPermissions`, Codex `--sandbox danger-full-access`, and agy loses
 `--sandbox` (`access.full_access()`). The run can then do anything Dan can
-on the laptop. Off unless set; folders and commands still apply with it.
+on the laptop. It applies only when the entry's `project_folder` is the
+project's own folder (names can be reused). Off unless set; folders and
+commands still apply with it.
 
 Folders that don't exist are skipped. Read at each run. No entry, no file:
 runs are as before. A project's own `.claude/settings.json` still applies

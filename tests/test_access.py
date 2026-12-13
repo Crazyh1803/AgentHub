@@ -56,16 +56,25 @@ def test_the_config_file_is_the_hubs():
     assert access.CONFIG_FILE.parts[-2:] == ("config", "access.yaml")
 
 
-def test_full_access_is_read_only_when_exactly_true(tmp_path):
+def test_full_access_needs_true_and_the_projects_own_folder(tmp_path):
+    mine = tmp_path / "Mine"
+    mine.mkdir()
     path = write_config(tmp_path, (
         "projects:\n"
         "  Mine:\n"
         "    full_access: true\n"
+        f"    project_folder: {mine.as_posix()}\n"
+        "  NoFolder:\n"
+        "    full_access: true\n"
         "  Quoted:\n"
-        "    full_access: 'yes'\n"))
-    assert for_project("Mine", path).full is True
-    assert for_project("Quoted", path).full is False
-    assert for_project("Other", path).full is False
+        "    full_access: 'yes'\n"
+        f"    project_folder: {mine.as_posix()}\n"))
+    assert for_project("Mine", path, project_folder=mine).full is True
+    assert for_project("Mine", path, project_folder=tmp_path / "Imposter").full is False
+    assert for_project("Mine", path).full is False
+    assert for_project("NoFolder", path, project_folder=mine).full is False
+    assert for_project("Quoted", path, project_folder=mine).full is False
+    assert for_project("Other", path, project_folder=mine).full is False
 
 
 def test_full_access_lifts_each_agents_limits():

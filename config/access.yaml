@@ -10,6 +10,8 @@
 #             permission checks, Codex and agy run without their sandbox. The
 #             run can do anything you can on this laptop (any program,
 #             installs, .git). Only for projects you trust the runs of.
+#             Needs project_folder: the project's own folder, so a different
+#             project that reuses the name doesn't get it.
 # Keep the lists short: everything here runs unattended.
 projects:
   Social Media Manager:
@@ -33,5 +35,7 @@ projects:
       - ./android/gradlew.bat
   Gagaball:
     full_access: true                       # Godot checks, exports, installs (Dan, 2026-12-13)
+    project_folder: ~/AgentHubProjects/Gagaball
   SoranixHardenedAndroid:
     full_access: true                       # Android build and tools (Dan, 2026-12-13)
+    project_folder: ~/AgentHubProjects/SoranixHardenedAndroid
