@@ -186,7 +186,8 @@ def ensure_standing(conn: sqlite3.Connection, projects_root: Path, types: dict[s
     """Create the project of each standing type that has none, named after
     the type's label and pinned. A folder of that name that isn't a project
     yet is added as one. `prepare(type, folder)` runs first and may make the
-    folder (Hub Maintenance's worktree) or raise ProjectError. Returns the
+    folder (Hub Maintenance's worktree) or raise ProjectError; a type with
+    `worktree:` is skipped without one, never made as a plain folder. Returns the
     problems, one line each; never raises, so the hub still starts without
     git configured."""
     problems = []
@@ -194,6 +195,8 @@ def ensure_standing(conn: sqlite3.Connection, projects_root: Path, types: dict[s
         if not is_standing(project_type):
             continue
         if conn.execute("SELECT 1 FROM projects WHERE type = ?", (project_type["name"],)).fetchone():
+            continue
+        if project_type.get("worktree") and prepare is None:
             continue
         name = str(project_type.get("label") or project_type["name"])
         try:

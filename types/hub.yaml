@@ -4,6 +4,7 @@ label: Hub Maintenance
 # code, to report a bug or ask for a feature. The folder is a git worktree of
 # the hub repo on its own branch (app/hub_project.py), never the running copy.
 standing: true
+worktree: hub           # its folder is made by prepare(), never as a plain folder
 group: Notebook
 group_order: 0
 folders: [notes, runs]

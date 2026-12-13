@@ -1409,7 +1409,9 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   runs `hub_project.prepare()`: make the worktree (or check an existing
   folder is that worktree, else refuse), then the excludes. A hub that
   isn't a git repo, or a foreign folder of that name, is a printed problem
-  and the hub starts without the project.
+  and the hub starts without the project. The type has `worktree: hub`: called
+  without `prepare`, `ensure_standing()` skips it, so it is never made as
+  a plain folder.
 - **The hub's records stay out of its history:** project.yaml,
   decisions.md, STATE.md, notes/, assets/ and runs/ are excluded in that
   worktree only: `extensions.worktreeConfig` on the repo, and

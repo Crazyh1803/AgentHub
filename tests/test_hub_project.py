@@ -91,6 +91,11 @@ def test_the_standing_project_adds_no_commit_to_the_hubs_history(conn, settings,
     assert standing(conn, settings, hub_repo) == []                  # once only
 
 
+def test_without_prepare_the_hub_project_is_never_made_as_a_plain_folder(conn, settings):
+    assert ensure_standing(conn, settings.projects_root, {"hub": TYPES["hub"]}) == []
+    assert get_project(conn, 1) is None and not (settings.projects_root / "Hub Maintenance").exists()
+
+
 class Quiet(FakeAgent):
     """Changes nothing."""
 
