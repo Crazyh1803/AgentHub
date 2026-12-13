@@ -32,7 +32,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, same_origin
-from app import chat, crumbs, discover, opener, scanner, uid_paths, watch, workbench
+from app import chat, claude_quota, crumbs, discover, events, fixretry, opener, scanner, uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -63,6 +63,7 @@ from app.projects import (
 from app.router import AUTO, load_routing, pick_agent, pick_tool
 from app.runs import (
     QUESTIONS,
+    add_note,
     answering_run,
     any_run_in_progress,
     create_task,
@@ -163,6 +164,10 @@ def current_usage(force: bool = False) -> dict:
         return _usage["readings"]
 
 
+def _reread_usage() -> None:
+    current_usage(force=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_folders(settings)
@@ -184,9 +189,14 @@ async def lifespan(app: FastAPI):
     try:
         stop_phone = phone_bot.start(lambda: hub_url(), hub=phone_hub())   # only with config/telegram.local.yaml (PA4-5)
         stop_crumbs = crumbs.start(settings.db_path)     # breadcrumbs after runs and plans
+        # Claude's real quota (app/claude_quota.py): now, after Claude runs and when plans end.
+        quota_listener = claude_quota.listener(CAPABILITIES_FILE, _reread_usage)
+        events.subscribe(quota_listener)
+        claude_quota.in_background(CAPABILITIES_FILE, _reread_usage)
         try:
             yield
         finally:
+            events.unsubscribe(quota_listener)
             stop_crumbs()
             if stop_phone:
                 stop_phone()
@@ -1391,21 +1401,24 @@ def task_form(title: str, description: str = "", type: str = "code", agent: str 
 
 
 def _start_task(background: BackgroundTasks, project, form: dict,
-                expect_agent: str | None = None, answers: int | None = None) -> tuple[int | None, dict]:
+                expect_agent: str | None = None, answers: int | None = None,
+                plan_owned: bool = False) -> tuple[int | None, dict]:
     """Create the task and start its run in the background: (run id, plan),
     or (None, plan) with plan["error"] saying why not. `form` is a full task
     form (see `task_form()`); `background` is anything with FastAPI's
     `add_task(fn, *args)`, so it also works outside a request. Raises
     HTTPException(404) if the project was deleted or moved meanwhile.
     `expect_agent` (the phone's Start): refuse if routing now picks another.
-    `answers`: the run whose questions this task answers (R3)."""
+    `answers`: the run whose questions this task answers (R3).
+    `plan_owned`: a running plan holds the project and starts this run itself
+    (M2's fix of a failed step), so its busy state doesn't count."""
     project_id = project["id"]
     title, description = form["title"], form["description"]
     with closing(connect(settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
         if not plan["error"] and watch.is_watch_only(get_project(conn, project_id)):
             plan["error"] = WATCH_ONLY_ERROR
-        if not plan["error"] and _busy(conn, project_id):
+        if not plan["error"] and not plan_owned and _busy(conn, project_id):
             plan["error"] = BUSY_ERROR
         chosen = plan["route"].agent if plan["route"] is not None else form["agent"]
         if not plan["error"] and expect_agent is not None and chosen != expect_agent:
@@ -1422,7 +1435,7 @@ def _start_task(background: BackgroundTasks, project, form: dict,
         follows = plan["followed"]["id"] if plan["followed"] is not None else None
         with _admission:
             _still_there(conn, project)
-            if _busy(conn, project_id):
+            if not plan_owned and _busy(conn, project_id):
                 return None, plan | {"error": BUSY_ERROR}
             task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
             run_id = start_run(conn, task_id, route.agent, plan["model"], plan.get("may_ask", False), answers)
@@ -1434,7 +1447,7 @@ def _start_task(background: BackgroundTasks, project, form: dict,
             fail_run(conn, run_id, f"the run could not be set up ({exc})")
         return None, plan | {"error": f"The run could not be set up: {exc}"}
     error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, adapter, text,
-                      Path(project["path"]), note)
+                      Path(project["path"]), note, not form.get("quiet"))
     if error:
         return None, plan | {"error": error}
     return run_id, plan
@@ -2305,16 +2318,26 @@ def pin_project(
     return templates.TemplateResponse(request, "_sidebar.html", context)
 
 
+@app.post("/usage/refresh", response_class=HTMLResponse)
+def usage_refresh(request: Request) -> HTMLResponse:
+    """The panel's Refresh: ask Claude Code for its quota (free, a few
+    seconds; skipped if an ask is already going), then re-read every gauge."""
+    problem = claude_quota.refresh(CAPABILITIES_FILE, wait=False)
+    return usage_panel(request, refresh=True, problem=problem)
+
+
 @app.get("/usage", response_class=HTMLResponse)
-def usage_panel(request: Request, refresh: bool = False) -> HTMLResponse:
-    """The usage strip under the header; it reloads itself every minute."""
+def usage_panel(request: Request, refresh: bool = False, problem: str | None = None) -> HTMLResponse:
+    """The usage strip under the header; it reloads itself every minute.
+    Never runs Claude Code itself: that is POST /usage/refresh."""
     readings = current_usage(force=refresh)
     # What the gauges draw (web/gauges/): each reading plus the health check.
     gauge_data = {
         agent: usage.to_json() | {"available": health.get(agent, False)}
         for agent, usage in readings.items()
     }
-    context = {"usage": readings, "gauge_data": gauge_data}
+    context = {"usage": readings, "gauge_data": gauge_data,
+               "usage_problem": f"Claude's quota wasn't refreshed: {problem}" if problem else None}
     return templates.TemplateResponse(request, "_usage.html", context)
 
 
@@ -2790,7 +2813,8 @@ def _plan_task(conn, project, form: dict) -> dict:
     model, notes, error = _pick_model(form, route)
     if error:
         return plan | {"error": error}
-    may_ask = _may_ask(route.agent, followed)
+    # A fix (app/fixretry.py) runs unattended: it never stops to ask.
+    may_ask = not form.get("no_ask") and _may_ask(route.agent, followed)
     brief = build_brief(
         form["title"],
         form["description"],
@@ -2833,7 +2857,10 @@ def _plan_tool(form: dict, folder: Path, position: str) -> dict:
     route = pick_tool(name, tool_health, can_drive(name, CAPABILITIES_FILE))
     if route.agent is None:
         return {"route": route, "error": route.reason[0].upper() + route.reason[1:] + "."}
-    params = quality.load(QUALITY_FILE).tool_params(name, form["description"], position)
+    # A retry (app/fixretry.py) replays the failed run's own parameters
+    # exactly, as checked for signing: the quality setting adds nothing now.
+    params = (form["description"] if form.get("exact_params") else
+              quality.load(QUALITY_FILE).tool_params(name, form["description"], position))
     try:
         command = tools[name].command_line(params, folder)
     except ParamError as exc:
@@ -2955,13 +2982,17 @@ def _followed_run(conn, project_id: int, value: str):
     return run, None
 
 
-def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: Path, note: str) -> None:
-    """The background job: do the run, then bring the asset index up to date."""
-    execute_run(settings.db_path, run_id, adapter, brief, folder, note)
+def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: Path, note: str,
+                    announce: bool = True) -> None:
+    """The background job: do the run, then bring the asset index up to date.
+    `announce` False: a step of a whole plan (M2's fix and retry), which
+    announces itself once."""
+    execute_run(settings.db_path, run_id, adapter, brief, folder, note, announce=announce)
     with closing(connect(settings.db_path)) as conn:
         plans.rest_if_limited(get_run(conn, run_id), load_routing(ROUTING_FILE)["rest_minutes"])
         if folder.is_dir():
             scan_project(conn, project_id, folder)
+    _auto_fix(run_id)
 
 
 def _run_context(run_id: int, with_thread: bool = True) -> dict:
@@ -2979,6 +3010,7 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
     except OSError:
         brief = ""
     is_tool = _is_tool(run)
+    fix_why_not = _fix_why_not(run, is_tool)
     style = reports.load(REPORTS_FILE).style
     summary = questions = None      # R2, R3: only an agent's finished run
     if run["finished_at"] is not None and not is_tool:
@@ -3015,6 +3047,10 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
         # a tool run (a sketch, a build) has its own buttons, and no agent to talk to.
         "can_reply": run["agent"] != ideas.NOTE_AGENT and not is_tool,
         "is_sketch": run["project_path"] is not None and _is_sketch(run),
+        # M1: a failed tool run can go to an agent, then run again.
+        "fix_why_not": fix_why_not,
+        "can_fix": fix_why_not is None,
+        "failed_tool": is_tool and run["finished_at"] is not None and run["exit_code"] != 0,
     }
 
 
@@ -3070,6 +3106,201 @@ def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[
     # The bar names the agent: never send it to another one quietly.
     new_id, plan = _start_task(background, row, form, expect_agent=None if agent == AUTO else agent)
     return new_id, plan["error"]
+
+
+# --- Fix and retry (M1, Dan 2026-12-11; app/fixretry.py) --------------------------
+
+def _chain(run, limit: int = 12) -> list[dict]:
+    """The run, then the run it follows, and so on back (at most `limit`)."""
+    chain, seen = [], set()
+    with closing(connect(settings.db_path)) as conn:
+        while run is not None and run["id"] not in seen and len(chain) < limit:
+            seen.add(run["id"])
+            chain.append({"id": run["id"], "title": run["title"]})
+            run = get_run(conn, run["follows_run_id"]) if run["follows_run_id"] else None
+    return chain
+
+
+def _fix_why_not(run, is_tool: bool) -> str | None:
+    """Why the page won't offer Fix and retry, and the route refuses it."""
+    why = fixretry.why_not(run, is_tool, _chain(run), fixretry.load_config().max_attempts)
+    if why is None and _saved_params(run) is None:
+        why = "This run's parameters can't be read (runs/<id>-brief.md), so it can't be run again the same way."
+    return why
+
+
+def _saved_params(run) -> str | None:
+    """A tool run's parameters from its brief file; None if the file is missing or unreadable."""
+    if not run["brief_path"] or not run["project_path"]:
+        return None
+    try:
+        text = (Path(run["project_path"]) / run["brief_path"]).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return tool_rewrite.previous_params(text)
+
+
+@app.post("/runs/{run_id}/fix", response_class=HTMLResponse)
+def fix_and_retry(background: BackgroundTasks, run_id: int, project: str = Form("")) -> Response:
+    """Fix and retry a failed tool run: an agent fixes the project, then the
+    hub runs the same tool again. `project` is the page's project uid."""
+    new_id, error = fix_run(background, run_id, project)
+    if new_id is None:
+        return HTMLResponse(escape(error))
+    return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
+
+
+class _Then:
+    """`add_task()` that runs `after(run id)` once a run's job is done, on the
+    same thread (`_schedule()` passes the run id first)."""
+
+    def __init__(self, background, after):
+        self.background, self.after = background, after
+
+    def add_task(self, fn, *args) -> None:
+        def both():
+            try:
+                fn(*args)
+            finally:
+                self.after(args[0])
+        self.background.add_task(both)
+
+
+class _Now:
+    """`add_task()` that runs the job here and now (for a caller already in a background job)."""
+
+    def add_task(self, fn, *args) -> None:
+        fn(*args)
+
+
+_fixing = threading.Lock()      # one fix per failed run, even pressed twice
+
+
+def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str | None]:
+    """Start the fix of a failed tool run (app/fixretry.py): an agent follow-up
+    that never asks first; when it worked and changed files, the same tool
+    runs again with the same parameters, following the fix.
+    (fix run id, None) or (None, why not)."""
+    with _fixing:
+        context = _run_context(run_id, with_thread=False)
+        run = context["run"]
+        if project_uid != run["project_uid"]:
+            return None, "This page is out of date: open the run again."
+        if context["fix_why_not"]:
+            return None, context["fix_why_not"]
+        if context["next_runs"]:
+            return None, "This run already has a follow-up: open it below."
+        with closing(connect(settings.db_path)) as conn:
+            row = _project_or_404(conn, run["project_id"])
+        params = _saved_params(run)
+        if params is None:      # gone since the page was drawn
+            return None, "This run's parameters can't be read (runs/<id>-brief.md), so it can't be run again the same way."
+        form = task_form(fixretry.fix_title(run["title"]),
+                         fixretry.fix_description(run["agent"], params, run["exit_code"], run["stdout"], run["stderr"]),
+                         "code", AUTO, "", str(run_id))
+        form["no_ask"] = True
+        tool, title, task_type = run["agent"], run["title"], run["task_type"]
+
+        def retry(fix_id: int) -> None:
+            with closing(connect(settings.db_path)) as conn:
+                done = get_run(conn, fix_id)
+                current = get_project(conn, row["id"])
+            if not fixretry.should_retry(done) or fixretry.signs(tool, params):
+                return
+            if current is None or current["uid"] != row["uid"]:
+                return
+            if tool not in tools:       # a recipe removed meanwhile: never let routing pick an agent
+                with closing(connect(settings.db_path)) as conn:
+                    add_note(conn, fix_id, f"Fix and retry: {tool} was not run again: it is no longer a tool.")
+                return
+            again = task_form(fixretry.retry_title(title), params, task_type, tool, "", str(fix_id))
+            again["exact_params"] = True        # exactly what signs() checked
+            new_id, plan = _start_task(_Now(), current, again)
+            if new_id is None:      # shown on the fix's page, not lost in the console
+                with closing(connect(settings.db_path)) as conn:
+                    add_note(conn, fix_id, f"Fix and retry: {tool} was not run again: {plan['error']}")
+
+        new_id, plan = _start_task(_Then(background, retry), row, form)
+        return new_id, plan["error"]
+
+
+def _auto_fix(run_id: int) -> None:
+    """M2: a tool run that just failed starts its own fix and retry, on its
+    own thread, unless fixretry.auto_why_not() says no. A failed retry comes
+    back here, so the cap in fixretry stops the chain. Never raises: it runs
+    at the end of a run's job."""
+    try:
+        with closing(connect(settings.db_path)) as conn:
+            run = get_run(conn, run_id)
+        if run is None or run["exit_code"] in (0, None) or not _is_tool(run):
+            return
+        if plans.is_active(run["project_id"]):      # a plan fixes its own steps (_fix_plan_step)
+            return
+        config = fixretry.load_config()
+        chain = _chain(run)
+        if fixretry.auto_why_not(run, True, chain, config) is not None:
+            if config.auto and fixretry.attempts(chain) >= config.max_attempts > 0:
+                with closing(connect(settings.db_path)) as conn:
+                    add_note(conn, run_id, f"Fix and retry stopped after {config.max_attempts} fixes: "
+                                           "look at the attempts above, then fix it by hand.")
+            return
+        new_id, error = fix_run(_Threads(), run_id, run["project_uid"])
+        if new_id is None:
+            with closing(connect(settings.db_path)) as conn:
+                add_note(conn, run_id, f"Automatic fix and retry didn't start: {error}")
+    except Exception as exc:
+        print(f"Agent Hub: automatic fix of run {run_id} failed: {exc}", file=sys.stderr)
+
+
+def _fix_plan_step(project, run_id: int, still_running, announce: bool) -> tuple[int | None, list[str]]:
+    """M2 in a plan: fix a failed tool step and run it again, here and now,
+    while the plan holds the project. (the id of the run that finally
+    worked, or None: the step then fails as before; the agents that made
+    fixes, so a review never goes to them). `still_running()` is checked
+    before each fix and retry: a stopped plan starts neither. `announce`:
+    False in a whole plan, which announces itself once. Never raises."""
+    fixers: list[str] = []
+    try:
+        config = fixretry.load_config()
+        while True:
+            with closing(connect(settings.db_path)) as conn:
+                run = get_run(conn, run_id)
+                row = get_project(conn, project["id"])
+            if run is None or row is None or run["exit_code"] == 0:
+                return (None if run is None or row is None else run_id), fixers
+            if fixretry.auto_why_not(run, _is_tool(run), _chain(run), config) is not None or not still_running():
+                return None, fixers
+            params = _saved_params(run)
+            if params is None:
+                return None, fixers
+            tool = run["agent"]
+            form = task_form(fixretry.fix_title(run["title"]),
+                             fixretry.fix_description(tool, params, run["exit_code"], run["stdout"], run["stderr"]),
+                             "code", AUTO, "", str(run_id))
+            form["no_ask"], form["quiet"] = True, not announce
+            fix_id, plan = _start_task(_Now(), row, form, plan_owned=True)
+            if fix_id is None:
+                with closing(connect(settings.db_path)) as conn:
+                    add_note(conn, run_id, f"Automatic fix and retry didn't start: {plan['error']}")
+                return None, fixers
+            with closing(connect(settings.db_path)) as conn:
+                fixed = get_run(conn, fix_id)
+            if fixed is not None and fixed["agent"] not in fixers:
+                fixers.append(fixed["agent"])
+            if (not fixretry.should_retry(fixed) or fixretry.signs(tool, params) or tool not in tools
+                    or not still_running()):
+                return None, fixers
+            again = task_form(fixretry.retry_title(run["title"]), params, run["task_type"], tool, "", str(fix_id))
+            again["exact_params"], again["quiet"] = True, not announce
+            retry_id, plan = _start_task(_Now(), row, again, plan_owned=True)
+            if retry_id is None:
+                with closing(connect(settings.db_path)) as conn:
+                    add_note(conn, fix_id, f"Fix and retry: {tool} was not run again: {plan['error']}")
+                return None, fixers
+            run_id = retry_id
+    except Exception as exc:
+        print(f"Agent Hub: fixing plan step run {run_id} failed: {exc}", file=sys.stderr)
+        return None, fixers
 
 
 _answering = threading.Lock()   # one answer per question run, even sent twice
@@ -3464,6 +3695,9 @@ def _plan_agents(conn, plan: dict) -> dict[str, int]:
         run = get_run(conn, step["run_id"]) if step.get("run_id") else None
         if run is not None and run["agent"] in adapters and run["agent"] != "ollama":
             given[run["agent"]] = given.get(run["agent"], 0) + 1
+        for fixer in step.get("fixed_by", ()):       # M2: it changed the project too
+            if fixer in adapters and fixer != "ollama":
+                given[fixer] = given.get(fixer, 0) + 1
     return given
 
 
@@ -3585,7 +3819,9 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
                         lambda step, plan: _prepare_step(project, step, plan),
                         lambda: _rescan(project["id"], folder),
                         load_routing(ROUTING_FILE)["rest_minutes"],
-                        lambda settled: _summarize_plan(project, folder, plan_id, settled))
+                        lambda settled: _summarize_plan(project, folder, plan_id, settled),
+                        lambda failed_run, still_running, announce:
+                            _fix_plan_step(project, failed_run, still_running, announce))
     return None
 
 
@@ -3669,6 +3905,8 @@ def _prepare_step(project, step: dict, plan: dict):
             authors = set(given)
         elif step["task_type"] == "review":
             for other in plan["steps"]:
+                if other["number"] in step["after"]:
+                    authors.update(other.get("fixed_by", ()))     # M2: a fix wrote part of it
                 if other["number"] in step["after"] and other.get("run_id"):
                     run = get_run(conn, other["run_id"])
                     if run is not None:

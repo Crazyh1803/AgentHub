@@ -50,3 +50,12 @@ auto_install:
   per_day_gb: 25                    # all installs in 24 hours together
   methods: [comfy_models]           # winget needs an agreement: always a click
   licences: [MIT, Apache-2.0]       # anything else (or unknown) always needs a click
+
+# Fix and retry (M1-M2, Dan 2026-12-13). A failed hub tool run (a build, a
+# model) goes to an agent to fix the project, then the hub runs the tool
+# again. auto: start that by itself, without a click (it spends agent
+# tokens); the run page's button works either way. In a plan, a failed tool
+# step tries this before the plan needs attention. Read at each use.
+fix_and_retry:
+  auto: true
+  max_attempts: 2                   # fixes per failure, then it stops and shows them all

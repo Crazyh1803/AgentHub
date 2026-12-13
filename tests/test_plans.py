@@ -1385,3 +1385,95 @@ def test_a_plan_that_needs_attention_says_so(hub, monkeypatch, settings):
     hub.post(f"/projects/1/plans/{make_plan(hub)}/run")
     assert notify.message(*heard[-1], "")[0] == notify.APPROVAL
     assert heard[-1][1]["status"] == "attention"
+
+
+# --- M2: a failed tool step fixes itself before the plan needs attention ----------
+
+class FailsUntilFixed(FakeTool):
+    script = ("import pathlib, sys; ok = pathlib.Path('fixed.txt').exists(); "
+              "print('rendered' if ok else 'error: one bad line'); sys.exit(0 if ok else 1)")
+
+
+class Fixer(FakeAgent):
+    def run(self, brief, workdir):
+        (workdir / "fixed.txt").write_text("fixed\n", encoding="utf-8")
+        return super().run(brief, workdir)
+
+
+def test_a_failed_tool_step_is_fixed_and_run_again_before_attention(hub, monkeypatch, settings):
+    from app import fixretry
+    monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(True, 2))
+    monkeypatch.setattr(main, "tools", {"faketool": FailsUntilFixed()})
+    main.adapters["codex"] = Fixer()
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
+    plan_id = make_plan(hub)
+    heard = []
+    events.subscribe(lambda event, data: event != "run_started" and heard.append(event))     # PA7's, not the phone's
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    assert heard == ["plan_settled"]        # the fix and the retry stay quiet, like the steps
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    first = plan["steps"][0]
+    assert first["status"] == "done"
+    # The fixer worked on the plan too: with codex fixing and claude_code on
+    # step 3, no agent is left for the final review (W2 + M2).
+    assert "Every available agent worked on this plan" in plan["steps"][-1]["note"]
+    assert "fixed and run again" in first["note"]
+    with closing(connect(settings.db_path)) as conn:
+        retry = get_run(conn, first["run_id"])
+        fix = get_run(conn, retry["follows_run_id"])
+    assert retry["title"].startswith("Retry: Plan") and retry["exit_code"] == 0
+    assert fix["title"].startswith("Fix: Plan") and fix["agent"] == "codex"
+    assert first["fixed_by"] == ["codex"]
+    with closing(connect(settings.db_path)) as conn:
+        assert main._plan_agents(conn, {"steps": [{"fixed_by": ["codex"]}]}) == {"codex": 1}
+
+
+def test_stopping_a_plan_during_a_fix_starts_no_retry(hub, monkeypatch, settings):
+    from app import fixretry
+    monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(True, 2))
+    monkeypatch.setattr(main, "tools", {"faketool": FailsUntilFixed()})
+    folder = next(settings.projects_root.glob("*"))
+
+    class StopsThePlan(Fixer):
+        def run(self, brief, workdir):
+            plans.stop(folder, plan_id)          # Dan presses Stop while the fix runs
+            return super().run(brief, workdir)
+    main.adapters["codex"] = StopsThePlan()
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "stopped" and plan["steps"][0]["status"] == "failed"
+    with closing(connect(settings.db_path)) as conn:
+        titles = [row["title"] for row in conn.execute("SELECT title FROM tasks ORDER BY id")]
+    assert any(t.startswith("Fix: Plan") for t in titles)
+    assert not any(t.startswith("Retry: Plan") for t in titles)
+
+
+def test_with_auto_off_a_failed_tool_step_still_needs_attention(hub, monkeypatch, settings):
+    monkeypatch.setattr(main, "tools", {"faketool": FailsUntilFixed()})
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
+    assert plan["status"] == "attention" and plan["steps"][0]["status"] == "failed"
+
+
+def test_a_fixed_step_run_alone_keeps_its_fixers_through_an_edit(hub, monkeypatch, settings):
+    from app import fixretry
+    monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(True, 2))
+    monkeypatch.setattr(main, "tools", {"faketool": FailsUntilFixed()})
+    main.adapters["codex"] = Fixer()
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
+    plan_id = make_plan(hub)
+    folder = next(settings.projects_root.glob("*"))
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
+    assert plans.read_plan(folder, plan_id, 1)["steps"][0]["fixed_by"] == ["codex"]
+    form = {
+        "title_1": "Crop sprites", "worker_1": "faketool", "input_1": "prompt=crops", "after_1": "",
+        "title_2": "Item names", "worker_2": "ollama", "input_2": "Six crop names", "after_2": "",
+        "file_2": "notes/items.md",
+        "title_3": "Inventory code", "worker_3": "agent", "input_3": "", "after_3": "1, 2", "task_type_3": "code",
+    }
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    first = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert (first["status"], first["fixed_by"]) == ("done", ["codex"])

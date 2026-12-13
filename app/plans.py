@@ -183,6 +183,8 @@ def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step
         if done and step.verdict != DROPPED:
             data = step_dict(step, done["status"], done["run_id"])
             data["note"] = done["note"] if done["status"] == FAILED else data["note"]
+            if done.get("fixed_by"):        # M2: its fixers stay authors after an edit
+                data["fixed_by"] = done["fixed_by"]
             plan["steps"].append(data)
         else:
             plan["steps"].append(step_dict(step))
@@ -392,7 +394,8 @@ def rest_if_limited(run, minutes: int = limits.DEFAULT_REST_MINUTES) -> bool:
 
 def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: Prepare,
            after_run: Callable[[], None], rest_minutes: int = limits.DEFAULT_REST_MINUTES,
-           summarize: Callable[[dict], int | None] | None = None) -> None:
+           summarize: Callable[[dict], int | None] | None = None,
+           fix: Callable[[int, Callable[[], bool], bool], tuple[int | None, list[str]]] | None = None) -> None:
     """Run the plan's steps until none can run. `prepare(step, plan)` gives
     (runner, text, asked, agent, model, note) or raises StepError;
     `after_run()` follows each run (the asset rescan). The caller has
@@ -401,7 +404,11 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
     another agent (see the module docstring). `summarize(plan)` (R5), for a
     plan that settled done or needing Dan, runs its summary and gives the
     run's id (or None); it must not raise. It runs before the plan is
-    announced, with the project still claimed."""
+    announced, with the project still claimed. `fix(failed run id,
+    still_running, announce)` (M2) may fix a failed step and run it again before the
+    step counts as failed: (the id of the run that worked, or None; the
+    agents that made fixes). It must not raise, and must start nothing once
+    `still_running()` is False (Stop)."""
     try:
         while True:
             with _lock:
@@ -436,6 +443,9 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
             # One step of a draft is announced as a run; a whole plan announces itself once.
             execute_run(db_path, run_id, runner, text, folder, note, announce=bool(plan.get("single")))
             after_run()
+            fixed_by, fixers = _try_fix(db_path, folder, plan_id, step, run_id, fix, bool(plan.get("single")))
+            if fixed_by is not None:
+                run_id = fixed_by
             with _lock, closing(connect(db_path)) as conn:
                 run = get_run(conn, run_id)
                 ok = run["exit_code"] == 0
@@ -461,6 +471,11 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                             saved.pop("reviewer")
                     else:
                         saved["status"] = "done" if ok else FAILED
+                        if fixers:
+                            saved["fixed_by"] = sorted({*saved.get("fixed_by", ()), *fixers})
+                        if fixed_by is not None:
+                            saved["run_id"] = plan["last_run_id"] = run_id
+                            saved["note"] = f"failed, then fixed and run again (run #{run_id})"
                 write_plan(folder, plan_id, plan)
         # Settled. Outside the lock: a summary run takes a while.
         if plan.get("summarizing"):
@@ -475,6 +490,28 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
     finally:
         with _lock:
             _active.discard(project_id)
+
+
+def _try_fix(db_path: Path, folder: Path, plan_id: int, step: dict, run_id: int,
+             fix, announce: bool) -> tuple[int | None, list[str]]:
+    """M2: a step's run that failed, not while installing and not in a
+    stopped plan, goes to `fix`: (the run that worked instead, or None; the
+    agents that made fixes)."""
+    if fix is None or step.get("phase") == "install":
+        return None, []
+    with closing(connect(db_path)) as conn:
+        run = get_run(conn, run_id)
+    if run is None or run["exit_code"] == 0:
+        return None, []
+
+    def still_running() -> bool:
+        with _lock:
+            plan = read_plan(folder, plan_id)
+        return plan is not None and plan["status"] == RUNNING
+
+    if not still_running():
+        return None, []
+    return fix(run_id, still_running, announce)     # a whole plan announces itself once
 
 
 def _announce(db_path: Path, project_id: int, folder: Path, plan_id: int, plan: dict) -> None:

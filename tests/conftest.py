@@ -60,6 +60,21 @@ def private_heavy_lock(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_claude_quota_asks(monkeypatch):
+    """Tests never run the real `claude -p /usage` (Refresh, startup, after runs)."""
+    from app import claude_quota
+    monkeypatch.setattr(claude_quota, "settings", lambda capabilities_file: None)
+
+
+@pytest.fixture(autouse=True)
+def no_automatic_fixes(monkeypatch):
+    """A failed tool run never starts a fix by itself (M2) unless a test
+    turns it on with `fixretry.Config(auto=True)`."""
+    from app import fixretry
+    monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(auto=False))
+
+
+@pytest.fixture(autouse=True)
 def no_resting_agents():
     """Each test starts with no agent resting after a usage-limit reply."""
     from app import limits

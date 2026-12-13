@@ -24,5 +24,6 @@
   {% else %}
   <p class="muted">No usage readers set up in config/capabilities.yaml.</p>
   {% endfor %}
-  <button class="quiet" hx-get="/usage?refresh=true" hx-target="#usage" hx-swap="outerHTML">Refresh</button>
+  {% if usage_problem %}<p class="error" role="alert">{{ usage_problem }}</p>{% endif %}
+  <button class="quiet" hx-post="/usage/refresh" hx-target="#usage" hx-swap="outerHTML" hx-disabled-elt="this">Refresh</button>
 </div>

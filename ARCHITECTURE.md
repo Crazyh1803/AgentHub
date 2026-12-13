@@ -79,6 +79,7 @@ agent-hub/
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
+    fixretry.py      # (added, M1-M2, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again; automatic by default
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
@@ -98,6 +99,7 @@ agent-hub/
     access.py        # (added, 2026-12-03) per-project extra folders and commands for agent runs
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
     usage_tap.py     # (added, v0.2) Claude Code status-line command: saves Claude's quota
+    claude_quota.py  # (added, 2026-12-11) asks `claude -p /usage` (free) for Claude's quota, same snapshot
     heavy_lock.py    # (added) one heavy local job at a time, shared with agent-kit's lock
     adapters/
       __init__.py    # (added) finds every Adapter subclass in this folder
@@ -1324,6 +1326,72 @@ Klipper/Moonraker printer works). `url` under `printer` in
   temperatures from `/printer/objects/query`, read-only, refreshed every
   10 s.
 - **Agents** don't get it (`can_drive: [hub]`).
+
+## Fix and retry *(added, M1, Dan 2026-12-11)*
+
+`.ai/plans/self-maintenance.md`. A failed hub tool run (a build, a model) can
+go to an agent and then run again, instead of just failing. Still five
+concepts: a Fix and a Retry are ordinary tasks and runs in the same thread.
+
+- **Rules:** `app/fixretry.py` (deletable with its route and button): titles
+  (`Fix: <title>`, `Retry: <title>`, never piled up), the agent's request (the
+  tool, its parameters and the last 150 lines of output and of stderr; don't
+  run the tool yourself; if the cause is outside the project, change nothing
+  and say so), the attempt count and `why_not()`.
+- **Button:** the run page of a finished tool run with a non-zero exit shows
+  **Fix and retry** (`POST /runs/<id>/fix`, `fix_run()` in `main.py`), unless
+  the run already has a follow-up. Refused, with the reason shown instead: a
+  hub error (exit 125: the hub's fault, not the project's), or
+  `MAX_ATTEMPTS` (2) fixes already in this run's chain (counted back through
+  Fix/Retry runs to the first plain run, by title), or a run whose brief file
+  (its parameters) is gone. The route refuses whatever the page wouldn't offer:
+  a run that worked, is still going, or was an agent's.
+- **Fix:** an agent task (`code`, routed `auto`) following the failed run,
+  with `no_ask` so it never stops to ask first. It runs through `_Then`, an
+  `add_task()` wrapper that calls back with the run id when the job ends.
+- **Retry:** if the fix exited 0 and changed files (`should_retry()`), the
+  same tool runs with the failed run's parameters (its brief file), following
+  the fix, on the same background thread (`_Now`). Otherwise the thread stops
+  at the fix, whose output says why. If the retry can't start (the project
+  busy, the tool gone), `runs.add_note()` puts the reason in the fix run's
+  stderr, on its page. A tool removed meanwhile (a recipe) is not rerun, never
+  routed to an agent instead.
+- **Signed builds** (`signs()`: `android_build kind=aab`, read with the tools'
+  own `parse_params()`; unreadable parameters count as signing) are fixed but never
+  rerun by the hub: the retry would run agent-changed Gradle code with the
+  keystore passwords loaded. The request tells the agent Dan checks the change
+  and runs it again.
+- **Automatic** *(M2, Dan 2026-12-13)*: `fix_and_retry: {auto, max_attempts}`
+  in `config/settings.yaml`, read at each use by `fixretry.load_config()`
+  (default on, 2 fixes; `max_attempts` also caps the button, and is never
+  above `MOST_ATTEMPTS` (5), since `_chain()` reads 12 runs, 6 fixes). When a tool
+  run's job ends in `_run_and_rescan()`, `_auto_fix()` starts `fix_run()` on
+  its own thread (`_Threads`) unless `auto_why_not()` says no: auto off, a
+  usage-limit reply, or anything `why_not()` refuses. A failed retry comes
+  back the same way, so the cap ends the chain; the last retry then gets a
+  note "stopped after N fixes". A fix that can't start (no agent, the
+  project busy) leaves a note on the failed run. Runs of an active plan are
+  skipped here: the plan fixes its own steps.
+- **Plans** *(M2)*: `plans.finish()` takes `fix(failed run id)`. A failed
+  step run (not an install phase, plan still running) goes to
+  `_fix_plan_step()`, which runs Fix then Retry right away on the plan's
+  thread with `_start_task(plan_owned=True)` (the plan holds the project, so
+  its busy state doesn't count), up to the cap. If a retry works, the step is
+  `done` with that run and the note "failed, then fixed and run again";
+  otherwise it fails and the plan goes to `attention` as before. The plan's
+  `still_running()` is checked before each fix and retry, so Stop during a
+  fix starts nothing more. The agents that made fixes go in the step's
+  `fixed_by`: they count as having worked on the plan (`_plan_agents()`)
+  and as authors for a review step after it, so no review goes to them.
+- **Exact replay:** a retry's form has `exact_params`, so `_plan_tool()`
+  adds no quality parameters: it runs exactly the failed run's saved
+  parameters, the same ones `signs()` checked (both paths).
+- **Quiet in a plan:** in a whole plan the fix and the retry get `quiet`
+  (`_run_and_rescan(announce=False)`): the plan announces itself once.
+  A step run alone announces as before. A draft edit (`recheck()`) keeps a
+  step's `fixed_by`.
+- Not yet: pipelines (`pipeline.finish()`, stops at the first failure)
+  don't fix a failed step.
 
 ## Pipeline *(added, v0.3 step 5)*
 
@@ -2884,9 +2952,11 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   and the blob's top-level field names to a snapshot file, atomically, and
   prints `5h N% | 7d N%`. It never raises, so it can't break the status line.
 - The `claude_logs` reader reads that file when `usage.snapshot` is set.
-  Each window it covers takes the measured percent and reset time (a passed
-  reset reads as 0%) and replaces the `limits` estimate; confidence becomes
-  `measured`. Tokens still come from the logs. A missing or unreadable
+  Each window it covers takes the measured percent and reset time and
+  replaces the `limits` estimate; confidence becomes `measured`. *(Dan
+  2026-12-11)* A window whose reset has passed (or is missing or unreadable) is out of date, not 0%: it is
+  skipped (unknown, or the estimate if `limits` has one) and the note says the
+  reading is old and what refreshes it, so routing never trusts it. Tokens still come from the logs. A missing or unreadable
   snapshot leaves the log-based reading as it was.
 - The snapshot only updates while an interactive Claude Code session is
   open (`claude -p` runs don't drive the status line), so the note gives its
@@ -2894,6 +2964,32 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   it is unofficial and needs the login token.
 - The user adds the `statusLine` entry to `~/.claude/settings.json`
   themselves (README); the hub never edits CLI settings.
+- *(Dan 2026-12-11)* **Asked on demand** (`app/claude_quota.py`): the
+  status line only runs in a terminal `claude` session, so with the desktop
+  app and `claude -p` it never updated. With `usage.ask: claude` set, the hub
+  runs `claude -p /usage --output-format json --max-turns 1 --tools ""
+  --model haiku` from an empty temp folder, which the CLI answers itself
+  (`local_command: usage`, 0 turns, $0); any other reply is refused, never
+  parsed, and stops asking until the hub restarts (a CLI that sent `/usage`
+  to a model costs one small call at most: no project instructions, Haiku).
+  No JSON or no answer in 45 s can't be shown to be free either, so they stop
+  it too; the stop is checked under the ask lock. Refresh shows the problem
+  in the panel. "Current session" -> `five_hour`,
+  "Current week (all models)" -> `seven_day`; reset times like
+  `Dec 12, 4:59pm (Europe/Berlin)` use zoneinfo, else (no tzdata on Windows)
+  this computer's own zone; a time-only reset already past moves to the next
+  local day before converting. A percent without a readable reset is dropped.
+  The numbers go to the same snapshot file, with `source: claude /usage`, so
+  the reader above is unchanged; a window the reply left out keeps its saved
+  reading while that hasn't reset.
+  - When: at startup (background thread), on the panel's Refresh
+    (`POST /usage/refresh`, same-origin checked; skipped if an ask is going;
+    the minute poll `GET /usage` never asks), after a `run_finished` event whose agent reads
+    `claude_logs`, and on every `plan_settled` (plan steps don't announce
+    themselves). Background asks never queue: one at a time, the rest
+    skipped. Each ask then re-reads the gauges (`current_usage(force=True)`).
+  - Problems (not on PATH, no JSON, not the free command) are printed and
+    leave the last reading; it never raises. Tests turn it off in conftest.
 
 *(added)* v0.2 step 4, the local model worker (`app/adapters/ollama.py`):
 
