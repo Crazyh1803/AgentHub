@@ -11,6 +11,7 @@ Deleting this file, its link and the project page's `report` parameter
 leaves runs as they were.
 """
 
+import os
 import re
 from pathlib import Path
 
@@ -21,6 +22,7 @@ HUB_ERROR = fixretry.HUB_ERROR
 LOG_LINES = 80
 TITLE_PREFIX = "Hub error: "
 _TRACEBACK = "Traceback (most recent call last)"
+_FRAME = re.compile(r'\s+File "([^"]+)", line \d+')
 
 
 def is_hub_side(run, hub_root: Path = ROOT) -> bool:
@@ -38,7 +40,7 @@ def title(run) -> str:
 
 def description(run) -> str:
     """The task for Hub Maintenance's agent, secrets hidden."""
-    command = (run["command"] or "").strip()
+    command = reports.redact((run["command"] or "").strip())
     who = f"the hub tool `{run['agent']}`" if command else f"the agent `{run['agent']}`"
     parts = [
         f"Run #{run['id']} in the project \"{run['project_name']}\" failed, and the failure is the "
@@ -47,23 +49,39 @@ def description(run) -> str:
     ]
     if command:
         parts.append(f"Command the hub ran:\n```\n{command}\n```")
-    parts.append(fixretry.log_tail(run["stdout"], run["stderr"], LOG_LINES))
+    # Each whole stream is redacted before its tail is cut, so a secret that
+    # starts above the cut (a PEM block) is still recognised.
+    parts.append(fixretry.log_tail(reports.redact(run["stdout"] or ""), reports.redact(run["stderr"] or ""),
+                                   LOG_LINES))
     parts.append("Find the cause in the hub's code, fix it with the smallest change, and add a test "
                  "that fails without the fix. Follow CLAUDE.md and ARCHITECTURE.md.")
     return reports.redact("\n\n".join(parts))
 
 
 def _hub_frame(text: str | None, hub_root: Path) -> bool:
-    """A Python traceback with a frame in the hub's own app/ folder."""
+    """A Python traceback with a frame in the hub's own app/ folder: only
+    the `File "...", line N` lines between a traceback's heading and its
+    exception line count, so a path quoted elsewhere in the log doesn't."""
     if not text or _TRACEBACK not in text:
         return False
     app = _folded(str(hub_root / "app"))
-    for match in re.finditer(r'File "([^"]+)"', text):
-        if _folded(match.group(1)).startswith(app + "/"):
+    inside = False
+    for line in text.splitlines():
+        if _TRACEBACK in line:         # also after "Hub error: " on the same line
+            inside = True
+            continue
+        if not inside:
+            continue
+        if not line.startswith((" ", "\t")):
+            inside = False          # the exception line ends this traceback
+            continue
+        frame = _FRAME.match(line)
+        if frame and _folded(frame.group(1)).startswith(app + "/"):
             return True
     return False
 
 
 def _folded(path: str) -> str:
-    """Compared the way Windows compares paths: either slash, any case."""
-    return path.replace("\\", "/").rstrip("/").casefold()
+    """Compared the way Windows compares paths: normalized (no `..`), either
+    slash, any case."""
+    return os.path.normpath(path.replace("\\", "/")).replace("\\", "/").rstrip("/").casefold()

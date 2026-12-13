@@ -7,6 +7,7 @@ import json
 import shutil
 import sqlite3
 import subprocess
+import traceback
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -231,15 +232,21 @@ def execute_run(
             _update_state(conn, run, result, folder)
             _stage(git, folder)
             _commit(git, folder, f"hub: run {run_id} - {run['title']}")
-        except (RunError, OSError) as exc:
+        except Exception as exc:        # never leave a run unfinished: the hub failed
             if result is None:
                 now = datetime.now(timezone.utc)
                 result = RunResult(
                     agent=run["agent"], started_at=now, finished_at=now, duration_s=0,
                     exit_code=EXIT_HUB_ERROR, stdout="", stderr="",
                 )
-            result.stderr = f"{result.stderr}\nHub error: {exc}".strip()
-            result.exit_code = result.exit_code or EXIT_HUB_ERROR
+            # Not RunError or OSError: a bug in the hub (a tool raising, say). Its
+            # traceback goes on the run, for Report to Hub Maintenance (M5).
+            detail = str(exc) if isinstance(exc, (RunError, OSError)) else traceback.format_exc().strip()
+            own = (f" (the run itself exited {result.exit_code})"
+                   if result.exit_code not in (0, None, EXIT_HUB_ERROR) else "")
+            result.stderr = f"{result.stderr}\nHub error{own}: {detail}".strip()
+            # Always the hub's exit code, so the failure reads as the hub's (M5), never the project's.
+            result.exit_code = EXIT_HUB_ERROR
         _save_result(conn, run, result, brief_path)
         if announce:
             _announce(conn, run_id, folder)

@@ -774,7 +774,7 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
                 "follows_title": followed["title"],
                 "previous_params": _previous_params(project, followed),
             }
-        elif report is not None and project["type"] == hub_project.TYPE:
+        elif report is not None and 0 < report < 2**63 and project["type"] == hub_project.TYPE:
             form = _hub_report_form(conn, project_id, report)
         context = {
             "project": project,

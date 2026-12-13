@@ -109,3 +109,92 @@ def test_a_hub_traceback_is_never_fixed_by_the_projects_agent(hub_client, settin
         run = get_run(conn, run_id)
     assert "report it to Hub Maintenance" in main._fix_why_not(run, True)
     main._auto_fix(run_id)
+
+
+class Raising:
+    """A hub tool with a bug: it raises instead of returning a result."""
+    name = "android_build"
+
+    def run(self, brief, workdir):
+        raise KeyError("sdk")
+
+
+def test_a_tool_that_raises_is_a_finished_hub_failure_with_its_traceback(hub_client, settings):
+    from app.runs import EXIT_HUB_ERROR, execute_run
+    with closing(connect(settings.db_path)) as conn:
+        folder = create_project(conn, settings.projects_root, load_types(ROOT / "types")["utility"], "Tool")
+        project_id = conn.execute("SELECT id FROM projects WHERE name = 'Tool'").fetchone()[0]
+        task_id = create_task(conn, project_id, "Build it", "", "code", "auto")
+        run_id = start_run(conn, task_id, "android_build")
+    execute_run(settings.db_path, run_id, Raising(), "", folder)
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+        status = conn.execute("SELECT status FROM tasks WHERE id = ?", (task_id,)).fetchone()[0]
+    assert run["finished_at"] is not None and run["exit_code"] == EXIT_HUB_ERROR and status != "running"
+    assert "Traceback (most recent call last)" in run["stderr"] and "KeyError" in run["stderr"]
+    assert "Report to Hub Maintenance" in hub_client.get(f"/runs/{run_id}").text
+
+
+class FailsThenHubFails:
+    name = "android_build"
+
+    def run(self, brief, workdir):
+        from datetime import datetime, timezone
+
+        from app.adapters.base import RunResult
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1.0,
+                         exit_code=1, stdout="BUILD FAILED", stderr="")
+
+
+def test_a_hub_failure_after_a_failed_tool_reads_as_the_hubs(hub_client, settings, monkeypatch):
+    from app import runs
+    from app.runs import EXIT_HUB_ERROR, execute_run
+
+    def broken(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runs, "_update_state", broken)
+    with closing(connect(settings.db_path)) as conn:
+        folder = create_project(conn, settings.projects_root, load_types(ROOT / "types")["utility"], "Tool")
+        project_id = conn.execute("SELECT id FROM projects WHERE name = 'Tool'").fetchone()[0]
+        run_id = start_run(conn, create_task(conn, project_id, "Build it", "", "code", "auto"), "android_build")
+    execute_run(settings.db_path, run_id, FailsThenHubFails(), "", folder)
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    assert run["exit_code"] == EXIT_HUB_ERROR
+    assert "Hub error (the run itself exited 1): disk full" in run["stderr"]
+    assert hub_report.is_hub_side(run)
+
+
+def test_a_hub_path_quoted_after_a_project_traceback_is_not_a_hub_frame():
+    text = PROJECT_TRACEBACK + f'note: see File "{ROOT / "app" / "main.py"}", line 3 for the setting\n'
+    assert not hub_report.is_hub_side(fake_run(stderr=text))
+
+
+@pytest.mark.parametrize("path, expected", [
+    (ROOT / "app" / ".." / "app" / "runs.py", True),
+    (ROOT / "app" / ".." / "tests" / "conftest.py", False),
+    (ROOT / "application" / "x.py", False),
+])
+def test_frame_paths_are_normalized(path, expected):
+    text = f'Traceback (most recent call last):\n  File "{path}", line 1, in f\nValueError: x\n'
+    assert hub_report.is_hub_side(fake_run(stderr=text)) is expected
+
+
+def test_secrets_in_options_and_long_blocks_are_hidden():
+    pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(f"KEYLINE{n:03d}" for n in range(200)) + \
+          "\n-----END PRIVATE KEY-----\n"
+    run = fake_run(exit_code=125, command='apksigner --ks-pass pass:abc --password "short secret" app.apk',
+                   stdout=pem + "done\n")
+    text = hub_report.description(run)
+    assert "short secret" not in text and "pass:abc" not in text
+    assert "KEYLINE" not in text                   # the block began above the last 80 lines
+
+
+def test_an_out_of_range_report_id_is_ignored(hub_client, settings):
+    with closing(connect(settings.db_path)) as conn:
+        hub = conn.execute("SELECT uid FROM projects WHERE type = 'hub'").fetchone()[0]
+    for value in (2**63, 2**70, -1, 0):
+        answer = hub_client.get(f"/projects/{hub}?report={value}")
+        assert answer.status_code == 200 and "Hub error: run" not in answer.text
