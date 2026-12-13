@@ -1406,7 +1406,10 @@ def test_a_failed_tool_step_is_fixed_and_run_again_before_attention(hub, monkeyp
     main.adapters["codex"] = Fixer()
     monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
     plan_id = make_plan(hub)
+    heard = []
+    events.subscribe(lambda event, data: heard.append(event))
     hub.post(f"/projects/1/plans/{plan_id}/run")
+    assert heard == ["plan_settled"]        # the fix and the retry stay quiet, like the steps
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
     first = plan["steps"][0]
     assert first["status"] == "done"
@@ -1452,3 +1455,24 @@ def test_with_auto_off_a_failed_tool_step_still_needs_attention(hub, monkeypatch
     hub.post(f"/projects/1/plans/{plan_id}/run")
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
     assert plan["status"] == "attention" and plan["steps"][0]["status"] == "failed"
+
+
+def test_a_fixed_step_run_alone_keeps_its_fixers_through_an_edit(hub, monkeypatch, settings):
+    from app import fixretry
+    monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(True, 2))
+    monkeypatch.setattr(main, "tools", {"faketool": FailsUntilFixed()})
+    main.adapters["codex"] = Fixer()
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
+    plan_id = make_plan(hub)
+    folder = next(settings.projects_root.glob("*"))
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
+    assert plans.read_plan(folder, plan_id, 1)["steps"][0]["fixed_by"] == ["codex"]
+    form = {
+        "title_1": "Crop sprites", "worker_1": "faketool", "input_1": "prompt=crops", "after_1": "",
+        "title_2": "Item names", "worker_2": "ollama", "input_2": "Six crop names", "after_2": "",
+        "file_2": "notes/items.md",
+        "title_3": "Inventory code", "worker_3": "agent", "input_3": "", "after_3": "1, 2", "task_type_3": "code",
+    }
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    first = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert (first["status"], first["fixed_by"]) == ("done", ["codex"])

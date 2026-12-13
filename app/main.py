@@ -1440,7 +1440,7 @@ def _start_task(background: BackgroundTasks, project, form: dict,
             fail_run(conn, run_id, f"the run could not be set up ({exc})")
         return None, plan | {"error": f"The run could not be set up: {exc}"}
     error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, adapter, text,
-                      Path(project["path"]), note)
+                      Path(project["path"]), note, not form.get("quiet"))
     if error:
         return None, plan | {"error": error}
     return run_id, plan
@@ -2770,7 +2770,10 @@ def _plan_tool(form: dict, folder: Path, position: str) -> dict:
     route = pick_tool(name, tool_health, can_drive(name, CAPABILITIES_FILE))
     if route.agent is None:
         return {"route": route, "error": route.reason[0].upper() + route.reason[1:] + "."}
-    params = quality.load(QUALITY_FILE).tool_params(name, form["description"], position)
+    # A retry (app/fixretry.py) replays the failed run's own parameters
+    # exactly, as checked for signing: the quality setting adds nothing now.
+    params = (form["description"] if form.get("exact_params") else
+              quality.load(QUALITY_FILE).tool_params(name, form["description"], position))
     try:
         command = tools[name].command_line(params, folder)
     except ParamError as exc:
@@ -2892,9 +2895,12 @@ def _followed_run(conn, project_id: int, value: str):
     return run, None
 
 
-def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: Path, note: str) -> None:
-    """The background job: do the run, then bring the asset index up to date."""
-    execute_run(settings.db_path, run_id, adapter, brief, folder, note)
+def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: Path, note: str,
+                    announce: bool = True) -> None:
+    """The background job: do the run, then bring the asset index up to date.
+    `announce` False: a step of a whole plan (M2's fix and retry), which
+    announces itself once."""
+    execute_run(settings.db_path, run_id, adapter, brief, folder, note, announce=announce)
     with closing(connect(settings.db_path)) as conn:
         plans.rest_if_limited(get_run(conn, run_id), load_routing(ROUTING_FILE)["rest_minutes"])
         if folder.is_dir():
@@ -3036,15 +3042,6 @@ def _fix_why_not(run, is_tool: bool) -> str | None:
     return why
 
 
-def _retry_signs(tool: str, params: str) -> bool:
-    """`fixretry.signs()` on the parameters a retry would run with: the
-    quality setting adds its own for any name the saved ones leave out, so
-    check them with every position's additions."""
-    settings_quality = quality.load(QUALITY_FILE)
-    return fixretry.signs(tool, params) or any(
-        fixretry.signs(tool, settings_quality.tool_params(tool, params, position)) for position in quality.POSITIONS)
-
-
 def _saved_params(run) -> str | None:
     """A tool run's parameters from its brief file; None if the file is missing or unreadable."""
     if not run["brief_path"] or not run["project_path"]:
@@ -3121,7 +3118,7 @@ def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str 
             with closing(connect(settings.db_path)) as conn:
                 done = get_run(conn, fix_id)
                 current = get_project(conn, row["id"])
-            if not fixretry.should_retry(done) or _retry_signs(tool, params):
+            if not fixretry.should_retry(done) or fixretry.signs(tool, params):
                 return
             if current is None or current["uid"] != row["uid"]:
                 return
@@ -3130,6 +3127,7 @@ def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str 
                     add_note(conn, fix_id, f"Fix and retry: {tool} was not run again: it is no longer a tool.")
                 return
             again = task_form(fixretry.retry_title(title), params, task_type, tool, "", str(fix_id))
+            again["exact_params"] = True        # exactly what signs() checked
             new_id, plan = _start_task(_Now(), current, again)
             if new_id is None:      # shown on the fix's page, not lost in the console
                 with closing(connect(settings.db_path)) as conn:
@@ -3167,12 +3165,13 @@ def _auto_fix(run_id: int) -> None:
         print(f"Agent Hub: automatic fix of run {run_id} failed: {exc}", file=sys.stderr)
 
 
-def _fix_plan_step(project, run_id: int, still_running) -> tuple[int | None, list[str]]:
+def _fix_plan_step(project, run_id: int, still_running, announce: bool) -> tuple[int | None, list[str]]:
     """M2 in a plan: fix a failed tool step and run it again, here and now,
     while the plan holds the project. (the id of the run that finally
     worked, or None: the step then fails as before; the agents that made
     fixes, so a review never goes to them). `still_running()` is checked
-    before each fix and retry: a stopped plan starts neither. Never raises."""
+    before each fix and retry: a stopped plan starts neither. `announce`:
+    False in a whole plan, which announces itself once. Never raises."""
     fixers: list[str] = []
     try:
         config = fixretry.load_config()
@@ -3191,7 +3190,7 @@ def _fix_plan_step(project, run_id: int, still_running) -> tuple[int | None, lis
             form = task_form(fixretry.fix_title(run["title"]),
                              fixretry.fix_description(tool, params, run["exit_code"], run["stdout"], run["stderr"]),
                              "code", AUTO, "", str(run_id))
-            form["no_ask"] = True
+            form["no_ask"], form["quiet"] = True, not announce
             fix_id, plan = _start_task(_Now(), row, form, plan_owned=True)
             if fix_id is None:
                 with closing(connect(settings.db_path)) as conn:
@@ -3201,10 +3200,11 @@ def _fix_plan_step(project, run_id: int, still_running) -> tuple[int | None, lis
                 fixed = get_run(conn, fix_id)
             if fixed is not None and fixed["agent"] not in fixers:
                 fixers.append(fixed["agent"])
-            if (not fixretry.should_retry(fixed) or _retry_signs(tool, params) or tool not in tools
+            if (not fixretry.should_retry(fixed) or fixretry.signs(tool, params) or tool not in tools
                     or not still_running()):
                 return None, fixers
             again = task_form(fixretry.retry_title(run["title"]), params, run["task_type"], tool, "", str(fix_id))
+            again["exact_params"], again["quiet"] = True, not announce
             retry_id, plan = _start_task(_Now(), row, again, plan_owned=True)
             if retry_id is None:
                 with closing(connect(settings.db_path)) as conn:
@@ -3728,7 +3728,8 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
                         lambda: _rescan(project["id"], folder),
                         load_routing(ROUTING_FILE)["rest_minutes"],
                         lambda settled: _summarize_plan(project, folder, plan_id, settled),
-                        lambda failed_run, still_running: _fix_plan_step(project, failed_run, still_running))
+                        lambda failed_run, still_running, announce:
+                            _fix_plan_step(project, failed_run, still_running, announce))
     return None
 
 

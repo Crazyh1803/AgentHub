@@ -1308,9 +1308,15 @@ concepts: a Fix and a Retry are ordinary tasks and runs in the same thread.
   fix starts nothing more. The agents that made fixes go in the step's
   `fixed_by`: they count as having worked on the plan (`_plan_agents()`)
   and as authors for a review step after it, so no review goes to them.
-- **Signing on retry:** `_retry_signs()` checks the saved parameters with
-  each quality position's additions too, so a retry the quality setting
-  would turn into a signed build never runs on its own (both paths).
+- **Exact replay:** a retry's form has `exact_params`, so `_plan_tool()`
+  adds no quality parameters: it runs exactly the failed run's saved
+  parameters, the same ones `signs()` checked (both paths).
+- **Quiet in a plan:** in a whole plan the fix and the retry get `quiet`
+  (`_run_and_rescan(announce=False)`): the plan announces itself once.
+  A step run alone announces as before. A draft edit (`recheck()`) keeps a
+  step's `fixed_by`.
+- Not yet: pipelines (`pipeline.finish()`, stops at the first failure)
+  don't fix a failed step.
 
 ## Pipeline *(added, v0.3 step 5)*
 

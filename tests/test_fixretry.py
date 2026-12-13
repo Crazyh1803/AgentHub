@@ -342,10 +342,10 @@ def test_a_fix_that_cannot_start_says_why_on_the_failed_run(automatic, monkeypat
     assert "Automatic fix and retry didn&#39;t start" in automatic.get("/runs/1").text
 
 
-def test_a_retry_that_quality_would_turn_into_a_signed_build_counts_as_signing(monkeypatch):
-    class Quality:
-        def tool_params(self, tool, text, position):
-            return text + "\nkind=aab" if position == "best" else text
-    monkeypatch.setattr(main.quality, "load", lambda *a, **k: Quality())
-    assert main._retry_signs("android_build", "variant=release")
-    assert not main._retry_signs("faketool", "width=40")
+def test_a_retry_replays_the_failed_runs_parameters_exactly(broken, monkeypatch):
+    # e.g. quality.yaml edited, or another position, since the run
+    monkeypatch.setattr(main.quality.QualityConfig, "tool_params", lambda self, tool, text, position: text + "\nkind=aab")
+    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    fix(broken, 1)
+    assert row(3)["title"] == "Retry: Render"
+    assert "width=40" in row(3)["command"] and "kind=aab" not in row(3)["command"]
