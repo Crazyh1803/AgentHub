@@ -256,3 +256,54 @@ def test_a_tag_named_like_the_branch_changes_nothing(hub_client, settings, hub_r
     git(hub_repo, "tag", "main", "HEAD")
     page = hub_client.get(f"/projects/{uid(settings)}/hub-merge").text
     assert "<code>main</code>" in page and "Nothing to merge" in page
+
+
+def _after_read_tree(monkeypatch, then):
+    """Run `then(root)` right after the merge updates the files, once."""
+    from app import hub_merge
+    real_run = hub_merge._run
+    done = []
+
+    def racing(where, *args):
+        result = real_run(where, *args)
+        if args[:1] == ("read-tree",) and not done:
+            done.append(1)
+            then(where)
+        return result
+
+    monkeypatch.setattr(hub_merge, "_run", racing)
+
+
+def test_a_switch_during_the_merge_moves_no_branch_and_puts_the_files_back(hub_client, settings, hub_repo,
+                                                                             monkeypatch):
+    commit = agent_commit(settings)
+    mark_tested(settings, commit)
+    data = confirm(hub_repo, commit)
+    git(hub_repo, "branch", "other")
+    _after_read_tree(monkeypatch, lambda root: git(root, "symbolic-ref", "HEAD", "refs/heads/other"))
+    answer = post(hub_client, settings, data=data).text
+    assert "left main during the merge" in answer and "put back" in answer
+    assert git(hub_repo, "rev-parse", "main") == data["tip"] == git(hub_repo, "rev-parse", "other")
+    assert not (hub_repo / "src" / "hello.txt").exists()
+
+
+def test_a_branch_moved_during_the_merge_is_left_where_it_went(hub_client, settings, hub_repo, monkeypatch):
+    commit = agent_commit(settings)
+    mark_tested(settings, commit)
+    data = confirm(hub_repo, commit)
+    elsewhere = git(hub_repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "moved meanwhile")
+    _after_read_tree(monkeypatch, lambda root: git(root, "update-ref", "refs/heads/main", elsewhere))
+    answer = post(hub_client, settings, data=data).text
+    assert "main moved during the merge" in answer and "put back" in answer
+    assert git(hub_repo, "rev-parse", "main") == elsewhere
+    assert not (hub_repo / "src" / "hello.txt").exists()
+
+
+def test_a_merge_leaves_a_clean_checkout_on_the_branch(hub_client, settings, hub_repo):
+    commit = agent_commit(settings)
+    mark_tested(settings, commit)
+    assert "Merged" in post(hub_client, settings, data=confirm(hub_repo, commit)).text
+    assert git(hub_repo, "symbolic-ref", "HEAD") == "refs/heads/main"
+    assert git(hub_repo, "status", "--porcelain") == ""
+    assert (hub_repo / "src" / "hello.txt").is_file()
+    assert "merge hub/maintenance into main" in git(hub_repo, "reflog", "-1", "main")

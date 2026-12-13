@@ -1475,11 +1475,17 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   showed, and `merge()` checks again: still on that branch at that tip,
   the sha still hub/maintenance's tip, tests passed, nothing behind, no
   merge in progress. It makes the merge commit from the tested commit's
-  own tree (`git commit-tree <sha>^{tree} -p <tip> -p <sha>`) and
-  fast-forwards the running checkout to it (`merge --ff-only
-  --no-overwrite-ignore`), so git refuses if the branch moved meanwhile
-  and never overwrites a file in the way, ignored ones included; it then
-  checks the branch holds the merge. A failure or timeout reports what
+  own tree (`git commit-tree <sha>^{tree} -p <tip> -p <sha>`), then
+  `_apply()` moves the checkout and the branch to it only while the
+  checkout is still on that branch at that tip: it refuses if a file the
+  merge adds already exists (untracked or ignored: `read-tree` would
+  overwrite an ignored one), `read-tree -m -u <tip> <merged>` updates the
+  files and index (refusing changed or untracked files; git's index lock
+  keeps a switch out meanwhile), HEAD must still name the branch, and
+  `update-ref <branch> <merged> <tip>` moves it only if it is still at
+  the tip. If HEAD or the branch moved, the files go back (`read-tree -m
+  -u <merged> <tip>`) and nothing changes; only a switch between the last
+  two steps is left, and the check after reports it. A failure reports what
   the branch now holds (`_where()`). It runs under `_admission`, refused
   while anything runs anywhere (`_hub_working()`, which counts the hub's
   tests from the button's click: `hub_tests.reserve()` is taken under

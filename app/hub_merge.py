@@ -12,6 +12,7 @@ Nothing here merges or restarts on its own. Deleting this file, its routes
 and panel leaves Hub Maintenance as it was in M4a.
 """
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -56,9 +57,9 @@ def merge(root: Path, results: Path, commit: str, target: str, tip: str) -> str:
     checkout is still on `target` at `tip`, `commit` is still
     hub/maintenance's tip, its tests passed and `target` has nothing it
     lacks. The merge commit is made from the tested commit's own tree
-    (`commit-tree`), then the checkout fast-forwards to it: git refuses
-    that if the branch moved, and never overwrites a file in the way, an
-    ignored one included. Returns the notice; raises ProjectError."""
+    (`commit-tree`), then `_apply()` moves the checkout and the branch to
+    it, only while it is still on `target` at `tip`, never overwriting a
+    file in the way. Returns the notice; raises ProjectError."""
     if not (hub_tests.is_sha(commit) and hub_tests.is_sha(tip)):
         raise ProjectError("That isn't a commit.")
     now = state(root, results)
@@ -75,17 +76,71 @@ def merge(root: Path, results: Path, commit: str, target: str, tip: str) -> str:
         raise ProjectError("The hub's checkout is in the middle of another merge: finish or abort it first.")
     message = f"Merge hub/maintenance ({commit[:7]}) into {target}"
     merged = _git(root, "commit-tree", f"{commit}^{{tree}}", "-p", tip, "-p", commit, "-m", message).strip()
-    try:
-        done = _run(root, "merge", "--ff-only", "--no-overwrite-ignore", merged)
-    except ProjectError as exc:
-        raise ProjectError(f"{exc}. {_where(root, target, tip, merged)}") from exc
-    if done.returncode != 0:
-        raise ProjectError(f"git refused the merge: {_last_words(done)}. {_where(root, target, tip, merged)}")
-    if _tip(root, target) != merged:
-        raise ProjectError(f"The merge finished, but {_where(root, target, tip, merged)}")
+    _apply(root, target, tip, merged)
     count = len(now["commits"])
     return (f"Merged hub/maintenance ({commit[:7]}, {count} commit{'' if count == 1 else 's'}) into "
             f"{target}. The running hub still uses the old code until it restarts.")
+
+
+def _apply(root: Path, target: str, tip: str, merged: str) -> None:
+    """Move the running checkout from `tip` to `merged`, and `target` with
+    it, only while the checkout is on `target` at `tip`:
+    1. `read-tree -m -u tip merged` updates the files and index (git's
+       index lock keeps a switch from running at the same time; it refuses
+       to overwrite a changed or untracked file, but would overwrite an
+       ignored one, so `_in_the_way()` first refuses any file the merge
+       adds that is already there);
+    2. the checkout must still be on `target`, else the files go back;
+    3. `update-ref target merged tip` moves the branch only if it is still
+       at `tip`, else the files go back.
+    What is left is a switch between steps 2 and 3, and the check after
+    says so. Raises ProjectError with what the branch holds."""
+    head = f"refs/heads/{target}"
+    if _symbolic_head(root) != head:
+        raise ProjectError(f"The running hub left {target} before the merge, so nothing changed.")
+    in_the_way = _in_the_way(root, tip, merged)
+    if in_the_way:
+        raise ProjectError(f"git refused the merge: files the merge adds are already in the hub's folder "
+                           f"(untracked or ignored): {', '.join(in_the_way[:5])}. {target} is unchanged, "
+                           "so nothing changed.")
+    _run(root, "update-index", "-q", "--refresh")          # stat info only: read-tree compares it
+    done = _run(root, "read-tree", "-m", "-u", tip, merged)
+    if done.returncode != 0:
+        raise ProjectError(f"git refused the merge: {_last_words(done)}. {_where(root, target, tip, merged)}")
+    if _symbolic_head(root) != head:
+        raise ProjectError(f"The running hub left {target} during the merge. {_put_back(root, tip, merged)}")
+    moved = _run(root, "update-ref", "-m", f"hub: merge hub/maintenance into {target}", head, merged, tip)
+    if moved.returncode != 0:
+        raise ProjectError(f"{target} moved during the merge ({_last_words(moved)}). {_put_back(root, tip, merged)}")
+    if _symbolic_head(root) != head or _tip(root, target) != merged:
+        raise ProjectError(f"The merge finished, but the checkout changed meanwhile: "
+                           f"{_where(root, target, tip, merged)}")
+
+
+def _in_the_way(root: Path, tip: str, merged: str) -> list[str]:
+    """Files the merge adds that already exist in the checkout."""
+    added = _git(root, "-c", "core.quotepath=false", "diff", "--name-only", "--no-renames",
+                 "--diff-filter=A", tip, merged)
+    return [path for path in _lines(added) if os.path.lexists(root / path)]
+
+
+def _put_back(root: Path, tip: str, merged: str) -> str:
+    """Undo step 1 of _apply(): the files and index back from `merged` to `tip`."""
+    try:
+        back = _run(root, "read-tree", "-m", "-u", merged, tip)
+    except ProjectError:
+        back = None
+    if back is not None and back.returncode == 0:
+        return "The files were put back, so nothing changed."
+    return "Putting the files back failed: check the hub's checkout (`git status`) before going on."
+
+
+def _symbolic_head(root: Path) -> str:
+    try:
+        done = _run(root, "symbolic-ref", "-q", "HEAD")
+    except ProjectError:
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def bring_in(folder: Path, root: Path, target: str, tip: str) -> str:
