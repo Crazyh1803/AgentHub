@@ -1487,11 +1487,15 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   `_claimed`), since it changes the hub's own files. The running hub keeps
   its old code until it restarts (M4c). When the running branch moved on,
   **Bring in <branch>** (`POST .../hub-merge/bring-in`, `bring_in()`)
-  merges it into hub/maintenance in the worktree while that project is
+  merges the tip the page showed (refused if the running branch moved
+  since) into hub/maintenance in the worktree while that project is
   claimed (`--no-overwrite-ignore`). It is refused while a merge is
   already in progress there, so hand-made resolutions are never thrown
-  away; a merge that fails is aborted, and if aborting fails the notice
-  says so. The new commit then needs its own test run.
+  away; a failed merge is aborted only when MERGE_HEAD is the tip it
+  merged (someone else's is left alone), and if aborting fails the notice
+  says so. The new commit then needs its own test run. `running_branch()`
+  reads the full `refs/heads/...` ref, so a tag named like the branch
+  changes nothing.
 - Not yet: Restart hub (M4c); Report to Hub Maintenance (M5).
 - **Stays on its branch** *(M3 review)*: at startup `_check_hub_projects()`
   prints why if the folder is no longer the hub's own `hub/maintenance`

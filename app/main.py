@@ -3357,9 +3357,11 @@ def hub_merge_now(request: Request, project_id: int, commit: str = Form(""), tar
 
 
 @app.post("/projects/{project_id}/hub-merge/bring-in", response_class=HTMLResponse)
-def hub_merge_bring_in(request: Request, project_id: int) -> HTMLResponse:
-    """M4b: the running hub's branch into hub/maintenance, so it can be tested and merged."""
-    return _hub_merge_action(request, project_id, "bring_in")
+def hub_merge_bring_in(request: Request, project_id: int, target: str = Form(""),
+                       tip: str = Form("")) -> HTMLResponse:
+    """M4b: the running hub's branch, at the tip the page showed, into
+    hub/maintenance, so it can be tested and merged."""
+    return _hub_merge_action(request, project_id, "bring_in", ("", target, tip))
 
 
 def _hub_merge_action(request: Request, project_id: int, action: str | None,
@@ -3397,7 +3399,7 @@ def _hub_merge_action(request: Request, project_id: int, action: str | None,
                 _claimed.add(project_id)
     if action == "bring_in" and project_id in _claimed and context["error"] is None:
         try:
-            context["notice"] = hub_merge.bring_in(Path(project["path"]), hub_project.HUB_ROOT)
+            context["notice"] = hub_merge.bring_in(Path(project["path"]), hub_project.HUB_ROOT, *confirmed[1:])
         except ProjectError as exc:
             context["error"] = str(exc)
         finally:

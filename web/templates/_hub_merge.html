@@ -25,9 +25,9 @@
     {% endif %}
     {% if merge.behind %}
     <button type="button" class="quiet"
-            hx-post="/projects/{{ project.uid }}/hub-merge/bring-in"
+            hx-post="/projects/{{ project.uid }}/hub-merge/bring-in" hx-vals='{"target": {{ merge.target|tojson }}, "tip": {{ merge.tip|tojson }}}'
             hx-target="#hub-merge" hx-swap="outerHTML" hx-disabled-elt="this"
-            hx-confirm="Merge {{ merge.target }} into hub/maintenance ({{ merge.behind|length }} commit(s))?">Bring in {{ merge.target }}</button>
+            hx-confirm="Merge {{ merge.target }} ({{ merge.tip[:7] }}) into hub/maintenance ({{ merge.behind|length }} commit(s))?">Bring in {{ merge.target }}</button>
     {% endif %}
   </div>
   {% endif %}

@@ -48,6 +48,11 @@ def confirm(hub_repo, commit):
             "tip": git(hub_repo, "rev-parse", "HEAD")}
 
 
+def shown(hub_repo):
+    """What the Bring in button sends: the running branch and its tip."""
+    return {"target": git(hub_repo, "symbolic-ref", "--short", "HEAD"), "tip": git(hub_repo, "rev-parse", "HEAD")}
+
+
 def agent_commit(settings):
     with closing(connect(settings.db_path)) as conn:
         run_in(conn, settings, FakeAgent())         # adds src/hello.txt on hub/maintenance
@@ -109,7 +114,7 @@ def test_a_running_branch_that_moved_on_must_be_brought_in_and_tested_first(hub_
     page = panel(hub_client, settings)
     assert "has commits hub/maintenance doesn" in page and "Bring in main</button>" in page
     assert "Merge into the hub</button>" not in page
-    answer = post(hub_client, settings, "/bring-in").text
+    answer = post(hub_client, settings, "/bring-in", data=shown(hub_repo)).text
     assert "Brought main into hub/maintenance" in answer and "tested yet" in answer
     assert (hub_folder(settings) / "src" / "dan.txt").is_file()
     assert git(hub_folder(settings), "status", "--porcelain") == ""
@@ -123,7 +128,7 @@ def test_a_conflict_bringing_in_is_undone(hub_client, settings, hub_repo):
     git(hub_folder(settings), "commit", "-am", "maintenance edit")
     (hub_repo / "src" / "app.py").write_text("print('dan')\n", encoding="utf-8")
     git(hub_repo, "commit", "-am", "dan edit")
-    answer = post(hub_client, settings, "/bring-in").text
+    answer = post(hub_client, settings, "/bring-in", data=shown(hub_repo)).text
     assert "couldn&#39;t bring in main" in answer
     assert git(hub_folder(settings), "status", "--porcelain") == ""
     assert (hub_folder(settings) / "src" / "app.py").read_text(encoding="utf-8") == "print('maintenance')\n"
@@ -193,7 +198,7 @@ def test_bring_in_never_throws_away_a_merge_already_in_progress(hub_client, sett
     git(hub_repo, "commit", "-am", "dan edit")
     git(folder, "merge", "main")                                    # conflicts; resolved by hand, not committed
     (folder / "src" / "app.py").write_text("print('resolved')\n", encoding="utf-8")
-    answer = post(hub_client, settings, "/bring-in").text
+    answer = post(hub_client, settings, "/bring-in", data=shown(hub_repo)).text
     assert "in the middle of a merge" in answer
     assert subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=folder).returncode == 0
     assert (folder / "src" / "app.py").read_text(encoding="utf-8") == "print('resolved')\n"
@@ -209,3 +214,45 @@ def test_no_merge_while_the_hubs_tests_are_reserved(hub_client, settings, hub_re
     finally:
         hub_tests.release()
     assert "Merged" in post(hub_client, settings, data=confirm(hub_repo, commit)).text
+
+
+def test_bring_in_takes_only_the_branch_and_tip_that_were_confirmed(hub_client, settings, hub_repo):
+    agent_commit(settings)
+    (hub_repo / "src" / "dan.txt").write_text("one\n", encoding="utf-8")
+    git(hub_repo, "add", "-A")
+    git(hub_repo, "commit", "-m", "Dan one")
+    seen = shown(hub_repo)
+    (hub_repo / "src" / "dan.txt").write_text("two\n", encoding="utf-8")
+    git(hub_repo, "commit", "-am", "Dan two, after the page was drawn")
+    before = git(hub_folder(settings), "rev-parse", "HEAD")
+    assert "has moved" in post(hub_client, settings, "/bring-in", data=seen).text
+    assert git(hub_folder(settings), "rev-parse", "HEAD") == before
+
+
+def test_a_failed_bring_in_leaves_someone_elses_merge_alone(hub_client, settings, hub_repo, monkeypatch):
+    from app import hub_merge
+    folder = hub_folder(settings)
+    (folder / "src" / "app.py").write_text("print('maintenance')\n", encoding="utf-8")
+    git(folder, "commit", "-am", "maintenance edit")
+    (hub_repo / "src" / "app.py").write_text("print('dan')\n", encoding="utf-8")
+    git(hub_repo, "commit", "-am", "dan edit")
+    other = git(hub_repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD^", "-m", "someone else's work")
+    git(hub_repo, "branch", "other-work", other)            # same change, another commit
+    real_run = hub_merge._run
+
+    def racing(where, *args):
+        if args[:1] == ("merge",) and "--no-edit" in args:       # another git starts its merge first
+            real_run(where, "merge", "other-work")
+            (where / "src" / "app.py").write_text("print('their resolution')\n", encoding="utf-8")
+        return real_run(where, *args)
+
+    monkeypatch.setattr(hub_merge, "_run", racing)
+    answer = post(hub_client, settings, "/bring-in", data=shown(hub_repo)).text
+    assert "left alone" in answer
+    assert (folder / "src" / "app.py").read_text(encoding="utf-8") == "print('their resolution')\n"
+
+
+def test_a_tag_named_like_the_branch_changes_nothing(hub_client, settings, hub_repo):
+    git(hub_repo, "tag", "main", "HEAD")
+    page = hub_client.get(f"/projects/{uid(settings)}/hub-merge").text
+    assert "<code>main</code>" in page and "Nothing to merge" in page

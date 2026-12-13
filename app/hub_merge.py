@@ -88,25 +88,29 @@ def merge(root: Path, results: Path, commit: str, target: str, tip: str) -> str:
             f"{target}. The running hub still uses the old code until it restarts.")
 
 
-def bring_in(folder: Path, root: Path) -> str:
-    """Merge the running branch into hub/maintenance, in Hub Maintenance's
-    worktree. Refused while a merge is already in progress there (its
-    resolutions are never thrown away). A merge that fails is aborted, and
-    the notice says if that didn't work. Returns the notice; raises
-    ProjectError."""
-    target = running_branch(root)
+def bring_in(folder: Path, root: Path, target: str, tip: str) -> str:
+    """Merge `tip`, the running branch `target` as Dan confirmed them on the
+    page, into hub/maintenance in Hub Maintenance's worktree. Refused if
+    the running hub has moved since, or while a merge is already in
+    progress there (its resolutions are never thrown away). A merge that
+    fails is aborted only when the merge in progress is this one, and the
+    notice says if that didn't work. Returns the notice; raises ProjectError."""
+    if not hub_tests.is_sha(tip):
+        raise ProjectError("That isn't a commit.")
+    if (running_branch(root), _tip(root, target)) != (target, tip):
+        raise ProjectError("The running hub has moved since the page was drawn: look again.")
     if _merging(folder):
         raise ProjectError("Hub Maintenance's folder is in the middle of a merge: finish or abort it first.")
     try:
         done = _run(folder, "merge", "--no-edit", "--no-overwrite-ignore",
-                    "-m", f"Bring {target} into hub/maintenance", f"refs/heads/{target}")
+                    "-m", f"Bring {target} ({tip[:7]}) into hub/maintenance", tip)
         failed = None if done.returncode == 0 else _last_words(done)
     except ProjectError as exc:
         failed = str(exc)
     if failed is None:
         return (f"Brought {target} into hub/maintenance. Run the hub's tests on it (from its latest run) "
                 "before merging.")
-    if _merging(folder):
+    if _merge_head(folder) == tip:          # this merge, not one someone else started
         try:
             aborted = _run(folder, "merge", "--abort").returncode == 0 and not _merging(folder)
         except ProjectError:
@@ -114,7 +118,18 @@ def bring_in(folder: Path, root: Path) -> str:
         if not aborted:
             raise ProjectError(f"git couldn't bring in {target} ({failed}), and undoing it failed: "
                                f"run `git merge --abort` in {folder}, or ask for help.")
+    elif _merging(folder):
+        raise ProjectError(f"git couldn't bring in {target} ({failed}); a merge someone else started "
+                           f"is in progress in {folder} and was left alone.")
     raise ProjectError(f"git couldn't bring in {target}, so nothing changed: {failed}")
+
+
+def _merge_head(folder: Path) -> str:
+    try:
+        done = _run(folder, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+    except ProjectError:
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def _merging(folder: Path) -> bool:
@@ -141,10 +156,13 @@ def _where(root: Path, target: str, tip: str, merged: str) -> str:
 
 
 def running_branch(root: Path) -> str:
-    done = _run(root, "symbolic-ref", "--short", "-q", "HEAD")
-    if done.returncode != 0 or not done.stdout.strip():
+    """The running checkout's branch name, read from its full ref (a tag
+    with the same name can't change it)."""
+    done = _run(root, "symbolic-ref", "-q", "HEAD")
+    ref = done.stdout.strip() if done.returncode == 0 else ""
+    if not ref.startswith("refs/heads/"):
         raise ProjectError("The running hub isn't on a branch, so there is nothing to merge into.")
-    return done.stdout.strip()
+    return ref[len("refs/heads/"):]
 
 
 def _is_ancestor(root: Path, commit: str, ref: str) -> bool:
