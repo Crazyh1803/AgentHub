@@ -3036,6 +3036,15 @@ def _fix_why_not(run, is_tool: bool) -> str | None:
     return why
 
 
+def _retry_signs(tool: str, params: str) -> bool:
+    """`fixretry.signs()` on the parameters a retry would run with: the
+    quality setting adds its own for any name the saved ones leave out, so
+    check them with every position's additions."""
+    settings_quality = quality.load(QUALITY_FILE)
+    return fixretry.signs(tool, params) or any(
+        fixretry.signs(tool, settings_quality.tool_params(tool, params, position)) for position in quality.POSITIONS)
+
+
 def _saved_params(run) -> str | None:
     """A tool run's parameters from its brief file; None if the file is missing or unreadable."""
     if not run["brief_path"] or not run["project_path"]:
@@ -3112,7 +3121,7 @@ def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str 
             with closing(connect(settings.db_path)) as conn:
                 done = get_run(conn, fix_id)
                 current = get_project(conn, row["id"])
-            if not fixretry.should_retry(done) or fixretry.signs(tool, params):
+            if not fixretry.should_retry(done) or _retry_signs(tool, params):
                 return
             if current is None or current["uid"] != row["uid"]:
                 return
@@ -3158,10 +3167,13 @@ def _auto_fix(run_id: int) -> None:
         print(f"Agent Hub: automatic fix of run {run_id} failed: {exc}", file=sys.stderr)
 
 
-def _fix_plan_step(project, run_id: int) -> int | None:
+def _fix_plan_step(project, run_id: int, still_running) -> tuple[int | None, list[str]]:
     """M2 in a plan: fix a failed tool step and run it again, here and now,
-    while the plan holds the project. The id of the run that finally worked,
-    or None (the step then fails as before). Never raises."""
+    while the plan holds the project. (the id of the run that finally
+    worked, or None: the step then fails as before; the agents that made
+    fixes, so a review never goes to them). `still_running()` is checked
+    before each fix and retry: a stopped plan starts neither. Never raises."""
+    fixers: list[str] = []
     try:
         config = fixretry.load_config()
         while True:
@@ -3169,12 +3181,12 @@ def _fix_plan_step(project, run_id: int) -> int | None:
                 run = get_run(conn, run_id)
                 row = get_project(conn, project["id"])
             if run is None or row is None or run["exit_code"] == 0:
-                return None if run is None or row is None else run_id
-            if fixretry.auto_why_not(run, _is_tool(run), _chain(run), config) is not None:
-                return None
+                return (None if run is None or row is None else run_id), fixers
+            if fixretry.auto_why_not(run, _is_tool(run), _chain(run), config) is not None or not still_running():
+                return None, fixers
             params = _saved_params(run)
             if params is None:
-                return None
+                return None, fixers
             tool = run["agent"]
             form = task_form(fixretry.fix_title(run["title"]),
                              fixretry.fix_description(tool, params, run["exit_code"], run["stdout"], run["stderr"]),
@@ -3184,21 +3196,24 @@ def _fix_plan_step(project, run_id: int) -> int | None:
             if fix_id is None:
                 with closing(connect(settings.db_path)) as conn:
                     add_note(conn, run_id, f"Automatic fix and retry didn't start: {plan['error']}")
-                return None
+                return None, fixers
             with closing(connect(settings.db_path)) as conn:
                 fixed = get_run(conn, fix_id)
-            if not fixretry.should_retry(fixed) or fixretry.signs(tool, params) or tool not in tools:
-                return None
+            if fixed is not None and fixed["agent"] not in fixers:
+                fixers.append(fixed["agent"])
+            if (not fixretry.should_retry(fixed) or _retry_signs(tool, params) or tool not in tools
+                    or not still_running()):
+                return None, fixers
             again = task_form(fixretry.retry_title(run["title"]), params, run["task_type"], tool, "", str(fix_id))
             retry_id, plan = _start_task(_Now(), row, again, plan_owned=True)
             if retry_id is None:
                 with closing(connect(settings.db_path)) as conn:
                     add_note(conn, fix_id, f"Fix and retry: {tool} was not run again: {plan['error']}")
-                return None
+                return None, fixers
             run_id = retry_id
     except Exception as exc:
         print(f"Agent Hub: fixing plan step run {run_id} failed: {exc}", file=sys.stderr)
-        return None
+        return None, fixers
 
 
 _answering = threading.Lock()   # one answer per question run, even sent twice
@@ -3593,6 +3608,9 @@ def _plan_agents(conn, plan: dict) -> dict[str, int]:
         run = get_run(conn, step["run_id"]) if step.get("run_id") else None
         if run is not None and run["agent"] in adapters and run["agent"] != "ollama":
             given[run["agent"]] = given.get(run["agent"], 0) + 1
+        for fixer in step.get("fixed_by", ()):       # M2: it changed the project too
+            if fixer in adapters and fixer != "ollama":
+                given[fixer] = given.get(fixer, 0) + 1
     return given
 
 
@@ -3710,7 +3728,7 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
                         lambda: _rescan(project["id"], folder),
                         load_routing(ROUTING_FILE)["rest_minutes"],
                         lambda settled: _summarize_plan(project, folder, plan_id, settled),
-                        lambda failed_run: _fix_plan_step(project, failed_run))
+                        lambda failed_run, still_running: _fix_plan_step(project, failed_run, still_running))
     return None
 
 
@@ -3794,6 +3812,8 @@ def _prepare_step(project, step: dict, plan: dict):
             authors = set(given)
         elif step["task_type"] == "review":
             for other in plan["steps"]:
+                if other["number"] in step["after"]:
+                    authors.update(other.get("fixed_by", ()))     # M2: a fix wrote part of it
                 if other["number"] in step["after"] and other.get("run_id"):
                     run = get_run(conn, other["run_id"])
                     if run is not None:

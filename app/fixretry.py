@@ -27,6 +27,7 @@ from app.tools.base import ParamError, parse_params
 FIX_PREFIX = "Fix: "
 RETRY_PREFIX = "Retry: "
 MAX_ATTEMPTS = 2        # fixes per failure before the hub stops and shows them all
+MOST_ATTEMPTS = 5       # the highest cap: main._chain() reads 12 runs, enough to count 6 fixes
 LOG_LINES = 150         # the end of the failed run's log given to the agent
 HUB_ERROR = 125         # runs.EXIT_HUB_ERROR: the hub failed, not the project
 
@@ -48,8 +49,9 @@ def load_config(path: Path = SETTINGS_FILE) -> Config:
         raw = {}
     auto = raw.get("auto", True)
     tries = raw.get("max_attempts", MAX_ATTEMPTS)
-    return Config(auto if isinstance(auto, bool) else True,
-                  tries if isinstance(tries, int) and not isinstance(tries, bool) and tries >= 0 else MAX_ATTEMPTS)
+    if not isinstance(tries, int) or isinstance(tries, bool) or tries < 0:
+        tries = MAX_ATTEMPTS
+    return Config(auto if isinstance(auto, bool) else True, min(tries, MOST_ATTEMPTS))
 
 
 def base_title(title: str) -> str:

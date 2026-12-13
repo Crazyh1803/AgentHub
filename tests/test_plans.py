@@ -1409,13 +1409,41 @@ def test_a_failed_tool_step_is_fixed_and_run_again_before_attention(hub, monkeyp
     hub.post(f"/projects/1/plans/{plan_id}/run")
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
     first = plan["steps"][0]
-    assert plan["status"] == "done" and first["status"] == "done"
+    assert first["status"] == "done"
+    # The fixer worked on the plan too: with codex fixing and claude_code on
+    # step 3, no agent is left for the final review (W2 + M2).
+    assert "Every available agent worked on this plan" in plan["steps"][-1]["note"]
     assert "fixed and run again" in first["note"]
     with closing(connect(settings.db_path)) as conn:
         retry = get_run(conn, first["run_id"])
         fix = get_run(conn, retry["follows_run_id"])
     assert retry["title"].startswith("Retry: Plan") and retry["exit_code"] == 0
     assert fix["title"].startswith("Fix: Plan") and fix["agent"] == "codex"
+    assert first["fixed_by"] == ["codex"]
+    with closing(connect(settings.db_path)) as conn:
+        assert main._plan_agents(conn, {"steps": [{"fixed_by": ["codex"]}]}) == {"codex": 1}
+
+
+def test_stopping_a_plan_during_a_fix_starts_no_retry(hub, monkeypatch, settings):
+    from app import fixretry
+    monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(True, 2))
+    monkeypatch.setattr(main, "tools", {"faketool": FailsUntilFixed()})
+    folder = next(settings.projects_root.glob("*"))
+
+    class StopsThePlan(Fixer):
+        def run(self, brief, workdir):
+            plans.stop(folder, plan_id)          # Dan presses Stop while the fix runs
+            return super().run(brief, workdir)
+    main.adapters["codex"] = StopsThePlan()
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "stopped" and plan["steps"][0]["status"] == "failed"
+    with closing(connect(settings.db_path)) as conn:
+        titles = [row["title"] for row in conn.execute("SELECT title FROM tasks ORDER BY id")]
+    assert any(t.startswith("Fix: Plan") for t in titles)
+    assert not any(t.startswith("Retry: Plan") for t in titles)
 
 
 def test_with_auto_off_a_failed_tool_step_still_needs_attention(hub, monkeypatch, settings):

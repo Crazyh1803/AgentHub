@@ -253,6 +253,8 @@ def test_the_setting_defaults_to_automatic_and_ignores_bad_values(tmp_path):
     assert REAL_LOAD_CONFIG(config) == fixretry.Config(False, 3)
     config.write_text("fix_and_retry:\n  auto: maybe\n  max_attempts: -1\n", encoding="utf-8")
     assert REAL_LOAD_CONFIG(config) == fixretry.Config(True, 2)
+    config.write_text("fix_and_retry:\n  max_attempts: 9\n", encoding="utf-8")
+    assert REAL_LOAD_CONFIG(config).max_attempts == fixretry.MOST_ATTEMPTS == 5     # _chain() counts 6
     config.write_text("fix_and_retry: [1, 2]\n", encoding="utf-8")
     assert REAL_LOAD_CONFIG(config) == fixretry.Config(True, 2)
 
@@ -338,3 +340,12 @@ def test_a_fix_that_cannot_start_says_why_on_the_failed_run(automatic, monkeypat
     render(automatic)
     assert row(2) is None
     assert "Automatic fix and retry didn&#39;t start" in automatic.get("/runs/1").text
+
+
+def test_a_retry_that_quality_would_turn_into_a_signed_build_counts_as_signing(monkeypatch):
+    class Quality:
+        def tool_params(self, tool, text, position):
+            return text + "\nkind=aab" if position == "best" else text
+    monkeypatch.setattr(main.quality, "load", lambda *a, **k: Quality())
+    assert main._retry_signs("android_build", "variant=release")
+    assert not main._retry_signs("faketool", "width=40")

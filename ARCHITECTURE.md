@@ -1288,7 +1288,8 @@ concepts: a Fix and a Retry are ordinary tasks and runs in the same thread.
   and runs it again.
 - **Automatic** *(M2, Dan 2026-12-13)*: `fix_and_retry: {auto, max_attempts}`
   in `config/settings.yaml`, read at each use by `fixretry.load_config()`
-  (default on, 2 fixes; `max_attempts` also caps the button). When a tool
+  (default on, 2 fixes; `max_attempts` also caps the button, and is never
+  above `MOST_ATTEMPTS` (5), since `_chain()` reads 12 runs, 6 fixes). When a tool
   run's job ends in `_run_and_rescan()`, `_auto_fix()` starts `fix_run()` on
   its own thread (`_Threads`) unless `auto_why_not()` says no: auto off, a
   usage-limit reply, or anything `why_not()` refuses. A failed retry comes
@@ -1302,7 +1303,14 @@ concepts: a Fix and a Retry are ordinary tasks and runs in the same thread.
   thread with `_start_task(plan_owned=True)` (the plan holds the project, so
   its busy state doesn't count), up to the cap. If a retry works, the step is
   `done` with that run and the note "failed, then fixed and run again";
-  otherwise it fails and the plan goes to `attention` as before.
+  otherwise it fails and the plan goes to `attention` as before. The plan's
+  `still_running()` is checked before each fix and retry, so Stop during a
+  fix starts nothing more. The agents that made fixes go in the step's
+  `fixed_by`: they count as having worked on the plan (`_plan_agents()`)
+  and as authors for a review step after it, so no review goes to them.
+- **Signing on retry:** `_retry_signs()` checks the saved parameters with
+  each quality position's additions too, so a retry the quality setting
+  would turn into a signed build never runs on its own (both paths).
 
 ## Pipeline *(added, v0.3 step 5)*
 
