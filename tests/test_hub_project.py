@@ -258,3 +258,58 @@ def test_the_git_panel_never_moves_hub_maintenance_off_its_branch(hub_client, se
         page = hub_client.post(f"{link(1)}/git/{action}", data=data, headers={"HX-Request": "true"}).text
         assert "stays on hub/maintenance" in page, action
     assert git(folder, "branch", "--show-current") == hub_project.BRANCH
+
+
+# --- review 3 -------------------------------------------------------------------
+
+def test_adding_the_project_commits_no_record_even_if_the_branch_unignores_them(conn, settings, hub_repo):
+    git(hub_repo, "branch", hub_project.BRANCH)
+    git(hub_repo, "switch", hub_project.BRANCH)
+    (hub_repo / ".gitignore").write_text("!project.yaml\n!decisions.md\n!STATE.md\n!runs/\n", encoding="utf-8")
+    git(hub_repo, "add", "-A")
+    git(hub_repo, "commit", "-m", "an old negation on the branch")
+    git(hub_repo, "switch", "main")
+    before = git(hub_repo, "rev-parse", hub_project.BRANCH)
+    assert standing(conn, settings, hub_repo) == []
+    assert git(hub_repo, "rev-parse", hub_project.BRANCH) == before        # nothing committed
+    files = git(hub_repo, "ls-tree", "-r", "--name-only", hub_project.BRANCH).splitlines()
+    assert "project.yaml" not in files and not [f for f in files if f.startswith("runs/")]
+
+
+class Switcher(FakeAgent):
+    """Writes code, then switches the worktree to another branch."""
+
+    def run(self, brief, workdir):
+        result = super().run(brief, workdir)
+        git(workdir, "switch", "-c", "agent-branch")
+        return result
+
+
+def test_a_run_never_commits_after_the_agent_switched_branches(conn, settings, hub_repo):
+    standing(conn, settings, hub_repo)
+    run = run_in(conn, settings, Switcher())
+    assert run["exit_code"] == EXIT_HUB_ERROR and "must stay on hub/maintenance" in run["stderr"]
+    assert git(hub_repo, "log", "--oneline", "main..agent-branch") == ""     # nothing committed there
+
+
+def test_the_git_panel_never_links_or_creates_a_remote_for_hub_maintenance(hub_client, settings, monkeypatch):
+    from conftest import link
+    from app import main
+    monkeypatch.setattr(main.github, "link", lambda folder, url: pytest.fail("linked"))
+    monkeypatch.setattr(main.github, "create_repo", lambda *a, **k: pytest.fail("created"))
+    for action, data in (("github/link", {"url": "https://github.com/x/y.git"}), ("github/create", {"name": "y"})):
+        page = hub_client.post(f"{link(1)}/git/{action}", data=data, headers={"HX-Request": "true"}).text
+        assert "shares the hub&#39;s own remotes" in page or "shares the hub's own remotes" in page, action
+
+
+def test_a_system_excludes_file_is_kept(hub_repo, tmp_path, monkeypatch):
+    ignore = tmp_path / "system-ignore"
+    ignore.write_text("*.secret\n", encoding="utf-8")
+    system = tmp_path / "system.gitconfig"
+    system.write_text(f"[core]\n\texcludesFile = {ignore.as_posix()}\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", str(system))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "empty.gitconfig"))
+    folder = tmp_path / "Hub Maintenance"
+    hub_project.prepare(folder, hub_repo)
+    (folder / "key.secret").write_text("x", encoding="utf-8")
+    assert git(folder, "check-ignore", "key.secret") == "key.secret"

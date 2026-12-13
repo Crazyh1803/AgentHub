@@ -327,6 +327,7 @@ def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, 
 
 
 NEVER_COMMIT_KEY = "agenthub.neverCommit"     # git config: pathspecs a run never commits
+BRANCH_KEY = "agenthub.branch"                # git config: the only branch a run may commit to
 
 
 def _stage(git: str, folder: Path) -> None:
@@ -334,9 +335,7 @@ def _stage(git: str, folder: Path) -> None:
     says never to commit (Hub Maintenance's records, app/hub_project.py),
     whatever its ignore files say. Nothing set: just `add -A`."""
     _git(git, folder, "add", "-A")
-    never = subprocess.run([git, "config", "--get", NEVER_COMMIT_KEY], cwd=folder, capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
-    paths = never.stdout.split() if never.returncode == 0 else []
+    paths = _config(git, folder, NEVER_COMMIT_KEY).split()
     if paths:
         _git(git, folder, "reset", "-q", "--", *paths)
 
@@ -345,10 +344,30 @@ def _commit(git: str, folder: Path, message: str) -> None:
     """Commit what is staged, if anything. Something always is in an ordinary
     project (the brief, the report); in Hub Maintenance those are ignored
     (app/hub_project.py), so a run that changed no code has nothing."""
+    _check_branch(git, folder)
     staged = subprocess.run([git, "diff", "--cached", "--quiet"], cwd=folder, creationflags=NO_WINDOW)
     if staged.returncode == 0:
         return
     _git(git, folder, "commit", "-m", message)
+
+
+def _check_branch(git: str, folder: Path) -> None:
+    """A checkout whose git config names its branch (Hub Maintenance:
+    hub/maintenance) is never committed to on another one, say after an
+    agent switched branches during the run."""
+    wanted = _config(git, folder, BRANCH_KEY)
+    if not wanted:
+        return
+    current = _git(git, folder, "branch", "--show-current").strip()
+    if current != wanted:
+        raise RunError(f"this folder must stay on {wanted}, but it is on {current or 'no branch'}: "
+                       "nothing was committed. Switch it back first.")
+
+
+def _config(git: str, folder: Path, key: str) -> str:
+    result = subprocess.run([git, "config", "--get", key], cwd=folder, capture_output=True,
+                            text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def _git(git: str, folder: Path, *args: str) -> str:

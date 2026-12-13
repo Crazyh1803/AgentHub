@@ -2192,7 +2192,7 @@ def git_panel(request: Request, project_id: int) -> HTMLResponse:
 @app.post("/projects/{project_id}/git/branch", response_class=HTMLResponse)
 def git_new_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
     return _git_action(request, project_id, lambda folder: gitops.create_branch(folder, name),
-                       f"Created and switched to {name.strip()}.", moves_branch=True)
+                       f"Created and switched to {name.strip()}.", hub_locked=True)
 
 
 @app.post("/projects/{project_id}/git/switch", response_class=HTMLResponse)
@@ -2203,13 +2203,13 @@ def git_switch(request: Request, project_id: int, name: str = Form(""),
     return _git_action(request, project_id,
                        lambda folder: gitops.switch_branch(folder, name, save_first=bool(save),
                                                            expected_from=from_branch or None),
-                       f"Switched to {name}.", moves_branch=True)
+                       f"Switched to {name}.", hub_locked=True)
 
 
 @app.post("/projects/{project_id}/git/delete", response_class=HTMLResponse)
 def git_delete_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
     return _git_action(request, project_id, lambda folder: gitops.delete_branch(folder, name),
-                       f"Deleted {name}.", moves_branch=True)
+                       f"Deleted {name}.", hub_locked=True)
 
 
 @app.post("/projects/{project_id}/git/merge", response_class=HTMLResponse)
@@ -2217,7 +2217,7 @@ def git_merge(request: Request, project_id: int, name: str = Form("")) -> HTMLRe
     """GH2: merge a branch into the default one; a conflict is undone and listed."""
     return _git_action(request, project_id, lambda folder: gitops.merge_into_default(folder, name),
                        f"Merged {name} into the default branch, which is checked out now.",
-                       moves_branch=True)
+                       hub_locked=True)
 
 
 @app.post("/projects/{project_id}/git/push", response_class=HTMLResponse)
@@ -2243,13 +2243,14 @@ def github_create(request: Request, project_id: int, name: str = Form(""),
     """GH3: make a GitHub repo (private unless Public is ticked), link it, push."""
     return _git_action(request, project_id,
                        lambda folder: "Made the GitHub repo " + github.create_repo(
-                           folder, name, public=bool(public)) + " and pushed this branch.", None)
+                           folder, name, public=bool(public)) + " and pushed this branch.", None,
+                       hub_locked=True)
 
 
 @app.post("/projects/{project_id}/git/github/link", response_class=HTMLResponse)
 def github_link(request: Request, project_id: int, url: str = Form("")) -> HTMLResponse:
     return _git_action(request, project_id, lambda folder: github.link(folder, url),
-                       "Linked. Push to send this branch to it.")
+                       "Linked. Push to send this branch to it.", hub_locked=True)
 
 
 @app.get("/settings/github", response_class=HTMLResponse)
@@ -2284,7 +2285,7 @@ def git_delete_remote_branch(request: Request, project_id: int, name: str = Form
 
 
 def _git_action(request: Request, project_id: int, action, notice: str | None,
-                view: str = "git", moves_branch: bool = False) -> HTMLResponse:
+                view: str = "git", hub_locked: bool = False) -> HTMLResponse:
     """Do `action(folder)` unless the project is busy, show `notice` (or,
     with no `notice`, the message `action` returns), then draw the panel.
     Runs commit to the checked-out branch, so the branch never moves while
@@ -2299,7 +2300,8 @@ def _git_action(request: Request, project_id: int, action, notice: str | None,
         context = {"project": project, "error": None, "notice": None, "git": None, "conflicts": [],
                    "remote": None,
                    "busy": _busy(conn, project_id)}
-        locked = moves_branch and project["type"] == hub_project.TYPE      # M3: stays on hub/maintenance
+        # M3: Hub Maintenance stays on hub/maintenance, and its remotes are the hub's own.
+        locked = hub_locked and project["type"] == hub_project.TYPE
         claimed = action is not None and not context["busy"] and not locked
         if claimed:
             _claimed.add(project_id)

@@ -1421,7 +1421,8 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   `core.excludesFile` (per worktree) pointing at `hub-exclude` in the
   worktree's private git folder. That setting replaces the user's global
   excludes in this worktree, so the rules it would inherit (the repo's own
-  `core.excludesFile`, else the global one, else git's default; an ignored
+  `core.excludesFile`, else the global one, else the system's, else git's
+  default; an ignored
   `.env`) are copied into `hub-exclude` first, and the hub's rules last, so
   a copied `!` rule can't take them back. The hub's .gitignore and its other
   checkouts are unchanged. So `import_project()` commits only files the
@@ -1443,13 +1444,19 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   task (`_plan_task`), Make a plan (`start_planner`) or a plan start
   (`_start_plan`) there until it is put back. The Git panel's branch
   actions (new, switch, delete, merge) are refused for this project
-  (`_git_action(moves_branch=True)`).
+  (`_git_action(hub_locked=True)`), and so are GitHub create and link: a
+  linked worktree shares the running checkout's remotes. `exclude()` also
+  sets `agenthub.branch` (worktree config): `runs._commit()` refuses to
+  commit when the folder is on another branch, so an agent that switches
+  branches during a run gets a hub error and nothing is committed.
 - **Never committed, whatever the ignore files say:** `exclude()` also sets
   `agenthub.neverCommit` (worktree config) to the records' paths. Every
   `runs._stage()` does `add -A`, then `git reset` of those paths, so a
   `!runs/` an agent writes into the hub's .gitignore (which beats the
   excludes file) still commits nothing of them. Other projects don't set
-  the key: plain `add -A`.
+  the key: plain `add -A`. `projects._not_ignored()` drops those paths too,
+  so adding the project commits none of them even if a `.gitignore` on the
+  reused branch un-ignores them.
 
 ## Pipeline *(added, v0.3 step 5)*
 

@@ -164,11 +164,17 @@ def create_project(
 
 
 def _not_ignored(git: str, folder: Path, paths: list[str]) -> list[str]:
-    """The paths the repo doesn't ignore (`git add` refuses ignored ones)."""
+    """The paths the repo doesn't ignore (`git add` refuses ignored ones),
+    less any this checkout never commits (runs.NEVER_COMMIT_KEY: Hub
+    Maintenance's records, whatever a .gitignore on its branch says)."""
     result = subprocess.run([git, "check-ignore", "--", *paths], cwd=folder, capture_output=True,
                             text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
     ignored = set(result.stdout.splitlines()) if result.returncode == 0 else set()
-    return [path for path in paths if path not in ignored]
+    never = subprocess.run([git, "config", "--get", "agenthub.neverCommit"], cwd=folder, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    reserved = never.stdout.split() if never.returncode == 0 else []
+    return [path for path in paths if path not in ignored
+            and not any(path == r or path.startswith(r + "/") for r in reserved)]
 
 
 def is_standing(project_type: dict | None) -> bool:
