@@ -54,3 +54,46 @@ def test_nothing_granted_leaves_args_alone():
 
 def test_the_config_file_is_the_hubs():
     assert access.CONFIG_FILE.parts[-2:] == ("config", "access.yaml")
+
+
+def test_full_access_is_read_only_when_exactly_true(tmp_path):
+    path = write_config(tmp_path, (
+        "projects:\n"
+        "  Mine:\n"
+        "    full_access: true\n"
+        "  Quoted:\n"
+        "    full_access: 'yes'\n"))
+    assert for_project("Mine", path).full is True
+    assert for_project("Quoted", path).full is False
+    assert for_project("Other", path).full is False
+
+
+def test_full_access_lifts_each_agents_limits():
+    full = Access(full=True)
+    assert extend("claude_code", ["-p", "--permission-mode", "acceptEdits"], full) == \
+        ["-p", "--permission-mode", "bypassPermissions"]
+    assert extend("codex", ["exec", "--sandbox", "workspace-write"], full) == \
+        ["exec", "--sandbox", "danger-full-access"]
+    assert extend("gemini", ["--mode", "accept-edits", "--sandbox", "--settings", "{}"], full) == \
+        ["--mode", "accept-edits", "--settings", "{}"]
+    assert extend("ollama", ["run"], full) == ["run"]
+
+
+def test_full_access_adds_the_flag_when_missing_and_keeps_grants(tmp_path):
+    grant = Access((tmp_path,), ("python",), full=True)
+    assert extend("claude_code", ["-p"], grant) == [
+        "-p", "--permission-mode", "bypassPermissions", "--add-dir", tmp_path.as_posix(),
+        "--allowedTools", "Bash(python:*)"]
+
+
+def test_the_real_adapters_get_full_access():
+    from app.adapters.claude_code import ClaudeCode
+    from app.adapters.codex import Codex
+    from app.adapters.gemini import Gemini
+    full = Access(full=True)
+    claude = extend("claude_code", ClaudeCode.run_args, full)
+    assert claude[claude.index("--permission-mode") + 1] == "bypassPermissions"
+    codex = extend("codex", Codex.run_args, full)
+    assert codex[codex.index("--sandbox") + 1] == "danger-full-access"
+    assert "--sandbox" not in extend("gemini", Gemini.run_args, full)
+    assert ClaudeCode.run_args[-1] == "acceptEdits"  # the adapter itself is untouched
