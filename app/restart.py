@@ -16,15 +16,21 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
+from app.procs import NO_WINDOW
 from app.settings import ROOT
 
 WAIT_EXIT_S = 120
 WAIT_PORT_S = 30
+READY = "agent-hub-restart-ready"
+READY_S = 15                        # for the helper to load and say READY
 DROPPED_ENV = ("HUB_LAUNCH_ID",)    # run-browser.bat's one-time tab opener
+_GROUP = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+_DETACHED = subprocess.DETACHED_PROCESS if sys.platform == "win32" else 0    # no console at all
 
 
 def command() -> list[str]:
@@ -34,33 +40,48 @@ def command() -> list[str]:
 
 def start_helper(pid: int, host: str, port: int, again: list[str], log: Path) -> None:
     """Start the helper that waits for `pid` to end and `port` to be free,
-    then runs `again`. It must outlive the hub: it leaves the desktop
-    hub's job (app/desktop.py) when Windows allows. Raises OSError."""
+    then runs `again`, and return once it says it is ready (it loaded and
+    understood its arguments). It must outlive the hub, so on Windows it
+    leaves the hub's job (app/desktop.py); where that isn't allowed there
+    is no restart. Its own errors go to `log`. Raises OSError: then the
+    hub must not stop."""
     args = [_python(), "-m", "app.restart", str(pid), host, str(port), str(log), "--", *again]
-    flags = 0
-    if sys.platform == "win32":
-        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-    options = dict(cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, close_fds=True, env=_env())
-    if sys.platform != "win32":
-        subprocess.Popen(args, start_new_session=True, **options)
-        return
-    try:
-        subprocess.Popen(args, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **options)
-    except OSError:     # a job that allows no breakaway (the hub's own allows it)
-        subprocess.Popen(args, creationflags=flags, **options)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as errors:
+        options = dict(cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
+                       close_fds=True, env=_env())
+        if sys.platform != "win32":
+            helper = subprocess.Popen(args, start_new_session=True, creationflags=NO_WINDOW, **options)
+        else:
+            try:
+                helper = subprocess.Popen(
+                    args, creationflags=NO_WINDOW | _GROUP | subprocess.CREATE_BREAKAWAY_FROM_JOB, **options)
+            except OSError as exc:      # it would end with the hub: no restart
+                raise OSError(f"the restart helper can't leave the hub's process job ({exc})") from exc
+    said = _first_line(helper, READY_S)
+    helper.stdout.close()
+    if said != READY:
+        if helper.poll() is None:
+            helper.kill()
+        raise OSError(f"the restart helper didn't start (it said {said!r}); see {log}")
 
 
-def main(argv: list[str]) -> int:
-    """The helper: `<pid> <host> <port> <log> -- <command...>`."""
+def main(argv: list[str], helper: bool = False) -> int:
+    """The helper: `<pid> <host> <port> <log> -- <command...>`. Says READY
+    on its output once it understood them, then speaks only to the log."""
     try:
         cut = argv.index("--")
         pid, host, port, log = int(argv[0]), argv[1], int(argv[2]), Path(argv[3])
         again = argv[cut + 1:]
     except (ValueError, IndexError):
+        print("bad arguments", flush=True)
         return 2
     if not again:
+        print("no command", flush=True)
         return 2
+    print(READY, flush=True)
+    if helper:
+        _quiet()
     if not wait_for_exit(pid, WAIT_EXIT_S):
         _say(log, f"the hub (process {pid}) didn't stop within {WAIT_EXIT_S} s: nothing started")
         return 1
@@ -76,12 +97,28 @@ def main(argv: list[str]) -> int:
     return 0
 
 
+def _first_line(helper: subprocess.Popen, timeout_s: float) -> str:
+    """The helper's first line, or "" if it said nothing in time."""
+    lines: list[str] = []
+    reader = threading.Thread(target=lambda: lines.append(helper.stdout.readline()), daemon=True)
+    reader.start()
+    reader.join(timeout_s)
+    raw = lines[0] if lines else b""
+    return (raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw).strip()
+
+
+def _quiet() -> None:
+    """After READY: the hub that reads the output is about to go."""
+    try:
+        sys.stdout.close()
+    except OSError:
+        pass
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")      # noqa: SIM115 (the process's lifetime)
+
+
 def launch(again: list[str], log: Path) -> subprocess.Popen:
     """Start the hub on its own. pythonw (the desktop window) writes its own
     log; a console Python (the browser hub) gets `log` for its messages."""
-    flags = 0
-    if sys.platform == "win32":
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
     windowless = Path(again[0]).name.lower() == "pythonw.exe"
     if windowless:
         output = subprocess.DEVNULL if sys.platform != "win32" else None
@@ -91,7 +128,7 @@ def launch(again: list[str], log: Path) -> subprocess.Popen:
     try:
         return subprocess.Popen(again, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output,
                                 stderr=subprocess.STDOUT if output is not None else None,
-                                close_fds=True, creationflags=flags, env=_env())
+                                close_fds=True, creationflags=NO_WINDOW | _GROUP | _DETACHED, env=_env())
     finally:
         if output not in (None, subprocess.DEVNULL):
             output.close()
@@ -161,4 +198,4 @@ def _say(log: Path, text: str) -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main(sys.argv[1:], helper=True))

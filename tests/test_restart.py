@@ -3,6 +3,7 @@
 import socket
 import subprocess
 import sys
+import threading
 import time
 from contextlib import closing
 
@@ -14,7 +15,11 @@ from app.db import connect
 
 
 def sleeper(seconds: float) -> subprocess.Popen:
-    return subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({seconds})"])
+    """A stand-in for the old hub, reaped as soon as it ends (no zombie for
+    the helper to wait on, off Windows)."""
+    process = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({seconds})"])
+    threading.Thread(target=process.wait, daemon=True).start()
+    return process
 
 
 def free_port() -> int:
@@ -171,3 +176,45 @@ def test_the_panel_offers_restart_only_when_the_branch_moved_on(hub_client, sett
     monkeypatch.setattr(main.instance, "code_version", lambda: "main (0000000)")
     page = hub_client.get(f"/projects/{uid}/hub-merge").text
     assert "Restart hub</button>" in page and "main (0000000)" in page and now in page
+
+
+def test_a_helper_that_never_gets_ready_stops_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(restart, "ROOT", tmp_path)          # no app/ there: `-m app.restart` fails
+    old = sleeper(30)
+    try:
+        with pytest.raises(OSError, match="didn't start"):
+            restart.start_helper(old.pid, "127.0.0.1", free_port(), marker_command(tmp_path / "m"),
+                                 tmp_path / "log")
+    finally:
+        old.kill()
+    assert "No module named" in (tmp_path / "log").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the desktop hub's process job is Windows only")
+def test_a_helper_outlives_a_hub_in_a_kill_on_close_job(tmp_path):
+    marker = tmp_path / "started.txt"
+    hub = (
+        "import os, sys\n"
+        "from app import desktop, restart\n"
+        "assert desktop.end_children_with_hub()\n"
+        f"restart.start_helper(os.getpid(), '127.0.0.1', {free_port()}, {marker_command(marker)!r}, "
+        f"__import__('pathlib').Path({str(tmp_path / 'log')!r}))\n"
+    )
+    done = subprocess.run([sys.executable, "-c", hub], cwd=restart.ROOT, capture_output=True, text=True,
+                          timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert wait_for(marker)                         # the job closed with the hub; the helper lived on
+
+
+def test_the_instance_says_when_the_hub_is_stopping(hub_client):
+    assert hub_client.get("/hub/instance").json()["stopping"] is False
+    assert instance.claim("restart")
+    assert hub_client.get("/hub/instance").json()["stopping"] is True
+
+
+def test_a_refused_restart_answers_beside_the_button(hub_client, settings, monkeypatch):
+    with closing(connect(settings.db_path)) as conn:
+        uid = conn.execute("SELECT uid FROM projects WHERE type = 'hub'").fetchone()[0]
+    monkeypatch.setattr(main.instance, "code_version", lambda: "main (0000000)")
+    page = hub_client.get(f"/projects/{uid}/hub-merge").text
+    assert 'hx-target="#restart-status"' in page and 'id="restart-status"' in page

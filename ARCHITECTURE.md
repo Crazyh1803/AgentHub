@@ -1509,14 +1509,21 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   at startup) isn't its branch's commit now (`_running_code()`). `POST
   /hub/restart` (htmx only, `hx-confirm` first) takes the "restart"
   claim (`instance.claim()`: no new runs start), is refused while
-  anything works (`_hub_working()`, any `_claimed`) and answers with
-  `_restarting.html`; `web/restart.js` polls `/hub/instance` until another
-  process id answers, then reloads (after 3 minutes it says where the
-  logs are). A timer then runs `_restart_if_idle()`: once idle it starts
-  the helper (`restart.start_helper()`: `python -m app.restart <pid>
-  <host> <port> <log> -- <command>`, outside the desktop hub's job via
-  `CREATE_BREAKAWAY_FROM_JOB`) and stops the hub (`instance.request_quit()`,
-  as `/hub/quit`). If the helper can't start, the hub doesn't stop. The
+  anything works (`_hub_working()`, any `_claimed`) and answers beside
+  the button (`#restart-status`, so a refusal leaves the button there)
+  with `_restarting.html`; `web/restart.js` polls `/hub/instance`, each
+  check aborted within the time left, with capped backoff, until another
+  process id answers, then reloads. If the same hub answers with
+  `stopping: false` (the restart gave up) it says so at once; after 3
+  minutes it says where the logs are. A timer then runs
+  `_restart_if_idle()`: once idle it starts the helper
+  (`restart.start_helper()`: `python -m app.restart <pid> <host> <port>
+  <log> -- <command>`, with `CREATE_BREAKAWAY_FROM_JOB` so the desktop
+  hub's kill-on-close job doesn't end it; where breakaway is refused there
+  is no restart) and waits up to 15 s for it to print READY (it loaded
+  the merged code and understood its arguments; its errors go to the
+  log). Only then does it stop the hub (`instance.request_quit()`, as
+  `/hub/quit`); otherwise the claim is released and the hub runs on. The
   helper waits up to 2 minutes for the old process to end and 30 s for
   its port to be free, otherwise it starts nothing (never two hubs), then
   starts the hub again with its own command line (`restart.command()`:

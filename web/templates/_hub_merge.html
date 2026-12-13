@@ -36,8 +36,9 @@
     <p>The hub is running <code>{{ running.started or "older code" }}</code>; its branch is now at
       <code>{{ running.now }}</code>. Restart it to use the new code.</p>
     <button type="button"
-            hx-post="/hub/restart" hx-target="#hub-restart" hx-swap="innerHTML" hx-disabled-elt="this"
+            hx-post="/hub/restart" hx-target="#restart-status" hx-swap="innerHTML" hx-disabled-elt="this"
             hx-confirm="Restart Agent Hub now? It stops and starts again with the code on its branch; this page reloads when it is back.">Restart hub</button>
+    <div id="restart-status" role="status"></div>
   </div>
   {% endif %}
 </section>
