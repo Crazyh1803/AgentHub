@@ -1367,7 +1367,7 @@ def test_a_plan_announces_its_draft_and_its_end_but_not_each_step(hub, settings)
     """PA4: the phone hears of the draft (the planner's run) and of the plan's
     end, once; the steps in between stay quiet."""
     heard = []      # the message is built when the event comes, as the notifier does
-    events.subscribe(lambda event, data: event != "run_started"
+    events.subscribe(lambda event, data: event not in ("run_started", "run_committed")
                      and heard.append((event, data, notify.message(event, data, ""))))
     plan_id = make_plan(hub)
     hub.post(f"/projects/1/plans/{plan_id}/run")
@@ -1408,7 +1408,7 @@ def test_a_failed_tool_step_is_fixed_and_run_again_before_attention(hub, monkeyp
     monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
     plan_id = make_plan(hub)
     heard = []
-    events.subscribe(lambda event, data: event != "run_started" and heard.append(event))     # PA7's, not the phone's
+    events.subscribe(lambda event, data: event not in ("run_started", "run_committed") and heard.append(event))  # PA7, M4a: not the phone's
     hub.post(f"/projects/1/plans/{plan_id}/run")
     assert heard == ["plan_settled"]        # the fix and the retry stay quiet, like the steps
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)

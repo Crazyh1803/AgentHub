@@ -187,6 +187,7 @@ def _check_hub_projects(conn) -> None:
             why = hub_project.why_not(folder)
             if why is None:
                 hub_project.exclude(folder)
+                hub_tests.clean_up(folder)       # checkouts of a suite cut off by a stop
         except ProjectError as exc:
             why = str(exc)
         if why:
@@ -225,11 +226,13 @@ async def lifespan(app: FastAPI):
         # Claude's real quota (app/claude_quota.py): now, after Claude runs and when plans end.
         quota_listener = claude_quota.listener(CAPABILITIES_FILE, _reread_usage)
         events.subscribe(quota_listener)
+        events.subscribe(_on_run_committed)      # M4a: the hub's tests after Hub Maintenance runs
         claude_quota.in_background(CAPABILITIES_FILE, _reread_usage)
         try:
             yield
         finally:
             events.unsubscribe(quota_listener)
+            events.unsubscribe(_on_run_committed)
             stop_crumbs()
             if stop_phone:
                 stop_phone()
@@ -3037,7 +3040,6 @@ def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: P
         if folder.is_dir():
             scan_project(conn, project_id, folder)
     _auto_fix(run_id)
-    _test_hub(run_id, project_id, _Threads())
 
 
 def _run_context(run_id: int, with_thread: bool = True) -> dict:
@@ -3297,24 +3299,30 @@ def _auto_fix(run_id: int) -> None:
         print(f"Agent Hub: automatic fix of run {run_id} failed: {exc}", file=sys.stderr)
 
 
-def _test_hub(run_id: int, project_id: int, background) -> None:
-    """M4a: after a run in Hub Maintenance, the hub's tests on the commit it
-    left, on their own thread (app/hub_tests.py); the result is a note on
-    the run. Never raises: it runs at the end of a run's job."""
+def _on_run_committed(event: str, data: dict) -> None:
+    if event == "run_committed":
+        _test_hub(data["run_id"], data["folder"], data["commit"], _Threads())
+
+
+def _test_hub(run_id: int, folder: Path, commit: str, background) -> None:
+    """M4a: after a run in Hub Maintenance (plan steps too), the hub's tests
+    on the commit that run left, on their own thread (app/hub_tests.py); the
+    result is a note on the run. Never raises: it runs at the end of a run."""
     try:
         with closing(connect(settings.db_path)) as conn:
-            project = get_project(conn, project_id)
-        if (project is None or project["type"] != hub_project.TYPE
+            run = get_run(conn, run_id)
+            project = get_project(conn, run["project_id"]) if run is not None else None
+        if (project is None or project["type"] != hub_project.TYPE or Path(project["path"]) != folder
                 or _hub_why_not(project) is not None or instance.quitting.is_set()):
             return
-        background.add_task(_hub_tests_job, run_id, Path(project["path"]))
+        background.add_task(_hub_tests_job, run_id, folder, commit)
     except Exception as exc:
         print(f"Agent Hub: the hub's tests after run {run_id} didn't start: {exc}", file=sys.stderr)
 
 
-def _hub_tests_job(run_id: int, folder: Path) -> None:
+def _hub_tests_job(run_id: int, folder: Path, commit: str) -> None:
     try:
-        line = hub_tests.note(hub_tests.run_tests(folder, run_id))
+        line = hub_tests.note(hub_tests.run_tests(folder, run_id, commit))
     except (OSError, subprocess.SubprocessError) as exc:
         line = f"Hub tests didn't run: {exc}"
     with closing(connect(settings.db_path)) as conn:

@@ -1436,17 +1436,28 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   makes those.
 - **Conventions:** agents read CLAUDE.md, the v0.1 spec and ARCHITECTURE.md
   first and never add the records above to the hub's history.
-- **Tests after each run** *(M4a, app/hub_tests.py)*: `_run_and_rescan()`
-  ends with `_test_hub()`, which for Hub Maintenance only (folder still on
-  its branch, hub not stopping) starts `hub_tests.run_tests()` on its own
-  thread. It runs `pytest -q` with the hub's own Python (python.exe beside
-  pythonw.exe) in a throwaway detached worktree of the commit the run left,
-  so a task started meanwhile can't change the files under test and
-  uncommitted edits aren't tested. One suite at a time, 60-minute cap; a
-  commit already tested isn't run again. The result goes to
-  `runs/<id>-tests.json` (commit, passed, summary, last 60 lines; never
-  committed) and a note on the run ("Hub tests passed on abc1234: ...").
-  `hub_tests.passed(folder, commit)` is what Merge into the hub will check.
+- **Tests after each run** *(M4a, app/hub_tests.py)*: `execute_run()`
+  emits `run_committed {run_id, folder, commit}` after saving any run the
+  hub didn't fail (plan steps and pipeline steps too, whatever `announce`
+  says), with the sha it captured right after the run's own commit. The
+  listener `_on_run_committed()` (subscribed in the lifespan) calls
+  `_test_hub()`, which for Hub Maintenance only (folder still on its
+  branch, hub not stopping) starts `hub_tests.run_tests(folder, run_id,
+  commit)` on its own thread: so the result belongs to that run's commit
+  even if a later run moved the branch first. It runs `pytest -q` with the
+  hub's own Python (python.exe beside pythonw.exe) in a throwaway detached
+  worktree of the commit (temp folder `agenthub-tests-*`), so uncommitted
+  edits and later runs aren't tested. One suite at a time (a lock held
+  until the result is saved, so a second request for the same commit
+  reuses it); a commit already tested isn't run again. 60-minute cap,
+  after which pytest's whole process tree is ended (`procs.ProcessTree`).
+  The result goes to `runs/<id>-tests.json` (commit, passed, summary, last
+  60 lines; never committed) and a note on the run ("Hub tests passed on
+  abc1234: ..."). `hub_tests.passed(folder, commit)`, which only trusts a
+  record with a string commit and summary and a boolean `passed`, is what
+  Merge into the hub will check. Checkouts left by a hub stopped mid-suite
+  are removed at startup (`_check_hub_projects()` -> `hub_tests.clean_up()`)
+  and before each suite.
 - Not yet: Merge into the hub, Restart hub (M4b, M4c); Report to Hub
   Maintenance (M5).
 - **Stays on its branch** *(M3 review)*: at startup `_check_hub_projects()`

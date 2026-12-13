@@ -1,14 +1,14 @@
 """The hub's own tests after each Hub Maintenance run (M4a, .ai/plans/self-maintenance.md).
 
-After a run in Hub Maintenance the hub runs its test suite (`pytest -q`) on
-the commit the run left, in a throwaway detached worktree of that commit,
-so a task started meanwhile can't change the files under the tests. One
-suite at a time; a commit already tested isn't tested again. The result is
-kept beside the run's other records (runs/<id>-tests.json, which never
-enter git) and `passed()` tells Merge into the hub (M4b) whether the commit
-on its branch passed.
+After a run in Hub Maintenance (a plan's steps too: runs.execute_run emits
+`run_committed` with the commit the run left) the hub runs its test suite
+(`pytest -q`) on that commit, in a throwaway detached worktree of it, so a
+task started meanwhile can't change the files under the tests. One suite at
+a time; a commit already tested isn't tested again. The result is kept
+beside the run's other records (runs/<id>-tests.json, which never enter
+git) and `passed()` tells Merge into the hub (M4b) whether a commit passed.
 
-Deleting this file and its call in main.py leaves runs as they were.
+Deleting this file and its listener in main.py leaves runs as they were.
 """
 
 import json
@@ -20,11 +20,12 @@ import tempfile
 import threading
 from pathlib import Path
 
-from app.procs import NO_WINDOW
+from app.procs import NO_WINDOW, TREE_FLAGS, ProcessTree, tree_options
 
 TIMEOUT_S = 60 * 60     # the whole suite took 19 minutes on the laptop (2026-12-13)
 TAIL_LINES = 60
 SUFFIX = "-tests.json"
+PREFIX = "agenthub-tests-"          # the throwaway checkouts' folders, in the temp folder
 _one_at_a_time = threading.Lock()
 
 
@@ -37,41 +38,36 @@ def python_exe() -> str:
     return str(exe)
 
 
-def head(folder: Path) -> str:
-    return _git(folder, "rev-parse", "HEAD").stdout.strip()
-
-
 def result_for(folder: Path, commit: str) -> dict | None:
-    """The newest recorded result for this commit, or None."""
+    """The newest well-formed recorded result for this commit, or None."""
     found = None
     for path in sorted((folder / "runs").glob(f"*{SUFFIX}"), key=_run_number):
         try:
             result = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if result.get("commit") == commit:
+        if _well_formed(result) and result["commit"] == commit:
             found = result
     return found
 
 
 def passed(folder: Path, commit: str) -> bool:
     result = result_for(folder, commit)
-    return bool(result and result.get("passed"))
+    return result is not None and result["passed"] is True
 
 
-def run_tests(folder: Path, run_id: int) -> dict:
-    """Test the commit `folder` is on, record it for `run_id` and return it:
-    {"commit", "passed", "summary", "tail"} plus "earlier": True when that
-    commit already had a result (nothing was run again). Raises nothing for
-    a failing suite; git trouble raises subprocess.CalledProcessError or OSError."""
-    commit = head(folder)
-    with _one_at_a_time:
+def run_tests(folder: Path, run_id: int, commit: str) -> dict:
+    """Test `commit`, record it for `run_id` and return it: {"commit",
+    "passed", "summary", "tail"} plus "earlier": True when that commit
+    already had a result (nothing was run again). A failing suite is a
+    result; git trouble raises subprocess.SubprocessError or OSError."""
+    with _one_at_a_time:            # saved before the next one looks for it
         earlier = result_for(folder, commit)
         if earlier is not None:
             result = {**earlier, "earlier": True}
         else:
             result = {"commit": commit, **_suite(folder, commit)}
-    _save(folder, run_id, {k: v for k, v in result.items() if k != "earlier"})
+        _save(folder, run_id, {k: v for k, v in result.items() if k != "earlier"})
     return result
 
 
@@ -84,26 +80,70 @@ def note(result: dict) -> str:
     return f"Hub tests {word} on {short}: {result['summary']}"
 
 
+def clean_up(folder: Path) -> None:
+    """Remove throwaway checkouts a stopped hub left behind (its suite was
+    cut off). Only while no suite runs. Never raises."""
+    if not _one_at_a_time.acquire(blocking=False):
+        return
+    try:
+        _clean_up(folder)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    finally:
+        _one_at_a_time.release()
+
+
+def _clean_up(folder: Path) -> None:
+    temp = Path(tempfile.gettempdir()).resolve()
+    listed = _git(folder, "worktree", "list", "--porcelain").stdout
+    for line in listed.splitlines():
+        if not line.startswith("worktree "):
+            continue
+        path = Path(line[len("worktree "):]).resolve()
+        scratch = path.parent
+        if scratch.parent == temp and scratch.name.startswith(PREFIX):
+            _git(folder, "worktree", "remove", "--force", str(path), check=False)
+            shutil.rmtree(scratch, ignore_errors=True)
+    _git(folder, "worktree", "prune", check=False)
+
+
 def _suite(folder: Path, commit: str) -> dict:
-    scratch = Path(tempfile.mkdtemp(prefix="agenthub-tests-"))
+    _clean_up(folder)
+    scratch = Path(tempfile.mkdtemp(prefix=PREFIX))
     checkout = scratch / "hub"
     try:
-        _git(folder, "worktree", "prune", check=False)     # one left by a hub that stopped mid-suite
         _git(folder, "worktree", "add", "--detach", str(checkout), commit)
-        try:
-            done = subprocess.run([python_exe(), "-m", "pytest", "-q", "-p", "no:cacheprovider"],
-                                  cwd=checkout, capture_output=True, text=True, encoding="utf-8",
-                                  errors="replace", timeout=TIMEOUT_S, env=_env(),
-                                  creationflags=NO_WINDOW)
-        except subprocess.TimeoutExpired:
-            return {"passed": False, "summary": f"stopped after {TIMEOUT_S // 60} minutes", "tail": ""}
-        lines = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
-        summary = _summary(lines) or f"pytest exited with {done.returncode}"
-        return {"passed": done.returncode == 0, "summary": summary,
-                "tail": "\n".join(lines[-TAIL_LINES:])}
+        out, code = _pytest(checkout)
+        if code is None:
+            return {"passed": False, "summary": f"stopped after {TIMEOUT_S // 60} minutes",
+                    "tail": _tail(out)}
+        lines = [line for line in out.splitlines() if line.strip()]
+        return {"passed": code == 0, "summary": _summary(lines) or f"pytest exited with {code}",
+                "tail": _tail(out)}
     finally:
         _git(folder, "worktree", "remove", "--force", str(checkout), check=False)
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _pytest(checkout: Path) -> tuple[str, int | None]:
+    """pytest's output and exit code; None when it ran out of time, and then
+    everything it started is ended too (a child holding the pipe open would
+    otherwise keep the wait going)."""
+    proc = subprocess.Popen([python_exe(), "-m", "pytest", "-q", "-p", "no:cacheprovider"],
+                            cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                            env=_env(), creationflags=NO_WINDOW | TREE_FLAGS, **tree_options())
+    tree = ProcessTree(proc)
+    try:
+        try:
+            out, _ = proc.communicate(timeout=TIMEOUT_S)
+            return out, proc.returncode
+        except subprocess.TimeoutExpired:
+            tree.kill()
+            out, _ = proc.communicate()
+            return out, None
+    finally:
+        tree.close()
 
 
 def _summary(lines: list[str]) -> str:
@@ -114,6 +154,15 @@ def _summary(lines: list[str]) -> str:
         if " passed" in text or " failed" in text or " error" in text or "no tests ran" in text:
             return text
     return ""
+
+
+def _tail(out: str) -> str:
+    return "\n".join([line for line in out.splitlines() if line.strip()][-TAIL_LINES:])
+
+
+def _well_formed(result) -> bool:
+    return (isinstance(result, dict) and isinstance(result.get("commit"), str)
+            and isinstance(result.get("passed"), bool) and isinstance(result.get("summary"), str))
 
 
 def _env() -> dict:
