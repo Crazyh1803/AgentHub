@@ -59,4 +59,5 @@
 <script src="/static/tabs.js?v={{ asset_version }}" defer></script>
 <script src="/static/nudge.js?v={{ asset_version }}" defer></script>
 <script src="/static/gitpanel.js?v={{ asset_version }}" defer></script>
+{% if project.type == "hub" %}<script src="/static/restart.js?v={{ asset_version }}" defer></script>{% endif %}
 {% endblock %}

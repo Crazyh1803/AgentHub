@@ -210,6 +210,11 @@ def _where(root: Path, target: str, tip: str, merged: str) -> str:
             "(`git status`) before going on.")
 
 
+def short_head(root: Path) -> str:
+    """The running checkout's commit, short, as instance.code_version() shows it."""
+    return _git(root, "rev-parse", "--short", "HEAD").strip()
+
+
 def running_branch(root: Path) -> str:
     """The running checkout's branch name, read from its full ref (a tag
     with the same name can't change it)."""

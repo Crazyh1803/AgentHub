@@ -32,7 +32,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
-from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, same_origin
+from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
 from app.phone import bot as phone_bot
@@ -2586,6 +2586,45 @@ def hub_quit(request: Request) -> Response:
     return Response(status_code=202)
 
 
+@app.post("/hub/restart", response_class=HTMLResponse)
+def hub_restart(request: Request) -> HTMLResponse:
+    """M4c: Restart hub, from its button only (after Merge into the hub):
+    stop this hub when nothing runs, and a helper (app/restart.py) starts
+    it again the way it was started. Never on its own, never during work."""
+    if not _htmx(request):
+        raise HTTPException(status_code=403, detail="Use the Restart hub button.")
+    if not instance.claim("restart"):           # from now on no new runs start
+        return HTMLResponse("Agent Hub is already stopping or restarting.")
+    try:
+        busy = _hub_working() or bool(_claimed)
+    except BaseException:
+        instance.release("restart")
+        raise
+    if busy:
+        instance.release("restart")
+        return HTMLResponse("Something is running (a run, plan, pipeline, the hub's tests or a git action). "
+                            "Restart when it has finished.")
+    threading.Timer(0.3, _restart_if_idle).start()      # answer first, then stop
+    return templates.TemplateResponse(request, "_restarting.html", {"pid": os.getpid()})
+
+
+def _restart_if_idle() -> None:
+    """Like _quit_if_idle(), with the helper started just before the stop."""
+    try:
+        if idle_after_starts(timeout_s=10) and not _hub_working():
+            port = int(os.environ.get("HUB_PORT", "8000"))
+            host = os.environ.get("HUB_HOST", "127.0.0.1")
+            host = "127.0.0.1" if host in ("0.0.0.0", "") else host       # where to look, not where to bind
+            restart.start_helper(os.getpid(), host, port, restart.command(),
+                                 settings.db_path.parent / "hub-restart.log")
+            instance.request_quit()
+            return
+        print("Agent Hub: not restarting: something started meanwhile.", file=sys.stderr)
+    except Exception as exc:        # noqa: BLE001 (a timer thread: report, don't stay half-stopped)
+        print(f"Agent Hub: could not restart: {exc}", file=sys.stderr)
+    instance.release("restart")
+
+
 def _quit_if_idle() -> None:
     """Stop, unless a run was let in just before the quit was accepted: wait
     until every request that may be starting one has finished, then look."""
@@ -3373,7 +3412,7 @@ def _hub_merge_action(request: Request, project_id: int, action: str | None,
     project alone. Actions come only from the panel's htmx buttons."""
     if action is not None and not _htmx(request):
         raise HTTPException(status_code=403, detail="Use the panel's buttons.")
-    context = {"error": None, "notice": None, "merge": None}
+    context = {"error": None, "notice": None, "merge": None, "running": None}
     with _admission, closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         if project["type"] != hub_project.TYPE:
@@ -3408,11 +3447,23 @@ def _hub_merge_action(request: Request, project_id: int, action: str | None,
     try:
         if why is None:
             context["merge"] = hub_merge.state(hub_project.HUB_ROOT, _hub_test_results())
+            context["running"] = _running_code()
         else:
             context["error"] = context["error"] or why
     except ProjectError as exc:
         context["error"] = context["error"] or str(exc)
     return templates.TemplateResponse(request, "_hub_merge.html", context)
+
+
+def _running_code() -> dict:
+    """M4c: the code this hub started with, and whether its branch has moved
+    on since (Restart hub is offered then)."""
+    started = instance.code_version()                   # "branch (abc1234)", read at startup
+    try:
+        now = hub_merge.short_head(hub_project.HUB_ROOT)
+    except ProjectError:
+        now = ""
+    return {"started": started, "now": now, "stale": bool(now) and f"({now})" not in started}
 
 
 def _hub_test_results() -> Path:

@@ -83,6 +83,7 @@ agent-hub/
     hub_project.py   # (added, M3, 2026-12-13) Hub Maintenance: a worktree of the hub's repo, its records excluded
     hub_tests.py     # (added, M4a, 2026-12-13) the hub's tests for Hub Maintenance, on a button
     hub_merge.py     # (added, M4b, 2026-12-13) Merge into the hub: only tested code, only when asked
+    restart.py       # (added, M4c, 2026-12-13) Restart hub: a helper starts the hub again once it has stopped
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
@@ -197,6 +198,7 @@ agent-hub/
     tabs.js          # (added, v0.4 L4) [data-tabs] groups; data-remember keeps the last tab
     nudge.js         # (added, 2026-12-03) the task form's tool hint buttons
     gitpanel.js      # (added, GH6 finding) the Git panel: nothing redraws it while an action waits
+    restart.js       # (added, M4c 2026-12-13) after Restart hub: reload once another hub process answers
     plan.js          # (added, v0.4 W4) the plan table's rows that open in place
   tests/             # (added) pytest tests, one file per core module
 ```
@@ -1502,7 +1504,28 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   says so. The new commit then needs its own test run. `running_branch()`
   reads the full `refs/heads/...` ref, so a tag named like the branch
   changes nothing.
-- Not yet: Restart hub (M4c); Report to Hub Maintenance (M5).
+- **Restart hub** *(M4c, app/restart.py)*: the Merge into the hub panel
+  offers it when the running hub's code (`instance.code_version()`, read
+  at startup) isn't its branch's commit now (`_running_code()`). `POST
+  /hub/restart` (htmx only, `hx-confirm` first) takes the "restart"
+  claim (`instance.claim()`: no new runs start), is refused while
+  anything works (`_hub_working()`, any `_claimed`) and answers with
+  `_restarting.html`; `web/restart.js` polls `/hub/instance` until another
+  process id answers, then reloads (after 3 minutes it says where the
+  logs are). A timer then runs `_restart_if_idle()`: once idle it starts
+  the helper (`restart.start_helper()`: `python -m app.restart <pid>
+  <host> <port> <log> -- <command>`, outside the desktop hub's job via
+  `CREATE_BREAKAWAY_FROM_JOB`) and stops the hub (`instance.request_quit()`,
+  as `/hub/quit`). If the helper can't start, the hub doesn't stop. The
+  helper waits up to 2 minutes for the old process to end and 30 s for
+  its port to be free, otherwise it starts nothing (never two hubs), then
+  starts the hub again with its own command line (`restart.command()`:
+  `sys.executable` + `sys.orig_argv[1:]`, so `pythonw -m app.desktop` or
+  `python -m uvicorn ...`) in the hub's folder, without run-browser.bat's
+  one-time `HUB_LAUNCH_ID`. pythonw keeps its own log (data/hub.log); a
+  console Python's messages, and the helper's own lines, go to
+  data/hub-restart.log.
+- Not yet: Report to Hub Maintenance (M5).
 - **Stays on its branch** *(M3 review)*: at startup `_check_hub_projects()`
   prints why if the folder is no longer the hub's own `hub/maintenance`
   worktree (else refreshes its excludes), and `_hub_why_not()` refuses a

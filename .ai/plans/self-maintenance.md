@@ -55,7 +55,9 @@ project page (task form, Make a plan, runs, Git panel).
   so never before Dan has read the changes).
   **M4b done (2026-12-13): Merge into the hub** merges hub/maintenance's
   tip only after Dan confirms, only if its tests passed and the running
-  branch has nothing it lacks (Bring in <branch> first). M4c Restart next.
+  branch has nothing it lacks (Bring in <branch> first).
+  **M4c done (2026-12-13): Restart hub**, offered once the branch has moved
+  past the running code; a helper starts the hub again after it stops.
 - **M5. Report to Hub Maintenance** from a run that failed on the hub's side.
 - ARCHITECTURE.md updated in each step that changes structure.
 
