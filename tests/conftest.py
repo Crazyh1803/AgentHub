@@ -75,6 +75,14 @@ def no_automatic_fixes(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_hub_worktree(monkeypatch, tmp_path_factory):
+    """Hub Maintenance (M3) never makes a worktree of the real hub repo: its
+    root is a folder that isn't a repo unless a test passes its own."""
+    from app import hub_project
+    monkeypatch.setattr(hub_project, "HUB_ROOT", tmp_path_factory.mktemp("no-hub-repo"))
+
+
+@pytest.fixture(autouse=True)
 def no_resting_agents():
     """Each test starts with no agent resting after a usage-limit reply."""
     from app import limits

@@ -1,0 +1,27 @@
+name: hub
+label: Hub Maintenance
+# Standing (M3, Dan 2026-12-11, .ai/plans/self-maintenance.md): the hub's own
+# code, to report a bug or ask for a feature. The folder is a git worktree of
+# the hub repo on its own branch (app/hub_project.py), never the running copy.
+standing: true
+worktree: hub           # its folder is made by prepare(), never as a plain folder
+group: Notebook
+group_order: 0
+folders: [notes, runs]
+default_agents:
+  code: claude_code
+  review: codex
+  docs: claude_code
+  cheap: ollama
+tools: [git]
+conventions: >-
+  This folder is Agent Hub's own code: a git worktree of the hub's repo on
+  its own branch, not the copy that is running. Before any change read
+  CLAUDE.md, "Agent Hub — v0.1 Spec.md" and ARCHITECTURE.md and follow them; ARCHITECTURE.md is
+  the source of truth for structure, and a structural change updates it in
+  the same change. Keep to the stack (Python 3.12, FastAPI, SQLite, plain
+  HTML/CSS with htmx or Alpine.js, no build step) and the five concepts.
+  Work in small steps, add a short test for new core logic, and run the
+  tests with `python -m pytest -q`. project.yaml, decisions.md, STATE.md,
+  notes/, assets/ and runs/ here are the hub's records of this project, not
+  hub code: never add them to the hub's git history.

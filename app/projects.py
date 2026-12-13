@@ -163,6 +163,20 @@ def create_project(
     return folder
 
 
+def _not_ignored(git: str, folder: Path, paths: list[str]) -> list[str]:
+    """The paths the repo doesn't ignore (`git add` refuses ignored ones),
+    less any this checkout never commits (runs.NEVER_COMMIT_KEY: Hub
+    Maintenance's records, whatever a .gitignore on its branch says)."""
+    result = subprocess.run([git, "check-ignore", "--", *paths], cwd=folder, capture_output=True,
+                            text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    ignored = set(result.stdout.splitlines()) if result.returncode == 0 else set()
+    never = subprocess.run([git, "config", "--get", "agenthub.neverCommit"], cwd=folder, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    reserved = never.stdout.split() if never.returncode == 0 else []
+    return [path for path in paths if path not in ignored
+            and not any(path == r or path.startswith(r + "/") for r in reserved)]
+
+
 def is_standing(project_type: dict | None) -> bool:
     """A standing type (Ideas, Sketchbook) has one project the hub keeps."""
     return bool((project_type or {}).get("standing"))
@@ -173,19 +187,27 @@ def addable_types(types: dict[str, dict]) -> list[dict]:
     return [t for t in types.values() if not is_standing(t)]
 
 
-def ensure_standing(conn: sqlite3.Connection, projects_root: Path, types: dict[str, dict]) -> list[str]:
+def ensure_standing(conn: sqlite3.Connection, projects_root: Path, types: dict[str, dict],
+                    prepare=None) -> list[str]:
     """Create the project of each standing type that has none, named after
     the type's label and pinned. A folder of that name that isn't a project
-    yet is added as one. Returns the problems, one line each; never raises,
-    so the hub still starts without git configured."""
+    yet is added as one. `prepare(type, folder)` runs first and may make the
+    folder (Hub Maintenance's worktree) or raise ProjectError; a type with
+    `worktree:` is skipped without one, never made as a plain folder. Returns the
+    problems, one line each; never raises, so the hub still starts without
+    git configured."""
     problems = []
     for project_type in types.values():
         if not is_standing(project_type):
             continue
         if conn.execute("SELECT 1 FROM projects WHERE type = ?", (project_type["name"],)).fetchone():
             continue
+        if project_type.get("worktree") and prepare is None:
+            continue
         name = str(project_type.get("label") or project_type["name"])
         try:
+            if prepare is not None:
+                prepare(project_type, projects_root / name)
             if (projects_root / name).exists():
                 import_project(conn, project_type, str(projects_root / name), name)
             else:
@@ -286,10 +308,13 @@ def import_project(
             _git(git, folder, "add", "-A")
             _git(git, folder, "commit", "-m", f"hub: add project {name}")
         elif added:
-            paths = [path.relative_to(folder).as_posix() for path in added]
-            _git(git, folder, "add", "--", *paths)
-            # Commit only these paths, never work the user had staged.
-            _git(git, folder, "commit", "-m", f"hub: add project files for {name}", "--", *paths)
+            # Files the repo ignores stay out (Hub Maintenance keeps its
+            # records out of the hub's history: app/hub_project.py).
+            paths = _not_ignored(git, folder, [path.relative_to(folder).as_posix() for path in added])
+            if paths:
+                _git(git, folder, "add", "--", *paths)
+                # Commit only these paths, never work the user had staged.
+                _git(git, folder, "commit", "-m", f"hub: add project files for {name}", "--", *paths)
 
         if adopt_id is not None:
             changed = conn.execute(
