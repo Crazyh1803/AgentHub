@@ -185,6 +185,7 @@ agent-hub/
       _usage.html    # (added, v0.2) usage strip under the header, with the gauge data
       _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
     gauges/          # (added, v0.2) gauge styles: gauges.js (loader), dial.js, terminal.js
+    icons/           # header logo, browser favicons and home-screen icons
     vendor/
       htmx.min.js    # (added) htmx 2.0.4, vendored, no build step
     base.css         # (added) layout CSS; uses theme variables only
@@ -202,7 +203,8 @@ agent-hub/
 *(added)* How the frontend is served: `app/main.py` renders
 `web/templates/index.html` at `/`, mounts `web/` at `/static` and `themes/` at
 `/themes`. The page links one theme file, chosen by `default_theme` in
-`config/settings.yaml`; swapping that link swaps the theme.
+`config/settings.yaml`; swapping that link swaps the theme. The shared header
+links the full logo from `/static/icons/logo.png` to the home page.
 
 *(added)* Theme switcher: the header has a select listing every file in
 `themes/`. Picking one swaps the stylesheet link in the page (no reload) and
@@ -2438,8 +2440,10 @@ is hidden until the header's **Projects** button (`toggleMenu()` in
 `sidebar.js`, class `menu-open` on `<html>`, not remembered) opens it.
 Detail lists stack, and tables, `pre` and the gauges scroll inside their own
 box. `GET /manifest.webmanifest` serves `web/manifest.webmanifest` as
-`application/manifest+json`, so the hub can go on a phone's home screen. It
-has no icon yet (Android shows a letter); the icon is asset-lane work.
+`application/manifest+json`, with home-screen icons under `/static/icons/`.
+`GET /favicon.ico` serves the graphic-only `web/icons/agent-hub.ico` as
+`image/x-icon` and returns 404 if the file is missing. The page shell adds the
+asset version to its logo, favicon and Apple touch icon URLs.
 
 `hub_url` lives in memory (`main.settings`); the Settings route saves the
 file and replaces it, so the check never reads a half-written file. A
