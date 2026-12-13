@@ -169,6 +169,29 @@ def _reread_usage() -> None:
     current_usage(force=True)
 
 
+def _hub_why_not(project) -> str | None:
+    """Hub Maintenance (M3): runs start only while its folder is still the
+    hub's own worktree on hub/maintenance. None for every other project."""
+    if project["type"] != hub_project.TYPE:
+        return None
+    return hub_project.why_not(Path(project["path"]))
+
+
+def _check_hub_projects(conn) -> None:
+    """At startup: say so if Hub Maintenance's folder moved off its branch
+    (or was replaced); otherwise refresh its excludes. Never raises."""
+    for row in conn.execute("SELECT path FROM projects WHERE type = ?", (hub_project.TYPE,)).fetchall():
+        folder = Path(row["path"])
+        try:
+            why = hub_project.why_not(folder)
+            if why is None:
+                hub_project.exclude(folder)
+        except ProjectError as exc:
+            why = str(exc)
+        if why:
+            print(f"Agent Hub: {why}", file=sys.stderr)
+
+
 def _prepare_standing(project_type: dict, folder: Path) -> None:
     """Before a standing project is added: Hub Maintenance's folder is a
     worktree of the hub's own repo (M3, app/hub_project.py)."""
@@ -186,6 +209,7 @@ async def lifespan(app: FastAPI):
         # Ideas, Sketchbook and Hub Maintenance always exist (Dan, 2026-12-02; M3).
         for problem in ensure_standing(conn, settings.projects_root, load_types(TYPES_DIR), _prepare_standing):
             print(f"Agent Hub: could not create a standing project: {problem}", file=sys.stderr)
+        _check_hub_projects(conn)
     instance.code_version()      # the checkout this hub started from
     health.update(check_health(adapters, CAPABILITIES_FILE))
     tool_health.update(check_tools(tools))
@@ -1560,6 +1584,8 @@ def start_planner(background, project, description: str,
             error = "Describe what to build first."
         elif not folder.is_dir():
             error = f"The project folder is missing: {folder}"
+        elif _hub_why_not(project):
+            error = _hub_why_not(project)
         elif _busy(conn, project_id):
             error = "This project already has a run in progress. Wait for it to finish."
         else:
@@ -2166,7 +2192,7 @@ def git_panel(request: Request, project_id: int) -> HTMLResponse:
 @app.post("/projects/{project_id}/git/branch", response_class=HTMLResponse)
 def git_new_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
     return _git_action(request, project_id, lambda folder: gitops.create_branch(folder, name),
-                       f"Created and switched to {name.strip()}.")
+                       f"Created and switched to {name.strip()}.", moves_branch=True)
 
 
 @app.post("/projects/{project_id}/git/switch", response_class=HTMLResponse)
@@ -2177,20 +2203,21 @@ def git_switch(request: Request, project_id: int, name: str = Form(""),
     return _git_action(request, project_id,
                        lambda folder: gitops.switch_branch(folder, name, save_first=bool(save),
                                                            expected_from=from_branch or None),
-                       f"Switched to {name}.")
+                       f"Switched to {name}.", moves_branch=True)
 
 
 @app.post("/projects/{project_id}/git/delete", response_class=HTMLResponse)
 def git_delete_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
     return _git_action(request, project_id, lambda folder: gitops.delete_branch(folder, name),
-                       f"Deleted {name}.")
+                       f"Deleted {name}.", moves_branch=True)
 
 
 @app.post("/projects/{project_id}/git/merge", response_class=HTMLResponse)
 def git_merge(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
     """GH2: merge a branch into the default one; a conflict is undone and listed."""
     return _git_action(request, project_id, lambda folder: gitops.merge_into_default(folder, name),
-                       f"Merged {name} into the default branch, which is checked out now.")
+                       f"Merged {name} into the default branch, which is checked out now.",
+                       moves_branch=True)
 
 
 @app.post("/projects/{project_id}/git/push", response_class=HTMLResponse)
@@ -2257,7 +2284,7 @@ def git_delete_remote_branch(request: Request, project_id: int, name: str = Form
 
 
 def _git_action(request: Request, project_id: int, action, notice: str | None,
-                view: str = "git") -> HTMLResponse:
+                view: str = "git", moves_branch: bool = False) -> HTMLResponse:
     """Do `action(folder)` unless the project is busy, show `notice` (or,
     with no `notice`, the message `action` returns), then draw the panel.
     Runs commit to the checked-out branch, so the branch never moves while
@@ -2272,11 +2299,14 @@ def _git_action(request: Request, project_id: int, action, notice: str | None,
         context = {"project": project, "error": None, "notice": None, "git": None, "conflicts": [],
                    "remote": None,
                    "busy": _busy(conn, project_id)}
-        claimed = action is not None and not context["busy"]
+        locked = moves_branch and project["type"] == hub_project.TYPE      # M3: stays on hub/maintenance
+        claimed = action is not None and not context["busy"] and not locked
         if claimed:
             _claimed.add(project_id)
     folder = Path(project["path"])
-    if action is not None and not claimed:
+    if locked:
+        context["error"] = hub_project.BRANCH_LOCKED
+    elif action is not None and not claimed:
         context["error"] = "A run, plan, pipeline or git action is in progress. Wait for it to finish."
     elif claimed:
         try:
@@ -2796,6 +2826,9 @@ def _plan_task(conn, project, form: dict) -> dict:
         form["previous_params"] = _previous_params(project, followed)
     if error:
         return plan | {"error": error}
+    hub_error = _hub_why_not(project)
+    if hub_error:
+        return plan | {"error": hub_error}
     folder = Path(project["path"])
     if not form["title"].strip():
         return plan | {"error": "Give the task a title."}
@@ -3806,6 +3839,9 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
                 and (single is None or s["number"] == single)]
     if installs and not htmx:
         return "A step here installs a tool by itself: start it from the plan page."
+    hub_error = _hub_why_not(project)
+    if hub_error:
+        return hub_error
     with _admission:
         if instance.quitting.is_set():      # under the lock, like _busy()
             return "Agent Hub is stopping."

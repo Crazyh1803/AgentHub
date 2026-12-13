@@ -1437,10 +1437,19 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
 - Not yet: tests after each run, Merge into the hub, Restart hub (M4);
   Report to Hub Maintenance (M5). Until M4, don't use the Git panel's
   merge here: `main` is checked out in the running copy, so git refuses it.
-  Not checked yet: the folder's branch after startup (the Git panel can
-  switch it), and a `!` rule an agent adds to the hub's .gitignore (it
-  beats the excludes file); M4's tests-and-merge step is where Dan sees
-  every change before it reaches the hub.
+- **Stays on its branch** *(M3 review)*: at startup `_check_hub_projects()`
+  prints why if the folder is no longer the hub's own `hub/maintenance`
+  worktree (else refreshes its excludes), and `_hub_why_not()` refuses a
+  task (`_plan_task`), Make a plan (`start_planner`) or a plan start
+  (`_start_plan`) there until it is put back. The Git panel's branch
+  actions (new, switch, delete, merge) are refused for this project
+  (`_git_action(moves_branch=True)`).
+- **Never committed, whatever the ignore files say:** `exclude()` also sets
+  `agenthub.neverCommit` (worktree config) to the records' paths. Every
+  `runs._stage()` does `add -A`, then `git reset` of those paths, so a
+  `!runs/` an agent writes into the hub's .gitignore (which beats the
+  excludes file) still commits nothing of them. Other projects don't set
+  the key: plain `add -A`.
 
 ## Pipeline *(added, v0.3 step 5)*
 

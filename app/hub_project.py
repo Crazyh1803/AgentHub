@@ -20,6 +20,7 @@ from pathlib import Path
 
 from app.procs import NO_WINDOW
 from app.projects import ProjectError
+from app.runs import NEVER_COMMIT_KEY
 from app.settings import ROOT
 
 TYPE = "hub"
@@ -29,6 +30,12 @@ EXCLUDE_NAME = "hub-exclude"        # in the worktree's private git folder
 # create/import_project's files, state.FILE).
 HUB_FILES = ("/project.yaml", "/decisions.md", "/STATE.md", "/notes/", "/assets/", "/runs/")
 HUB_ROOT = ROOT                     # the hub's own repo (tests point this elsewhere)
+# The same paths, as git pathspecs runs unstage before every commit here
+# (runs.NEVER_COMMIT_KEY), whatever an ignore file says: a "!runs/" an agent
+# writes into the hub's .gitignore beats the excludes file, never this.
+NEVER_COMMIT = tuple(path.strip("/") for path in HUB_FILES)
+BRANCH_LOCKED = (f"Hub Maintenance stays on {BRANCH}: its branches are handled by the hub "
+                 "(Merge into the hub, M4), not the Git panel.")
 
 
 def prepare(folder: Path, root: Path | None = None) -> None:
@@ -67,6 +74,19 @@ def exclude(folder: Path) -> None:
     except OSError as exc:
         raise ProjectError(f"the excludes file {excludes} could not be written: {exc}") from None
     _git(folder, "config", "--worktree", "core.excludesFile", excludes.as_posix())
+    _git(folder, "config", "--worktree", NEVER_COMMIT_KEY, " ".join(NEVER_COMMIT))
+
+
+def why_not(folder: Path, root: Path | None = None) -> str | None:
+    """Why runs mustn't start in this Hub Maintenance folder (it is no
+    longer the hub's own worktree on BRANCH), or None if they may."""
+    root = HUB_ROOT if root is None else root
+    if not folder.is_dir():
+        return f"Hub Maintenance's folder {folder} is gone."
+    if not _is_worktree_of(folder, root):
+        return (f"Hub Maintenance's folder {folder} is no longer the hub's own {BRANCH} worktree "
+                f"(switched branch, or replaced). Put it back on {BRANCH} first.")
+    return None
 
 
 def _inherited_excludes(folder: Path, ours: Path) -> str:

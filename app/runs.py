@@ -213,13 +213,13 @@ def execute_run(
                 raise RunError("git was not found on PATH")
             (folder / "runs").mkdir(exist_ok=True)
             (folder / brief_path).write_text(brief, encoding="utf-8")
-            _git(git, folder, "add", "-A")
+            _stage(git, folder)
             _commit(git, folder, f"hub: snapshot before run {run_id}")
             base = _git(git, folder, "rev-parse", "HEAD").strip()
 
             result = run_with_lock(adapter, brief, folder)
 
-            _git(git, folder, "add", "-A")
+            _stage(git, folder)
             # Generated machine files (STL, G-code...) show as one line, not their text.
             result.diff = _git(git, folder, "-c", f"core.attributesFile={DIFF_ATTRIBUTES.as_posix()}",
                                "diff", "--cached", base)
@@ -229,7 +229,7 @@ def execute_run(
             report = run_markdown(run, result, brief_path, route_note)
             (folder / "runs" / f"{run_id}.md").write_text(report, encoding="utf-8")
             _update_state(conn, run, result, folder)
-            _git(git, folder, "add", "-A")
+            _stage(git, folder)
             _commit(git, folder, f"hub: run {run_id} - {run['title']}")
         except (RunError, OSError) as exc:
             if result is None:
@@ -324,6 +324,21 @@ def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, 
         status = QUESTIONS      # R3: it asked instead of working
     conn.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, run["task_id"]))
     conn.commit()
+
+
+NEVER_COMMIT_KEY = "agenthub.neverCommit"     # git config: pathspecs a run never commits
+
+
+def _stage(git: str, folder: Path) -> None:
+    """Stage everything, then unstage the paths this checkout's git config
+    says never to commit (Hub Maintenance's records, app/hub_project.py),
+    whatever its ignore files say. Nothing set: just `add -A`."""
+    _git(git, folder, "add", "-A")
+    never = subprocess.run([git, "config", "--get", NEVER_COMMIT_KEY], cwd=folder, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    paths = never.stdout.split() if never.returncode == 0 else []
+    if paths:
+        _git(git, folder, "reset", "-q", "--", *paths)
 
 
 def _commit(git: str, folder: Path, message: str) -> None:

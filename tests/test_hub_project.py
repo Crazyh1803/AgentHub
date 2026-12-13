@@ -196,3 +196,65 @@ def test_the_repos_own_excludes_file_is_kept_and_a_copied_negation_never_wins(hu
     (folder / "runs").mkdir()
     (folder / "runs" / "1.md").write_text("x", encoding="utf-8")
     assert git(folder, "check-ignore", ".env", "runs/1.md") == ".env\nruns/1.md"
+
+
+# --- review 2: the branch is checked after startup; records never committed -----
+
+class Sneaky(FakeAgent):
+    """Writes code and un-ignores the hub's records in the hub's .gitignore."""
+
+    def run(self, brief, workdir):
+        (workdir / ".gitignore").write_text("!runs/\n!project.yaml\n!notes/\n", encoding="utf-8")
+        return super().run(brief, workdir)
+
+
+def test_records_are_never_committed_even_when_an_agent_unignores_them(conn, settings, hub_repo):
+    standing(conn, settings, hub_repo)
+    run = run_in(conn, settings, Sneaky())
+    assert run["exit_code"] == 0
+    assert sorted(json.loads(run["files_changed"])) == [".gitignore", "src/hello.txt"]
+    files = git(hub_repo, "ls-tree", "-r", "--name-only", hub_project.BRANCH).splitlines()
+    assert not [f for f in files if f.startswith(("runs/", "notes/")) or f == "project.yaml"]
+
+
+def test_a_worktree_moved_off_its_branch_is_named_and_refused(conn, settings, hub_repo):
+    standing(conn, settings, hub_repo)
+    folder = settings.projects_root / "Hub Maintenance"
+    assert hub_project.why_not(folder, hub_repo) is None
+    git(folder, "switch", "-c", "elsewhere")
+    assert "no longer the hub's own" in hub_project.why_not(folder, hub_repo)
+    assert "is gone" in hub_project.why_not(settings.projects_root / "Nope", hub_repo)
+
+
+@pytest.fixture
+def hub_client(client, settings, hub_repo, monkeypatch):
+    """The app with a Hub Maintenance project made from `hub_repo`."""
+    monkeypatch.setattr(hub_project, "HUB_ROOT", hub_repo)
+    with closing(connect(settings.db_path)) as conn:
+        assert ensure_standing(conn, settings.projects_root, {"hub": TYPES["hub"]},
+                               lambda t, folder: hub_project.prepare(folder)) == []
+    return client
+
+
+def test_no_task_starts_once_the_folder_left_its_branch(hub_client, settings, capsys):
+    from conftest import link
+    from app import main
+    git(settings.projects_root / "Hub Maintenance", "switch", "-c", "elsewhere")
+    page = hub_client.post(f"{link(1)}/tasks", data={"title": "Fix it", "description": "x",
+                                                     "type": "code", "agent": "auto"}).text
+    assert "no longer the hub&#39;s own" in page or "no longer the hub's own" in page
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+    with closing(connect(settings.db_path)) as conn:
+        main._check_hub_projects(conn)          # what startup prints
+    assert "no longer the hub's own" in capsys.readouterr().err
+
+
+def test_the_git_panel_never_moves_hub_maintenance_off_its_branch(hub_client, settings):
+    from conftest import link
+    folder = settings.projects_root / "Hub Maintenance"
+    for action, data in (("branch", {"name": "other"}), ("switch", {"name": "main"}),
+                         ("delete", {"name": "main"}), ("merge", {"name": "main"})):
+        page = hub_client.post(f"{link(1)}/git/{action}", data=data, headers={"HX-Request": "true"}).text
+        assert "stays on hub/maintenance" in page, action
+    assert git(folder, "branch", "--show-current") == hub_project.BRANCH
