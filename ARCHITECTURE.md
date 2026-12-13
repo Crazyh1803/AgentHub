@@ -84,6 +84,7 @@ agent-hub/
     hub_tests.py     # (added, M4a, 2026-12-13) the hub's tests for Hub Maintenance, on a button
     hub_merge.py     # (added, M4b, 2026-12-13) Merge into the hub: only tested code, only when asked
     restart.py       # (added, M4c, 2026-12-13) Restart hub: a helper starts the hub again once it has stopped
+    hub_report.py    # (added, M5, 2026-12-13) Report to Hub Maintenance: a hub-side failure, written up as a task
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
@@ -1536,7 +1537,21 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   READY: only "no such process" counts as gone, and one it may not watch
   means no READY, so no stop. A helper that starts but stays silent is
   killed before its pipe is closed, so the hub never waits on it.
-- Not yet: Report to Hub Maintenance (M5).
+- **Report to Hub Maintenance** *(M5, app/hub_report.py)*: a finished,
+  failed run is the hub's own failure (`is_hub_side()`) when it exited
+  125 (Hub error) or its output has a Python traceback with a frame in
+  the hub's own `app/` folder (compared as Windows does: either slash,
+  any case; a project's own `app/` doesn't count). Outside Hub
+  Maintenance such a run never goes to the project's agent: Fix and
+  retry is refused on the page (`_fix_why_not()`), automatically
+  (`_auto_fix()`) and in plans (`_fix_plan_step()`), via `_hub_side()`.
+  Its page links to `/projects/<Hub Maintenance>?report=<run id>`, where
+  `project_page()` opens the One task tab with `_hub_report_form()`: the
+  title "Hub error: run #N in <project> failed in the hub", and a
+  description with the task, agent or tool, command, the last 80 lines of
+  output and errors, and what to do, all through `reports.redact()`.
+  Nothing is sent until Dan sends the form; `report` is ignored on other
+  projects and for an ordinary failure.
 - **Stays on its branch** *(M3 review)*: at startup `_check_hub_projects()`
   prints why if the folder is no longer the hub's own `hub/maintenance`
   worktree (else refreshes its excludes), and `_hub_why_not()` refuses a

@@ -33,7 +33,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
-from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_tests, opener, scanner
+from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
@@ -742,11 +742,12 @@ def _github_for_new_project(project_id: int, public: bool) -> dict:
 
 @app.get("/projects/{project_id}", response_class=HTMLResponse)
 def project_page(request: Request, project_id: int, follow: int | None = None,
-                 from_idea: int = 0) -> HTMLResponse:
+                 from_idea: int = 0, report: int | None = None) -> HTMLResponse:
     """The project page. With ?follow=<run id> the task form starts as a
     follow-up of that run: same agent and model, linked to its thread.
     With ?from_idea=1 (a project just made from an idea) Make a plan starts
-    with the project's goal."""
+    with the project's goal. With ?report=<run id> on Hub Maintenance (M5)
+    the task form starts as a report of that run's hub-side failure."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         if project["watch_only"]:       # W5: no tasks, plans or tools; only Make it a hub project
@@ -773,6 +774,8 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
                 "follows_title": followed["title"],
                 "previous_params": _previous_params(project, followed),
             }
+        elif report is not None and project["type"] == hub_project.TYPE:
+            form = _hub_report_form(conn, project_id, report)
         context = {
             "project": project,
             "current_project_id": project_id,
@@ -3138,6 +3141,8 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
         "fix_why_not": fix_why_not,
         "can_fix": fix_why_not is None,
         "failed_tool": is_tool and run["finished_at"] is not None and run["exit_code"] != 0,
+        # M5: a failure that is the hub's own goes to Hub Maintenance, not the project's agent.
+        "hub_report_uid": _hub_report_uid(run),
         # M4a: Run the hub's tests, on Hub Maintenance's runs (button only).
         "hub_run": run["finished_at"] is not None and _project_type(run) == hub_project.TYPE,
     }
@@ -3147,6 +3152,34 @@ def _project_type(run) -> str | None:
     with closing(connect(settings.db_path)) as conn:
         row = get_project(conn, run["project_id"])
     return row["type"] if row is not None else None
+
+
+def _hub_report_form(conn, hub_id: int, run_id: int) -> dict:
+    """M5: the task form, written from a run that failed on the hub's side
+    in another project; empty if that isn't what the run is."""
+    run = get_run(conn, run_id)
+    if run is None or run["project_id"] == hub_id or not hub_report.is_hub_side(run):
+        return {}
+    return {"title": hub_report.title(run), "description": hub_report.description(run),
+            "type": "code", "report": str(run_id)}
+
+
+def _hub_side(run) -> bool:
+    """M5: a failure that is the hub's own (hub_report.is_hub_side), outside
+    Hub Maintenance: never the project's agent's to fix."""
+    return hub_report.is_hub_side(run) and _project_type(run) != hub_project.TYPE
+
+
+def _hub_report_uid(run) -> str | None:
+    """M5: Hub Maintenance's uid when this run's failure is the hub's own
+    and it happened in another project; else None (no link)."""
+    if not hub_report.is_hub_side(run):
+        return None
+    with closing(connect(settings.db_path)) as conn:
+        row = conn.execute("SELECT id, uid FROM projects WHERE type = ?", (hub_project.TYPE,)).fetchone()
+    if row is None or row["id"] == run["project_id"]:
+        return None
+    return row["uid"]
 
 
 def _is_sketch(run) -> bool:
@@ -3219,6 +3252,9 @@ def _chain(run, limit: int = 12) -> list[dict]:
 def _fix_why_not(run, is_tool: bool) -> str | None:
     """Why the page won't offer Fix and retry, and the route refuses it."""
     why = fixretry.why_not(run, is_tool, _chain(run), fixretry.load_config().max_attempts)
+    if why is None and _hub_side(run):
+        why = ("The hub itself failed here (a traceback in its own code), not the project: "
+               "report it to Hub Maintenance instead.")
     if why is None and _saved_params(run) is None:
         why = "This run's parameters can't be read (runs/<id>-brief.md), so it can't be run again the same way."
     return why
@@ -3333,7 +3369,7 @@ def _auto_fix(run_id: int) -> None:
             return
         config = fixretry.load_config()
         chain = _chain(run)
-        if fixretry.auto_why_not(run, True, chain, config) is not None:
+        if fixretry.auto_why_not(run, True, chain, config) is not None or _hub_side(run):
             if config.auto and fixretry.attempts(chain) >= config.max_attempts > 0:
                 with closing(connect(settings.db_path)) as conn:
                     add_note(conn, run_id, f"Fix and retry stopped after {config.max_attempts} fixes: "
@@ -3506,7 +3542,8 @@ def _fix_plan_step(project, run_id: int, still_running, announce: bool) -> tuple
                 row = get_project(conn, project["id"])
             if run is None or row is None or run["exit_code"] == 0:
                 return (None if run is None or row is None else run_id), fixers
-            if fixretry.auto_why_not(run, _is_tool(run), _chain(run), config) is not None or not still_running():
+            if (fixretry.auto_why_not(run, _is_tool(run), _chain(run), config) is not None or _hub_side(run)
+                    or not still_running()):
                 return None, fixers
             params = _saved_params(run)
             if params is None:

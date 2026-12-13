@@ -18,7 +18,7 @@
 {% elif sketches is defined %}
 {% include "_sketchbook.html" %}
 {% else %}
-{% set next = "task" if form.follows else "plan" %}
+{% set next = "task" if form.follows or form.report else "plan" %}
 <div class="tab-group" data-tabs="next">
   <nav class="tabs" role="tablist" aria-label="What next?">
     <strong class="tabs-label">What next?</strong>

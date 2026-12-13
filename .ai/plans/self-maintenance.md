@@ -59,6 +59,9 @@ project page (task form, Make a plan, runs, Git panel).
   **M4c done (2026-12-13): Restart hub**, offered once the branch has moved
   past the running code; a helper starts the hub again after it stops.
 - **M5. Report to Hub Maintenance** from a run that failed on the hub's side.
+  **M5 done (2026-12-13):** the link opens Hub Maintenance's task form
+  written from the run (secrets hidden); Dan sends it. Hub-side failures
+  never go to the project's agent through Fix and retry.
 - ARCHITECTURE.md updated in each step that changes structure.
 
 ## Open questions

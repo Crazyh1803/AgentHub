@@ -1,0 +1,69 @@
+"""Report to Hub Maintenance (M5, .ai/plans/self-maintenance.md).
+
+A run that failed because of the hub, not the project (exit 125 "Hub
+error", or a Python traceback through the hub's own app/ code), isn't the
+project's agent's to fix. Its page offers Report to Hub Maintenance: the
+Hub Maintenance page opens with a task already written (what failed, where,
+the end of the log with anything that looks secret hidden). Dan reads it
+and sends it; nothing is sent by itself.
+
+Deleting this file, its link and the project page's `report` parameter
+leaves runs as they were.
+"""
+
+import re
+from pathlib import Path
+
+from app import fixretry, reports
+from app.settings import ROOT
+
+HUB_ERROR = fixretry.HUB_ERROR
+LOG_LINES = 80
+TITLE_PREFIX = "Hub error: "
+_TRACEBACK = "Traceback (most recent call last)"
+
+
+def is_hub_side(run, hub_root: Path = ROOT) -> bool:
+    """A finished, failed run whose failure is the hub's own."""
+    if run["finished_at"] is None or run["exit_code"] in (0, None):
+        return False
+    if run["exit_code"] == HUB_ERROR:
+        return True
+    return any(_hub_frame(text, hub_root) for text in (run["stdout"], run["stderr"]))
+
+
+def title(run) -> str:
+    return f"{TITLE_PREFIX}run #{run['id']} in {run['project_name']} failed in the hub"
+
+
+def description(run) -> str:
+    """The task for Hub Maintenance's agent, secrets hidden."""
+    command = (run["command"] or "").strip()
+    who = f"the hub tool `{run['agent']}`" if command else f"the agent `{run['agent']}`"
+    parts = [
+        f"Run #{run['id']} in the project \"{run['project_name']}\" failed, and the failure is the "
+        f"hub's, not the project's (exit code {run['exit_code']}). It was {who}, for the task "
+        f"\"{run['title']}\".",
+    ]
+    if command:
+        parts.append(f"Command the hub ran:\n```\n{command}\n```")
+    parts.append(fixretry.log_tail(run["stdout"], run["stderr"], LOG_LINES))
+    parts.append("Find the cause in the hub's code, fix it with the smallest change, and add a test "
+                 "that fails without the fix. Follow CLAUDE.md and ARCHITECTURE.md.")
+    return reports.redact("\n\n".join(parts))
+
+
+def _hub_frame(text: str | None, hub_root: Path) -> bool:
+    """A Python traceback with a frame in the hub's own app/ folder."""
+    if not text or _TRACEBACK not in text:
+        return False
+    app = _folded(str(hub_root / "app"))
+    for match in re.finditer(r'File "([^"]+)"', text):
+        if _folded(match.group(1)).startswith(app + "/"):
+            return True
+    return False
+
+
+def _folded(path: str) -> str:
+    """Compared the way Windows compares paths: either slash, any case."""
+    return path.replace("\\", "/").rstrip("/").casefold()

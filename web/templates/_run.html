@@ -68,6 +68,10 @@
     {% elif failed_tool and fix_why_not and not next_runs %}
     <p class="muted">{{ fix_why_not }}</p>
     {% endif %}
+    {% if hub_report_uid %}
+    <p class="hub-report"><a class="button" href="/projects/{{ hub_report_uid }}?report={{ run.id }}">Report to Hub Maintenance</a>
+      <span class="muted">This failure is the hub's own, not the project's: the link opens Hub Maintenance with a task written from this run, for you to check and send.</span></p>
+    {% endif %}
     {% if hub_run %}
     <form class="fix-retry" hx-post="/runs/{{ run.id }}/hub-tests" hx-target="#hub-tests-result" hx-swap="innerHTML"
       hx-disabled-elt="find button" hx-sync="this:drop">
