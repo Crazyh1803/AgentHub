@@ -71,6 +71,10 @@ project page (task form, Make a plan, runs, Git panel).
    **Decided (Dan, 2026-12-13): automatic by default, with the button as
    well.** `auto: true`, `max_attempts: 2`.
 2. Merging into the running hub: always ask (planned), never automatic?
+   **Decided as built (M4b-M4c, merged in #20, 2026-12-13): always asks.**
+   Merge into the hub and Restart hub each need Dan's click and confirm;
+   the hub's tests too (M4a, button only). Nothing merges or restarts on
+   its own.
 3. The worktree shares the hub's `.gitignore`. Proposed: the hub-only files
    live in the worktree but are ignored through the worktree's own exclude
    (`git config extensions.worktreeConfig` + per-worktree `info/exclude`), so
