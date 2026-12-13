@@ -40,7 +40,8 @@ agent too (what it changed so far stays in the project folder). A command
 Codex already started in its own sandbox may still finish.
 
 For a desktop shortcut, right-click `make-shortcut.ps1` and choose
-**Run with PowerShell** once.
+**Run with PowerShell** once. Running it again refreshes the shortcut's
+icon.
 
 If an Agent Hub is already running, starting another one says which one
 (when it started, from which branch) and offers to stop it first, so you

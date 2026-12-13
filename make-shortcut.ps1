@@ -13,5 +13,9 @@ $shortcut.TargetPath = $pythonw
 $shortcut.Arguments = "-m app.desktop"
 $shortcut.WorkingDirectory = $root
 $shortcut.Description = "Agent Hub"
+$icon = Join-Path $root "web\icons\agent-hub.ico"
+if (Test-Path $icon) {
+    $shortcut.IconLocation = "$icon,0"
+}
 $shortcut.Save()
 Write-Host "Created $link"

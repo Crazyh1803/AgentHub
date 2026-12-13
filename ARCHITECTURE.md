@@ -185,7 +185,7 @@ agent-hub/
       _usage.html    # (added, v0.2) usage strip under the header, with the gauge data
       _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
     gauges/          # (added, v0.2) gauge styles: gauges.js (loader), dial.js, terminal.js
-    icons/           # header logo, browser favicons, desktop icon and home-screen icons
+    icons/           # logo.png (header), agent-hub.ico (graphic-only: /favicon.ico, desktop window/taskbar, shortcut), web/PWA PNG icons (favicon-32, apple-touch, home-screen)
     vendor/
       htmx.min.js    # (added) htmx 2.0.4, vendored, no build step
     base.css         # (added) layout CSS; uses theme variables only
@@ -2817,6 +2817,9 @@ new code. The hub now runs in its own window.
   `ICON_BIG`). On other platforms it passes `icon=` to `webview.start()`
   when supported. All icon steps are defensive so a missing file or OS error
   never blocks startup.
+- **Shortcut icon:** `make-shortcut.ps1` sets the desktop shortcut's
+  `IconLocation` to `web\icons\agent-hub.ico,0` when the file exists, so the
+  launcher shows the same graphic-only icon. Re-run it to refresh the icon.
 - It sets `AGENT_HUB_DESKTOP=1` before `app.main` loads, which turns off the
   tab-close watcher above; the Settings page then says the window stops it.
 - It listens on 127.0.0.1 only (`HUB_PORT` picks the port). Before starting
