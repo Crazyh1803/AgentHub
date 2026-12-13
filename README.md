@@ -264,6 +264,68 @@ by default; turning it on writes an `agent-hub` entry to the project's
 `.mcp.json` (and, for Gemini, a plugin in `.agents/plugins/agent-hub/`), and
 each call is logged in `runs/tool-calls.md`. Agents never get the printer.
 
+## When a tool run fails: Fix and retry
+
+When a tool run fails (an Android build, OpenSCAD, the slicer...), the hub
+gives the end of its log to an agent, which fixes the project (say, one
+line in `build.gradle`). Then the hub runs the same tool again with the
+same parameters. Every attempt shows in one thread on the run page.
+
+- It happens by itself, at most twice per failure, then stops and leaves
+  it to you. A failed run's page also has a **Fix and retry** button.
+  Each fix is an agent task, so it uses tokens.
+- To make it button-only, or to change the number of attempts, edit
+  `fix_and_retry` in `config/settings.yaml` (`auto: false`, `max_attempts`).
+- It never fixes a run that hit a usage limit, was cancelled or failed
+  because of the hub itself. It never reruns a signed build on its own:
+  you check the fix and run it again.
+- In a plan, a failed tool step is fixed and run again the same way
+  before the plan stops to ask you.
+
+## Hub Maintenance: changing the hub itself
+
+**Hub Maintenance** is a project that is always there, like Ideas and
+Sketchbook. It is where you report a bug in the hub or ask for a feature.
+Its folder is a separate copy of the hub's code, a git worktree on branch
+`hub/maintenance` (in your projects folder), so an agent working there can
+never break the hub you are using. Its task and run records never enter
+the hub's history.
+
+Nothing below happens without your click:
+
+1. **Ask for the change** with a task or a plan, as in any project. The
+   agents read `CLAUDE.md` and `ARCHITECTURE.md` first.
+2. **Read what changed** on the run page, then press **Run the hub's
+   tests**. They run on the branch as it is, in a throwaway copy, and take
+   about 20 minutes. The result appears on the run. They run code an agent
+   wrote, with your permissions, which is why they never start by
+   themselves.
+3. **Merge into the hub** (a panel on Hub Maintenance's page) merges the
+   tested commit into the branch the hub runs from. It is offered only
+   when that commit's tests passed and nothing is running. If you have
+   committed to that branch since, press **Bring in &lt;branch&gt;** first and
+   test again: what gets merged is always exactly what was tested. It
+   never overwrites a file of yours that is in the way; it refuses and
+   says which.
+4. **Restart hub** appears once the branch is ahead of the code the hub is
+   running. The hub stops when nothing is running and starts again the
+   same way you started it (`run.bat` or `run-browser.bat`); the page
+   reloads by itself. After a restart, the hub's messages are in
+   `data/hub-restart.log` (not `data/hub.log`). If it doesn't come back
+   within 3 minutes, the page says so: start it again with `run.bat`.
+
+**When a run fails because of the hub** (a "Hub error", or a crash in the
+hub's own code), the project's agent isn't asked to fix it. The run page
+has **Report to Hub Maintenance** instead: it opens Hub Maintenance's
+task form with the failure written up (the run, the command and the end of
+the log, with anything that looks like a password or key hidden). Check
+it and press send.
+
+The Git panel's branch and GitHub buttons are locked for Hub Maintenance:
+its branch and remotes are the hub's own. If its folder is moved off
+`hub/maintenance`, the hub says so at startup and refuses tasks there until
+it is back.
+
 ## Which agent gets a task
 
 An agent you choose on the task always runs (if it is available).
@@ -289,7 +351,7 @@ installed and logged in (`claude auth status`, `codex login status`).
 
 | File | What it holds |
 | --- | --- |
-| `config/settings.yaml` | Projects folder, database path, theme, close-with-browser switch, phone address (`hub_url`), keep-awake (`phone: keep_awake`) |
+| `config/settings.yaml` | Projects folder, database path, theme, close-with-browser switch, phone address (`hub_url`), keep-awake (`phone: keep_awake`), Fix and retry (`fix_and_retry`) |
 | `config/routing.yaml` | Default agent per task type, and the fallback order |
 | `config/capabilities.yaml` | Per agent: brief size budget (`brief_budget_chars`) and time limit for a run (`run_timeout_minutes`, default 30). Per tool: program path, presets, addresses, and who may run it (`can_drive`) |
 | `types/*.yaml` | Project types: folders to create and default agents |
