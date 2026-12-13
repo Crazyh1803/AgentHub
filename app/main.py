@@ -3841,12 +3841,12 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
                 and (single is None or s["number"] == single)]
     if installs and not htmx:
         return "A step here installs a tool by itself: start it from the plan page."
-    hub_error = _hub_why_not(project)
-    if hub_error:
-        return hub_error
     with _admission:
         if instance.quitting.is_set():      # under the lock, like _busy()
             return "Agent Hub is stopping."
+        hub_error = _hub_why_not(project)       # M3: before the plan claims the project
+        if hub_error:
+            return hub_error
         with closing(connect(settings.db_path)) as conn:
             _still_there(conn, project)
             if (project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"])
