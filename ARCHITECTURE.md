@@ -81,6 +81,7 @@ agent-hub/
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
     fixretry.py      # (added, M1-M2, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again; automatic by default
     hub_project.py   # (added, M3, 2026-12-13) Hub Maintenance: a worktree of the hub's repo, its records excluded
+    hub_tests.py     # (added, M4a, 2026-12-13) the hub's tests after each Hub Maintenance run
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
@@ -1435,9 +1436,19 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   makes those.
 - **Conventions:** agents read CLAUDE.md, the v0.1 spec and ARCHITECTURE.md
   first and never add the records above to the hub's history.
-- Not yet: tests after each run, Merge into the hub, Restart hub (M4);
-  Report to Hub Maintenance (M5). Until M4, don't use the Git panel's
-  merge here: `main` is checked out in the running copy, so git refuses it.
+- **Tests after each run** *(M4a, app/hub_tests.py)*: `_run_and_rescan()`
+  ends with `_test_hub()`, which for Hub Maintenance only (folder still on
+  its branch, hub not stopping) starts `hub_tests.run_tests()` on its own
+  thread. It runs `pytest -q` with the hub's own Python (python.exe beside
+  pythonw.exe) in a throwaway detached worktree of the commit the run left,
+  so a task started meanwhile can't change the files under test and
+  uncommitted edits aren't tested. One suite at a time, 60-minute cap; a
+  commit already tested isn't run again. The result goes to
+  `runs/<id>-tests.json` (commit, passed, summary, last 60 lines; never
+  committed) and a note on the run ("Hub tests passed on abc1234: ...").
+  `hub_tests.passed(folder, commit)` is what Merge into the hub will check.
+- Not yet: Merge into the hub, Restart hub (M4b, M4c); Report to Hub
+  Maintenance (M5).
 - **Stays on its branch** *(M3 review)*: at startup `_check_hub_projects()`
   prints why if the folder is no longer the hub's own `hub/maintenance`
   worktree (else refreshes its excludes), and `_hub_why_not()` refuses a

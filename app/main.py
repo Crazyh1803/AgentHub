@@ -7,6 +7,7 @@ import dataclasses
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -32,7 +33,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, same_origin
-from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_project, opener, scanner
+from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_project, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
@@ -3036,6 +3037,7 @@ def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: P
         if folder.is_dir():
             scan_project(conn, project_id, folder)
     _auto_fix(run_id)
+    _test_hub(run_id, project_id, _Threads())
 
 
 def _run_context(run_id: int, with_thread: bool = True) -> dict:
@@ -3293,6 +3295,30 @@ def _auto_fix(run_id: int) -> None:
                 add_note(conn, run_id, f"Automatic fix and retry didn't start: {error}")
     except Exception as exc:
         print(f"Agent Hub: automatic fix of run {run_id} failed: {exc}", file=sys.stderr)
+
+
+def _test_hub(run_id: int, project_id: int, background) -> None:
+    """M4a: after a run in Hub Maintenance, the hub's tests on the commit it
+    left, on their own thread (app/hub_tests.py); the result is a note on
+    the run. Never raises: it runs at the end of a run's job."""
+    try:
+        with closing(connect(settings.db_path)) as conn:
+            project = get_project(conn, project_id)
+        if (project is None or project["type"] != hub_project.TYPE
+                or _hub_why_not(project) is not None or instance.quitting.is_set()):
+            return
+        background.add_task(_hub_tests_job, run_id, Path(project["path"]))
+    except Exception as exc:
+        print(f"Agent Hub: the hub's tests after run {run_id} didn't start: {exc}", file=sys.stderr)
+
+
+def _hub_tests_job(run_id: int, folder: Path) -> None:
+    try:
+        line = hub_tests.note(hub_tests.run_tests(folder, run_id))
+    except (OSError, subprocess.SubprocessError) as exc:
+        line = f"Hub tests didn't run: {exc}"
+    with closing(connect(settings.db_path)) as conn:
+        add_note(conn, run_id, line)
 
 
 def _fix_plan_step(project, run_id: int, still_running, announce: bool) -> tuple[int | None, list[str]]:
