@@ -226,6 +226,7 @@ async def lifespan(app: FastAPI):
         # Claude's real quota (app/claude_quota.py): now, after Claude runs and when plans end.
         quota_listener = claude_quota.listener(CAPABILITIES_FILE, _reread_usage)
         events.subscribe(quota_listener)
+        hub_tests.start()
         events.subscribe(_on_run_committed)      # M4a: the hub's tests after Hub Maintenance runs
         claude_quota.in_background(CAPABILITIES_FILE, _reread_usage)
         try:
@@ -233,6 +234,7 @@ async def lifespan(app: FastAPI):
         finally:
             events.unsubscribe(quota_listener)
             events.unsubscribe(_on_run_committed)
+            hub_tests.stop()        # ends a running suite with everything it started
             stop_crumbs()
             if stop_phone:
                 stop_phone()
@@ -2637,10 +2639,11 @@ BUSY_ERROR = "This project already has a run in progress. Wait for it to finish.
 
 
 def _hub_working() -> bool:
-    """A run in progress, or a plan or pipeline running (keep-awake, PA7)."""
+    """A run in progress, a plan or pipeline running, or the hub's own tests
+    after a Hub Maintenance run (keep-awake, PA7)."""
     with closing(connect(settings.db_path)) as conn:
         running = any_run_in_progress(conn)
-    return running or plans.any_active() or pipeline.any_active()
+    return running or plans.any_active() or pipeline.any_active() or hub_tests.busy()
 
 
 def _busy(conn, project_id: int) -> bool:
@@ -3320,10 +3323,17 @@ def _test_hub(run_id: int, folder: Path, commit: str, background) -> None:
         print(f"Agent Hub: the hub's tests after run {run_id} didn't start: {exc}", file=sys.stderr)
 
 
+def _hub_test_results() -> Path:
+    """M4a's results, in the hub's data folder: never where an agent writes."""
+    return settings.db_path.parent / "hub-tests"
+
+
 def _hub_tests_job(run_id: int, folder: Path, commit: str) -> None:
     try:
-        line = hub_tests.note(hub_tests.run_tests(folder, run_id, commit))
-    except (OSError, subprocess.SubprocessError) as exc:
+        line = hub_tests.note(hub_tests.run_tests(folder, commit, _hub_test_results()))
+    except hub_tests.Stopped:
+        line = "Hub tests stopped: the hub closed during them."
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         line = f"Hub tests didn't run: {exc}"
     with closing(connect(settings.db_path)) as conn:
         add_note(conn, run_id, line)

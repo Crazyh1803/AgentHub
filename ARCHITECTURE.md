@@ -1451,13 +1451,20 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   until the result is saved, so a second request for the same commit
   reuses it); a commit already tested isn't run again. 60-minute cap,
   after which pytest's whole process tree is ended (`procs.ProcessTree`).
-  The result goes to `runs/<id>-tests.json` (commit, passed, summary, last
-  60 lines; never committed) and a note on the run ("Hub tests passed on
-  abc1234: ..."). `hub_tests.passed(folder, commit)`, which only trusts a
-  record with a string commit and summary and a boolean `passed`, is what
-  Merge into the hub will check. Checkouts left by a hub stopped mid-suite
-  are removed at startup (`_check_hub_projects()` -> `hub_tests.clean_up()`)
-  and before each suite.
+  The result goes to the hub's data folder, `data/hub-tests/<sha>.json`
+  (commit, passed, summary, last 60 lines), never the worktree an agent
+  can write to, and a note on the run ("Hub tests passed on abc1234:
+  ..."). `hub_tests.passed(results, commit)`, which takes only a full sha
+  and trusts only a record with a string commit and summary and a boolean
+  `passed`, is what Merge into the hub will check. When the hub closes,
+  the lifespan calls `hub_tests.stop()`: the running suite's process tree
+  is ended, nothing is recorded ("Hub tests stopped: the hub closed") and
+  no other starts (`start()` at startup clears that). A suite counts as
+  work for keep-awake (`_hub_working()`). Checkouts left by a hub that
+  stopped mid-suite anyway are removed at startup (`_check_hub_projects()`
+  -> `hub_tests.clean_up()`) and before each suite.
+- **Not sandboxed** (open, Dan to decide): the suite runs agent-written
+  tests with the user's own permissions and environment.
 - Not yet: Merge into the hub, Restart hub (M4b, M4c); Report to Hub
   Maintenance (M5).
 - **Stays on its branch** *(M3 review)*: at startup `_check_hub_projects()`

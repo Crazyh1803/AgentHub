@@ -4,9 +4,10 @@ After a run in Hub Maintenance (a plan's steps too: runs.execute_run emits
 `run_committed` with the commit the run left) the hub runs its test suite
 (`pytest -q`) on that commit, in a throwaway detached worktree of it, so a
 task started meanwhile can't change the files under the tests. One suite at
-a time; a commit already tested isn't tested again. The result is kept
-beside the run's other records (runs/<id>-tests.json, which never enter
-git) and `passed()` tells Merge into the hub (M4b) whether a commit passed.
+a time; a commit already tested isn't tested again. Results are kept in
+the hub's own data folder (data/hub-tests/<commit>.json), never in the
+worktree an agent can write to, and `passed()` tells Merge into the hub
+(M4b) whether a commit passed. `stop()` ends a suite when the hub closes.
 
 Deleting this file and its listener in main.py leaves runs as they were.
 """
@@ -24,9 +25,14 @@ from app.procs import NO_WINDOW, TREE_FLAGS, ProcessTree, tree_options
 
 TIMEOUT_S = 60 * 60     # the whole suite took 19 minutes on the laptop (2026-12-13)
 TAIL_LINES = 60
-SUFFIX = "-tests.json"
 PREFIX = "agenthub-tests-"          # the throwaway checkouts' folders, in the temp folder
 _one_at_a_time = threading.Lock()
+_running: ProcessTree | None = None   # the suite's pytest, while one runs
+_stopping = threading.Event()         # the hub is closing: no suite starts, a running one ends
+
+
+class Stopped(Exception):
+    """The hub closed during the suite: no result."""
 
 
 def python_exe() -> str:
@@ -38,36 +44,58 @@ def python_exe() -> str:
     return str(exe)
 
 
-def result_for(folder: Path, commit: str) -> dict | None:
-    """The newest well-formed recorded result for this commit, or None."""
-    found = None
-    for path in sorted((folder / "runs").glob(f"*{SUFFIX}"), key=_run_number):
-        try:
-            result = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if _well_formed(result) and result["commit"] == commit:
-            found = result
-    return found
+def result_for(results: Path, commit: str) -> dict | None:
+    """The recorded result for this commit, or None (also for a malformed one)."""
+    if not _is_sha(commit):
+        return None
+    try:
+        result = json.loads((results / f"{commit}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return result if _well_formed(result) and result["commit"] == commit else None
 
 
-def passed(folder: Path, commit: str) -> bool:
-    result = result_for(folder, commit)
+def passed(results: Path, commit: str) -> bool:
+    result = result_for(results, commit)
     return result is not None and result["passed"] is True
 
 
-def run_tests(folder: Path, run_id: int, commit: str) -> dict:
-    """Test `commit`, record it for `run_id` and return it: {"commit",
-    "passed", "summary", "tail"} plus "earlier": True when that commit
-    already had a result (nothing was run again). A failing suite is a
-    result; git trouble raises subprocess.SubprocessError or OSError."""
+def busy() -> bool:
+    return _one_at_a_time.locked()
+
+
+def start() -> None:
+    """The hub is starting (again, in tests): suites may run."""
+    _stopping.clear()
+
+
+def stop() -> None:
+    """The hub is closing: end a running suite and everything it started,
+    and start no other. Never raises."""
+    _stopping.set()
+    tree = _running
+    if tree is not None:
+        tree.kill()
+
+
+def run_tests(folder: Path, commit: str, results: Path) -> dict:
+    """Test `commit` of `folder`'s repo, record it in `results` and return it:
+    {"commit", "passed", "summary", "tail"} plus "earlier": True when that
+    commit already had a result (nothing was run again). A failing suite is
+    a result; raises Stopped when the hub closed meanwhile, ValueError for
+    a commit that isn't a full sha, and subprocess.SubprocessError or
+    OSError for git trouble."""
+    if not _is_sha(commit):
+        raise ValueError(f"not a commit: {commit!r}")
     with _one_at_a_time:            # saved before the next one looks for it
-        earlier = result_for(folder, commit)
+        earlier = result_for(results, commit)
         if earlier is not None:
-            result = {**earlier, "earlier": True}
-        else:
-            result = {"commit": commit, **_suite(folder, commit)}
-        _save(folder, run_id, {k: v for k, v in result.items() if k != "earlier"})
+            return {**earlier, "earlier": True}
+        if _stopping.is_set():
+            raise Stopped()
+        result = {"commit": commit, **_suite(folder, commit)}
+        results.mkdir(parents=True, exist_ok=True)
+        (results / f"{commit}.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     return result
 
 
@@ -114,6 +142,8 @@ def _suite(folder: Path, commit: str) -> dict:
     try:
         _git(folder, "worktree", "add", "--detach", str(checkout), commit)
         out, code = _pytest(checkout)
+        if _stopping.is_set():
+            raise Stopped()
         if code is None:
             return {"passed": False, "summary": f"stopped after {TIMEOUT_S // 60} minutes",
                     "tail": _tail(out)}
@@ -133,8 +163,12 @@ def _pytest(checkout: Path) -> tuple[str, int | None]:
                             cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
                             env=_env(), creationflags=NO_WINDOW | TREE_FLAGS, **tree_options())
+    global _running
     tree = ProcessTree(proc)
+    _running = tree
     try:
+        if _stopping.is_set():      # stop() came before the tree was known
+            tree.kill()
         try:
             out, _ = proc.communicate(timeout=TIMEOUT_S)
             return out, proc.returncode
@@ -143,6 +177,7 @@ def _pytest(checkout: Path) -> tuple[str, int | None]:
             out, _ = proc.communicate()
             return out, None
     finally:
+        _running = None
         tree.close()
 
 
@@ -171,15 +206,8 @@ def _env() -> dict:
     return env
 
 
-def _save(folder: Path, run_id: int, result: dict) -> None:
-    runs = folder / "runs"
-    runs.mkdir(exist_ok=True)
-    (runs / f"{run_id}{SUFFIX}").write_text(json.dumps(result, indent=1), encoding="utf-8")
-
-
-def _run_number(path: Path) -> int:
-    number = path.name[: -len(SUFFIX)]
-    return int(number) if number.isdigit() else -1
+def _is_sha(commit) -> bool:
+    return isinstance(commit, str) and len(commit) == 40 and all(c in "0123456789abcdef" for c in commit)
 
 
 def _git(folder: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
