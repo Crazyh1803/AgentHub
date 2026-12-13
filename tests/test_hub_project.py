@@ -1,0 +1,126 @@
+"""M3: Hub Maintenance is a worktree of the hub's repo, and the hub's records
+of it never enter the hub's history."""
+
+import json
+import subprocess
+from contextlib import closing
+from datetime import datetime, timezone
+
+import pytest
+from conftest import FakeAgent
+
+from app import hub_project
+from app.adapters.base import RunResult
+from app.db import connect, init_db
+from app.projects import ProjectError, ensure_standing, get_project, load_types
+from app.runs import EXIT_HUB_ERROR, create_task, execute_run, get_run, start_run
+from app.settings import ROOT
+
+TYPES = load_types(ROOT / "types")
+
+
+def git(folder, *args):
+    return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def hub_repo(tmp_path, git_identity):
+    """A stand-in for the hub's own repo: some code on main."""
+    root = tmp_path / "hub"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "app.py").write_text("print('hub')\n", encoding="utf-8")
+    git(root, "init", "-b", "main")
+    git(root, "add", "-A")
+    git(root, "commit", "-m", "hub code")
+    return root
+
+
+@pytest.fixture
+def conn(settings, git_identity):
+    settings.projects_root.mkdir()
+    with closing(connect(settings.db_path)) as conn:
+        init_db(conn)
+        yield conn
+
+
+def standing(conn, settings, hub_repo):
+    def prepare(project_type, folder):
+        if project_type["name"] == hub_project.TYPE:
+            hub_project.prepare(folder, hub_repo)
+    return ensure_standing(conn, settings.projects_root, {"hub": TYPES["hub"]}, prepare)
+
+
+def test_the_hub_type_is_standing_and_points_agents_at_the_rules():
+    hub = TYPES["hub"]
+    assert hub["standing"] and hub["label"] == "Hub Maintenance"
+    assert all(name in hub["conventions"] for name in ("CLAUDE.md", "SPEC.md", "ARCHITECTURE.md"))
+
+
+def test_prepare_makes_a_worktree_on_its_own_branch_that_ignores_the_hubs_records(hub_repo, tmp_path):
+    folder = tmp_path / "projects" / "Hub Maintenance"
+    hub_project.prepare(folder, hub_repo)
+    assert git(folder, "branch", "--show-current") == hub_project.BRANCH
+    assert (folder / "src" / "app.py").exists()
+    assert git(hub_repo, "branch", "--show-current") == "main"       # the running copy is untouched
+    (folder / "runs").mkdir()
+    (folder / "runs" / "1.md").write_text("x", encoding="utf-8")
+    assert git(folder, "check-ignore", "runs/1.md", "project.yaml") == "runs/1.md\nproject.yaml"
+    (hub_repo / "runs").mkdir()
+    (hub_repo / "runs" / "1.md").write_text("x", encoding="utf-8")
+    assert git(hub_repo, "check-ignore", "runs/1.md") == ""          # only that worktree ignores them
+    hub_project.prepare(folder, hub_repo)                            # again: nothing breaks
+
+
+def test_prepare_refuses_a_folder_that_is_not_the_hubs_worktree_and_a_hub_without_git(hub_repo, tmp_path):
+    foreign = tmp_path / "Hub Maintenance"
+    foreign.mkdir()
+    with pytest.raises(ProjectError, match="not a worktree"):
+        hub_project.prepare(foreign, hub_repo)
+    with pytest.raises(ProjectError, match="not a git repo"):
+        hub_project.prepare(tmp_path / "new", tmp_path / "no-repo")
+
+
+def test_the_standing_project_adds_no_commit_to_the_hubs_history(conn, settings, hub_repo):
+    assert standing(conn, settings, hub_repo) == []
+    project = get_project(conn, 1)
+    assert (project["name"], project["type"], project["pinned"]) == ("Hub Maintenance", "hub", 1)
+    folder = settings.projects_root / "Hub Maintenance"
+    assert (folder / "project.yaml").exists() and (folder / "runs").is_dir()
+    assert git(hub_repo, "log", "--oneline", hub_project.BRANCH) == git(hub_repo, "log", "--oneline", "main")
+    assert git(folder, "status", "--porcelain") == ""
+    assert standing(conn, settings, hub_repo) == []                  # once only
+
+
+class Quiet(FakeAgent):
+    """Changes nothing."""
+
+    def run(self, brief, workdir):
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1.0,
+                         exit_code=0, stdout="nothing to change", stderr="")
+
+
+def run_in(conn, settings, agent):
+    task_id = create_task(conn, 1, "Fix the hub", "", "code", "auto")
+    run_id = start_run(conn, task_id, "fake")
+    execute_run(settings.db_path, run_id, agent, "the brief", settings.projects_root / "Hub Maintenance")
+    return get_run(conn, run_id)
+
+
+def test_a_run_that_changes_nothing_works_with_nothing_to_commit(conn, settings, hub_repo):
+    standing(conn, settings, hub_repo)
+    before = git(hub_repo, "rev-parse", hub_project.BRANCH)
+    run = run_in(conn, settings, Quiet())
+    assert run["exit_code"] == 0 and run["exit_code"] != EXIT_HUB_ERROR
+    assert git(hub_repo, "rev-parse", hub_project.BRANCH) == before
+    assert (settings.projects_root / "Hub Maintenance" / "runs" / f"{run['id']}.md").exists()
+
+
+def test_a_runs_commit_on_the_branch_holds_only_code(conn, settings, hub_repo):
+    standing(conn, settings, hub_repo)
+    run = run_in(conn, settings, FakeAgent())
+    assert run["exit_code"] == 0
+    assert json.loads(run["files_changed"]) == ["src/hello.txt"]
+    files = git(hub_repo, "diff", "--name-only", "main", hub_project.BRANCH)
+    assert files == "src/hello.txt"
+    assert "hello.txt" not in git(hub_repo, "ls-tree", "-r", "--name-only", "main")

@@ -214,7 +214,7 @@ def execute_run(
             (folder / "runs").mkdir(exist_ok=True)
             (folder / brief_path).write_text(brief, encoding="utf-8")
             _git(git, folder, "add", "-A")
-            _git(git, folder, "commit", "-m", f"hub: snapshot before run {run_id}")
+            _commit(git, folder, f"hub: snapshot before run {run_id}")
             base = _git(git, folder, "rev-parse", "HEAD").strip()
 
             result = run_with_lock(adapter, brief, folder)
@@ -230,7 +230,7 @@ def execute_run(
             (folder / "runs" / f"{run_id}.md").write_text(report, encoding="utf-8")
             _update_state(conn, run, result, folder)
             _git(git, folder, "add", "-A")
-            _git(git, folder, "commit", "-m", f"hub: run {run_id} - {run['title']}")
+            _commit(git, folder, f"hub: run {run_id} - {run['title']}")
         except (RunError, OSError) as exc:
             if result is None:
                 now = datetime.now(timezone.utc)
@@ -324,6 +324,16 @@ def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, 
         status = QUESTIONS      # R3: it asked instead of working
     conn.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, run["task_id"]))
     conn.commit()
+
+
+def _commit(git: str, folder: Path, message: str) -> None:
+    """Commit what is staged, if anything. Something always is in an ordinary
+    project (the brief, the report); in Hub Maintenance those are ignored
+    (app/hub_project.py), so a run that changed no code has nothing."""
+    staged = subprocess.run([git, "diff", "--cached", "--quiet"], cwd=folder, creationflags=NO_WINDOW)
+    if staged.returncode == 0:
+        return
+    _git(git, folder, "commit", "-m", message)
 
 
 def _git(git: str, folder: Path, *args: str) -> str:

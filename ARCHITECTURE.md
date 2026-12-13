@@ -80,6 +80,7 @@ agent-hub/
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
     fixretry.py      # (added, M1-M2, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again; automatic by default
+    hub_project.py   # (added, M3, 2026-12-13) Hub Maintenance: a worktree of the hub's repo, its records excluded
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
@@ -1392,6 +1393,38 @@ concepts: a Fix and a Retry are ordinary tasks and runs in the same thread.
   step's `fixed_by`.
 - Not yet: pipelines (`pipeline.finish()`, stops at the first failure)
   don't fix a failed step.
+
+## Hub Maintenance *(added, M3, Dan 2026-12-11)*
+
+`.ai/plans/self-maintenance.md`. A standing project (`types/hub.yaml`,
+type `hub`, label "Hub Maintenance") for the hub's own code: the place to
+report a bug or ask for a feature. Still five concepts: an ordinary project.
+
+- **Folder:** a git worktree of the hub's repo (`hub_project.HUB_ROOT`, the
+  checkout the hub runs from) at `<projects_root>/Hub Maintenance`, on
+  branch `hub/maintenance` (made from the hub's HEAD the first time, reused
+  after). Never the running copy: an agent there can't break the hub in use.
+- **Created at startup:** `ensure_standing(..., prepare)` calls
+  `main._prepare_standing()` before adding a standing project; for `hub` it
+  runs `hub_project.prepare()`: make the worktree (or check an existing
+  folder is that worktree, else refuse), then the excludes. A hub that
+  isn't a git repo, or a foreign folder of that name, is a printed problem
+  and the hub starts without the project.
+- **The hub's records stay out of its history:** project.yaml,
+  decisions.md, STATE.md, notes/, assets/ and runs/ are excluded in that
+  worktree only: `extensions.worktreeConfig` on the repo, and
+  `core.excludesFile` (per worktree) pointing at `hub-exclude` in the
+  worktree's private git folder. The hub's .gitignore and its other
+  checkouts are unchanged. So `import_project()` commits only files the
+  repo doesn't ignore (`_not_ignored()`; none here), and `execute_run()`
+  commits only when something is staged (`runs._commit()`): a run that
+  changed no code makes no commit, and one that did commits only code on
+  `hub/maintenance`.
+- **Conventions:** agents read CLAUDE.md, SPEC.md and ARCHITECTURE.md
+  first and never add the records above to the hub's history.
+- Not yet: tests after each run, Merge into the hub, Restart hub (M4);
+  Report to Hub Maintenance (M5). Until M4, don't use the Git panel's
+  merge here: `main` is checked out in the running copy, so git refuses it.
 
 ## Pipeline *(added, v0.3 step 5)*
 

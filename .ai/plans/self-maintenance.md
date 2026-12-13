@@ -65,3 +65,6 @@ project page (task form, Make a plan, runs, Git panel).
    (`git config extensions.worktreeConfig` + per-worktree `info/exclude`), so
    a merge brings only code. Check in M3 that the run snapshot commit still
    works when the brief file is ignored.
+   **Done in M3 (2026-12-13) as proposed** (`core.excludesFile` per worktree,
+   since `info/exclude` is shared by all worktrees). The snapshot commit
+   didn't work with nothing staged: runs now commit only when something is.

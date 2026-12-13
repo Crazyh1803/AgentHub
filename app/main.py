@@ -32,7 +32,8 @@ from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, same_origin
-from app import chat, claude_quota, crumbs, discover, events, fixretry, opener, scanner, uid_paths, watch, workbench
+from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_project, opener, scanner
+from app import uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -168,6 +169,13 @@ def _reread_usage() -> None:
     current_usage(force=True)
 
 
+def _prepare_standing(project_type: dict, folder: Path) -> None:
+    """Before a standing project is added: Hub Maintenance's folder is a
+    worktree of the hub's own repo (M3, app/hub_project.py)."""
+    if project_type["name"] == hub_project.TYPE:
+        hub_project.prepare(folder)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_folders(settings)
@@ -175,8 +183,8 @@ async def lifespan(app: FastAPI):
     with closing(connect(settings.db_path)) as conn:
         init_db(conn)
         fail_unfinished_runs(conn)
-        # Ideas and Sketchbook always exist (Dan, 2026-12-02).
-        for problem in ensure_standing(conn, settings.projects_root, load_types(TYPES_DIR)):
+        # Ideas, Sketchbook and Hub Maintenance always exist (Dan, 2026-12-02; M3).
+        for problem in ensure_standing(conn, settings.projects_root, load_types(TYPES_DIR), _prepare_standing):
             print(f"Agent Hub: could not create a standing project: {problem}", file=sys.stderr)
     instance.code_version()      # the checkout this hub started from
     health.update(check_health(adapters, CAPABILITIES_FILE))

@@ -1,0 +1,81 @@
+"""Hub Maintenance (M3, Dan 2026-12-11, .ai/plans/self-maintenance.md).
+
+The standing project of type `hub` (types/hub.yaml) is the hub's own code.
+Its folder is a git worktree of the hub repo on branch `hub/maintenance`,
+never the running copy, so an agent there can't break the hub in use.
+
+The hub's records of the project (project.yaml, runs/, notes/ ...) live in
+that worktree but must never enter the hub's history. They are ignored
+through the worktree's own exclude file: `extensions.worktreeConfig` lets
+the worktree set `core.excludesFile` to a file in its private git folder,
+so the hub's .gitignore and its other checkouts are unchanged.
+
+Deleting this file, types/hub.yaml and its call in main.py removes the
+project type.
+"""
+
+import subprocess
+from pathlib import Path
+
+from app.procs import NO_WINDOW
+from app.projects import ProjectError
+from app.settings import ROOT
+
+TYPE = "hub"
+BRANCH = "hub/maintenance"
+EXCLUDE_NAME = "hub-exclude"        # in the worktree's private git folder
+# The hub's records of the project: never hub code (projects.ALWAYS_FOLDERS,
+# create/import_project's files, state.FILE).
+HUB_FILES = ("/project.yaml", "/decisions.md", "/STATE.md", "/notes/", "/assets/", "/runs/")
+HUB_ROOT = ROOT                     # the hub's own repo (tests point this elsewhere)
+
+
+def prepare(folder: Path, root: Path | None = None) -> None:
+    """Make `folder` a worktree of the hub repo on BRANCH, with the hub's
+    files excluded, before it is added as a project. Idempotent: a folder
+    that is already that worktree only gets its excludes checked.
+    Raises ProjectError (the hub still starts)."""
+    root = HUB_ROOT if root is None else root
+    if _git(root, "rev-parse", "--is-inside-work-tree", check=False) != "true":
+        raise ProjectError(f"the hub's folder {root} is not a git repo, so it has no code to maintain here")
+    if folder.exists():
+        if not _is_worktree_of(folder, root):
+            raise ProjectError(f"{folder} exists and is not a worktree of the hub's repo: move it away")
+    else:
+        branch_exists = _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{BRANCH}", check=False)
+        args = ["worktree", "add", str(folder), BRANCH] if branch_exists else \
+               ["worktree", "add", "-b", BRANCH, str(folder), "HEAD"]
+        _git(root, *args)
+    exclude(folder)
+
+
+def exclude(folder: Path) -> None:
+    """Ignore HUB_FILES in this worktree only."""
+    _git(folder, "config", "extensions.worktreeConfig", "true")
+    private = Path(_git(folder, "rev-parse", "--absolute-git-dir"))
+    excludes = private / EXCLUDE_NAME
+    excludes.write_text("# The hub's records of Hub Maintenance (app/hub_project.py)\n"
+                        + "\n".join(HUB_FILES) + "\n", encoding="utf-8")
+    _git(folder, "config", "--worktree", "core.excludesFile", excludes.as_posix())
+
+
+def _is_worktree_of(folder: Path, root: Path) -> bool:
+    mine = _git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False)
+    hub = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False)
+    top = _git(folder, "rev-parse", "--show-toplevel", check=False)
+    return bool(mine) and mine == hub and bool(top) and Path(top).resolve() == folder.resolve()
+
+
+def _git(folder: Path, *args: str, check: bool = True) -> str:
+    try:
+        result = subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        if check:
+            raise ProjectError(f"git {args[0]} could not run: {exc}") from None
+        return ""
+    if result.returncode != 0:
+        if check:
+            raise ProjectError(f"git {args[0]} failed: {result.stderr.strip()}")
+        return ""
+    return result.stdout.strip()
