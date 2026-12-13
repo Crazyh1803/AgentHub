@@ -57,7 +57,8 @@ agent-hub/
     autoclose.py     # (added) stops the server when the last hub page is closed
     desktop.py       # (added) the hub in a pywebview window; checks the port first
     instance.py      # (added) who this hub is (/hub/instance) and stopping it (/hub/quit)
-    procs.py         # (added) NO_WINDOW: console programs start without a window
+    procs.py         # (added) NO_WINDOW: console programs start without a window;
+                     #   ProcessTree: a timeout stops the child and all it started
     router.py        # reads routing.yaml, picks the agent for a task
     limits.py        # (added, v0.4) agents resting after an "out of usage" reply; in memory
     state.py         # (added, v0.4) STATE.md: the template and the hub's Recent runs section
@@ -111,6 +112,7 @@ agent-hub/
       __init__.py    # finds every Tool subclass here; reads can_drive
       base.py        # the Tool interface + name=value parameter parsing
       openscad.py    # (v0.3 step 3) scad/*.scad -> stl/<name>.stl + .png
+      sculta.py      # (2026-12-10, SC2) sculta/*.sculta -> exact-size GLB/STL + preview PNG
       stl_preview.py # (v0.3 step 3) draws a PNG from an STL, no GPU; not a Tool
       creality_print.py # (v0.3 step 4) slicer: stl/*.stl -> gcode/<name>.gcode
       blender.py     # (v0.3 step 7) .blend -> scene info, preview PNG, GLB
@@ -400,6 +402,15 @@ class RunResult:
 - `run()` never raises for a missing CLI or a timeout: it returns exit code
   127 (not found) or 124 (timed out) with the reason in `stderr`. On a
   timeout the output and log the CLI wrote before it was stopped are kept.
+  A timeout stops the whole process tree, not just the CLI: on Windows the
+  child runs in a Job Object (`ProcessTree` in `app/procs.py`), elsewhere in
+  its own process group. The child starts suspended and runs only once it is
+  in the job; if Windows refuses the job it is ended and the run fails to
+  start (127). Grandchildren (npm, gradlew's java, an agent's
+  tools) would otherwise hold the output pipes open and keep the run busy
+  forever. The pipes are read until the deadline, then for a few seconds
+  more after the stop. A run that ends normally leaves what it started
+  running (a server it started on purpose, such as ollama).
 - The time limit is `run_timeout_minutes` in the agent's `capabilities.yaml`
   entry, default 30. The hub sets it on a copy of the adapter for each run
   (`run_timeout_s()` in `app/adapters/__init__.py`), so the interface stays
@@ -436,6 +447,12 @@ The brief is plain markdown, under a size budget set per agent:
    to do the checks that apply and say in its report which it did and which it
    couldn't. Agent tasks and agent plan steps get it; Qwen steps don't (they
    only write text). Left out when the type has no checklist.
+   *(added, SC4)* 4a. Tool guides, before the checklist: for each of the
+   project type's tools that the task names as a word (`sculta`,
+   `sculta/part.sculta`) and that has a guide (`Tool.guide()`), how to write
+   its input. `app.tools.tool_guides()` picks them; agent tasks and agent
+   plan steps get them, Qwen doesn't. Over budget, the largest guide is left
+   out last of all (after decisions), with a line saying so.
 5. Output rules: what to change, what not to touch, how to report back
 
 The agent can still explore, but it starts already knowing the project.
@@ -839,10 +856,13 @@ packager; `kind_of()` picks it and `kind=` can name it:
   Windows app of): the project's
   own `build:win` or `dist:win` script through `npm run`, else
   `node_modules/.bin/electron-builder --win --publish never`, else its `dist`
-  or `build` script. Needs `node_modules/` (`npm install`); the app
+  or `build` script (one that runs a packager first; the Build menu and the
+  build pick the same script). Needs `node_modules/` (`npm install`); the app
   (`*.exe`/`.msi`/`.appx`/`.zip`, or `*/*.exe` such as `win-unpacked/`) is
   looked for in `directories.output` (electron-builder.yml, or package.json's
-  `build`), default `dist/`.
+  `build`), default `dist/`. A script that runs `electron-forge make` is looked
+  for in Forge's `make/` folder (`config.forge.outDir` in package.json, default
+  `out/`), which must stay inside the project.
 - `flutter` (a Flutter app with `windows/`): `flutter build windows --release`;
   the app is `build/windows/<x64|arm64>/runner/Release/*.exe`.
 - `godot` (`project.godot` and a "Windows Desktop" preset in
@@ -1036,6 +1056,61 @@ taking the one-heavy-job lock. Their Blender halves live in
   (concept image → model3d → mesh_finish, then sprites) when those tools
   are there, and `planner.yaml` has rules for 3D models, directional
   sprites and placeholder models.
+
+### Exact-size parts with Sculta *(2026-12-10, SC2; plan `.ai/plans/sculta-tool.md`)*
+
+`app/tools/sculta.py` runs Sculta (npm `sculta-3d`, pinned 0.4.6; Node and
+a WASM engine with no imports, no GPU) on each `sculta/<name>.sculta`, or
+the one named by `file=`: `sculta eval --strict --out ... --render ...`.
+
+- **Launch:** the hub runs `node <package>/bin/sculta.mjs`, never npm's
+  `sculta.cmd` shim. Windows hands a `.cmd` file to cmd.exe, which would
+  read `&` or `^` in a project's file names as commands (review of PR 15).
+  The package is found from the `sculta` launcher on PATH (or the
+  `executable` in capabilities.yaml); missing Sculta or Node is exit 127
+  with the npm command to install it.
+
+- **Outputs:** `format=glb` (default) or `obj` to `assets/models/`, preview
+  in `assets/previews/` (where `blender_make` writes, so `mesh_finish` and
+  `sprites` take it next); `stl`, `3mf` or `step` to `stl/`, preview beside
+  it (the openscad layout the slicer reads). `unit=` and `scene=true` pass
+  through. STL has no unit and slicers read millimetres, so an STL run
+  whose scripts aren't all in mm (Sculta's result line lacks `unit=mm`;
+  its default is metres) fails; `3mf` and `step` carry their unit.
+- **Staged outputs (review round 3):** every run writes its meshes and
+  previews into a folder of its own (`.sculta-run-<random>/`, from
+  `tempfile.mkdtemp`) and moves them into place (`os.replace`) only when
+  every script succeeded and, for STL, all are in mm. A failed run saves
+  nothing, so the project's earlier files stay as they were and no
+  half-made or wrong-size file reaches the slicer or Blender. The log ends
+  with the paths saved.
+- **Overrides:** every other `name=value` (a number or `"text"`) replaces
+  the script's own top-level `name = <number>` line, or is added at the
+  top, like openscad's `-D`. Statements are found by `statements()`, which
+  splits at newlines and `;` outside brackets, strings and comments, so an
+  indented or `a; width = 40` assignment counts and a keyword argument on
+  its own line inside a call doesn't. A name the script computes (`width =
+  2 * depth`) or sets more than once is refused as bad input, since the
+  script's own statements would undo or split the override. A script that
+  isn't UTF-8 is bad input too. The edited copy goes in the run's own
+  folder (above); the project's script is never changed. A failure while
+  preparing a run (disk, permissions) is a failed run, exit 1.
+- **Failures:** a script error (exit 1) or a solid that isn't watertight
+  (exit 3, from `--strict`) fails the run with Sculta's own message. The log
+  keeps Sculta's one line per part (size, watertight, genus, volume).
+- No heavy-job lock: a run takes milliseconds and ~10 MB. Agents may drive
+  it over MCP (`can_drive`): unlike `blender_script` it can't run other code.
+- **Where it's offered (SC3):** the `game` and `3d-print` types list it.
+  When it's a worker, `planner_brief()` adds the exact-size recipe: an agent
+  step writes `sculta/<part>.sculta`, a `sculta` step builds it, then
+  `sprites` for a 2D game (never `mesh_finish`, whose remesh rounds exact
+  edges). It has no `planner.yaml` capability or keyword rule: those hand a
+  step straight to a tool, and `sculta` needs the agent's script first.
+- **Guide (SC4):** `Sculta.guide()` reads `SKILL.md` (the language, recipes
+  and pitfalls, ~13 KB) from the installed npm package, found next to the
+  `sculta` launcher, so it matches the installed version. It is GPL-3.0, so
+  the hub reads it in place and the repo never holds a copy. The packer adds
+  it to an agent's brief when the task names `sculta` (see Context packer).
 
 ### Speed/quality setting *(v0.4 step 6b)*
 
@@ -2356,9 +2431,30 @@ now pick another agent, and passes the confirmed agent to `_start_task()` /
 routing picks another. `/plan` keeps `type=` and `agent=` in its goal.
 Typed answers (Beeper shows no buttons, Dan 2026-12-08): "yes", "no" or a
 choice's number answer the question they reply to (`Chat._asked`, by
-message id), else the latest (`Chat._latest`), through the same `_press()`
-as its buttons, so they are single-use and expire alike. A reply to a run
-message is always a follow-up. The bot's `Project` carries the uid and path, and
+message id), else the latest open one (`Chat._open_latest()`), through the
+same `_press()` as its buttons, so they are single-use and expire alike. A
+reply to a run message is always a follow-up.
+
+**Plan buttons (PA6).** `approve_plan()` and `plan_step()` in `main.py` are
+the plan page's Approve and step buttons, moved out of their routes so
+`phone_hub()` calls the same code (never `htmx`, so a step that installs a
+tool still starts only from the page; only retry and skip). For an
+approval_waiting message, `notify.plan_offer()` reads the plan (a draft, or
+its first failed step) with `plans.fingerprint()`, a hash of the whole plan
+file; `Chat.offer()` keeps it as a pending `plan_action` and gives the
+buttons (and a link button, Open) and hint; `Chat.bind()` ties the sent
+message to it. Approve / Retry / Skip run once, and only if the fingerprint
+is unchanged: `approve_plan()` / `plan_step()` take it as `expect` and
+`plans.start_unchanged()` checks it again under the plan lock as the plan
+is written as started, so a web edit in between is never overwritten.
+"approve" is a plan word only and "yes" a task word only. With two plan
+messages open, a typed answer must be a reply to one. The other way round,
+the plan page's Save (and Give to agent on a draft) writes only if the
+saved plan still has the fingerprint it was read with
+(`plans.write_draft_unchanged()`), so an approval that landed meanwhile is
+never overwritten. An offer's token is made when its message is sent, and
+dropped if the send fails. A plan message becomes the latest question only when no other
+is open. `plan_settled` now carries the plan's `folder`. The bot's `Project` carries the uid and path, and
 `phone_hub()` refuses one whose id now names another project. A reply is a
 follow-up only if the run's title still matches the message. `Bot` passes
 only Dan's private chat to it, and a button counts only when both its
@@ -2366,6 +2462,20 @@ message's chat and its presser are Dan.
 
 Deleting `app/phone/`, the phone section of `main.py` (`phone_hub()`, its
 import) and the lifespan line removes the bot.
+
+**Keep awake (PA7).** `app/keep_awake.py`, started from the lifespan with
+`settings.keep_awake` (`phone.keep_awake`: `plugged_in`, the default, or
+`off`; YAML's bare `off` reads as false and counts as off). One watcher
+thread asks Windows not to sleep
+(`SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`) while
+`main._hub_working()` (a run in progress, or a plan or pipeline running) and
+`GetSystemPowerStatus().ACLineStatus == 1`, and lets go otherwise. Windows
+ties the request to the calling thread, so the watcher makes every call. It
+checks every 15 s, at once on `run_started` / `run_finished` /
+`plan_settled`, and again 2 s after (a plan or pipeline lets go of its
+project just after its last event); a failed check lets go, and a call
+Windows refuses (returns 0) is logged and tried again at the next check. Not Windows: `NoPower`, nothing happens. It is not part of
+`app/phone/`: deleting the module and its lifespan line removes it.
 
 ## Themes
 

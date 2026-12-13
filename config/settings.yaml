@@ -6,6 +6,11 @@ default_theme: hackers                # a file name in themes/, without .css
 close_with_browser: true            # stop the server when the last hub page is closed
 hub_url: ""                         # the hub's address from your phone (Tailscale), for links in phone messages
 
+# Phone access (PA7): keep the laptop awake while the hub works.
+phone:
+  keep_awake: plugged_in            # plugged_in: no sleep while a run, plan or pipeline is going
+                                    # and the charger is in; on battery it sleeps as usual. off: never
+
 # One heavy local job (Qwen, ComfyUI, Blender) at a time, shared with
 # agent-kit's ak-* scripts. Read at each run; no restart needed.
 heavy_jobs:

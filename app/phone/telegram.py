@@ -35,8 +35,11 @@ PERMANENT = (401, 403, 404)      # a wrong or revoked token: retrying won't help
 
 
 def keyboard(buttons: list[list[tuple[str, str]]]) -> dict:
-    return {"inline_keyboard": [[{"text": label, "callback_data": data} for label, data in row]
-                                for row in buttons]}
+    """Rows of (label, data) buttons; data that is a link opens it instead."""
+    def button(label: str, data: str) -> dict:
+        key = "url" if data.startswith(("https://", "http://")) else "callback_data"
+        return {"text": label, key: data}
+    return {"inline_keyboard": [[button(label, data) for label, data in row] for row in buttons]}
 
 
 class TelegramError(Exception):

@@ -139,13 +139,13 @@ Tests: the command parser (name matching, overrides, multi-line); Start calls
 the PA1 function and Cancel does nothing; a replayed Start starts nothing; a
 vanished project gives a reply, not a crash.
 
-**PA6. Buttons on plan steps.** A "waiting for approval" message gets Approve
+**PA6. Buttons on plan steps. Done 2026-12-08** (`approve_plan()`, `plan_step()`, `notify.plan_offer()`, `Chat.offer()`; `tests/test_phone_plans.py`; also typed approve / retry / skip for Beeper). A "waiting for approval" message gets Approve
 / Run / Skip / Open. Pressing one calls the same code as the plan page's
 buttons. A button on a stale message (the plan changed since) answers "plan
 changed, open it" and does nothing.
 Tests: each button with a fake plan, and the stale-message case.
 
-**PA7. Keep-awake while plugged in (Dan, 2026-12-08).** While a run is
+**PA7. Keep-awake while plugged in (Dan, 2026-12-08). Done 2026-12-08** (`app/keep_awake.py`; `tests/test_keep_awake.py`). While a run is
 active or a plan is running *and* the laptop is on AC power
 (`GetSystemPowerStatus().ACLineStatus == 1`), ask Windows not to sleep
 (`SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`). Release it
@@ -157,7 +157,7 @@ Tests (Windows calls mocked): on while busy and plugged in; off while busy on
 battery; released when the charger is unplugged mid-run; released when
 idle.
 
-**PA8. Real check.** Away from the laptop, on mobile data: get a "run
+**PA8. Real check. Done by Dan.** Away from the laptop, on mobile data: get a "run
 finished" message, open its link, start a task with `/new`, approve a plan step
 with a button, and confirm a message from another chat does nothing. Record it
 in BUILD_PLAN.md like GH6.

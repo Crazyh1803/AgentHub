@@ -108,6 +108,11 @@ class Tool:
         """True if the program is found and its check (--version) passes."""
         return check_command(self.executable, self.check_args, self.check_timeout_s)
 
+    def guide(self) -> str | None:
+        """How an agent writes this tool's input files, for a brief whose task
+        names the tool (app.tools.tool_guides). None: the tool has no guide."""
+        return None
+
     def run(self, text: str, workdir: Path) -> RunResult:
         """Read the parameters from text, run each command, wait."""
         started = datetime.now(timezone.utc)
@@ -117,6 +122,10 @@ class Tool:
             result = make_result(self.name, started, EXIT_BAD_INPUT, "", str(exc))
             result.command = f"{self.executable} (not run: bad input)"
             return result
+        return self.run_commands(commands, workdir, started)
+
+    def run_commands(self, commands: list[list[str]], workdir: Path, started: datetime) -> RunResult:
+        """Run the argument lists in order, stopping at the first that fails."""
         lines = [_joined(self.executable, args) for args in commands]
         several = len(commands) > 1
         out, err, exit_code = [], [], 0

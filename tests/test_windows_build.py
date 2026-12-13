@@ -274,3 +274,57 @@ def test_a_tauri_build_win_script_for_a_target_triple_is_found(tmp_path, runner,
     result = WindowsBuild().run("", tmp_path)
     assert runner.call_args.args[2] == ["run", "build:win"]
     assert "x86_64-pc-windows-msvc/release/bundle/msi/App_1.0_x64.msi" in result.stdout
+
+
+def test_the_packaging_script_that_shows_the_button_is_the_one_run(tmp_path, runner, monkeypatch):
+    monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
+    _electron(tmp_path, scripts={"dist": "vite build", "build": "electron-builder --win"}, builder=False)
+    assert kind_of(tmp_path) == "electron"
+    WindowsBuild().run("", tmp_path)
+    assert runner.call_args.args[2] == ["run", "build"]
+
+
+def test_an_electron_forge_build_is_found_in_out_make(tmp_path, runner, monkeypatch):
+    monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
+    _electron(tmp_path, scripts={"make": "x", "dist": "electron-forge make"}, builder=False)
+    squirrel = tmp_path / "out" / "make" / "squirrel.windows" / "x64"
+
+    def made(*args, **kwargs):
+        squirrel.mkdir(parents=True)
+        (squirrel / "App-1.0 Setup.exe").write_bytes(b"MZ")
+        return runner.return_value
+    runner.side_effect = made
+    result = WindowsBuild().run("", tmp_path)
+    assert result.exit_code == 0
+    assert "Made out/make/squirrel.windows/x64/App-1.0 Setup.exe" in result.stdout
+
+
+def test_forge_as_a_step_before_electron_builder_looks_in_dist(tmp_path, runner, monkeypatch):
+    monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
+    _electron(tmp_path, scripts={"dist": "electron-forge package && electron-builder --win"}, builder=False)
+    (tmp_path / "dist").mkdir()
+
+    def made(*args, **kwargs):
+        (tmp_path / "dist" / "App Setup.exe").write_bytes(b"MZ")
+        return runner.return_value
+    runner.side_effect = made
+    assert WindowsBuild().run("", tmp_path).exit_code == 0
+
+
+def test_a_forge_out_dir_from_package_json_is_used_and_kept_inside(tmp_path, runner, monkeypatch):
+    monkeypatch.setattr(windows_build.shutil, "which", lambda name: f"C:/node/{name}.cmd")
+    _electron(tmp_path, scripts={"dist": "electron-forge make"}, builder=False)
+    package = json.loads((tmp_path / "package.json").read_text(encoding="utf-8"))
+    package["config"] = {"forge": {"outDir": "release"}}
+    (tmp_path / "package.json").write_text(json.dumps(package), encoding="utf-8")
+    wix = tmp_path / "release" / "make" / "wix" / "x64"
+
+    def made(*args, **kwargs):
+        wix.mkdir(parents=True)
+        (wix / "App.msi").write_bytes(b"x")
+        return runner.return_value
+    runner.side_effect = made
+    assert "Made release/make/wix/x64/App.msi" in WindowsBuild().run("", tmp_path).stdout
+    package["config"] = {"forge": {"outDir": "../elsewhere"}}
+    (tmp_path / "package.json").write_text(json.dumps(package), encoding="utf-8")
+    assert "outside the project" in WindowsBuild().problem(tmp_path)
