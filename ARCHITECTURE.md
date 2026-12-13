@@ -1410,7 +1410,8 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   folder is a linked worktree of the hub's repo on `hub/maintenance`, never
   the running checkout or another branch, else refuse), then the excludes.
   A write failure there is a problem too, never a crash at startup. A hub that
-  isn't a git repo, or a foreign folder of that name, is a printed problem
+  isn't a git repo (or sits inside another repo), or a foreign folder of
+  that name, is a printed problem
   and the hub starts without the project. The type has `worktree: hub`: called
   without `prepare`, `ensure_standing()` skips it, so it is never made as
   a plain folder.
@@ -1419,8 +1420,10 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   worktree only: `extensions.worktreeConfig` on the repo, and
   `core.excludesFile` (per worktree) pointing at `hub-exclude` in the
   worktree's private git folder. That setting replaces the user's global
-  excludes in this worktree, so their rules (an ignored `.env`) are copied
-  into `hub-exclude` when it is written. The hub's .gitignore and its other
+  excludes in this worktree, so the rules it would inherit (the repo's own
+  `core.excludesFile`, else the global one, else git's default; an ignored
+  `.env`) are copied into `hub-exclude` first, and the hub's rules last, so
+  a copied `!` rule can't take them back. The hub's .gitignore and its other
   checkouts are unchanged. So `import_project()` commits only files the
   repo doesn't ignore (`_not_ignored()`; none here), and `execute_run()`
   commits only when something is staged (`runs._commit()`): a run that
@@ -1434,6 +1437,10 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
 - Not yet: tests after each run, Merge into the hub, Restart hub (M4);
   Report to Hub Maintenance (M5). Until M4, don't use the Git panel's
   merge here: `main` is checked out in the running copy, so git refuses it.
+  Not checked yet: the folder's branch after startup (the Git panel can
+  switch it), and a `!` rule an agent adds to the hub's .gitignore (it
+  beats the excludes file); M4's tests-and-merge step is where Dan sees
+  every change before it reaches the hub.
 
 ## Pipeline *(added, v0.3 step 5)*
 

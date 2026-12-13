@@ -172,3 +172,27 @@ def test_the_forms_never_make_a_standing_project(client, settings, route, field)
     with closing(connect(settings.db_path)) as conn:
         assert get_project(conn, 1) is None
     assert not (settings.projects_root / "Sneaky").exists()
+
+
+def test_a_hub_unpacked_inside_another_repo_is_not_its_repo(tmp_path, git_identity):
+    outer = tmp_path / "outer"
+    (outer / "AgentHub").mkdir(parents=True)
+    git(outer, "init", "-b", "main")
+    (outer / "x.txt").write_text("x", encoding="utf-8")
+    git(outer, "add", "-A")
+    git(outer, "commit", "-m", "someone else's repo")
+    with pytest.raises(ProjectError, match="not a git repo"):
+        hub_project.prepare(tmp_path / "Hub Maintenance", outer / "AgentHub")
+
+
+def test_the_repos_own_excludes_file_is_kept_and_a_copied_negation_never_wins(hub_repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "empty.gitconfig"))
+    local = tmp_path / "local-ignore"
+    local.write_text(".env\n!runs/\n", encoding="utf-8")
+    git(hub_repo, "config", "core.excludesFile", local.as_posix())
+    folder = tmp_path / "Hub Maintenance"
+    hub_project.prepare(folder, hub_repo)
+    (folder / ".env").write_text("SECRET=1", encoding="utf-8")
+    (folder / "runs").mkdir()
+    (folder / "runs" / "1.md").write_text("x", encoding="utf-8")
+    assert git(folder, "check-ignore", ".env", "runs/1.md") == ".env\nruns/1.md"

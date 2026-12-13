@@ -37,7 +37,8 @@ def prepare(folder: Path, root: Path | None = None) -> None:
     that is already that worktree only gets its excludes checked.
     Raises ProjectError (the hub still starts)."""
     root = HUB_ROOT if root is None else root
-    if _git(root, "rev-parse", "--is-inside-work-tree", check=False) != "true":
+    top = _git(root, "rev-parse", "--show-toplevel", check=False)
+    if not top or Path(top).resolve() != root.resolve():       # not a repo, or inside another one
         raise ProjectError(f"the hub's folder {root} is not a git repo, so it has no code to maintain here")
     if folder.exists():
         if not _is_worktree_of(folder, root):
@@ -52,24 +53,28 @@ def prepare(folder: Path, root: Path | None = None) -> None:
 
 def exclude(folder: Path) -> None:
     """Ignore HUB_FILES in this worktree only. `core.excludesFile` replaces
-    the user's global excludes here, so their rules (an ignored .env, say)
+    the excludes file it would inherit (the repo's own setting, the user's
+    global one, or git's default), so those rules (an ignored .env, say)
     are copied in first, as they are now."""
     _git(folder, "config", "extensions.worktreeConfig", "true")
     private = Path(_git(folder, "rev-parse", "--absolute-git-dir"))
     excludes = private / EXCLUDE_NAME
     try:
-        kept = _global_excludes(folder, excludes)
-        excludes.write_text("# The hub's records of Hub Maintenance (app/hub_project.py)\n"
-                            + "\n".join(HUB_FILES) + "\n" + kept, encoding="utf-8")
+        kept = _inherited_excludes(folder, excludes)
+        # The hub's rules last: a copied "!" rule never takes them back.
+        excludes.write_text(kept + "# The hub's records of Hub Maintenance (app/hub_project.py)\n"
+                            + "\n".join(HUB_FILES) + "\n", encoding="utf-8")
     except OSError as exc:
         raise ProjectError(f"the excludes file {excludes} could not be written: {exc}") from None
     _git(folder, "config", "--worktree", "core.excludesFile", excludes.as_posix())
 
 
-def _global_excludes(folder: Path, ours: Path) -> str:
-    """The user's own global exclude rules (git's default file if none is
-    set), to keep in ours; "" if there are none."""
-    named = _git(folder, "config", "--global", "--path", "--get", "core.excludesFile", check=False)
+def _inherited_excludes(folder: Path, ours: Path) -> str:
+    """The rules of the excludes file this worktree would use without ours:
+    the repo's own `core.excludesFile`, else the user's global one, else
+    git's default file. "" if there are none."""
+    named = (_git(folder, "config", "--local", "--path", "--get", "core.excludesFile", check=False)
+             or _git(folder, "config", "--global", "--path", "--get", "core.excludesFile", check=False))
     if named:
         path = Path(named).expanduser()
     else:
