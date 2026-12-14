@@ -307,3 +307,16 @@ def test_a_merge_leaves_a_clean_checkout_on_the_branch(hub_client, settings, hub
     assert git(hub_repo, "status", "--porcelain") == ""
     assert (hub_repo / "src" / "hello.txt").is_file()
     assert "merge hub/maintenance into main" in git(hub_repo, "reflog", "-1", "main")
+
+
+def test_the_panel_says_tests_are_running_and_reloads_itself_meanwhile(hub_client, settings, hub_repo):
+    from app import hub_tests
+    commit = agent_commit(settings)
+    assert "delay:15s" not in panel(hub_client, settings)
+    assert hub_tests.reserve(commit)
+    try:
+        page = panel(hub_client, settings)
+        assert f"Hub tests running</strong> on <code>{commit[:7]}" in page and "load delay:15s" in page
+    finally:
+        hub_tests.release()
+    assert "Hub tests running" not in panel(hub_client, settings)

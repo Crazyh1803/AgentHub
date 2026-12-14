@@ -79,7 +79,7 @@
       <button type="submit">Run the hub's tests</button>
       <span class="muted">Runs the hub's whole test suite on Hub Maintenance's branch as it is now, with your own permissions: read the changes first. About 20 minutes.</span>
     </form>
-    <p id="hub-tests-result" role="status"></p>
+    <div id="hub-tests-result" role="status" hx-get="/runs/{{ run.id }}/hub-tests" hx-trigger="load" hx-swap="innerHTML"></div>
     {% endif %}
     {% if answered_by %}
     <p class="muted">You answered in <a href="/runs/{{ answered_by }}">run #{{ answered_by }}</a>.</p>

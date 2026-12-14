@@ -1466,6 +1466,15 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   work for keep-awake (`_hub_working()`). Checkouts left by a hub that
   stopped mid-suite anyway are removed at startup (`_check_hub_projects()`
   -> `hub_tests.clean_up()`) and before each suite.
+  *Shown while it runs (Dan, 2026-12-14):* `reserve(commit)` remembers
+  the commit and the start time until `release()`; `hub_tests.running()`
+  returns them. The run page loads `GET /runs/{id}/hub-tests`
+  (`_hub_tests_status.html`): "Hub tests running on abc1234 since 07:28",
+  reloading itself every 15 s, then the result for hub/maintenance's
+  current commit, its failing tests (`hub_tests.failures()`, from pytest's
+  short summary) and the next step. The Merge panel shows the same running
+  line and the failing tests, and reloads itself while a suite runs. The
+  button's reply is that same fragment.
 - **Merge into the hub** *(M4b, app/hub_merge.py)*: a panel on Hub
   Maintenance's page (`_hub_merge.html`, loaded from `GET
   /projects/{id}/hub-merge`) shows hub/maintenance's commit, the branch
