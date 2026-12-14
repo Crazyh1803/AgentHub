@@ -16,6 +16,7 @@ Read `SPEC.md` before starting any task. `ARCHITECTURE.md` is the source of trut
 - No hardcoded paths, accounts or keys. Everything goes in `config/`.
 - Every module must be deletable without breaking the core.
 - Themes are CSS-variable files only. UI code uses the variables, never raw colours.
+  - Optional colour reference: `config/palettes/wada.yaml` (local only, git-ignored, may be missing) holds 348 numbered colour combinations. Consult it when asked, or when you want ideas for a palette. It is one input, not the rule: choose colours by the theme's purpose, readability and WCAG contrast first, and say which combination number you drew from, if any.
 - Keep files small and readable. Prefer boring code over clever code.
 - Write a short test for each piece of core logic (packer, router, project creation).
 - Update `ARCHITECTURE.md` in the same change as any structural change.

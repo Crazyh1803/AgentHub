@@ -147,6 +147,7 @@ agent-hub/
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
     reports.yaml     # (added, R1) style: detailed|summary, ask_first: off|when_unclear
+    palettes/wada.yaml # (added 2026-12-14, local only, git-ignored) optional colour-combination reference for theme work; no code reads it
     workbench.yaml   # (added, W1 2026-12-08) how many projects the Workbench holds (cap); W3: check-in intervals offered; W5: scan_roots
     access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
     recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params

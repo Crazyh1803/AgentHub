@@ -11,3 +11,6 @@ config/telegram.local.yaml
 .ai/reviews/
 .ai/delegations/
 .ai/last-test.log
+
+# Wada colour combinations: transcribed from a copyrighted book, local reference only
+config/palettes/wada.yaml
