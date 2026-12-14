@@ -2162,7 +2162,8 @@ bypassPermissions`, Codex `--sandbox danger-full-access`, and agy loses
 `--sandbox` (`access.full_access()`). The run can then do anything Dan can
 on the laptop. It applies only when the entry's `project_folder` is the
 project's own folder (names can be reused). Off unless set; folders and
-commands still apply with it.
+commands still apply with it. Automatic Fix and retry runs get it too: Dan
+chose that knowingly (2026-12-14), though they read tool logs.
 
 Folders that don't exist are skipped. Read at each run. No entry, no file:
 runs are as before. A project's own `.claude/settings.json` still applies
