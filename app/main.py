@@ -3446,7 +3446,7 @@ def _hub_tests_status(run_id: int, project) -> HTMLResponse:
     except (OSError, subprocess.SubprocessError):
         pass
     if context["commit"]:
-        context["result"] = hub_tests.result_for(_hub_test_results(), context["commit"])
+        context["result"] = hub_tests.tested(_hub_test_results(), Path(project["path"]), context["commit"])
         context["failures"] = hub_tests.failures(context["result"])
     return HTMLResponse(templates.get_template("_hub_tests_status.html").render(context))
 
@@ -3472,8 +3472,28 @@ def hub_merge_bring_in(request: Request, project_id: int, target: str = Form("")
     return _hub_merge_action(request, project_id, "bring_in", ("", target, tip))
 
 
+@app.post("/projects/{project_id}/hub-merge/test", response_class=HTMLResponse)
+def hub_merge_test(request: Request, background: BackgroundTasks, project_id: int) -> HTMLResponse:
+    """Test the changes, from the update panel: the same suite as the run
+    page's button, noted on Hub Maintenance's latest finished run."""
+    if not _htmx(request):
+        raise HTTPException(status_code=403, detail="Use the panel's buttons.")
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        latest = conn.execute("SELECT runs.id FROM runs JOIN tasks ON tasks.id = runs.task_id "
+                              "WHERE tasks.project_id = ? AND runs.finished_at IS NOT NULL "
+                              "ORDER BY runs.id DESC LIMIT 1", (project["id"],)).fetchone()
+    problem = "Hub Maintenance has no finished run yet." if latest is None else None
+    if latest is not None:
+        with _admission:
+            answer = _reserve_hub_tests(background, latest[0], project["uid"])
+        if hub_tests.running() is None:
+            problem = answer.body.decode("utf-8", "replace")
+    return _hub_merge_action(request, project_id, None, problem=problem)
+
+
 def _hub_merge_action(request: Request, project_id: int, action: str | None,
-                      confirmed: tuple[str, str, str] = ("", "", "")) -> HTMLResponse:
+                      confirmed: tuple[str, str, str] = ("", "", ""), problem: str | None = None) -> HTMLResponse:
     """Draw Hub Maintenance's Merge into the hub panel, after `action` if any.
     Merging changes the running hub's own files, so it waits until nothing
     runs anywhere, and holds the admission lock so nothing starts meanwhile.
@@ -3481,7 +3501,7 @@ def _hub_merge_action(request: Request, project_id: int, action: str | None,
     project alone. Actions come only from the panel's htmx buttons."""
     if action is not None and not _htmx(request):
         raise HTTPException(status_code=403, detail="Use the panel's buttons.")
-    context = {"error": None, "notice": None, "merge": None, "running": None}
+    context = {"error": problem, "notice": None, "merge": None, "running": None, "merged": False}
     with _admission, closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         if project["type"] != hub_project.TYPE:
@@ -3498,6 +3518,7 @@ def _hub_merge_action(request: Request, project_id: int, action: str | None,
             else:
                 try:
                     context["notice"] = hub_merge.merge(hub_project.HUB_ROOT, _hub_test_results(), *confirmed)
+                    context["merged"] = True          # the panel restarts the hub next
                 except ProjectError as exc:
                     context["error"] = str(exc)
         elif action == "bring_in":

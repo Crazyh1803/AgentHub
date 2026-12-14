@@ -1,20 +1,20 @@
 {# The run page's hub tests line (Hub Maintenance). Reloads itself while a suite runs. #}
 {% if running %}
 <div hx-get="/runs/{{ run_id }}/hub-tests" hx-trigger="load delay:15s" hx-target="#hub-tests-result" hx-swap="innerHTML">
-  <p><strong>Hub tests running</strong> on <code>{{ running.commit[:7] }}</code> since {{ running.since }}
+  <p><strong>Testing the changes</strong> (started {{ running.since }}, code <code>{{ running.commit[:7] }}</code>)
     <span class="muted">· about 20 minutes. This updates by itself; you can leave the page.</span></p>
 </div>
 {% elif result %}
   {% if result.passed %}
-  <p><strong>Hub tests passed</strong> on <code>{{ result.commit[:7] }}</code>: {{ result.summary }}
-    <span class="muted">· next: <a href="/projects/{{ project.uid }}#hub-merge">Merge into the hub</a> on Hub Maintenance's page.</span></p>
+  <p><strong>Tests passed</strong> ({{ result.summary }}).
+    Next: <a href="/projects/{{ project.uid }}#hub-merge">Update the hub</a> on Hub Maintenance's page.</p>
   {% else %}
-  <p class="error"><strong>Hub tests failed</strong> on <code>{{ result.commit[:7] }}</code>: {{ result.summary }}</p>
+  <p class="error"><strong>The tests failed</strong> ({{ result.summary }}).</p>
   {% if failures %}<ul>{% for name in failures %}<li><code>{{ name }}</code></li>{% endfor %}</ul>{% endif %}
-  <p class="muted">Fix these on hub/maintenance (a task here), then press Run the hub's tests again.</p>
+  <p class="muted">Ask Hub Maintenance to fix these (a new task), then press Test the changes again.</p>
   {% endif %}
 {% elif commit %}
-  <p class="muted">hub/maintenance (<code>{{ commit[:7] }}</code>) isn't tested yet.</p>
+  <p class="muted">These changes aren't tested yet.</p>
 {% else %}
   <p class="muted">Couldn't read Hub Maintenance's branch, so there is no test result to show.</p>
 {% endif %}

@@ -230,10 +230,10 @@ def test_the_button_tests_the_branch_as_it_is_and_notes_the_result(hub_client, s
     with closing(connect(settings.db_path)) as conn:
         run = run_in(conn, settings, FakeAgent())
     page = hub_client.get(f"/runs/{run['id']}").text
-    assert "Run the hub's tests" in page
+    assert "Test the changes" in page
     commit = head(hub_folder(settings))
     answer = press(hub_client, run["id"], hub_uid(settings))
-    assert f"Hub tests running</strong> on <code>{commit[:7]}" in answer
+    assert "Testing the changes</strong>" in answer and f"<code>{commit[:7]}" in answer
     assert seen == [(hub_folder(settings), commit, settings.db_path.parent / "hub-tests")]
     with closing(connect(settings.db_path)) as conn:
         assert f"Hub tests passed on {commit[:7]}: 3 passed" in get_run(conn, run["id"])["stderr"]
@@ -261,7 +261,7 @@ def test_other_projects_have_no_hub_tests_button(client, settings, monkeypatch):
         project = conn.execute("SELECT id, uid FROM projects WHERE name = 'Tool'").fetchone()
         run_id = start_run(conn, create_task(conn, project["id"], "T", "", "code", "auto"), "fake")
         execute_run(settings.db_path, run_id, FakeAgent(), "brief", settings.projects_root / "Tool")
-    assert "Run the hub's tests" not in client.get(f"/runs/{run_id}").text
+    assert "Test the changes" not in client.get(f"/runs/{run_id}").text
     assert "Only Hub Maintenance" in press(client, run_id, project["uid"])
 
 
@@ -312,11 +312,11 @@ def test_the_run_page_shows_the_running_suite_and_then_its_result(hub_client, se
     commit = head(hub_folder(settings))
     status = f"/runs/{run['id']}/hub-tests"
     assert f'hx-get="{status}"' in hub_client.get(f"/runs/{run['id']}").text
-    assert "isn't tested yet" in hub_client.get(status).text
+    assert "aren't tested yet" in hub_client.get(status).text
     assert hub_tests.reserve(commit)
     try:
         page = hub_client.get(status).text
-        assert f"Hub tests running</strong> on <code>{commit[:7]}" in page
+        assert "Testing the changes</strong>" in page and f"<code>{commit[:7]}" in page
         assert 'hx-trigger="load delay:15s"' in page
     finally:
         hub_tests.release()
@@ -326,7 +326,7 @@ def test_the_run_page_shows_the_running_suite_and_then_its_result(hub_client, se
         "commit": commit, "passed": False, "summary": "1 failed, 5 passed",
         "tail": "FAILED tests/test_a.py::test_b - boom\n1 failed, 5 passed"}), encoding="utf-8")
     page = hub_client.get(status).text
-    assert "Hub tests failed" in page and "tests/test_a.py::test_b" in page and "delay:15s" not in page
+    assert "The tests failed" in page and "tests/test_a.py::test_b" in page and "delay:15s" not in page
 
 
 def test_the_status_of_another_projects_run_is_empty(client, settings):

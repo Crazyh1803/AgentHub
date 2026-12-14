@@ -6,7 +6,9 @@ and only a commit whose tests passed (app/hub_tests.py). The merged code
 must be exactly the tested code: the running branch may have no commit
 hub/maintenance lacks, otherwise the merge would make a combination nobody
 tested. "Bring in <branch>" merges the running branch into hub/maintenance
-first; that new commit then needs its own test run.
+first; that new commit then needs its own test run, unless it changed no
+files. Commits on the running branch that add no files (the merge commit
+the last update left) don't count as missing.
 
 Nothing here merges or restarts on its own. Deleting this file, its routes
 and panel leaves Hub Maintenance as it was in M4a.
@@ -35,20 +37,32 @@ def state(root: Path, results: Path) -> dict:
     tip = _git(root, "rev-parse", "--verify", ref).strip()
     commits = _lines(_git(root, "log", f"--max-count={MOST_SHOWN}", "--format=%h %s", f"{ref}..{commit}"))
     behind = _lines(_git(root, "log", f"--max-count={MOST_SHOWN}", "--format=%h %s", f"{commit}..{ref}"))
-    tests = hub_tests.result_for(results, commit)
+    if behind and _adds_nothing(root, commit, tip):
+        behind = []           # e.g. the merge commit the last update left: no new files
+    tests = hub_tests.tested(results, root, commit)
     why_not = None
     if not commits:
-        why_not = f"Nothing to merge: {target} already has everything on hub/maintenance."
+        why_not = "Nothing to do: the hub already has every change from Hub Maintenance."
     elif behind:
-        why_not = (f"{target} has commits hub/maintenance doesn't. Bring in {target} first, "
-                   "then run the hub's tests on the result.")
+        why_not = ("The hub's own code has changed since these changes were made. Press "
+                   "Get the hub's latest code, then test again.")
     elif tests is None:
-        why_not = (f"hub/maintenance ({commit[:7]}) isn't tested yet: open its latest run and "
-                   "press Run the hub's tests.")
+        why_not = "These changes aren't tested yet. Press Test the changes first."
     elif not tests["passed"]:
-        why_not = f"The hub's tests failed on {commit[:7]}: {tests['summary']}"
+        why_not = f"The tests failed: {tests['summary']}"
     return {"target": target, "tip": tip, "commit": commit, "commits": commits, "behind": behind,
             "tests": tests, "why_not": why_not}
+
+
+def _adds_nothing(root: Path, commit: str, tip: str) -> bool:
+    """True when merging `tip` into `commit` leaves `commit`'s files exactly
+    as they are: the running branch has commits hub/maintenance lacks, but
+    no changes it lacks, so the tested files are still the whole story."""
+    done = _run(root, "merge-tree", "--write-tree", commit, tip)
+    lines = _lines(done.stdout)
+    if done.returncode != 0 or not lines:
+        return False
+    return lines[0].strip() == _git(root, "rev-parse", f"{commit}^{{tree}}").strip()
 
 
 def merge(root: Path, results: Path, commit: str, target: str, tip: str) -> str:
@@ -78,8 +92,8 @@ def merge(root: Path, results: Path, commit: str, target: str, tip: str) -> str:
     merged = _git(root, "commit-tree", f"{commit}^{{tree}}", "-p", tip, "-p", commit, "-m", message).strip()
     _apply(root, target, tip, merged)
     count = len(now["commits"])
-    return (f"Merged hub/maintenance ({commit[:7]}, {count} commit{'' if count == 1 else 's'}) into "
-            f"{target}. The running hub still uses the old code until it restarts.")
+    return (f"Put {count} change{'' if count == 1 else 's'} into the hub. "
+            "It restarts now to use them.")
 
 
 def _apply(root: Path, target: str, tip: str, merged: str) -> None:
@@ -163,8 +177,7 @@ def bring_in(folder: Path, root: Path, target: str, tip: str) -> str:
     except ProjectError as exc:
         failed = str(exc)
     if failed is None:
-        return (f"Brought {target} into hub/maintenance. Run the hub's tests on it (from its latest run) "
-                "before merging.")
+        return "Got the hub's latest code. Test the changes again before updating."
     if _merge_head(folder) == tip:          # this merge, not one someone else started
         try:
             aborted = _run(folder, "merge", "--abort").returncode == 0 and not _merging(folder)
