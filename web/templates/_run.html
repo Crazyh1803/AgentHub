@@ -76,8 +76,8 @@
     <form class="fix-retry" hx-post="/runs/{{ run.id }}/hub-tests" hx-target="#hub-tests-result" hx-swap="innerHTML"
       hx-disabled-elt="find button" hx-sync="this:drop">
       <input type="hidden" name="project" value="{{ run.project_uid }}">
-      <button type="submit">Run the hub's tests</button>
-      <span class="muted">Runs the hub's whole test suite on Hub Maintenance's branch as it is now, with your own permissions: read the changes first. About 20 minutes.</span>
+      <button type="submit">Test the changes</button>
+      <span class="muted">Runs all the hub's tests on Hub Maintenance's changes, with your own permissions, so read the changes first. About 20 minutes.</span>
     </form>
     <div id="hub-tests-result" role="status" hx-get="/runs/{{ run.id }}/hub-tests" hx-trigger="load" hx-swap="innerHTML"></div>
     {% endif %}

@@ -1,48 +1,67 @@
-{# M4b: Hub Maintenance's Merge into the hub. Every action swaps this section. #}
+{# Hub Maintenance's Update the hub panel (M4b/M4c): test, then update and restart. Every action swaps this section. #}
 <section id="hub-merge" class="panel"{% if testing and project %} hx-get="/projects/{{ project.uid }}/hub-merge" hx-trigger="load delay:15s" hx-swap="outerHTML"{% endif %}>
-  <h2>Merge into the hub</h2>
+  <h2>Update the hub</h2>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-  {% if notice %}<p aria-live="polite">{{ notice }}</p>{% endif %}
+  {% if notice %}<p aria-live="polite"><strong>{{ notice }}</strong></p>{% endif %}
+  {% if merged %}
+  <div id="restart-status" role="status" hx-post="/hub/restart" hx-vals='{"expect": {{ merged|tojson }}}' hx-trigger="load" hx-swap="innerHTML"></div>
+  <p class="muted">If the hub doesn't restart by itself:
+    <button type="button" class="quiet" hx-post="/hub/restart" hx-vals='{"expect": {{ merged|tojson }}}' hx-target="#restart-status" hx-swap="innerHTML"
+            hx-disabled-elt="this">Restart the hub</button></p>
+  {% endif %}
   {% if testing %}
-  <p aria-live="polite"><strong>Hub tests running</strong> on <code>{{ testing.commit[:7] }}</code> since {{ testing.since }}
-    <span class="muted">· about 20 minutes; this panel updates by itself.</span></p>
+  <p aria-live="polite"><strong>Testing the changes</strong> (started {{ testing.since }}, code <code>{{ testing.commit[:7] }}</code>)
+    <span class="muted">· about 20 minutes. This updates by itself; you can leave the page.</span></p>
   {% endif %}
-  {% if merge %}
-  <p>
-    <code>hub/maintenance</code> is at <code>{{ merge.commit[:7] }}</code>; the running hub is on
-    <strong><code>{{ merge.target }}</code></strong>.
-    {% if merge.tests %}
-    <span class="muted">· tests {{ "passed" if merge.tests.passed else "failed" }}: {{ merge.tests.summary }}</span>
-    {% else %}<span class="muted">· not tested yet</span>{% endif %}
-  </p>
-  {% if merge.commits %}
-  <p class="muted">To merge ({{ merge.commits|length }}{% if merge.commits|length >= 30 %}+{% endif %}):</p>
-  <ul>{% for line in merge.commits %}<li><code>{{ line }}</code></li>{% endfor %}</ul>
-  {% endif %}
-  {% if merge.failures %}<ul>{% for name in merge.failures %}<li><code>{{ name }}</code></li>{% endfor %}</ul>{% endif %}
-  {% if merge.why_not %}<p class="muted">{{ merge.why_not }}</p>{% endif %}
+  {% if merge and not merged %}
+  {% if not merge.commits and not merge.behind %}
+  <p>The hub already has every change from Hub Maintenance. Nothing to do.</p>
+  {% else %}
+  {% if merge.commits %}<p>{{ merge.commits|length }}{% if merge.commits|length >= 30 %}+{% endif %} change{{ "" if merge.commits|length == 1 else "s" }} waiting:</p>
+  <ul>{% for line in merge.commits %}<li><code>{{ line }}</code></li>{% endfor %}</ul>{% endif %}
+  {% if merge.behind %}
+  <p>The hub's own code has changed{% if merge.commits %} since these changes were made. Get it first, then test again{% else %}. Get it, so Hub Maintenance works on the latest code{% endif %}.</p>
   <div class="actions">
-    {% if not merge.why_not %}
+    <button type="button"
+            hx-post="/projects/{{ project.uid }}/hub-merge/bring-in" hx-vals='{"target": {{ merge.target|tojson }}, "tip": {{ merge.tip|tojson }}}'
+            hx-target="#hub-merge" hx-swap="outerHTML" hx-disabled-elt="this"
+            hx-confirm="Add the hub's latest code to Hub Maintenance's changes?">Get the hub's latest code</button>
+  </div>
+  {% elif merge.tests and merge.tests.passed %}
+  <p>Step 2 of 2. <strong>Tests passed</strong> <span class="muted">({{ merge.tests.summary }})</span></p>
+  <div class="actions">
     <button type="button"
             hx-post="/projects/{{ project.uid }}/hub-merge" hx-vals='{"commit": {{ merge.commit|tojson }}, "target": {{ merge.target|tojson }}, "tip": {{ merge.tip|tojson }}}'
             hx-target="#hub-merge" hx-swap="outerHTML" hx-disabled-elt="this"
-            hx-confirm="Merge hub/maintenance ({{ merge.commit[:7] }}) into {{ merge.target }} ({{ merge.tip[:7] }}), the branch the running hub uses? The hub keeps running the old code until it restarts.">Merge into the hub</button>
-    {% endif %}
-    {% if merge.behind %}
-    <button type="button" class="quiet"
-            hx-post="/projects/{{ project.uid }}/hub-merge/bring-in" hx-vals='{"target": {{ merge.target|tojson }}, "tip": {{ merge.tip|tojson }}}'
-            hx-target="#hub-merge" hx-swap="outerHTML" hx-disabled-elt="this"
-            hx-confirm="Merge {{ merge.target }} ({{ merge.tip[:7] }}) into hub/maintenance ({{ merge.behind|length }} commit(s))?">Bring in {{ merge.target }}</button>
-    {% endif %}
+            hx-confirm="Put these changes into the hub and restart it? It takes about a minute.">Update the hub</button>
+    <span class="muted">Puts the changes in and restarts the hub. The page reloads when it's back.</span>
+  </div>
+  {% else %}
+  {% if merge.tests %}
+  <p class="error"><strong>The tests failed</strong> ({{ merge.tests.summary }}).</p>
+  {% if merge.failures %}<ul>{% for name in merge.failures %}<li><code>{{ name }}</code></li>{% endfor %}</ul>{% endif %}
+  <p class="muted">Ask Hub Maintenance to fix these (a new task). Then test the new changes.</p>
+  {% else %}
+  <p>Step 1 of 2. These changes aren't tested yet.</p>
+  {% endif %}
+  {% if not testing and not merge.tests %}
+  <div class="actions">
+    <button type="button"
+            hx-post="/projects/{{ project.uid }}/hub-merge/test" hx-vals='{"commit": {{ merge.commit|tojson }}}'
+            hx-target="#hub-merge" hx-swap="outerHTML"
+            hx-disabled-elt="this">Test the changes</button>
+    <span class="muted">Runs all the hub's tests on these changes, with your own permissions, so read the changes first. About 20 minutes; you can leave the page.</span>
   </div>
   {% endif %}
-  {% if running and running.stale %}
+  {% endif %}
+  {% endif %}
+  {% endif %}
+  {% if running and running.stale and not merged %}
   <div id="hub-restart">
-    <p>The hub is running <code>{{ running.started or "older code" }}</code>; its branch is now at
-      <code>{{ running.now }}</code>. Restart it to use the new code.</p>
+    <p>The hub is still running its old code. Restart it to use the changes.</p>
     <button type="button"
             hx-post="/hub/restart" hx-target="#restart-status" hx-swap="innerHTML" hx-disabled-elt="this"
-            hx-confirm="Restart Agent Hub now? It stops and starts again with the code on its branch; this page reloads when it is back.">Restart hub</button>
+            hx-confirm="Restart Agent Hub now? This page reloads when it is back.">Restart the hub</button>
     <div id="restart-status" role="status"></div>
   </div>
   {% endif %}

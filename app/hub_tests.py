@@ -28,6 +28,7 @@ from app.procs import NO_WINDOW, TREE_FLAGS, ProcessTree, tree_options
 
 TIMEOUT_S = 60 * 60     # the whole suite took 19 minutes on the laptop (2026-12-13)
 TAIL_LINES = 60
+MOST_COMPARED = 30                  # tested() looks at the newest results only
 PREFIX = "agenthub-tests-"          # the throwaway checkouts' folders, in the temp folder
 _one_at_a_time = threading.Lock()
 _reserved = threading.Lock()          # reserve(): from the button's click to the noted result
@@ -64,6 +65,36 @@ def result_for(results: Path, commit: str) -> dict | None:
     except (OSError, ValueError):
         return None
     return result if _well_formed(result) and result["commit"] == commit else None
+
+
+def tested(results: Path, folder: Path, commit: str) -> dict | None:
+    """The result for `commit`, or a passing result for a tested commit with
+    exactly the same files. Bringing in a branch that adds nothing new makes
+    a new commit but no new code, and that shouldn't mean another 20 minutes
+    of tests. Another commit's failure doesn't count: it may have been a
+    one-off, and this commit can still be tested."""
+    found = result_for(results, commit)
+    if found is not None or not is_sha(commit):
+        return found
+    files = _files(folder, commit)
+    try:
+        newest = sorted(results.glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
+    except OSError:
+        return None
+    for path in newest[:MOST_COMPARED]:
+        other = result_for(results, path.stem)
+        if files and other is not None and other["passed"] is True and _files(folder, other["commit"]) == files:
+            return other
+    return None
+
+
+def _files(folder: Path, commit: str) -> str:
+    """The id of `commit`'s files (its tree), or "" when it can't be read."""
+    try:
+        done = _git(folder, "rev-parse", "-q", "--verify", f"{commit}^{{tree}}", check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def passed(results: Path, commit: str) -> bool:
