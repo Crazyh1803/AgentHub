@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ project.name }} · Agent Hub{% endblock %}
-{% block content %}
-{# The project page (v0.4 L4): a title bar, What next?, then tabs. #}
+{% block subheader %}
+{# The project page (v0.4 L4): a title bar in the persistent header, then What next? and tabs. #}
 <section class="panel title-bar">
   <h2>{{ project.name }} <span class="muted">{{ project.type }}{% if project.status != "active" %} · {{ project.status }}{% endif %}</span></h2>
   <div class="actions">
@@ -10,7 +10,8 @@
   </div>
   <p class="muted folder"><code>{{ project.path }}</code></p>
 </section>
-
+{% endblock %}
+{% block content %}
 {% if project.watch_only %}
 {% include "_watch_only.html" %}
 {% elif idea_threads is defined %}

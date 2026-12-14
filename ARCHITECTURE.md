@@ -186,7 +186,7 @@ agent-hub/
       run.html       # one run
       _run.html      # the run's details; reloads itself every 2 s while running
       _run_status.html # running / done / failed text
-      _usage.html    # (added, v0.2) usage strip under the header, with the gauge data
+      _usage.html    # (added, v0.2) usage strip in the header top row, with the gauge data
       _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
     gauges/          # (added, v0.2) gauge styles: gauges.js (loader), dial.js, terminal.js
     icons/           # logo.png (header), agent-hub.ico (graphic-only: /favicon.ico, desktop window/taskbar, shortcut), web/PWA PNG icons (favicon-32, apple-touch, home-screen)
@@ -210,6 +210,15 @@ agent-hub/
 `/themes`. The page links one theme file, chosen by `default_theme` in
 `config/settings.yaml`; swapping that link swaps the theme. The shared header
 links the full logo from `/static/icons/logo.png` to the home page.
+
+*(changed, 2026-12-14)* **Persistent header container.** `base.html` wraps
+the top header row (`<header class="row">`: Agent Hub logo, `#usage`,
+Parking lot menu button, and Settings link), the optional disk-low banner,
+and an optional `subheader` block (`.subheader`, omitted when empty) inside
+`.page-header` above `.layout`. `index.html` places `_squirrel.html` in
+`subheader` and `project.html` places `<section class="panel title-bar">`
+in `subheader`; `settings.html`, `plan.html` and `run.html` render without
+a subheader.
 
 *(added)* Theme switcher: the header has a select listing every file in
 `themes/`. Picking one swaps the stylesheet link in the page (no reload) and
