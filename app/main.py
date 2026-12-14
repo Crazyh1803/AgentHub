@@ -3419,11 +3419,36 @@ def _reserve_hub_tests(background: BackgroundTasks, run_id: int, project: str) -
         commit = hub_tests.head(folder)
     except (OSError, subprocess.SubprocessError) as exc:
         return HTMLResponse(escape(f"Couldn't read the branch: {exc}"))
-    if not hub_tests.reserve():
+    if not hub_tests.reserve(commit):
         return HTMLResponse("The hub's tests are already running; try again when they finish.")
     background.add_task(_hub_tests_job, run_id, folder, commit)
-    return HTMLResponse(escape(f"The hub's tests are running on {commit[:7]} (about 20 minutes). "
-                               "The result appears on this run."))
+    return _hub_tests_status(run_id, row)
+
+
+@app.get("/runs/{run_id}/hub-tests", response_class=HTMLResponse)
+def hub_tests_status(run_id: int) -> HTMLResponse:
+    """The run page's hub tests line: running since when, or the result for
+    hub/maintenance's commit now, its failing tests and what to do next. It
+    reloads itself every 15 seconds while a suite runs."""
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+        row = get_project(conn, run["project_id"]) if run is not None else None
+    if row is None or row["type"] != hub_project.TYPE:
+        return HTMLResponse("")
+    return _hub_tests_status(run_id, row)
+
+
+def _hub_tests_status(run_id: int, project) -> HTMLResponse:
+    context = {"run_id": run_id, "project": project, "running": hub_tests.running(),
+               "commit": None, "result": None, "failures": []}
+    try:
+        context["commit"] = hub_tests.head(Path(project["path"]))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if context["commit"]:
+        context["result"] = hub_tests.result_for(_hub_test_results(), context["commit"])
+        context["failures"] = hub_tests.failures(context["result"])
+    return HTMLResponse(templates.get_template("_hub_tests_status.html").render(context))
 
 
 @app.get("/projects/{project_id}/hub-merge", response_class=HTMLResponse)
@@ -3491,11 +3516,13 @@ def _hub_merge_action(request: Request, project_id: int, action: str | None,
     try:
         if why is None:
             context["merge"] = hub_merge.state(hub_project.HUB_ROOT, _hub_test_results())
+            context["merge"]["failures"] = hub_tests.failures(context["merge"]["tests"])
             context["running"] = _running_code()
         else:
             context["error"] = context["error"] or why
     except ProjectError as exc:
         context["error"] = context["error"] or str(exc)
+    context["testing"] = hub_tests.running()
     return templates.TemplateResponse(request, "_hub_merge.html", context)
 
 

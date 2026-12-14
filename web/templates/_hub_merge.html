@@ -1,8 +1,12 @@
 {# M4b: Hub Maintenance's Merge into the hub. Every action swaps this section. #}
-<section id="hub-merge" class="panel">
+<section id="hub-merge" class="panel"{% if testing and project %} hx-get="/projects/{{ project.uid }}/hub-merge" hx-trigger="load delay:15s" hx-swap="outerHTML"{% endif %}>
   <h2>Merge into the hub</h2>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {% if notice %}<p aria-live="polite">{{ notice }}</p>{% endif %}
+  {% if testing %}
+  <p aria-live="polite"><strong>Hub tests running</strong> on <code>{{ testing.commit[:7] }}</code> since {{ testing.since }}
+    <span class="muted">· about 20 minutes; this panel updates by itself.</span></p>
+  {% endif %}
   {% if merge %}
   <p>
     <code>hub/maintenance</code> is at <code>{{ merge.commit[:7] }}</code>; the running hub is on
@@ -15,6 +19,7 @@
   <p class="muted">To merge ({{ merge.commits|length }}{% if merge.commits|length >= 30 %}+{% endif %}):</p>
   <ul>{% for line in merge.commits %}<li><code>{{ line }}</code></li>{% endfor %}</ul>
   {% endif %}
+  {% if merge.failures %}<ul>{% for name in merge.failures %}<li><code>{{ name }}</code></li>{% endfor %}</ul>{% endif %}
   {% if merge.why_not %}<p class="muted">{{ merge.why_not }}</p>{% endif %}
   <div class="actions">
     {% if not merge.why_not %}

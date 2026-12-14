@@ -233,7 +233,7 @@ def test_the_button_tests_the_branch_as_it_is_and_notes_the_result(hub_client, s
     assert "Run the hub's tests" in page
     commit = head(hub_folder(settings))
     answer = press(hub_client, run["id"], hub_uid(settings))
-    assert f"running on {commit[:7]}" in answer
+    assert f"Hub tests running</strong> on <code>{commit[:7]}" in answer
     assert seen == [(hub_folder(settings), commit, settings.db_path.parent / "hub-tests")]
     with closing(connect(settings.db_path)) as conn:
         assert f"Hub tests passed on {commit[:7]}: 3 passed" in get_run(conn, run["id"])["stderr"]
@@ -284,3 +284,55 @@ def test_the_suite_doesnt_inherit_the_running_hubs_mode(monkeypatch):
     monkeypatch.setenv("PYTHONPATH", "elsewhere")
     env = hub_tests._env()
     assert "AGENT_HUB_DESKTOP" not in env and "PYTHONPATH" not in env
+
+
+def test_running_says_what_and_since_when_until_released():
+    assert hub_tests.running() is None
+    assert hub_tests.reserve("a" * 40)
+    try:
+        now = hub_tests.running()
+        assert now["commit"] == "a" * 40 and len(now["since"]) == 5
+    finally:
+        hub_tests.release()
+    assert hub_tests.running() is None
+
+
+def test_failures_are_read_from_pytests_short_summary():
+    tail = ("FAILED tests/test_instance.py::test_mode - AssertionError: ...\n"
+            "ERROR tests/test_x.py::test_y\n"
+            "FAILED tests/test_instance.py::test_mode - again\n"
+            "1 failed, 9 passed")
+    assert hub_tests.failures({"tail": tail}) == ["tests/test_instance.py::test_mode", "tests/test_x.py::test_y"]
+    assert hub_tests.failures(None) == [] and hub_tests.failures({"passed": True}) == []
+
+
+def test_the_run_page_shows_the_running_suite_and_then_its_result(hub_client, settings, monkeypatch):
+    with closing(connect(settings.db_path)) as conn:
+        run = run_in(conn, settings, FakeAgent())
+    commit = head(hub_folder(settings))
+    status = f"/runs/{run['id']}/hub-tests"
+    assert f'hx-get="{status}"' in hub_client.get(f"/runs/{run['id']}").text
+    assert "isn't tested yet" in hub_client.get(status).text
+    assert hub_tests.reserve(commit)
+    try:
+        page = hub_client.get(status).text
+        assert f"Hub tests running</strong> on <code>{commit[:7]}" in page
+        assert 'hx-trigger="load delay:15s"' in page
+    finally:
+        hub_tests.release()
+    results = settings.db_path.parent / "hub-tests"
+    results.mkdir(parents=True, exist_ok=True)
+    (results / f"{commit}.json").write_text(json.dumps({
+        "commit": commit, "passed": False, "summary": "1 failed, 5 passed",
+        "tail": "FAILED tests/test_a.py::test_b - boom\n1 failed, 5 passed"}), encoding="utf-8")
+    page = hub_client.get(status).text
+    assert "Hub tests failed" in page and "tests/test_a.py::test_b" in page and "delay:15s" not in page
+
+
+def test_the_status_of_another_projects_run_is_empty(client, settings):
+    with closing(connect(settings.db_path)) as conn:
+        create_project(conn, settings.projects_root, load_types(ROOT / "types")["utility"], "Tool")
+        project = conn.execute("SELECT id FROM projects WHERE name = 'Tool'").fetchone()
+        run_id = start_run(conn, create_task(conn, project["id"], "T", "", "code", "auto"), "fake")
+        execute_run(settings.db_path, run_id, FakeAgent(), "brief", settings.projects_root / "Tool")
+    assert client.get(f"/runs/{run_id}/hub-tests").text == ""

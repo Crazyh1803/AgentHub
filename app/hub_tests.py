@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from datetime import datetime
 from pathlib import Path
 
 from app.instance import DESKTOP_ENV
@@ -31,6 +32,8 @@ PREFIX = "agenthub-tests-"          # the throwaway checkouts' folders, in the t
 _one_at_a_time = threading.Lock()
 _reserved = threading.Lock()          # reserve(): from the button's click to the noted result
 _running: ProcessTree | None = None   # the suite's pytest, while one runs
+_current: dict | None = None          # {"commit", "since"} from reserve() to release(), for the pages
+_state = threading.Lock()             # _current and _reserved change together
 _stopping = threading.Event()         # the hub is closing: no suite starts, a running one ends
 
 
@@ -68,15 +71,41 @@ def passed(results: Path, commit: str) -> bool:
     return result is not None and result["passed"] is True
 
 
-def reserve() -> bool:
+def reserve(commit: str = "") -> bool:
     """Hold the hub's tests for a suite about to start (the button), so a
-    merge (M4b) sees them busy from the click on. False if already held."""
-    return _reserved.acquire(blocking=False)
+    merge (M4b) sees them busy from the click on. False if already held.
+    `commit` is what the pages say is being tested."""
+    global _current
+    with _state:
+        if not _reserved.acquire(blocking=False):
+            return False
+        _current = {"commit": commit, "since": datetime.now().strftime("%H:%M")}
+        return True
 
 
 def release() -> None:
-    if _reserved.locked():
-        _reserved.release()
+    global _current
+    with _state:
+        _current = None
+        if _reserved.locked():
+            _reserved.release()
+
+
+def running() -> dict | None:
+    """{"commit", "since" (local HH:MM)} while a suite the button started is
+    reserved or running, else None. What the run page and merge panel show."""
+    current = _current
+    return dict(current) if current is not None and busy() else None
+
+
+def failures(result: dict | None) -> list[str]:
+    """The failing tests' ids from a result's tail (pytest's short summary)."""
+    names = []
+    for line in str((result or {}).get("tail") or "").splitlines():
+        for word in ("FAILED ", "ERROR "):
+            if line.startswith(word):
+                names.append(line[len(word):].split(" - ", 1)[0].strip())
+    return list(dict.fromkeys(n for n in names if n))
 
 
 def busy() -> bool:
