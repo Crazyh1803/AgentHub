@@ -147,6 +147,7 @@ agent-hub/
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
     reports.yaml     # (added, R1) style: detailed|summary, ask_first: off|when_unclear
+    palettes/wada.yaml # (added 2026-12-14, local only, git-ignored) optional colour-combination reference for theme work; no code reads it
     workbench.yaml   # (added, W1 2026-12-08) how many projects the Workbench holds (cap); W3: check-in intervals offered; W5: scan_roots
     access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
     recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
@@ -186,7 +187,7 @@ agent-hub/
       run.html       # one run
       _run.html      # the run's details; reloads itself every 2 s while running
       _run_status.html # running / done / failed text
-      _usage.html    # (added, v0.2) usage strip under the header, with the gauge data
+      _usage.html    # (added, v0.2) usage strip in the header top row, with the gauge data
       _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
     gauges/          # (added, v0.2) gauge styles: gauges.js (loader), dial.js, terminal.js
     icons/           # logo.png (header), agent-hub.ico (graphic-only: /favicon.ico, desktop window/taskbar, shortcut), web/PWA PNG icons (favicon-32, apple-touch, home-screen)
@@ -210,6 +211,37 @@ agent-hub/
 `/themes`. The page links one theme file, chosen by `default_theme` in
 `config/settings.yaml`; swapping that link swaps the theme. The shared header
 links the full logo from `/static/icons/logo.png` to the home page.
+
+*(changed, 2026-12-14)* **Persistent header container.** `base.html` renders
+`.page-header` above `.layout`. It contains `<header class="header-shell">`
+followed by the optional disk-low banner. On Home (`/`) and Project
+(`/projects/<uid>`), the populated `subheader` block adds `.has-subheader`
+to the wrapper and a `.subheader` cell to the grid. In the two-row desktop
+grid, `.header-brand` spans both rows on the left and links the logo to
+`/`. The `#usage` strip fills both columns to the right of the logo in
+the first row and scrolls horizontally within its own cell. The subheader
+and `.header-utility` occupy the second row to the right of the logo.
+The utility cell holds the global Settings link, its badge when agents
+are down, and the Parking lot menu button shown on phones.
+
+Home renders `_squirrel.html` in the subheader. Its form posts to
+`/squirrel`, replaces `#workbench` in the content pane, and resets when
+the server signals `squirrel-saved`. The Project title bar puts the name
+and muted type above the monospace folder path and shows the status
+alongside the type when the project is outside the active bucket. Its
+actions hold the Play and Build menus when available and a gear that
+opens the project tab in Settings. The global Settings link opens the
+general tab and carries the current project UID on Project pages. Project menus,
+launch status, and build confirmation expand in flow within the subheader.
+
+Settings, Plan, and Run omit the subheader cell and use a compact
+single-row desktop grid. In desktop windows wider than 48rem and 700px
+and at least 30rem tall, the header sits above independently scrolling
+Parking lot and content panes and caps its own height (`max-height: 65dvh`)
+so expanded project panels never crowd out the panes. Narrow or short
+windows use document scrolling. At 700px and below, the logo and utility
+share the first row, usage fills the second, and any subheader fills the
+third.
 
 *(added)* Theme switcher: the header has a select listing every file in
 `themes/`. Picking one swaps the stylesheet link in the page (no reload) and
@@ -2605,9 +2637,9 @@ two checks, before any route runs:
   with neither header (the desktop window's quit, scripts, tests) passes.
 
 **Phone layout (PA3).** One `@media (max-width: 700px)` block at the end of
-`web/base.css`, layout only, with no colours. It puts the page in one column
-with the content first and the usage gauges below it. The projects sidebar
-is hidden until the header's **Projects** button (`toggleMenu()` in
+`web/base.css` puts the page in one column and moves the horizontally
+scrollable usage strip below the logo and buttons. The projects sidebar
+is hidden until the header's **Parking lot** button (`toggleMenu()` in
 `sidebar.js`, class `menu-open` on `<html>`, not remembered) opens it.
 Detail lists stack, and tables, `pre` and the gauges scroll inside their own
 box. `GET /manifest.webmanifest` serves `web/manifest.webmanifest` as

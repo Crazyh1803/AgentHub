@@ -21,7 +21,7 @@ def test_the_manifest_is_served_as_a_manifest(client):
 
 def test_header_links_home_with_the_logo(client):
     page = client.get("/").text
-    header = page.split('<header class="row">', 1)[1].split("</header>", 1)[0]
+    header = page.split('<header class="header-shell">', 1)[1].split("</header>", 1)[0]
     logo = f"/static/icons/logo.png?v={main.ASSET_VERSION}"
     assert re.search(
         fr'<h1><a href="/"><img [^>]+src="{re.escape(logo)}" alt="Agent Hub"[^>]*></a></h1>',
@@ -76,3 +76,10 @@ def test_a_phone_never_starts_with_the_collapsed_strip(client):
     assert 'matchMedia("(min-width: 701px)").matches' in page
     js = client.get("/static/sidebar.js").text
     assert 'if (open) document.documentElement.classList.remove("sidebar-collapsed")' in js
+
+
+def test_toggle_menu_ignores_desktop_widths(client):
+    js = client.get("/static/sidebar.js").text
+    toggle = js.split("window.toggleMenu = function () {", 1)[1].split("};", 1)[0]
+    assert 'matchMedia("(min-width: 701px)").matches' in toggle
+    assert "return;" in toggle

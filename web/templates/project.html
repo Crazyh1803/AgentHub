@@ -1,16 +1,20 @@
 {% extends "base.html" %}
 {% block title %}{{ project.name }} · Agent Hub{% endblock %}
-{% block content %}
-{# The project page (v0.4 L4): a title bar, What next?, then tabs. #}
+{% block subheader %}
+{# The project page (v0.4 L4): a title bar in the persistent header, then What next? and tabs. #}
 <section class="panel title-bar">
-  <h2>{{ project.name }} <span class="muted">{{ project.type }}{% if project.status != "active" %} · {{ project.status }}{% endif %}</span></h2>
+  <div class="title-bar-info">
+    <h2>{{ project.name }} <span class="muted title-bar-meta">{{ project.type }}{% if project.status != "active" %} · {{ project.status }}{% endif %}</span></h2>
+    <p class="muted folder"><code>{{ project.path }}</code></p>
+  </div>
   <div class="actions">
     {% if play_choices or build_choices %}{% include "_play_menu.html" %}{% endif %}
-    <a class="button quiet" href="/settings?tab=project&amp;project={{ project.uid }}" title="Agent tools, delete project">&#9881;</a>
+    <a class="button quiet project-settings" href="/settings?tab=project&amp;project={{ project.uid }}"
+       title="Project settings: agent tools, delete project" aria-label="Project settings">&#9881;</a>
   </div>
-  <p class="muted folder"><code>{{ project.path }}</code></p>
 </section>
-
+{% endblock %}
+{% block content %}
 {% if project.watch_only %}
 {% include "_watch_only.html" %}
 {% elif idea_threads is defined %}
