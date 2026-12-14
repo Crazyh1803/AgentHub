@@ -18,7 +18,7 @@
 {% elif sketches is defined %}
 {% include "_sketchbook.html" %}
 {% else %}
-{% set next = "task" if form.follows else "plan" %}
+{% set next = "task" if form.follows or form.report else "plan" %}
 <div class="tab-group" data-tabs="next">
   <nav class="tabs" role="tablist" aria-label="What next?">
     <strong class="tabs-label">What next?</strong>
@@ -30,6 +30,11 @@
 </div>
 {% endif %}
 
+{% if project.type == "hub" %}
+<section id="hub-merge" class="panel" hx-get="/projects/{{ project.uid }}/hub-merge" hx-trigger="load" hx-swap="outerHTML">
+  <h2>Merge into the hub</h2><p class="muted">Reading hub/maintenance...</p>
+</section>
+{% endif %}
 {% if pipeline_steps %}{% include "_pipeline.html" %}{% endif %}
 {% if posts is defined %}{% include "_publish.html" %}{% endif %}
 {% if has_printer %}{% include "_printer.html" %}{% endif %}
@@ -54,4 +59,5 @@
 <script src="/static/tabs.js?v={{ asset_version }}" defer></script>
 <script src="/static/nudge.js?v={{ asset_version }}" defer></script>
 <script src="/static/gitpanel.js?v={{ asset_version }}" defer></script>
+{% if project.type == "hub" %}<script src="/static/restart.js?v={{ asset_version }}" defer></script>{% endif %}
 {% endblock %}

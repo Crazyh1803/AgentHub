@@ -8,6 +8,11 @@ python or ffmpeg. This module turns a project's entry into flags for one run:
                in --allowedTools (merged with any --allowedTools already there)
   codex        --add-dir <folder> ... (it already runs commands without asking)
 Other agents get nothing: agy already allows commands, Ollama runs none.
+
+`full_access: true` lifts the limits instead (Dan, 2026-12-13): Claude Code
+runs with --permission-mode bypassPermissions, Codex with --sandbox
+danger-full-access, agy without --sandbox. The run can then do anything Dan
+can on this laptop (run any program, install tools, write .git).
 Missing folders are skipped. Deleting this module and its two calls in
 main.py leaves runs as they were.
 """
@@ -26,10 +31,13 @@ CONFIG_FILE = ROOT / "config" / "access.yaml"
 class Access:
     folders: tuple[Path, ...] = ()
     commands: tuple[str, ...] = ()
+    full: bool = False
 
 
-def for_project(name: str, path: Path | None = None) -> Access:
-    """The project's entry, keyed by its name; empty if none or no file."""
+def for_project(name: str, path: Path | None = None, project_folder: Path | None = None) -> Access:
+    """The project's entry, keyed by its name; empty if none or no file.
+    Full access also needs the entry's `project_folder` to be the project's
+    own folder, so another project given the same name doesn't inherit it."""
     path = path or CONFIG_FILE
     if not path.is_file():
         return Access()
@@ -37,11 +45,23 @@ def for_project(name: str, path: Path | None = None) -> Access:
     entry = (data.get("projects") or {}).get(name) or {}
     folders = tuple(Path(str(f)).expanduser() for f in entry.get("folders") or [])
     commands = tuple(str(c).strip() for c in entry.get("commands") or [] if str(c).strip())
-    return Access(folders, commands)
+    return Access(folders, commands, entry.get("full_access") is True
+                  and _same_folder(entry.get("project_folder"), project_folder))
+
+
+def _same_folder(configured, actual: Path | None) -> bool:
+    if not configured or actual is None:
+        return False
+    try:
+        return Path(str(configured)).expanduser().resolve() == Path(actual).expanduser().resolve()
+    except OSError:
+        return False
 
 
 def extend(agent: str, args: list[str], access: Access) -> list[str]:
     """args with the flags that grant `access` to this agent's run."""
+    if access.full:
+        args = full_access(agent, args)
     folders = [f.as_posix() for f in access.folders if f.is_dir()]
     if agent == "claude_code":
         added = [part for folder in folders for part in ("--add-dir", folder)]
@@ -50,6 +70,27 @@ def extend(agent: str, args: list[str], access: Access) -> list[str]:
     if agent == "codex":
         return [*args, *[part for folder in folders for part in ("--add-dir", folder)]]
     return args
+
+
+def full_access(agent: str, args: list[str]) -> list[str]:
+    """args with the agent's own limits lifted: no permission prompts to
+    refuse, no sandbox."""
+    if agent == "claude_code":
+        return _set_flag(args, "--permission-mode", "bypassPermissions")
+    if agent == "codex":
+        return _set_flag(args, "--sandbox", "danger-full-access")
+    if agent == "gemini":
+        return [a for a in args if a != "--sandbox"]
+    return args
+
+
+def _set_flag(args: list[str], flag: str, value: str) -> list[str]:
+    """args with `flag`'s value replaced, or the pair added after the first
+    argument (the subcommand or -p) if the flag isn't there."""
+    if flag in args and args.index(flag) + 1 < len(args):
+        index = args.index(flag)
+        return [*args[:index + 1], value, *args[index + 2:]]
+    return [*args[:1], flag, value, *args[1:]]
 
 
 def merge_allowed_tools(args: list[str], extra: list[str]) -> list[str]:

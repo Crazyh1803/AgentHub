@@ -7,6 +7,7 @@ import dataclasses
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -31,8 +32,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
-from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, same_origin
-from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_project, opener, scanner
+from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
+from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
@@ -186,6 +187,7 @@ def _check_hub_projects(conn) -> None:
             why = hub_project.why_not(folder)
             if why is None:
                 hub_project.exclude(folder)
+                hub_tests.clean_up(folder)       # checkouts of a suite cut off by a stop
         except ProjectError as exc:
             why = str(exc)
         if why:
@@ -224,11 +226,13 @@ async def lifespan(app: FastAPI):
         # Claude's real quota (app/claude_quota.py): now, after Claude runs and when plans end.
         quota_listener = claude_quota.listener(CAPABILITIES_FILE, _reread_usage)
         events.subscribe(quota_listener)
+        hub_tests.start()           # M4a: the hub's tests may run (button only)
         claude_quota.in_background(CAPABILITIES_FILE, _reread_usage)
         try:
             yield
         finally:
             events.unsubscribe(quota_listener)
+            hub_tests.stop()        # ends a running suite with everything it started
             stop_crumbs()
             if stop_phone:
                 stop_phone()
@@ -738,11 +742,12 @@ def _github_for_new_project(project_id: int, public: bool) -> dict:
 
 @app.get("/projects/{project_id}", response_class=HTMLResponse)
 def project_page(request: Request, project_id: int, follow: int | None = None,
-                 from_idea: int = 0) -> HTMLResponse:
+                 from_idea: int = 0, report: int | None = None) -> HTMLResponse:
     """The project page. With ?follow=<run id> the task form starts as a
     follow-up of that run: same agent and model, linked to its thread.
     With ?from_idea=1 (a project just made from an idea) Make a plan starts
-    with the project's goal."""
+    with the project's goal. With ?report=<run id> on Hub Maintenance (M5)
+    the task form starts as a report of that run's hub-side failure."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
         if project["watch_only"]:       # W5: no tasks, plans or tools; only Make it a hub project
@@ -769,6 +774,8 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
                 "follows_title": followed["title"],
                 "previous_params": _previous_params(project, followed),
             }
+        elif report is not None and 0 < report < 2**63 and project["type"] == hub_project.TYPE:
+            form = _hub_report_form(conn, project_id, report)
         context = {
             "project": project,
             "current_project_id": project_id,
@@ -2192,7 +2199,7 @@ def git_panel(request: Request, project_id: int) -> HTMLResponse:
 @app.post("/projects/{project_id}/git/branch", response_class=HTMLResponse)
 def git_new_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
     return _git_action(request, project_id, lambda folder: gitops.create_branch(folder, name),
-                       f"Created and switched to {name.strip()}.", moves_branch=True)
+                       f"Created and switched to {name.strip()}.", hub_locked=True)
 
 
 @app.post("/projects/{project_id}/git/switch", response_class=HTMLResponse)
@@ -2203,13 +2210,13 @@ def git_switch(request: Request, project_id: int, name: str = Form(""),
     return _git_action(request, project_id,
                        lambda folder: gitops.switch_branch(folder, name, save_first=bool(save),
                                                            expected_from=from_branch or None),
-                       f"Switched to {name}.", moves_branch=True)
+                       f"Switched to {name}.", hub_locked=True)
 
 
 @app.post("/projects/{project_id}/git/delete", response_class=HTMLResponse)
 def git_delete_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
     return _git_action(request, project_id, lambda folder: gitops.delete_branch(folder, name),
-                       f"Deleted {name}.", moves_branch=True)
+                       f"Deleted {name}.", hub_locked=True)
 
 
 @app.post("/projects/{project_id}/git/merge", response_class=HTMLResponse)
@@ -2217,7 +2224,7 @@ def git_merge(request: Request, project_id: int, name: str = Form("")) -> HTMLRe
     """GH2: merge a branch into the default one; a conflict is undone and listed."""
     return _git_action(request, project_id, lambda folder: gitops.merge_into_default(folder, name),
                        f"Merged {name} into the default branch, which is checked out now.",
-                       moves_branch=True)
+                       hub_locked=True)
 
 
 @app.post("/projects/{project_id}/git/push", response_class=HTMLResponse)
@@ -2243,13 +2250,14 @@ def github_create(request: Request, project_id: int, name: str = Form(""),
     """GH3: make a GitHub repo (private unless Public is ticked), link it, push."""
     return _git_action(request, project_id,
                        lambda folder: "Made the GitHub repo " + github.create_repo(
-                           folder, name, public=bool(public)) + " and pushed this branch.", None)
+                           folder, name, public=bool(public)) + " and pushed this branch.", None,
+                       hub_locked=True)
 
 
 @app.post("/projects/{project_id}/git/github/link", response_class=HTMLResponse)
 def github_link(request: Request, project_id: int, url: str = Form("")) -> HTMLResponse:
     return _git_action(request, project_id, lambda folder: github.link(folder, url),
-                       "Linked. Push to send this branch to it.")
+                       "Linked. Push to send this branch to it.", hub_locked=True)
 
 
 @app.get("/settings/github", response_class=HTMLResponse)
@@ -2284,7 +2292,7 @@ def git_delete_remote_branch(request: Request, project_id: int, name: str = Form
 
 
 def _git_action(request: Request, project_id: int, action, notice: str | None,
-                view: str = "git", moves_branch: bool = False) -> HTMLResponse:
+                view: str = "git", hub_locked: bool = False) -> HTMLResponse:
     """Do `action(folder)` unless the project is busy, show `notice` (or,
     with no `notice`, the message `action` returns), then draw the panel.
     Runs commit to the checked-out branch, so the branch never moves while
@@ -2299,7 +2307,8 @@ def _git_action(request: Request, project_id: int, action, notice: str | None,
         context = {"project": project, "error": None, "notice": None, "git": None, "conflicts": [],
                    "remote": None,
                    "busy": _busy(conn, project_id)}
-        locked = moves_branch and project["type"] == hub_project.TYPE      # M3: stays on hub/maintenance
+        # M3: Hub Maintenance stays on hub/maintenance, and its remotes are the hub's own.
+        locked = hub_locked and project["type"] == hub_project.TYPE
         claimed = action is not None and not context["busy"] and not locked
         if claimed:
             _claimed.add(project_id)
@@ -2588,6 +2597,45 @@ def hub_quit(request: Request) -> Response:
     return Response(status_code=202)
 
 
+@app.post("/hub/restart", response_class=HTMLResponse)
+def hub_restart(request: Request) -> HTMLResponse:
+    """M4c: Restart hub, from its button only (after Merge into the hub):
+    stop this hub when nothing runs, and a helper (app/restart.py) starts
+    it again the way it was started. Never on its own, never during work."""
+    if not _htmx(request):
+        raise HTTPException(status_code=403, detail="Use the Restart hub button.")
+    if not instance.claim("restart"):           # from now on no new runs start
+        return HTMLResponse("Agent Hub is already stopping or restarting.")
+    try:
+        busy = _hub_working() or bool(_claimed)
+    except BaseException:
+        instance.release("restart")
+        raise
+    if busy:
+        instance.release("restart")
+        return HTMLResponse("Something is running (a run, plan, pipeline, the hub's tests or a git action). "
+                            "Restart when it has finished.")
+    threading.Timer(0.3, _restart_if_idle).start()      # answer first, then stop
+    return templates.TemplateResponse(request, "_restarting.html", {"pid": os.getpid()})
+
+
+def _restart_if_idle() -> None:
+    """Like _quit_if_idle(), with the helper started just before the stop."""
+    try:
+        if idle_after_starts(timeout_s=10) and not _hub_working():
+            port = int(os.environ.get("HUB_PORT", "8000"))
+            host = os.environ.get("HUB_HOST", "127.0.0.1")
+            host = "127.0.0.1" if host in ("0.0.0.0", "") else host       # where to look, not where to bind
+            restart.start_helper(os.getpid(), host, port, restart.command(),
+                                 settings.db_path.parent / "hub-restart.log")
+            instance.request_quit()
+            return
+        print("Agent Hub: not restarting: something started meanwhile.", file=sys.stderr)
+    except Exception as exc:        # noqa: BLE001 (a timer thread: report, don't stay half-stopped)
+        print(f"Agent Hub: could not restart: {exc}", file=sys.stderr)
+    instance.release("restart")
+
+
 def _quit_if_idle() -> None:
     """Stop, unless a run was let in just before the quit was accepted: wait
     until every request that may be starting one has finished, then look."""
@@ -2639,10 +2687,11 @@ BUSY_ERROR = "This project already has a run in progress. Wait for it to finish.
 
 
 def _hub_working() -> bool:
-    """A run in progress, or a plan or pipeline running (keep-awake, PA7)."""
+    """A run in progress, a plan or pipeline running, or the hub's own tests
+    after a Hub Maintenance run (keep-awake, PA7)."""
     with closing(connect(settings.db_path)) as conn:
         running = any_run_in_progress(conn)
-    return running or plans.any_active() or pipeline.any_active()
+    return running or plans.any_active() or pipeline.any_active() or hub_tests.busy()
 
 
 def _busy(conn, project_id: int) -> bool:
@@ -2961,7 +3010,7 @@ def _has_printer(project) -> bool:
 
 def _grant_access(adapter, agent: str, project) -> None:
     """Give the run the project's extra folders and commands (config/access.yaml)."""
-    adapter.run_args = access.extend(agent, adapter.run_args, access.for_project(project["name"]))
+    adapter.run_args = access.extend(agent, adapter.run_args, access.for_project(project["name"], project_folder=Path(project["path"])))
 
 
 def _agent_tools_on(folder: Path) -> bool:
@@ -3100,7 +3149,45 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
         "fix_why_not": fix_why_not,
         "can_fix": fix_why_not is None,
         "failed_tool": is_tool and run["finished_at"] is not None and run["exit_code"] != 0,
+        # M5: a failure that is the hub's own goes to Hub Maintenance, not the project's agent.
+        "hub_report_uid": _hub_report_uid(run),
+        # M4a: Run the hub's tests, on Hub Maintenance's runs (button only).
+        "hub_run": run["finished_at"] is not None and _project_type(run) == hub_project.TYPE,
     }
+
+
+def _project_type(run) -> str | None:
+    with closing(connect(settings.db_path)) as conn:
+        row = get_project(conn, run["project_id"])
+    return row["type"] if row is not None else None
+
+
+def _hub_report_form(conn, hub_id: int, run_id: int) -> dict:
+    """M5: the task form, written from a run that failed on the hub's side
+    in another project; empty if that isn't what the run is."""
+    run = get_run(conn, run_id)
+    if run is None or run["project_id"] == hub_id or not hub_report.is_hub_side(run):
+        return {}
+    return {"title": hub_report.title(run), "description": hub_report.description(run),
+            "type": "code", "report": str(run_id)}
+
+
+def _hub_side(run) -> bool:
+    """M5: a failure that is the hub's own (hub_report.is_hub_side), outside
+    Hub Maintenance: never the project's agent's to fix."""
+    return hub_report.is_hub_side(run) and _project_type(run) != hub_project.TYPE
+
+
+def _hub_report_uid(run) -> str | None:
+    """M5: Hub Maintenance's uid when this run's failure is the hub's own
+    and it happened in another project; else None (no link)."""
+    if not hub_report.is_hub_side(run):
+        return None
+    with closing(connect(settings.db_path)) as conn:
+        row = conn.execute("SELECT id, uid FROM projects WHERE type = ?", (hub_project.TYPE,)).fetchone()
+    if row is None or row["id"] == run["project_id"]:
+        return None
+    return row["uid"]
 
 
 def _is_sketch(run) -> bool:
@@ -3173,6 +3260,9 @@ def _chain(run, limit: int = 12) -> list[dict]:
 def _fix_why_not(run, is_tool: bool) -> str | None:
     """Why the page won't offer Fix and retry, and the route refuses it."""
     why = fixretry.why_not(run, is_tool, _chain(run), fixretry.load_config().max_attempts)
+    if why is None and _hub_side(run):
+        why = ("The hub itself failed here (a traceback in its own code), not the project: "
+               "report it to Hub Maintenance instead.")
     if why is None and _saved_params(run) is None:
         why = "This run's parameters can't be read (runs/<id>-brief.md), so it can't be run again the same way."
     return why
@@ -3287,7 +3377,7 @@ def _auto_fix(run_id: int) -> None:
             return
         config = fixretry.load_config()
         chain = _chain(run)
-        if fixretry.auto_why_not(run, True, chain, config) is not None:
+        if fixretry.auto_why_not(run, True, chain, config) is not None or _hub_side(run):
             if config.auto and fixretry.attempts(chain) >= config.max_attempts > 0:
                 with closing(connect(settings.db_path)) as conn:
                     add_note(conn, run_id, f"Fix and retry stopped after {config.max_attempts} fixes: "
@@ -3299,6 +3389,149 @@ def _auto_fix(run_id: int) -> None:
                 add_note(conn, run_id, f"Automatic fix and retry didn't start: {error}")
     except Exception as exc:
         print(f"Agent Hub: automatic fix of run {run_id} failed: {exc}", file=sys.stderr)
+
+
+@app.post("/runs/{run_id}/hub-tests", response_class=HTMLResponse)
+def run_hub_tests(background: BackgroundTasks, run_id: int, project: str = Form("")) -> HTMLResponse:
+    """M4a, button only (Dan, 2026-12-13): the hub's whole test suite on
+    Hub Maintenance's branch as it is now, run with Dan's own permissions,
+    so only after Dan has read the changes. The result is a note on this
+    run. `project` is the page's project uid."""
+    with _admission:        # never while a merge changes the hub's files; reserved before it ends
+        return _reserve_hub_tests(background, run_id, project)
+
+
+def _reserve_hub_tests(background: BackgroundTasks, run_id: int, project: str) -> HTMLResponse:
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+        row = get_project(conn, run["project_id"]) if run is not None else None
+    if run is None or row is None or row["uid"] != project:
+        return HTMLResponse("This run is gone, or belongs to another project now.")
+    if row["type"] != hub_project.TYPE:
+        return HTMLResponse("Only Hub Maintenance runs the hub's tests.")
+    why = _hub_why_not(row)
+    if why:
+        return HTMLResponse(escape(why))
+    if instance.quitting.is_set():
+        return HTMLResponse("Agent Hub is stopping.")
+    folder = Path(row["path"])
+    try:
+        commit = hub_tests.head(folder)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return HTMLResponse(escape(f"Couldn't read the branch: {exc}"))
+    if not hub_tests.reserve():
+        return HTMLResponse("The hub's tests are already running; try again when they finish.")
+    background.add_task(_hub_tests_job, run_id, folder, commit)
+    return HTMLResponse(escape(f"The hub's tests are running on {commit[:7]} (about 20 minutes). "
+                               "The result appears on this run."))
+
+
+@app.get("/projects/{project_id}/hub-merge", response_class=HTMLResponse)
+def hub_merge_panel(request: Request, project_id: int) -> HTMLResponse:
+    return _hub_merge_action(request, project_id, None)
+
+
+@app.post("/projects/{project_id}/hub-merge", response_class=HTMLResponse)
+def hub_merge_now(request: Request, project_id: int, commit: str = Form(""), target: str = Form(""),
+                  tip: str = Form("")) -> HTMLResponse:
+    """M4b: merge the confirmed hub/maintenance commit into the confirmed
+    running branch, still at the confirmed tip."""
+    return _hub_merge_action(request, project_id, "merge", (commit, target, tip))
+
+
+@app.post("/projects/{project_id}/hub-merge/bring-in", response_class=HTMLResponse)
+def hub_merge_bring_in(request: Request, project_id: int, target: str = Form(""),
+                       tip: str = Form("")) -> HTMLResponse:
+    """M4b: the running hub's branch, at the tip the page showed, into
+    hub/maintenance, so it can be tested and merged."""
+    return _hub_merge_action(request, project_id, "bring_in", ("", target, tip))
+
+
+def _hub_merge_action(request: Request, project_id: int, action: str | None,
+                      confirmed: tuple[str, str, str] = ("", "", "")) -> HTMLResponse:
+    """Draw Hub Maintenance's Merge into the hub panel, after `action` if any.
+    Merging changes the running hub's own files, so it waits until nothing
+    runs anywhere, and holds the admission lock so nothing starts meanwhile.
+    Bringing in only touches Hub Maintenance's worktree: it waits for that
+    project alone. Actions come only from the panel's htmx buttons."""
+    if action is not None and not _htmx(request):
+        raise HTTPException(status_code=403, detail="Use the panel's buttons.")
+    context = {"error": None, "notice": None, "merge": None, "running": None}
+    with _admission, closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        if project["type"] != hub_project.TYPE:
+            raise HTTPException(status_code=404, detail="Only Hub Maintenance merges into the hub.")
+        context["project"] = project
+        why = _hub_why_not(project)
+        busy = _busy(conn, project_id)
+        if action is not None and why:
+            context["error"] = why
+        elif action == "merge":
+            if busy or _hub_working() or any(_claimed):
+                context["error"] = ("Something is running (a run, plan, pipeline, the hub's tests or a git "
+                                    "action): merging changes the hub's own files, so wait for it to finish.")
+            else:
+                try:
+                    context["notice"] = hub_merge.merge(hub_project.HUB_ROOT, _hub_test_results(), *confirmed)
+                except ProjectError as exc:
+                    context["error"] = str(exc)
+        elif action == "bring_in":
+            if busy:
+                context["error"] = "A run, plan, pipeline or git action is in progress here. Wait for it to finish."
+            else:
+                _claimed.add(project_id)
+    if action == "bring_in" and project_id in _claimed and context["error"] is None:
+        try:
+            context["notice"] = hub_merge.bring_in(Path(project["path"]), hub_project.HUB_ROOT, *confirmed[1:])
+        except ProjectError as exc:
+            context["error"] = str(exc)
+        finally:
+            with _admission:
+                _claimed.discard(project_id)
+    try:
+        if why is None:
+            context["merge"] = hub_merge.state(hub_project.HUB_ROOT, _hub_test_results())
+            context["running"] = _running_code()
+        else:
+            context["error"] = context["error"] or why
+    except ProjectError as exc:
+        context["error"] = context["error"] or str(exc)
+    return templates.TemplateResponse(request, "_hub_merge.html", context)
+
+
+def _running_code() -> dict:
+    """M4c: the code this hub started with, and whether its branch has moved
+    on since (Restart hub is offered then)."""
+    started = instance.code_version()                   # "branch (abc1234)", read at startup
+    try:
+        now = hub_merge.short_head(hub_project.HUB_ROOT)
+    except ProjectError:
+        now = ""
+    return {"started": started, "now": now, "stale": bool(now) and f"({now})" not in started}
+
+
+def _hub_test_results() -> Path:
+    """M4a's results, in the hub's data folder: never where an agent writes."""
+    return settings.db_path.parent / "hub-tests"
+
+
+def _hub_tests_job(run_id: int, folder: Path, commit: str) -> None:
+    """Holds the reservation made by the button until the result is noted."""
+    try:
+        _note_hub_tests(run_id, folder, commit)
+    finally:
+        hub_tests.release()
+
+
+def _note_hub_tests(run_id: int, folder: Path, commit: str) -> None:
+    try:
+        line = hub_tests.note(hub_tests.run_tests(folder, commit, _hub_test_results()))
+    except hub_tests.Stopped:
+        line = "Hub tests stopped: the hub closed during them."
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        line = f"Hub tests didn't run: {exc}"
+    with closing(connect(settings.db_path)) as conn:
+        add_note(conn, run_id, line)
 
 
 def _fix_plan_step(project, run_id: int, still_running, announce: bool) -> tuple[int | None, list[str]]:
@@ -3317,7 +3550,8 @@ def _fix_plan_step(project, run_id: int, still_running, announce: bool) -> tuple
                 row = get_project(conn, project["id"])
             if run is None or row is None or run["exit_code"] == 0:
                 return (None if run is None or row is None else run_id), fixers
-            if fixretry.auto_why_not(run, _is_tool(run), _chain(run), config) is not None or not still_running():
+            if (fixretry.auto_why_not(run, _is_tool(run), _chain(run), config) is not None or _hub_side(run)
+                    or not still_running()):
                 return None, fixers
             params = _saved_params(run)
             if params is None:
@@ -3847,12 +4081,12 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
                 and (single is None or s["number"] == single)]
     if installs and not htmx:
         return "A step here installs a tool by itself: start it from the plan page."
-    hub_error = _hub_why_not(project)
-    if hub_error:
-        return hub_error
     with _admission:
         if instance.quitting.is_set():      # under the lock, like _busy()
             return "Agent Hub is stopping."
+        hub_error = _hub_why_not(project)       # M3: before the plan claims the project
+        if hub_error:
+            return hub_error
         with closing(connect(settings.db_path)) as conn:
             _still_there(conn, project)
             if (project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"])

@@ -270,8 +270,14 @@ _SECRETS = [
     # name = value / name: value for names that hold secrets, also quoted as in
     # JSON ("password": "a\"b") or Markdown (`API_KEY` = x); the name stays.
     (re.compile(r"(?i)([\"'`]?\b(?:[a-z0-9]+[_-])*(?:password|passwd|pwd|secret|token|api[_-]?key"
-                r"|access[_-]?key|private[_-]?key|client[_-]?secret|auth|authorization)\b[\"'`]?)"
+                r"|access[_-]?key|private[_-]?key|client[_-]?secret|auth|authorization"
+                r"|storepass|keypass|ks[_-]?pass|key[_-]?pass)\b[\"'`]?)"
                 r"(\s*[:=]\s*)(\"(?:[^\"\\]|\\.)*\"?|'(?:[^'\\]|\\.)*'?|`[^`]*`?|\S+)"), rf"\1\2{HIDDEN}"),
+    # A command-line option that holds a secret, its value after a space:
+    # --password "two words", -storepass -dashed; --ks-pass=x is caught above.
+    (re.compile(r"(?i)(\s--?(?:[a-z0-9]+[_-])*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key"
+                r"|private[_-]?key|client[_-]?secret|auth|storepass|keypass|ks[_-]?pass|key[_-]?pass)\b)(\s+)"
+                r"(\"(?:[^\"\\]|\\.)*\"?|'(?:[^'\\]|\\.)*'?|\S+)"), rf"\1\2{HIDDEN}"),     # even "-x"
     # Well-known key formats.
     (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}"
                 r"|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"

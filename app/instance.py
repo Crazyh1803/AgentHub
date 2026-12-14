@@ -131,6 +131,7 @@ def info(busy: bool) -> dict:
         "mode": "desktop" if is_desktop() else "browser",
         "code": code_version(),
         "busy": busy,
+        "stopping": quitting.is_set(),      # M4c: a restart that gave up shows as False again
         "launch": os.environ.get("HUB_LAUNCH_ID", ""),     # run-browser.bat's token
     }
 

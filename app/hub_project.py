@@ -20,7 +20,7 @@ from pathlib import Path
 
 from app.procs import NO_WINDOW
 from app.projects import ProjectError
-from app.runs import NEVER_COMMIT_KEY
+from app.runs import BRANCH_KEY, NEVER_COMMIT_KEY
 from app.settings import ROOT
 
 TYPE = "hub"
@@ -34,8 +34,8 @@ HUB_ROOT = ROOT                     # the hub's own repo (tests point this elsew
 # (runs.NEVER_COMMIT_KEY), whatever an ignore file says: a "!runs/" an agent
 # writes into the hub's .gitignore beats the excludes file, never this.
 NEVER_COMMIT = tuple(path.strip("/") for path in HUB_FILES)
-BRANCH_LOCKED = (f"Hub Maintenance stays on {BRANCH}: its branches are handled by the hub "
-                 "(Merge into the hub, M4), not the Git panel.")
+BRANCH_LOCKED = (f"Hub Maintenance stays on {BRANCH} and shares the hub's own remotes: its "
+                 "branches and remotes are handled by the hub (Merge into the hub, M4), not the Git panel.")
 
 
 def prepare(folder: Path, root: Path | None = None) -> None:
@@ -75,6 +75,7 @@ def exclude(folder: Path) -> None:
         raise ProjectError(f"the excludes file {excludes} could not be written: {exc}") from None
     _git(folder, "config", "--worktree", "core.excludesFile", excludes.as_posix())
     _git(folder, "config", "--worktree", NEVER_COMMIT_KEY, " ".join(NEVER_COMMIT))
+    _git(folder, "config", "--worktree", BRANCH_KEY, BRANCH)
 
 
 def why_not(folder: Path, root: Path | None = None) -> str | None:
@@ -92,9 +93,10 @@ def why_not(folder: Path, root: Path | None = None) -> str | None:
 def _inherited_excludes(folder: Path, ours: Path) -> str:
     """The rules of the excludes file this worktree would use without ours:
     the repo's own `core.excludesFile`, else the user's global one, else
-    git's default file. "" if there are none."""
+    the system's, else git's default file. "" if there are none."""
     named = (_git(folder, "config", "--local", "--path", "--get", "core.excludesFile", check=False)
-             or _git(folder, "config", "--global", "--path", "--get", "core.excludesFile", check=False))
+             or _git(folder, "config", "--global", "--path", "--get", "core.excludesFile", check=False)
+             or _git(folder, "config", "--system", "--path", "--get", "core.excludesFile", check=False))
     if named:
         path = Path(named).expanduser()
     else:

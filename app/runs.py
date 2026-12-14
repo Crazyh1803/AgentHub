@@ -7,6 +7,7 @@ import json
 import shutil
 import sqlite3
 import subprocess
+import traceback
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -231,18 +232,40 @@ def execute_run(
             _update_state(conn, run, result, folder)
             _stage(git, folder)
             _commit(git, folder, f"hub: run {run_id} - {run['title']}")
-        except (RunError, OSError) as exc:
+        except Exception as exc:        # never leave a run unfinished: the hub failed
             if result is None:
                 now = datetime.now(timezone.utc)
                 result = RunResult(
                     agent=run["agent"], started_at=now, finished_at=now, duration_s=0,
                     exit_code=EXIT_HUB_ERROR, stdout="", stderr="",
                 )
-            result.stderr = f"{result.stderr}\nHub error: {exc}".strip()
-            result.exit_code = result.exit_code or EXIT_HUB_ERROR
+            # Not RunError or OSError: a bug in the hub (a tool raising, say). Its
+            # traceback goes on the run, for Report to Hub Maintenance (M5).
+            detail = str(exc) if isinstance(exc, (RunError, OSError)) else traceback.format_exc().strip()
+            own = (f" (the run itself exited {result.exit_code})"
+                   if result.exit_code not in (0, None, EXIT_HUB_ERROR) else "")
+            result.stderr = f"{result.stderr}\nHub error{own}: {detail}".strip()
+            # Always the hub's exit code, so the failure reads as the hub's (M5), never the project's.
+            result.exit_code = EXIT_HUB_ERROR
+            _reconcile(conn, run, result, folder, brief_path, route_note)
         _save_result(conn, run, result, brief_path)
         if announce:
             _announce(conn, run_id, folder)
+
+
+def _reconcile(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, folder: Path,
+               brief_path: str, route_note: str) -> None:
+    """After a hub failure late in the run (the final stage or commit): the
+    run's report and STATE.md were already written with the run's own exit
+    code; write them again with the hub error, where that still works."""
+    report = folder / "runs" / f"{run['id']}.md"
+    if not report.exists():
+        return
+    try:
+        report.write_text(run_markdown(run, result, brief_path, route_note), encoding="utf-8")
+        _update_state(conn, run, result, folder)
+    except Exception:       # noqa: BLE001 (the database still has the truth)
+        pass
 
 
 def _announce(conn: sqlite3.Connection, run_id: int, folder: Path | None) -> None:
@@ -327,6 +350,7 @@ def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, 
 
 
 NEVER_COMMIT_KEY = "agenthub.neverCommit"     # git config: pathspecs a run never commits
+BRANCH_KEY = "agenthub.branch"                # git config: the only branch a run may commit to
 
 
 def _stage(git: str, folder: Path) -> None:
@@ -334,9 +358,7 @@ def _stage(git: str, folder: Path) -> None:
     says never to commit (Hub Maintenance's records, app/hub_project.py),
     whatever its ignore files say. Nothing set: just `add -A`."""
     _git(git, folder, "add", "-A")
-    never = subprocess.run([git, "config", "--get", NEVER_COMMIT_KEY], cwd=folder, capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
-    paths = never.stdout.split() if never.returncode == 0 else []
+    paths = _config(git, folder, NEVER_COMMIT_KEY).split()
     if paths:
         _git(git, folder, "reset", "-q", "--", *paths)
 
@@ -345,10 +367,30 @@ def _commit(git: str, folder: Path, message: str) -> None:
     """Commit what is staged, if anything. Something always is in an ordinary
     project (the brief, the report); in Hub Maintenance those are ignored
     (app/hub_project.py), so a run that changed no code has nothing."""
+    _check_branch(git, folder)
     staged = subprocess.run([git, "diff", "--cached", "--quiet"], cwd=folder, creationflags=NO_WINDOW)
     if staged.returncode == 0:
         return
     _git(git, folder, "commit", "-m", message)
+
+
+def _check_branch(git: str, folder: Path) -> None:
+    """A checkout whose git config names its branch (Hub Maintenance:
+    hub/maintenance) is never committed to on another one, say after an
+    agent switched branches during the run."""
+    wanted = _config(git, folder, BRANCH_KEY)
+    if not wanted:
+        return
+    current = _git(git, folder, "branch", "--show-current").strip()
+    if current != wanted:
+        raise RunError(f"this folder must stay on {wanted}, but it is on {current or 'no branch'}: "
+                       "nothing was committed. Switch it back first.")
+
+
+def _config(git: str, folder: Path, key: str) -> str:
+    result = subprocess.run([git, "config", "--get", key], cwd=folder, capture_output=True,
+                            text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def _git(git: str, folder: Path, *args: str) -> str:
