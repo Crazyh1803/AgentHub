@@ -6,3 +6,8 @@ __pycache__/
 data/
 config/android_signing.local.yaml
 config/telegram.local.yaml
+
+# agent-kit output (reviews, delegation logs, last test log): local only
+.ai/reviews/
+.ai/delegations/
+.ai/last-test.log
