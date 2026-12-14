@@ -189,6 +189,7 @@ agent-hub/
       _usage.html    # (added, v0.2) usage strip under the header, with the gauge data
       _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
     gauges/          # (added, v0.2) gauge styles: gauges.js (loader), dial.js, terminal.js
+    icons/           # logo.png (header), agent-hub.ico (graphic-only: /favicon.ico, desktop window/taskbar, shortcut), web/PWA PNG icons (favicon-32, apple-touch, home-screen)
     vendor/
       htmx.min.js    # (added) htmx 2.0.4, vendored, no build step
     base.css         # (added) layout CSS; uses theme variables only
@@ -207,7 +208,8 @@ agent-hub/
 *(added)* How the frontend is served: `app/main.py` renders
 `web/templates/index.html` at `/`, mounts `web/` at `/static` and `themes/` at
 `/themes`. The page links one theme file, chosen by `default_theme` in
-`config/settings.yaml`; swapping that link swaps the theme.
+`config/settings.yaml`; swapping that link swaps the theme. The shared header
+links the full logo from `/static/icons/logo.png` to the home page.
 
 *(added)* Theme switcher: the header has a select listing every file in
 `themes/`. Picking one swaps the stylesheet link in the page (no reload) and
@@ -2592,8 +2594,10 @@ is hidden until the header's **Projects** button (`toggleMenu()` in
 `sidebar.js`, class `menu-open` on `<html>`, not remembered) opens it.
 Detail lists stack, and tables, `pre` and the gauges scroll inside their own
 box. `GET /manifest.webmanifest` serves `web/manifest.webmanifest` as
-`application/manifest+json`, so the hub can go on a phone's home screen. It
-has no icon yet (Android shows a letter); the icon is asset-lane work.
+`application/manifest+json`, with home-screen icons under `/static/icons/`.
+`GET /favicon.ico` serves the graphic-only `web/icons/agent-hub.ico` as
+`image/x-icon` and returns 404 if the file is missing. The page shell adds the
+asset version to its logo, favicon and Apple touch icon URLs.
 
 `hub_url` lives in memory (`main.settings`); the Settings route saves the
 file and replaces it, so the check never reads a half-written file. A
@@ -2959,6 +2963,17 @@ new code. The hub now runs in its own window.
   a thread and the pages in a pywebview window (WebView2 on Windows). The
   server lives in the window's process: closing the window ends both, and
   the process always exits (`os._exit`) once the window is gone.
+- **Window and taskbar icon:** `app/desktop.py` uses the graphic-only
+  `web/icons/agent-hub.ico`. On Windows it sets a stable AppUserModelID
+  (`AgentHub.Desktop`) via `SetCurrentProcessExplicitAppUserModelID` before
+  creating the window, then applies the icon on `shown` via WinForms
+  `Form.Icon` and Win32 `LoadImageW` + `WM_SETICON` (`ICON_SMALL` and
+  `ICON_BIG`). On other platforms it passes `icon=` to `webview.start()`
+  when supported. All icon steps are defensive so a missing file or OS error
+  never blocks startup.
+- **Shortcut icon:** `make-shortcut.ps1` sets the desktop shortcut's
+  `IconLocation` to `web\icons\agent-hub.ico,0` when the file exists, so the
+  launcher shows the same graphic-only icon. Re-run it to refresh the icon.
 - It sets `AGENT_HUB_DESKTOP=1` before `app.main` loads, which turns off the
   tab-close watcher above; the Settings page then says the window stops it.
 - It listens on 127.0.0.1 only (`HUB_PORT` picks the port). Before starting

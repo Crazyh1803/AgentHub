@@ -277,6 +277,15 @@ def test_a_git_failure_is_a_note_not_a_crash(hub_client, settings, monkeypatch):
         assert "Hub tests didn't run" in get_run(conn, run["id"])["stderr"]
 
 
+def test_the_suite_doesnt_inherit_the_running_hubs_mode(monkeypatch):
+    """A hub in its desktop window sets AGENT_HUB_DESKTOP=1; the suite it
+    starts must not see it, or test_instance expects the wrong mode."""
+    monkeypatch.setenv("AGENT_HUB_DESKTOP", "1")
+    monkeypatch.setenv("PYTHONPATH", "elsewhere")
+    env = hub_tests._env()
+    assert "AGENT_HUB_DESKTOP" not in env and "PYTHONPATH" not in env
+
+
 def test_running_says_what_and_since_when_until_released():
     assert hub_tests.running() is None
     assert hub_tests.reserve("a" * 40)

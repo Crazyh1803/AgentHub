@@ -67,6 +67,14 @@ def no_claude_quota_asks(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def browser_mode_hub(monkeypatch):
+    """Tests run as a browser hub, even when a desktop-window hub started
+    them (Run the hub's tests) and passed AGENT_HUB_DESKTOP=1 down."""
+    from app import instance
+    monkeypatch.delenv(instance.DESKTOP_ENV, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def no_automatic_fixes(monkeypatch):
     """A failed tool run never starts a fix by itself (M2) unless a test
     turns it on with `fixretry.Config(auto=True)`."""

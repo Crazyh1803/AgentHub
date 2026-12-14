@@ -11,6 +11,7 @@ the browser hub (run-browser.bat) as it was.
 """
 
 import http.client
+import inspect
 import json
 import os
 import socket
@@ -18,12 +19,16 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from app import instance
 
 HOST = "127.0.0.1"      # never another interface: the hub has no login
 PORT_TEXT = os.environ.get("HUB_PORT", "8000")
 TITLE = "Agent Hub"
+APP_ID = "AgentHub.Desktop"
+ROOT = Path(__file__).resolve().parent.parent
+ICON_RELPATH = Path("web") / "icons" / "agent-hub.ico"
 
 LOG_MAX = 2 * 1024 * 1024
 OTHER = "other"     # something answers on the port, but not a hub that says who it is
@@ -319,6 +324,209 @@ def _browser_outside_job() -> None:
     webbrowser.register("agent-hub", None, Outside("agent-hub"), preferred=True)
 
 
+# --- window and taskbar icon ------------------------------------------------
+
+IMAGE_ICON = 1
+LR_LOADFROMFILE = 0x0010
+SM_CXICON, SM_CYICON = 11, 12
+SM_CXSMICON, SM_CYSMICON = 49, 50
+WM_SETICON = 0x0080
+ICON_SMALL, ICON_BIG = 0, 1
+_icon_handles: list[int] = []   # kept alive for the window's lifetime
+
+
+def icon_path(root: Path = ROOT) -> Path | None:
+    """Return the graphic-only desktop icon path if the file exists, else None."""
+    path = root / ICON_RELPATH
+    try:
+        return path if path.is_file() else None
+    except OSError:
+        return None
+
+
+def set_app_user_model_id(app_id: str = APP_ID, shell32=None) -> bool:
+    """Give Windows a stable AppUserModelID before creating any window so
+    the taskbar groups and icons Agent Hub separately from pythonw.exe."""
+    if sys.platform != "win32":
+        return False
+    try:
+        if shell32 is None:
+            import ctypes
+            from ctypes import wintypes
+            shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+            shell32.SetCurrentProcessExplicitAppUserModelID.argtypes = [wintypes.LPCWSTR]
+            shell32.SetCurrentProcessExplicitAppUserModelID.restype = ctypes.c_long
+        return shell32.SetCurrentProcessExplicitAppUserModelID(app_id) == 0
+    except Exception:               # noqa: BLE001 (missing API / Win32 error never blocks start)
+        return False
+
+
+def _run_on_native(native, fn: Callable[[], object]):
+    """Run fn on a WinForms control's UI thread when InvokeRequired is set."""
+    if not (getattr(native, "InvokeRequired", False) and hasattr(native, "Invoke")):
+        return fn()
+    result: list = []
+
+    def call() -> None:
+        result.append(fn())
+
+    delegate: object = call
+    action = getattr(sys.modules.get("System"), "Action", None)
+    if action is not None:
+        try:
+            delegate = action(call)
+        except Exception:           # noqa: BLE001 (non-.NET / test fake)
+            delegate = call
+    native.Invoke(delegate)
+    return result[0] if result else None
+
+
+def _window_hwnd(window) -> int:
+    """Return the native Win32 HWND for a pywebview window, or 0 if unavailable."""
+    try:
+        native = getattr(window, "native", None)
+    except Exception:               # noqa: BLE001
+        return 0
+    if native is None:
+        return 0
+    if isinstance(native, int) and not isinstance(native, bool):
+        return native
+
+    def read_handle() -> int:
+        if getattr(native, "IsDisposed", False):
+            return 0
+        handle = getattr(native, "Handle", None)
+        if handle is None:
+            return 0
+        if hasattr(handle, "ToInt64"):
+            return int(handle.ToInt64())
+        if hasattr(handle, "ToInt32"):
+            return int(handle.ToInt32())
+        return int(handle)
+
+    try:
+        return int(_run_on_native(native, read_handle) or 0)
+    except Exception:               # noqa: BLE001
+        return 0
+
+
+def _set_winforms_icon(window, path: Path, icon_factory=None) -> bool:
+    """Set WinForms Form.Icon defensively so WinForms refreshes keep our icon."""
+    try:
+        native = getattr(window, "native", None)
+        if native is None or not hasattr(native, "Icon"):
+            return False
+        if icon_factory is None:
+            import clr
+            clr.AddReference("System.Drawing")
+            from System.Drawing import Icon as icon_factory
+        icon_obj = icon_factory(str(path))
+    except Exception:               # noqa: BLE001
+        return False
+
+    def assign() -> bool:
+        if getattr(native, "IsDisposed", False):
+            return False
+        native.Icon = icon_obj
+        return True
+
+    try:
+        if _run_on_native(native, assign):
+            return True
+    except Exception:               # noqa: BLE001
+        pass
+    try:
+        if hasattr(icon_obj, "Dispose"):
+            icon_obj.Dispose()
+    except Exception:               # noqa: BLE001
+        pass
+    return False
+
+
+def _user32():
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+    user32.GetSystemMetrics.restype = ctypes.c_int
+    user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SendMessageW.restype = ctypes.c_ssize_t
+    user32.DestroyIcon.argtypes = [wintypes.HICON]
+    user32.DestroyIcon.restype = wintypes.BOOL
+    return user32
+
+
+def _set_win32_icon(hwnd: int, path: Path, user32=None) -> bool:
+    """Load small and big icons from an .ico file and apply them via WM_SETICON."""
+    if not hwnd:
+        return False
+    try:
+        dll = _user32() if user32 is None else user32
+        sizes = (
+            (ICON_SMALL, max(dll.GetSystemMetrics(SM_CXSMICON), 0) or 16,
+             max(dll.GetSystemMetrics(SM_CYSMICON), 0) or 16),
+            (ICON_BIG, max(dll.GetSystemMetrics(SM_CXICON), 0) or 32,
+             max(dll.GetSystemMetrics(SM_CYICON), 0) or 32),
+        )
+        applied = False
+        for kind, width, height in sizes:
+            handle = dll.LoadImageW(None, str(path), IMAGE_ICON, width, height, LR_LOADFROMFILE)
+            if not handle:
+                continue
+            try:
+                dll.SendMessageW(hwnd, WM_SETICON, kind, handle)
+            except Exception:       # noqa: BLE001
+                try:
+                    dll.DestroyIcon(handle)
+                except Exception:   # noqa: BLE001
+                    pass
+                continue
+            _icon_handles.append(handle)
+            applied = True
+        return applied
+    except Exception:               # noqa: BLE001
+        return False
+
+
+def apply_window_icon(window, path: Path | None = None, *, user32=None, icon_factory=None) -> bool:
+    """Apply the graphic-only .ico to a pywebview window on Windows.
+    Never raises: a missing icon, non-Windows OS, or Win32 error leaves the
+    window running with its default icon."""
+    if sys.platform != "win32":
+        return False
+    target = icon_path() if path is None else Path(path)
+    try:
+        if target is None or not target.is_file():
+            return False
+    except OSError:
+        return False
+    applied_form = _set_winforms_icon(window, target, icon_factory=icon_factory)
+    hwnd = _window_hwnd(window)
+    applied_win32 = _set_win32_icon(hwnd, target, user32=user32)
+    return applied_form or applied_win32
+
+
+def _accepts_kwarg(fn, name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return (name in params
+            or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()))
+
+
+def _start_kwargs(data: Path, icon: Path | None, start_fn=None) -> dict:
+    """Arguments for webview.start(): pass icon= on non-Windows when supported."""
+    kwargs: dict = {"private_mode": False, "storage_path": str(data / "webview")}
+    if icon is not None and sys.platform != "win32":
+        if start_fn is None or _accepts_kwarg(start_fn, "icon"):
+            kwargs["icon"] = str(icon)
+    return kwargs
+
+
 # --- the window -------------------------------------------------------------
 
 def _log_to_file(folder) -> None:
@@ -342,6 +550,7 @@ def _log_to_file(folder) -> None:
 
 def main() -> int:
     os.environ[instance.DESKTOP_ENV] = "1"     # before app.main loads: no tab-close watcher
+    set_app_user_model_id()                    # before any window or dialog is created
     if not PORT_TEXT.isdigit() or not 1 <= int(PORT_TEXT) <= 65535:
         tell(f"HUB_PORT is {PORT_TEXT!r}; it must be a number from 1 to 65535.")
         return 1
@@ -383,11 +592,14 @@ def main() -> int:
              f"Its messages are in {data / 'hub.log'}.")
         return 1
 
+    icon = icon_path()
     window = webview.create_window(TITLE, f"http://{HOST}:{port}/", width=1360, height=900,
                                    min_size=(800, 560))
+    if icon is not None and sys.platform == "win32":
+        window.events.shown += lambda: apply_window_icon(window, icon)
     window.events.closing += lambda: confirm_close(lambda: hub.idle_after_starts(timeout_s=3))
     instance.set_quit(window.destroy)      # a newer start asked this hub to stop
-    webview.start(private_mode=False, storage_path=str(data / "webview"))  # keeps localStorage
+    webview.start(**_start_kwargs(data, icon, webview.start))  # keeps localStorage
 
     server.should_exit = True
     thread.join(timeout=5)

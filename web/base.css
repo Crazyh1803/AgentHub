@@ -62,6 +62,26 @@ h1 a {
   text-decoration: none;
 }
 
+header.row {
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+header h1 {
+  margin: 0;
+}
+
+header h1 a {
+  display: block;
+}
+
+.header-logo {
+  display: block;
+  width: 10.5rem;
+  height: auto;
+  border-radius: var(--radius);
+}
+
 .health {
   display: flex;
   flex-wrap: wrap;
@@ -1470,9 +1490,8 @@ form.git-new {
     padding: 0.75rem;
   }
 
-  header h1 {
-    font-size: 1.2rem;
-    white-space: nowrap;
+  .header-logo {
+    width: clamp(8.5rem, 27vw, 10rem);
   }
 
   header.row {

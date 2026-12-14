@@ -2347,6 +2347,14 @@ def web_manifest() -> FileResponse:
     return FileResponse(WEB_DIR / "manifest.webmanifest", media_type="application/manifest+json")
 
 
+@app.get("/favicon.ico")
+def favicon() -> FileResponse:
+    path = WEB_DIR / "icons" / "agent-hub.ico"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Favicon not found")
+    return FileResponse(path, media_type="image/x-icon")
+
+
 @app.get("/sidebar", response_class=HTMLResponse)
 def sidebar(request: Request, current: int | None = None) -> HTMLResponse:
     """The projects sidebar alone; every page refreshes it now and then."""
