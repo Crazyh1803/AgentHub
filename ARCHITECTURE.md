@@ -218,7 +218,10 @@ and an optional `subheader` block (`.subheader`, omitted when empty) inside
 `.page-header` above `.layout`. `index.html` places `_squirrel.html` in
 `subheader` and `project.html` places `<section class="panel title-bar">`
 in `subheader`; `settings.html`, `plan.html` and `run.html` render without
-a subheader.
+a subheader. On desktop, `web/base.css` anchors the header in a
+viewport-height shell with independent Parking lot and content scroll panes.
+The project menus and build confirmation stay in flow inside the header.
+Narrow and short windows use document scrolling.
 
 *(added)* Theme switcher: the header has a select listing every file in
 `themes/`. Picking one swaps the stylesheet link in the page (no reload) and
@@ -2597,9 +2600,9 @@ two checks, before any route runs:
   with neither header (the desktop window's quit, scripts, tests) passes.
 
 **Phone layout (PA3).** One `@media (max-width: 700px)` block at the end of
-`web/base.css`, layout only, with no colours. It puts the page in one column
-with the content first and the usage gauges below it. The projects sidebar
-is hidden until the header's **Projects** button (`toggleMenu()` in
+`web/base.css` puts the page in one column and moves the horizontally
+scrollable usage strip below the logo and buttons. The projects sidebar
+is hidden until the header's **Parking lot** button (`toggleMenu()` in
 `sidebar.js`, class `menu-open` on `<html>`, not remembered) opens it.
 Detail lists stack, and tables, `pre` and the gauges scroll inside their own
 box. `GET /manifest.webmanifest` serves `web/manifest.webmanifest` as
