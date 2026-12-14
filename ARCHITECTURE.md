@@ -1528,6 +1528,23 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   says so. The new commit then needs its own test run. `running_branch()`
   reads the full `refs/heads/...` ref, so a tag named like the branch
   changes nothing.
+- **Update the hub, simpler (Dan, 2026-12-14)**: the Merge panel is now
+  "Update the hub", in plain words and two steps. *Step 1, Test the
+  changes:* the panel has its own button (`POST .../hub-merge/test`, htmx
+  only), the same suite as the run page's button, noted on Hub
+  Maintenance's latest finished run. *Step 2, Update the hub:* the merge
+  above, and when it succeeds the panel posts `/hub/restart` by itself
+  (`merged` in the context), so merging and restarting are one press.
+  Two things stopped the old flow from ever finishing: every update
+  leaves a merge commit on the running branch that hub/maintenance lacks,
+  so the next update always asked for Bring in and another 20-minute run.
+  Now `hub_merge._adds_nothing()` (`git merge-tree --write-tree`) drops
+  the running branch's missing commits when merging them in would change
+  none of hub/maintenance's files, and `hub_tests.tested()` accepts a
+  result for another commit with exactly the same files (same tree; the
+  newest 30 results are compared). The merged tree is still exactly the
+  tested one. Messages say "the hub's latest code", "changes" and "tests"
+  instead of branch and commit names.
 - **Restart hub** *(M4c, app/restart.py)*: the Merge into the hub panel
   offers it when the running hub's code (`instance.code_version()`, read
   at startup) isn't its branch's commit now (`_running_code()`). `POST
