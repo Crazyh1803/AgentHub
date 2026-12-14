@@ -15,4 +15,6 @@
   {% endif %}
 {% elif commit %}
   <p class="muted">hub/maintenance (<code>{{ commit[:7] }}</code>) isn't tested yet.</p>
+{% else %}
+  <p class="muted">Couldn't read Hub Maintenance's branch, so there is no test result to show.</p>
 {% endif %}

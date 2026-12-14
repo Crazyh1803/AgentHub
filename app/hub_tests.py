@@ -32,6 +32,7 @@ _one_at_a_time = threading.Lock()
 _reserved = threading.Lock()          # reserve(): from the button's click to the noted result
 _running: ProcessTree | None = None   # the suite's pytest, while one runs
 _current: dict | None = None          # {"commit", "since"} from reserve() to release(), for the pages
+_state = threading.Lock()             # _current and _reserved change together
 _stopping = threading.Event()         # the hub is closing: no suite starts, a running one ends
 
 
@@ -74,17 +75,19 @@ def reserve(commit: str = "") -> bool:
     merge (M4b) sees them busy from the click on. False if already held.
     `commit` is what the pages say is being tested."""
     global _current
-    if not _reserved.acquire(blocking=False):
-        return False
-    _current = {"commit": commit, "since": datetime.now().strftime("%H:%M")}
-    return True
+    with _state:
+        if not _reserved.acquire(blocking=False):
+            return False
+        _current = {"commit": commit, "since": datetime.now().strftime("%H:%M")}
+        return True
 
 
 def release() -> None:
     global _current
-    _current = None
-    if _reserved.locked():
-        _reserved.release()
+    with _state:
+        _current = None
+        if _reserved.locked():
+            _reserved.release()
 
 
 def running() -> dict | None:
