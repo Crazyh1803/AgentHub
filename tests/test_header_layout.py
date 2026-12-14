@@ -89,17 +89,26 @@ def test_project_page_puts_title_bar_in_subheader(client, settings, monkeypatch)
     assert '<div class="subheader">' in header_shell
     subheader = header_shell.split('<div class="subheader">', 1)[1].split('<div class="header-utility">', 1)[0]
     assert '<section class="panel title-bar">' in subheader
+    assert '<div class="title-bar-info">' in subheader
     assert "My Game" in subheader
+    assert 'class="muted title-bar-meta"' in subheader
     assert 'class="play-menu"' in subheader
     assert "&#9654; Play" in subheader
     assert "Open &amp; play &lt;web&gt;" in subheader
     assert "&#9874; Build" in subheader
+    assert 'id="play-status"' in subheader
+    assert 'id="make-asking"' in subheader
+    assert 'id="make-panel"' in subheader
+    assert 'class="button quiet project-settings"' in subheader
+    assert 'aria-label="Project settings"' in subheader
     assert f'/settings?tab=project&amp;project={uid(1)}' in subheader
     expected_path = str(settings.projects_root / "My Game")
     assert f'<p class="muted folder"><code>{expected_path}</code></p>' in subheader
+    assert subheader.index('<div class="title-bar-info">') < subheader.index('<div class="actions">')
 
     utility = header_shell.split('<div class="header-utility">', 1)[1].split("</div>", 1)[0]
     assert f'href="/settings?project={uid(1)}"' in utility
+    assert "project-settings" not in utility
 
     assert "title-bar" not in content
 
@@ -171,5 +180,16 @@ def test_header_css_uses_two_row_grid_shell_and_theme_variables_only(client):
     usage_css = css[css.index("#usage {"):css.index(".usage {")]
     assert "grid-area: usage;" in usage_css
     assert "contain: inline-size;" in usage_css
+
+    play_css = css[css.index("/* The project's Play menu"):css.index("/* Settings (v0.4 L3)")]
+    title_css = css[css.index("/* The project page (v0.4 L4)"):css.index(".tab-group > nav.tabs")]
+    for block in (play_css, title_css):
+        assert not re.search(r"#[0-9a-fA-F]{3,8}\b", block)
+        assert not re.search(r"\b(?:rgba?|hsla?)\s*\(", block)
+
+    assert ".play-menu > details > summary" in play_css
+    assert ".title-bar-info" in title_css
+    assert ".title-bar .project-settings" in title_css
+    assert ".title-bar .play-menu:has(details[open], #play-status:not(:empty), #make-asking.htmx-request, #make-panel:not(:empty))" in css
 
     assert "@media (width > 48rem) and (width > 700px) and (min-height: 30rem)" in css

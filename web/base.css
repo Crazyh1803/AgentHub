@@ -134,6 +134,7 @@ h1 a {
 
 .subheader > :is(.squirrel, .title-bar) {
   margin: 0;
+  min-height: 4.85rem;
   padding: 0.6rem 0.9rem;
   border-radius: var(--radius);
   background: var(--panel);
@@ -149,13 +150,21 @@ h1 a {
 }
 
 .page-header.has-subheader .header-utility {
-  align-self: stretch;   /* Settings matches the subheader panel's height and bottom edge. */
-  align-items: stretch;
+  align-self: stretch;   /* Settings matches the collapsed subheader height and bottom edge. */
+  align-items: flex-end;
+}
+
+@media (min-width: 701px) {
+  .page-header.has-subheader:has(.title-bar details[open], .title-bar #play-status:not(:empty), .title-bar #make-asking.htmx-request, .title-bar #make-panel:not(:empty)) .header-utility {
+    align-items: flex-start;
+  }
 }
 
 .page-header.has-subheader .header-utility .button {
   display: inline-flex;
   align-items: center;
+  height: 100%;
+  max-height: 4.95rem;
   margin: 0;
 }
 
@@ -598,9 +607,10 @@ table.files td {
   }
 
   /* Only exceptionally tall project controls need their own scroll area. */
-  .title-bar .play-menu:has(details[open], #make-panel:not(:empty)) {
+  .title-bar .play-menu:has(details[open], #play-status:not(:empty), #make-asking.htmx-request, #make-panel:not(:empty)) {
     max-height: 55vh;
     max-height: 55dvh;
+    padding-bottom: 0.15rem;
     overflow: auto;
     scroll-padding: 0.25rem;
   }
@@ -1011,9 +1021,10 @@ label.inline {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;   /* an open menu never moves the other button */
-  gap: 0.75rem;
+  justify-content: flex-end;
+  gap: 0.5rem;
   min-width: 0;
-  padding: 0.25rem;
+  padding: 0;
 }
 
 /* htmx fades the idle indicator, so collapse its space in the header as well. */
@@ -1029,19 +1040,36 @@ label.inline {
   overflow-wrap: anywhere;
 }
 
-.play-menu summary {
-  display: inline-block;
-  padding: 0.5rem 0.75rem;
+.play-menu > details > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.35rem;
+  padding: 0.4rem 0.75rem;
   border: 1px solid var(--accent);
   border-radius: var(--radius);
   background: var(--accent);
   color: var(--panel);
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
   list-style: none;
 }
 
 .play-menu summary::-webkit-details-marker {
   display: none;
+}
+
+.play-menu .version-form > summary {
+  display: inline-block;
+  margin-top: 0.25rem;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  list-style: none;
 }
 
 .play-menu .version-form form {
@@ -1053,24 +1081,51 @@ label.inline {
 }
 
 .play-menu ul {
-  margin: 0.5rem 0 0;
+  margin: 0.4rem 0 0;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--muted);
   border-radius: var(--radius);
+  background: var(--bg);
   list-style: none;
   display: grid;
   gap: 0.4rem;
 }
 
-/* Make it an Android / Windows app (T4): the confirm, across the header. */
+.play-menu ul li {
+  min-width: 0;
+}
+
+/* Status, Qwen indicator, and Android/Windows build confirm (T4) take full rows. */
+.play-menu #play-status,
+.play-menu #make-asking,
 .play-menu #make-panel {
   flex-basis: 100%;
+  min-width: 0;
+}
+
+.play-menu #play-status,
+.play-menu #make-asking {
+  font-size: 0.875rem;
+}
+
+.play-menu #play-status .error {
+  display: inline-block;
+  padding: 0.4rem 0.75rem;
 }
 
 .make-target {
   max-width: 40rem;
   display: grid;
   gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.make-target h3,
+.make-target p {
+  margin: 0;
 }
 
 .make-target fieldset {
@@ -1123,36 +1178,73 @@ a.button.quiet {
   max-width: 32rem;
 }
 
-/* The project page (v0.4 L4): a one-line title bar, then tab groups. */
+/* The project page (v0.4 L4): a two-line title bar in the header subheader slot, then tab groups. */
 .title-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 0.5rem 1rem;
+}
+
+.title-bar:has(.play-menu details[open], #play-status:not(:empty), #make-asking.htmx-request, #make-panel:not(:empty)) {
+  align-items: flex-start;
+}
+
+.title-bar-info {
+  flex: 1 1 15rem;
+  min-width: 0;
+  display: grid;
+  gap: 0.2rem;
 }
 
 .title-bar h2 {
   margin: 0;
-  flex: 1 1 auto;
+  font-size: 1.25rem;
+  line-height: 1.2;
   overflow-wrap: anywhere;
 }
 
 .title-bar h2 .muted {
-  font-size: 0.8em;
+  font-size: 0.78em;
   font-weight: normal;
+  white-space: nowrap;
 }
 
 .title-bar .folder {
-  flex-basis: 100%;
   margin: 0;
-  font-size: 0.85em;
+  font-size: 0.82rem;
+  line-height: 1.3;
   overflow-wrap: anywhere;
 }
 
 .title-bar .actions {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 0.5rem;
   min-width: 0;
   max-width: 100%;
-  align-items: flex-start;
+  margin-left: auto;
+}
+
+.title-bar .project-settings {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.35rem;
+  min-height: 2.35rem;
+  padding: 0.4rem 0.6rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.title-bar .project-settings:hover,
+.title-bar .project-settings:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .tab-group > nav.tabs {
@@ -1705,13 +1797,39 @@ form.git-new {
     align-self: stretch;
   }
 
+  .subheader > :is(.squirrel, .title-bar) {
+    min-height: 0;
+  }
+
+  .title-bar-info {
+    flex-basis: 100%;
+  }
+
+  .title-bar .actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+    margin-left: 0;
+  }
+
+  .title-bar .play-menu {
+    flex: 1 1 auto;
+    justify-content: flex-start;
+  }
+
   .header-utility {
     flex-wrap: wrap;
     gap: 0.4rem;
     justify-self: end;
   }
 
-  .header-utility .button {
+  .page-header.has-subheader .header-utility {
+    align-items: center;
+  }
+
+  .header-utility .button,
+  .page-header.has-subheader .header-utility .button {
+    height: auto;
+    max-height: none;
     padding: 0.3rem 0.5rem;
     font-size: 0.875rem;
     white-space: nowrap;
