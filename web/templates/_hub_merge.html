@@ -5,6 +5,9 @@
   {% if notice %}<p aria-live="polite"><strong>{{ notice }}</strong></p>{% endif %}
   {% if merged %}
   <div id="restart-status" role="status" hx-post="/hub/restart" hx-trigger="load" hx-swap="innerHTML"></div>
+  <p class="muted">If the hub doesn't restart by itself:
+    <button type="button" class="quiet" hx-post="/hub/restart" hx-target="#restart-status" hx-swap="innerHTML"
+            hx-disabled-elt="this">Restart the hub</button></p>
   {% endif %}
   {% if testing %}
   <p aria-live="polite"><strong>Testing the changes</strong> (started {{ testing.since }}, code <code>{{ testing.commit[:7] }}</code>)
@@ -37,16 +40,17 @@
   {% if merge.tests %}
   <p class="error"><strong>The tests failed</strong> ({{ merge.tests.summary }}).</p>
   {% if merge.failures %}<ul>{% for name in merge.failures %}<li><code>{{ name }}</code></li>{% endfor %}</ul>{% endif %}
-  <p class="muted">Ask Hub Maintenance to fix these (a new task), then test again.</p>
+  <p class="muted">Ask Hub Maintenance to fix these (a new task). Then test the new changes.</p>
   {% else %}
   <p>Step 1 of 2. These changes aren't tested yet.</p>
   {% endif %}
-  {% if not testing %}
+  {% if not testing and not merge.tests %}
   <div class="actions">
     <button type="button"
-            hx-post="/projects/{{ project.uid }}/hub-merge/test" hx-target="#hub-merge" hx-swap="outerHTML"
+            hx-post="/projects/{{ project.uid }}/hub-merge/test" hx-vals='{"commit": {{ merge.commit|tojson }}}'
+            hx-target="#hub-merge" hx-swap="outerHTML"
             hx-disabled-elt="this">Test the changes</button>
-    <span class="muted">Runs all the hub's tests on these changes. About 20 minutes; you can leave the page.</span>
+    <span class="muted">Runs all the hub's tests on these changes, with your own permissions, so read the changes first. About 20 minutes; you can leave the page.</span>
   </div>
   {% endif %}
   {% endif %}

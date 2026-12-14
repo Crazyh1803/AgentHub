@@ -377,9 +377,25 @@ def test_test_the_changes_starts_the_suite_from_the_panel(hub_client, settings, 
     commit = agent_commit(settings)
     started = []
     monkeypatch.setattr(main, "_hub_tests_job", lambda run_id, folder, sha: started.append(sha))
-    assert post(hub_client, settings, "/test", htmx=False).status_code == 403
+    assert post(hub_client, settings, "/test", data={"commit": commit}, htmx=False).status_code == 403
+    assert "new changes since" in post(hub_client, settings, "/test", data={"commit": "0" * 40}).text
+    assert started == [] and hub_tests.running() is None
     try:
-        page = post(hub_client, settings, "/test").text
+        page = post(hub_client, settings, "/test", data={"commit": commit}).text
         assert "Testing the changes</strong>" in page and started == [commit]
     finally:
         hub_tests.release()
+
+
+def test_a_failed_commit_offers_no_test_button_that_would_do_nothing(hub_client, settings, hub_repo):
+    commit = agent_commit(settings)
+    mark_tested(settings, commit, passed=False)
+    page = panel(hub_client, settings)
+    assert "The tests failed" in page and "Test the changes</button>" not in page
+
+
+def test_after_an_update_a_restart_button_stays_in_case_the_restart_is_refused(hub_client, settings, hub_repo):
+    commit = agent_commit(settings)
+    mark_tested(settings, commit)
+    answer = post(hub_client, settings, data=confirm(hub_repo, commit)).text
+    assert 'hx-trigger="load"' in answer and "Restart the hub</button>" in answer

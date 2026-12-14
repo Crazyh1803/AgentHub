@@ -3401,7 +3401,10 @@ def run_hub_tests(background: BackgroundTasks, run_id: int, project: str = Form(
         return _reserve_hub_tests(background, run_id, project)
 
 
-def _reserve_hub_tests(background: BackgroundTasks, run_id: int, project: str) -> HTMLResponse:
+def _reserve_hub_tests(background: BackgroundTasks, run_id: int, project: str,
+                       expected: str | None = None) -> HTMLResponse:
+    """`expected`: the commit the page showed (the update panel); the suite
+    runs only if the branch is still there."""
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
         row = get_project(conn, run["project_id"]) if run is not None else None
@@ -3419,6 +3422,8 @@ def _reserve_hub_tests(background: BackgroundTasks, run_id: int, project: str) -
         commit = hub_tests.head(folder)
     except (OSError, subprocess.SubprocessError) as exc:
         return HTMLResponse(escape(f"Couldn't read the branch: {exc}"))
+    if expected is not None and commit != expected:
+        return HTMLResponse("Hub Maintenance has new changes since this page was drawn: look again.")
     if not hub_tests.reserve(commit):
         return HTMLResponse("The hub's tests are already running; try again when they finish.")
     background.add_task(_hub_tests_job, run_id, folder, commit)
@@ -3473,9 +3478,11 @@ def hub_merge_bring_in(request: Request, project_id: int, target: str = Form("")
 
 
 @app.post("/projects/{project_id}/hub-merge/test", response_class=HTMLResponse)
-def hub_merge_test(request: Request, background: BackgroundTasks, project_id: int) -> HTMLResponse:
+def hub_merge_test(request: Request, background: BackgroundTasks, project_id: int,
+                   commit: str = Form("")) -> HTMLResponse:
     """Test the changes, from the update panel: the same suite as the run
-    page's button, noted on Hub Maintenance's latest finished run."""
+    page's button, noted on Hub Maintenance's latest finished run, and only
+    on the commit the panel showed (`commit`)."""
     if not _htmx(request):
         raise HTTPException(status_code=403, detail="Use the panel's buttons.")
     with closing(connect(settings.db_path)) as conn:
@@ -3486,7 +3493,7 @@ def hub_merge_test(request: Request, background: BackgroundTasks, project_id: in
     problem = "Hub Maintenance has no finished run yet." if latest is None else None
     if latest is not None:
         with _admission:
-            answer = _reserve_hub_tests(background, latest[0], project["uid"])
+            answer = _reserve_hub_tests(background, latest[0], project["uid"], expected=commit)
         if hub_tests.running() is None:
             problem = answer.body.decode("utf-8", "replace")
     return _hub_merge_action(request, project_id, None, problem=problem)

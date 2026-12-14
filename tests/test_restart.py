@@ -172,10 +172,10 @@ def test_the_panel_offers_restart_only_when_the_branch_moved_on(hub_client, sett
         uid = conn.execute("SELECT uid FROM projects WHERE type = 'hub'").fetchone()[0]
     now = main.hub_merge.short_head(main.hub_project.HUB_ROOT)
     monkeypatch.setattr(main.instance, "code_version", lambda: f"main ({now})")
-    assert "Restart hub</button>" not in hub_client.get(f"/projects/{uid}/hub-merge").text
+    assert "Restart the hub</button>" not in hub_client.get(f"/projects/{uid}/hub-merge").text
     monkeypatch.setattr(main.instance, "code_version", lambda: "main (0000000)")
     page = hub_client.get(f"/projects/{uid}/hub-merge").text
-    assert "Restart hub</button>" in page and "main (0000000)" in page and now in page
+    assert "Restart the hub</button>" in page and "still running its old code" in page
 
 
 def test_a_helper_that_never_gets_ready_stops_nothing(tmp_path, monkeypatch):
