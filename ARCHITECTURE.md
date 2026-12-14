@@ -211,17 +211,21 @@ agent-hub/
 `config/settings.yaml`; swapping that link swaps the theme. The shared header
 links the full logo from `/static/icons/logo.png` to the home page.
 
-*(changed, 2026-12-14)* **Persistent header container.** `base.html` wraps
-the top header row (`<header class="row">`: Agent Hub logo, `#usage`,
-Parking lot menu button, and Settings link), the optional disk-low banner,
-and an optional `subheader` block (`.subheader`, omitted when empty) inside
-`.page-header` above `.layout`. `index.html` places `_squirrel.html` in
-`subheader` and `project.html` places `<section class="panel title-bar">`
-in `subheader`; `settings.html`, `plan.html` and `run.html` render without
-a subheader. On desktop, `web/base.css` anchors the header in a
-viewport-height shell with independent Parking lot and content scroll panes.
-The project menus and build confirmation stay in flow inside the header.
-Narrow and short windows use document scrolling.
+*(changed, 2026-12-14)* **Persistent header container.** `base.html` renders
+`.page-header` (adding `.has-subheader` when the `subheader` block is
+non-empty) above `.layout`, wrapping `<header class="header-shell">` and the
+optional disk-low banner. On pages with a subheader (`index.html` with
+`_squirrel.html`, `project.html` with `<section class="panel title-bar">`),
+`web/base.css` lays out `.header-shell` as a two-row CSS Grid: `.header-brand`
+(Agent Hub logo) spans both rows on the left, `#usage` spans the full width of
+the top-right row, and `.subheader` shares the bottom-right row with
+`.header-utility` (global Settings link with its agents-down badge and the
+mobile Parking lot menu button). Pages without a subheader (`settings.html`,
+`plan.html`, `run.html`) omit `.subheader` and stay in a compact single-row
+grid. On desktop, `web/base.css` anchors `.page-header` in a viewport-height
+shell with independent Parking lot and content scroll panes. The project menus
+and build confirmation stay in flow inside the header. Narrow and short
+windows use document scrolling.
 
 *(added)* Theme switcher: the header has a select listing every file in
 `themes/`. Picking one swaps the stylesheet link in the page (no reload) and

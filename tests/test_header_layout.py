@@ -1,46 +1,66 @@
-"""Persistent header container, inline usage bar, and optional subheader slot."""
+"""Persistent two-row header shell, full-width usage bar, and optional subheader slot."""
 
 from contextlib import closing
 from pathlib import Path
+import re
 
 from app import launch, main, planner, plans
 from app.db import connect
 from tests.conftest import uid
 
 
-def _split_shell(page: str) -> tuple[str, str, str]:
-    """Return (page_header_html, top_row_html, content_html)."""
-    header_shell, rest = page.split('<div class="layout">', 1)
-    assert '<div class="page-header">' in header_shell
-    page_header = header_shell.split('<div class="page-header">', 1)[1]
-    top_row = page_header.split('<header class="row">', 1)[1].split("</header>", 1)[0]
+def _split_shell(page: str) -> tuple[str, str, str, str]:
+    """Return (page_header_tag, page_header_html, header_shell_html, content_html)."""
+    header_part, rest = page.split('<div class="layout">', 1)
+    match = re.search(r'<div class="(page-header[^"]*)">', header_part)
+    assert match is not None
+    page_header_class = match.group(1)
+    page_header = header_part[match.end():]
+    header_shell = page_header.split('<header class="header-shell">', 1)[1].split("</header>", 1)[0]
     content = rest.split('<div class="content">', 1)[1]
-    return page_header, top_row, content
+    return page_header_class, page_header, header_shell, content
 
 
-def test_persistent_header_holds_usage_and_disk_banner_above_layout(client, monkeypatch):
+def test_persistent_header_holds_brand_usage_utility_and_disk_banner_above_layout(client, monkeypatch):
     monkeypatch.setattr(main, "_disk_low", lambda: "Low disk space.")
     page = client.get("/").text
-    page_header, top_row, content = _split_shell(page)
+    page_header_class, page_header, header_shell, content = _split_shell(page)
 
-    logo_pos = top_row.index('class="header-logo"')
+    assert page_header_class == "page-header has-subheader"
+    brand = header_shell.split('<div class="header-brand">', 1)[1].split("</div>", 1)[0]
+    assert 'class="header-logo"' in brand
+    assert 'width="448" height="500"' in brand
+
     usage_snippet = '<div id="usage" hx-get="/usage" hx-trigger="load" hx-swap="outerHTML"></div>'
-    usage_pos = top_row.index(usage_snippet)
-    menu_pos = top_row.index('class="button quiet menu-button"')
-    settings_pos = top_row.index('class="button quiet settings-link"')
-    assert logo_pos < usage_pos < menu_pos < settings_pos
-
+    assert usage_snippet in header_shell
     assert 'id="usage"' not in content
+
+    utility = header_shell.split('<div class="header-utility">', 1)[1].split("</div>", 1)[0]
+    assert 'class="button quiet menu-button"' in utility
+    assert 'aria-controls="sidebar"' in utility
+    assert 'aria-expanded="false"' in utility
+    assert 'class="button quiet settings-link"' in utility
+    assert '1 agent down' in utility
+    assert 'id="usage"' not in utility
+
+    brand_pos = header_shell.index('<div class="header-brand">')
+    usage_pos = header_shell.index(usage_snippet)
+    subheader_pos = header_shell.index('<div class="subheader">')
+    utility_pos = header_shell.index('<div class="header-utility">')
+    assert brand_pos < usage_pos < subheader_pos < utility_pos
+
     assert '<p class="disk-low-banner" role="status">Low disk space.' in page_header
+    assert page_header.index("</header>") < page_header.index('class="disk-low-banner"')
     assert 'class="disk-low-banner"' not in content
 
 
 def test_home_puts_squirrel_bar_in_subheader_and_keeps_htmx_wiring(client):
     page = client.get("/").text
-    page_header, _, content = _split_shell(page)
+    page_header_class, _, header_shell, content = _split_shell(page)
 
-    assert '<div class="subheader">' in page_header
-    subheader = page_header.split('<div class="subheader">', 1)[1]
+    assert page_header_class == "page-header has-subheader"
+    assert '<div class="subheader">' in header_shell
+    subheader = header_shell.split('<div class="subheader">', 1)[1].split('<div class="header-utility">', 1)[0]
     assert 'class="squirrel"' in subheader
     assert 'hx-post="/squirrel"' in subheader
     assert 'hx-target="#workbench"' in subheader
@@ -63,10 +83,11 @@ def test_project_page_puts_title_bar_in_subheader(client, settings, monkeypatch)
     )
 
     page = client.get("/projects/1").text
-    page_header, _, content = _split_shell(page)
+    page_header_class, _, header_shell, content = _split_shell(page)
 
-    assert '<div class="subheader">' in page_header
-    subheader = page_header.split('<div class="subheader">', 1)[1]
+    assert page_header_class == "page-header has-subheader"
+    assert '<div class="subheader">' in header_shell
+    subheader = header_shell.split('<div class="subheader">', 1)[1].split('<div class="header-utility">', 1)[0]
     assert '<section class="panel title-bar">' in subheader
     assert "My Game" in subheader
     assert 'class="play-menu"' in subheader
@@ -76,6 +97,9 @@ def test_project_page_puts_title_bar_in_subheader(client, settings, monkeypatch)
     assert f'/settings?tab=project&amp;project={uid(1)}' in subheader
     expected_path = str(settings.projects_root / "My Game")
     assert f'<p class="muted folder"><code>{expected_path}</code></p>' in subheader
+
+    utility = header_shell.split('<div class="header-utility">', 1)[1].split("</div>", 1)[0]
+    assert f'href="/settings?project={uid(1)}"' in utility
 
     assert "title-bar" not in content
 
@@ -119,7 +143,33 @@ def test_other_pages_render_cleanly_without_subheader(client, settings):
     for url in ("/settings", f"/runs/{run_id}", f"/projects/1/plans/{run_id}"):
         response = client.get(url)
         assert response.status_code == 200, url
-        page_header, top_row, content = _split_shell(response.text)
-        assert 'id="usage"' in top_row, url
+        page_header_class, page_header, header_shell, content = _split_shell(response.text)
+        assert page_header_class == "page-header", url
+        assert 'id="usage"' in header_shell, url
+        assert 'class="header-utility"' in header_shell, url
+        assert 'class="button quiet settings-link"' in header_shell, url
         assert 'id="usage"' not in content, url
         assert 'class="subheader"' not in page_header, url
+
+
+def test_header_css_uses_two_row_grid_shell_and_theme_variables_only(client):
+    css = client.get("/static/base.css").text
+    header_css = css[css.index(".page-header {"):css.index(".health {")]
+
+    assert "display: grid;" in header_css
+    assert 'grid-template-areas: "brand usage utility";' in header_css
+    assert '"brand usage usage"' in header_css
+    assert '"brand subheader utility"' in header_css
+    assert "grid-area: brand;" in header_css
+    assert "grid-area: subheader;" in header_css
+    assert "grid-area: utility;" in header_css
+    assert "aspect-ratio: 448 / 500;" in header_css
+
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", header_css)
+    assert not re.search(r"\b(?:rgba?|hsla?)\s*\(", header_css)
+
+    usage_css = css[css.index("#usage {"):css.index(".usage {")]
+    assert "grid-area: usage;" in usage_css
+    assert "contain: inline-size;" in usage_css
+
+    assert "@media (width > 48rem) and (width > 700px) and (min-height: 30rem)" in css

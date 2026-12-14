@@ -65,32 +65,71 @@ h1 a {
 .page-header {
   position: relative;
   z-index: 1;   /* Above the panes, below the theme overlay and modal dialogs. */
-  padding: 0.4rem 0 0.75rem;
+  padding: 0.5rem 0 0.75rem;
   background: var(--bg);
 }
 
-.page-header > header.row {
+/* Compact single-row header for pages without a subheader (Settings, Plan, Run). */
+.header-shell {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "brand usage utility";
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.5rem 0.75rem;
 }
 
-header h1 {
+/* Two-row shell for pages with a subheader (Home, Project): brand spans both
+   rows, #usage fills the top-right row, and .subheader + utility share the
+   bottom-right row. */
+.page-header.has-subheader .header-shell {
+  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    "brand usage usage"
+    "brand subheader utility";
+  align-items: start;
+}
+
+.header-brand {
+  grid-area: brand;
+  align-self: center;
+}
+
+.page-header.has-subheader .header-brand {
+  align-self: start;
+}
+
+.header-brand h1 {
   margin: 0;
 }
 
-header h1 a {
+.header-brand h1 a {
   display: block;
+  overflow: hidden;
+  border: 1px solid var(--sidebar-border, color-mix(in srgb, var(--muted) 35%, transparent));
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.header-brand h1 a:hover,
+.header-brand h1 a:focus-visible {
+  border-color: var(--accent);
 }
 
 .header-logo {
   display: block;
   width: 3.75rem;
   height: auto;
-  border-radius: var(--radius);
+  aspect-ratio: 448 / 500;
+}
+
+.page-header.has-subheader .header-logo {
+  width: clamp(7rem, 12vw, 9.5rem);
 }
 
 .subheader {
-  margin-top: 0.5rem;
+  grid-area: subheader;
+  min-width: 0;
+  align-self: end;
 }
 
 .subheader > :is(.squirrel, .title-bar) {
@@ -98,6 +137,19 @@ header h1 a {
   padding: 0.5rem 0.75rem;
   border-radius: var(--radius);
   background: var(--panel);
+}
+
+.header-utility {
+  grid-area: utility;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  align-self: center;
+}
+
+.page-header.has-subheader .header-utility {
+  align-self: end;
 }
 
 .health {
@@ -307,10 +359,14 @@ table.files td {
   padding: 0.25rem 0.75rem 0.25rem 0;
 }
 
-/* Usage strip (v0.2): keep each agent together in a single scrolling row. */
+/* Usage strip (v0.2): keep each agent together in a single scrolling row.
+   contain: inline-size stops a wide strip from inflating the utility column
+   when #usage spans both right-hand tracks in the two-row header shell. */
 #usage {
-  flex: 1 1 0;
+  grid-area: usage;
+  contain: inline-size;
   min-width: 0;
+  width: 100%;
 }
 
 .usage {
@@ -1046,7 +1102,7 @@ a.button.quiet {
 }
 
 .settings-link {
-  margin-left: auto;
+  white-space: nowrap;
 }
 
 .badge {
@@ -1582,16 +1638,48 @@ form.git-new {
     padding: 0 0.75rem 0.75rem;
   }
 
-  .header-logo {
+  .header-shell {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas:
+      "brand utility"
+      "usage usage";
+    align-items: center;
+    gap: 0.4rem 0.5rem;
+  }
+
+  .page-header.has-subheader .header-shell {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas:
+      "brand utility"
+      "usage usage"
+      "subheader subheader";
+    align-items: center;
+    gap: 0.4rem 0.5rem;
+  }
+
+  .page-header.has-subheader .header-brand,
+  .page-header.has-subheader .header-utility {
+    align-self: center;
+  }
+
+  .header-logo,
+  .page-header.has-subheader .header-logo {
     width: 2.5rem;
   }
 
-  .page-header > header.row {
-    flex-wrap: wrap;
-    gap: 0.4rem;
+  .subheader {
+    align-self: stretch;
   }
 
-  header .button {
+  .header-utility {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    justify-self: end;
+  }
+
+  .header-utility .button {
     padding: 0.3rem 0.5rem;
     font-size: 0.875rem;
     white-space: nowrap;
@@ -1635,11 +1723,6 @@ form.git-new {
 
   .sidebar-toggle {
     display: none;        /* the narrow strip is for wide screens */
-  }
-
-  #usage {
-    order: 1;
-    flex-basis: 100%;
   }
 
   dl {

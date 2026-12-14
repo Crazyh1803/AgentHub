@@ -21,7 +21,7 @@ def test_the_manifest_is_served_as_a_manifest(client):
 
 def test_header_links_home_with_the_logo(client):
     page = client.get("/").text
-    header = page.split('<header class="row">', 1)[1].split("</header>", 1)[0]
+    header = page.split('<header class="header-shell">', 1)[1].split("</header>", 1)[0]
     logo = f"/static/icons/logo.png?v={main.ASSET_VERSION}"
     assert re.search(
         fr'<h1><a href="/"><img [^>]+src="{re.escape(logo)}" alt="Agent Hub"[^>]*></a></h1>',
