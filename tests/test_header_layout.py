@@ -1,78 +1,125 @@
 """Persistent two-row header shell, full-width usage bar, and optional subheader slot."""
 
 from contextlib import closing
-from pathlib import Path
+from html.parser import HTMLParser
 import re
+from xml.etree.ElementTree import Element, SubElement
+
+import pytest
 
 from app import launch, main, planner, plans
 from app.db import connect
 from tests.conftest import uid
 
 
-def _split_shell(page: str) -> tuple[str, str, str, str]:
-    """Return (page_header_tag, page_header_html, header_shell_html, content_html)."""
-    header_part, rest = page.split('<div class="layout">', 1)
-    match = re.search(r'<div class="(page-header[^"]*)">', header_part)
-    assert match is not None
-    page_header_class = match.group(1)
-    page_header = header_part[match.end():]
-    header_shell = page_header.split('<header class="header-shell">', 1)[1].split("</header>", 1)[0]
-    content = rest.split('<div class="content">', 1)[1]
-    return page_header_class, page_header, header_shell, content
+class _Page(HTMLParser):
+    VOID_TAGS = set("area base br col embed hr img input link meta param source track wbr".split())
+
+    def __init__(self, html):
+        super().__init__()
+        self.root = Element("document")
+        self.stack = [self.root]
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        element = SubElement(self.stack[-1], tag, {key: value or "" for key, value in attrs})
+        if tag not in self.VOID_TAGS:
+            self.stack.append(element)
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.stack) - 1, 0, -1):
+            if self.stack[index].tag == tag:
+                del self.stack[index:]
+                break
+
+    def handle_data(self, data):
+        element = self.stack[-1]
+        if len(element):
+            child = element[-1]
+            child.tail = (child.tail or "") + data
+        else:
+            element.text = (element.text or "") + data
+
+
+def _header(client, url, *, has_subheader):
+    response = client.get(url)
+    assert response.status_code == 200
+    body = _Page(response.text).root.find("html/body")
+    header_class = "page-header has-subheader" if has_subheader else "page-header"
+    page_header = body.find(f"div[@class='{header_class}']")
+    layout = body.find("div[@class='layout']")
+    assert page_header is not None, url
+    assert layout is not None, url
+    children = list(body)
+    assert children.index(page_header) < children.index(layout)
+    shell = page_header[0]
+    assert shell.tag == "header"
+    assert shell.get("class") == "header-shell"
+
+    slots = [("div", "header-brand"), ("div", "usage")]
+    if has_subheader:
+        slots.append(("div", "subheader"))
+    slots.append(("div", "header-utility"))
+    assert [(slot.tag, slot.get("class") or slot.get("id")) for slot in shell] == slots
+    brand, usage = shell[:2]
+    home_link = brand.find("h1/a")
+    assert home_link.get("href") == "/"
+    logo = home_link.find("img[@class='header-logo']")
+    assert logo.get("src") == f"/static/icons/logo.png?v={main.ASSET_VERSION}"
+    assert logo.get("alt") == "Agent Hub"
+    assert (logo.get("width"), logo.get("height")) == ("448", "500")
+    assert usage.attrib == {
+        "id": "usage", "hx-get": "/usage", "hx-trigger": "load", "hx-swap": "outerHTML",
+    }
+    assert body.findall(".//*[@id='usage']") == [usage]
+    assert body.findall(".//*[@class='subheader']") == ([shell[2]] if has_subheader else [])
+    assert shell[-1].find("a[@class='button quiet settings-link']") is not None
+    return page_header, shell, layout
 
 
 def test_persistent_header_holds_brand_usage_utility_and_disk_banner_above_layout(client, monkeypatch):
     monkeypatch.setattr(main, "_disk_low", lambda: "Low disk space.")
-    page = client.get("/").text
-    page_header_class, page_header, header_shell, content = _split_shell(page)
+    page_header, shell, layout = _header(client, "/", has_subheader=True)
+    utility = shell[-1]
+    menu = utility.find("button[@class='button quiet menu-button']")
+    assert menu.get("aria-controls") == "sidebar"
+    assert menu.get("aria-expanded") == "false"
+    assert utility.find("a[@class='button quiet settings-link']").get("href") == "/settings"
 
-    assert page_header_class == "page-header has-subheader"
-    brand = header_shell.split('<div class="header-brand">', 1)[1].split("</div>", 1)[0]
-    assert 'class="header-logo"' in brand
-    assert 'width="448" height="500"' in brand
-
-    usage_snippet = '<div id="usage" hx-get="/usage" hx-trigger="load" hx-swap="outerHTML"></div>'
-    assert usage_snippet in header_shell
-    assert 'id="usage"' not in content
-
-    utility = header_shell.split('<div class="header-utility">', 1)[1].split("</div>", 1)[0]
-    assert 'class="button quiet menu-button"' in utility
-    assert 'aria-controls="sidebar"' in utility
-    assert 'aria-expanded="false"' in utility
-    assert 'class="button quiet settings-link"' in utility
-    assert '1 agent down' in utility
-    assert 'id="usage"' not in utility
-
-    brand_pos = header_shell.index('<div class="header-brand">')
-    usage_pos = header_shell.index(usage_snippet)
-    subheader_pos = header_shell.index('<div class="subheader">')
-    utility_pos = header_shell.index('<div class="header-utility">')
-    assert brand_pos < usage_pos < subheader_pos < utility_pos
-
-    assert '<p class="disk-low-banner" role="status">Low disk space.' in page_header
-    assert page_header.index("</header>") < page_header.index('class="disk-low-banner"')
-    assert 'class="disk-low-banner"' not in content
+    banner = page_header.find("p[@class='disk-low-banner']")
+    assert list(page_header) == [shell, banner]
+    assert banner.get("role") == "status"
+    assert banner.text.strip() == "Low disk space."
+    assert layout.find(".//*[@class='disk-low-banner']") is None
 
 
 def test_home_puts_squirrel_bar_in_subheader_and_keeps_htmx_wiring(client):
-    page = client.get("/").text
-    page_header_class, _, header_shell, content = _split_shell(page)
+    page_header, shell, layout = _header(client, "/", has_subheader=True)
+    form = shell.find("div[@class='subheader']/form[@class='squirrel']")
+    assert form.attrib == {
+        "class": "squirrel",
+        "hx-post": "/squirrel",
+        "hx-target": "#workbench",
+        "hx-swap": "outerHTML",
+        "hx-on:squirrel-saved": "this.reset()",
+    }
+    field = form.find(".//input[@id='squirrel-text']")
+    assert field.get("name") == "text"
+    assert field.get("type") == "text"
+    assert field.get("maxlength") == "4000"
+    assert "required" in field.attrib
+    assert form.find("label[@for='squirrel-text']") is not None
+    assert form.find(".//button[@type='submit']") is not None
+    assert page_header.find(".//*[@id='workbench']") is None
+    assert layout.find(".//form[@class='squirrel']") is None
+    assert layout.find(".//section[@id='workbench']") is not None
 
-    assert page_header_class == "page-header has-subheader"
-    assert '<div class="subheader">' in header_shell
-    subheader = header_shell.split('<div class="subheader">', 1)[1].split('<div class="header-utility">', 1)[0]
-    assert 'class="squirrel"' in subheader
-    assert 'hx-post="/squirrel"' in subheader
-    assert 'hx-target="#workbench"' in subheader
-    assert 'hx-swap="outerHTML"' in subheader
-    assert 'hx-on:squirrel-saved="this.reset()"' in subheader
 
-    assert 'class="squirrel"' not in content
-    assert '<section id="workbench"' in content
-
-
-def test_project_page_puts_title_bar_in_subheader(client, settings, monkeypatch):
+@pytest.mark.parametrize("agent_available", [True, False], ids=["agents-up", "agent-down"])
+def test_project_page_puts_title_bar_in_subheader(client, settings, monkeypatch, agent_available):
     client.post("/projects", data={"name": "My Game", "type": "game"})
+    project_uid = uid(1)
+    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": agent_available})
     monkeypatch.setattr(
         main,
         "_play_choices",
@@ -82,35 +129,40 @@ def test_project_page_puts_title_bar_in_subheader(client, settings, monkeypatch)
         ],
     )
 
-    page = client.get("/projects/1").text
-    page_header_class, _, header_shell, content = _split_shell(page)
+    _, shell, layout = _header(client, f"/projects/{project_uid}", has_subheader=True)
+    subheader, utility = shell[2:]
+    title_bar = subheader.find("section[@class='panel title-bar']")
+    info, actions = list(title_bar)
+    assert info.get("class") == "title-bar-info"
+    assert info.findtext("h2").strip() == "My Game"
+    meta = info.findtext("h2/span[@class='muted title-bar-meta']")
+    assert "game" in meta and "parked" in meta
+    assert info.findtext("p[@class='muted folder']/code") == str(settings.projects_root / "My Game")
 
-    assert page_header_class == "page-header has-subheader"
-    assert '<div class="subheader">' in header_shell
-    subheader = header_shell.split('<div class="subheader">', 1)[1].split('<div class="header-utility">', 1)[0]
-    assert '<section class="panel title-bar">' in subheader
-    assert '<div class="title-bar-info">' in subheader
-    assert "My Game" in subheader
-    assert 'class="muted title-bar-meta"' in subheader
-    assert 'class="play-menu"' in subheader
-    assert "&#9654; Play" in subheader
-    assert "Open &amp; play &lt;web&gt;" in subheader
-    assert "&#9874; Build" in subheader
-    assert 'id="play-status"' in subheader
-    assert 'id="make-asking"' in subheader
-    assert 'id="make-panel"' in subheader
-    assert 'class="button quiet project-settings"' in subheader
-    assert 'aria-label="Project settings"' in subheader
-    assert f'/settings?tab=project&amp;project={uid(1)}' in subheader
-    expected_path = str(settings.projects_root / "My Game")
-    assert f'<p class="muted folder"><code>{expected_path}</code></p>' in subheader
-    assert subheader.index('<div class="title-bar-info">') < subheader.index('<div class="actions">')
+    assert actions.get("class") == "actions"
+    menu = actions.find("div[@class='play-menu']")
+    play, build = menu.findall("details")
+    assert play.findtext("summary") == "▶ Play"
+    assert play.findtext(".//a[@href='/play']") == "Open & play <web>"
+    assert build.findtext("summary") == "⚒ Build"
+    assert build.find(".//button[@hx-target='#make-panel'][@hx-indicator='#make-asking']") is not None
+    for element_id in ("play-status", "make-asking", "make-panel"):
+        assert menu.find(f"*[@id='{element_id}']") is not None
 
-    utility = header_shell.split('<div class="header-utility">', 1)[1].split("</div>", 1)[0]
-    assert f'href="/settings?project={uid(1)}"' in utility
-    assert "project-settings" not in utility
-
-    assert "title-bar" not in content
+    gear = actions.find("a[@class='button quiet project-settings']")
+    assert gear.get("aria-label") == "Project settings"
+    assert gear.get("href") == f"/settings?tab=project&project={project_uid}"
+    global_settings = utility.find("a[@class='button quiet settings-link']")
+    assert global_settings.text.strip() == "⚙ Settings"
+    assert global_settings.get("href") == f"/settings?project={project_uid}"
+    assert subheader.find(".//a[@class='button quiet settings-link']") is None
+    assert utility.find(".//a[@class='button quiet project-settings']") is None
+    badge = global_settings.find("span[@class='badge']")
+    if agent_available:
+        assert badge is None
+    else:
+        assert badge.text == "1 agent down"
+    assert layout.find(".//section[@class='panel title-bar']") is None
 
 
 def test_usage_fragment_and_gauges_hooks_stay_intact(client):
@@ -139,7 +191,7 @@ def test_other_pages_render_cleanly_without_subheader(client, settings):
         ).lastrowid
         conn.commit()
 
-    folder = Path(settings.projects_root) / "Alpha"
+    folder = settings.projects_root / "Alpha"
     plan = plans.new_plan(
         "Move header bars",
         [planner.Step(number=1, title="Edit templates", worker="agent", input="Update base.html",
@@ -149,26 +201,19 @@ def test_other_pages_render_cleanly_without_subheader(client, settings):
     plans.write_plan(folder, run_id, plan)
     assert plans.read_plan(folder, run_id) is not None
 
-    for url in ("/settings", f"/runs/{run_id}", f"/projects/1/plans/{run_id}"):
-        response = client.get(url)
-        assert response.status_code == 200, url
-        page_header_class, page_header, header_shell, content = _split_shell(response.text)
-        assert page_header_class == "page-header", url
-        assert 'id="usage"' in header_shell, url
-        assert 'class="header-utility"' in header_shell, url
-        assert 'class="button quiet settings-link"' in header_shell, url
-        assert 'id="usage"' not in content, url
-        assert 'class="subheader"' not in page_header, url
+    for url in ("/settings", f"/runs/{run_id}", f"/projects/{uid(1)}/plans/{run_id}"):
+        _header(client, url, has_subheader=False)
 
 
-def test_header_css_uses_two_row_grid_shell_and_theme_variables_only(client):
+def test_header_css_defines_compact_and_two_row_grids_using_theme_colors(client):
     css = client.get("/static/base.css").text
     header_css = css[css.index(".page-header {"):css.index(".health {")]
 
-    assert "display: grid;" in header_css
-    assert 'grid-template-areas: "brand usage utility";' in header_css
-    assert '"brand usage usage"' in header_css
-    assert '"brand subheader utility"' in header_css
+    compact_grid = header_css.split(".header-shell {", 1)[1].split("}", 1)[0]
+    assert "display: grid;" in compact_grid
+    assert 'grid-template-areas: "brand usage utility";' in compact_grid
+    two_row_grid = header_css.split(".page-header.has-subheader .header-shell {", 1)[1].split("}", 1)[0]
+    assert re.search(r'grid-template-areas:\s*"brand usage usage"\s*"brand subheader utility";', two_row_grid)
     assert "grid-area: brand;" in header_css
     assert "grid-area: subheader;" in header_css
     assert "grid-area: utility;" in header_css
@@ -193,3 +238,19 @@ def test_header_css_uses_two_row_grid_shell_and_theme_variables_only(client):
     assert ".title-bar .play-menu:has(details[open], #play-status:not(:empty), #make-asking.htmx-request, #make-panel:not(:empty))" in css
 
     assert "@media (width > 48rem) and (width > 700px) and (min-height: 30rem)" in css
+
+
+@pytest.mark.parametrize("theme", ["comfy", "hackers"])
+def test_theme_stylesheets_only_declare_root_custom_properties(client, theme):
+    response = client.get(f"/themes/{theme}.css")
+    assert response.status_code == 200
+    # Mask strings so semicolons and braces inside values are not delimiters.
+    comments_or_strings = r"""/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"""
+    css = re.sub(comments_or_strings, lambda match: " " if match[0].startswith("/*") else '""',
+                 response.text, flags=re.DOTALL)
+    root_rule = r":root\s*\{([^{}]*)\}"
+    blocks = re.findall(root_rule, css)
+    assert blocks and not re.sub(root_rule, "", css).strip(), f"{theme}.css must only contain :root rules"
+    for block in blocks:
+        for declaration in block.strip().removesuffix(";").split(";"):
+            assert re.fullmatch(r"\s*--[\w-]+\s*:\s*\S.*", declaration, flags=re.DOTALL), declaration
