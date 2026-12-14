@@ -3002,7 +3002,7 @@ def _has_printer(project) -> bool:
 
 def _grant_access(adapter, agent: str, project) -> None:
     """Give the run the project's extra folders and commands (config/access.yaml)."""
-    adapter.run_args = access.extend(agent, adapter.run_args, access.for_project(project["name"]))
+    adapter.run_args = access.extend(agent, adapter.run_args, access.for_project(project["name"], project_folder=Path(project["path"])))
 
 
 def _agent_tools_on(folder: Path) -> bool:

@@ -2155,6 +2155,16 @@ copy of the adapter, after the Agent tools flags (task runs and plan steps):
   asking, inside its sandbox.
 - agy and Ollama: nothing (agy already allows commands; Ollama runs none).
 
+`full_access: true` on a project's entry *(added, Dan 2026-12-13)* lifts
+the agents' own limits instead, because runs kept reporting they couldn't
+run Godot or the build: Claude Code gets `--permission-mode
+bypassPermissions`, Codex `--sandbox danger-full-access`, and agy loses
+`--sandbox` (`access.full_access()`). The run can then do anything Dan can
+on the laptop. It applies only when the entry's `project_folder` is the
+project's own folder (names can be reused). Off unless set; folders and
+commands still apply with it. Automatic Fix and retry runs get it too: Dan
+chose that knowingly (2026-12-14), though they read tool logs.
+
 Folders that don't exist are skipped. Read at each run. No entry, no file:
 runs are as before. A project's own `.claude/settings.json` still applies
 to Claude Code runs too; the hub's file covers every agent and stays out of
