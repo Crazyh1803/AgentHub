@@ -68,9 +68,11 @@ def result_for(results: Path, commit: str) -> dict | None:
 
 
 def tested(results: Path, folder: Path, commit: str) -> dict | None:
-    """The result for `commit`, or for a tested commit with exactly the same
-    files. Bringing in a branch that adds nothing new makes a new commit
-    but no new code, and that shouldn't mean another 20 minutes of tests."""
+    """The result for `commit`, or a passing result for a tested commit with
+    exactly the same files. Bringing in a branch that adds nothing new makes
+    a new commit but no new code, and that shouldn't mean another 20 minutes
+    of tests. Another commit's failure doesn't count: it may have been a
+    one-off, and this commit can still be tested."""
     found = result_for(results, commit)
     if found is not None or not is_sha(commit):
         return found
@@ -81,7 +83,7 @@ def tested(results: Path, folder: Path, commit: str) -> dict | None:
         return None
     for path in newest[:MOST_COMPARED]:
         other = result_for(results, path.stem)
-        if files and other is not None and _files(folder, other["commit"]) == files:
+        if files and other is not None and other["passed"] is True and _files(folder, other["commit"]) == files:
             return other
     return None
 

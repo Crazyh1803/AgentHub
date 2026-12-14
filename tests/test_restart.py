@@ -255,3 +255,10 @@ def test_the_new_hub_writes_to_the_log_even_from_pythonw(tmp_path):
     log = tmp_path / "log"
     restart.launch([python, "-c", "import sys; print('hub says hi'); sys.stdout.flush()"], log).wait(30)
     assert "hub says hi" in log.read_text(encoding="utf-8")
+
+
+def test_a_restart_after_an_update_needs_the_checkout_still_on_that_update(hub_client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(main.instance, "claim", lambda what: calls.append(what) or False)
+    answer = hub_client.post("/hub/restart", data={"expect": "0" * 40}, headers={"HX-Request": "true"}).text
+    assert "didn't restart" in answer and calls == []

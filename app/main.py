@@ -2598,12 +2598,22 @@ def hub_quit(request: Request) -> Response:
 
 
 @app.post("/hub/restart", response_class=HTMLResponse)
-def hub_restart(request: Request) -> HTMLResponse:
+def hub_restart(request: Request, expect: str = Form("")) -> HTMLResponse:
     """M4c: Restart hub, from its button only (after Merge into the hub):
     stop this hub when nothing runs, and a helper (app/restart.py) starts
-    it again the way it was started. Never on its own, never during work."""
+    it again the way it was started. Never on its own, never during work.
+    `expect`: the commit the update just made; after an update the restart
+    happens only if the hub's checkout is still exactly there."""
     if not _htmx(request):
         raise HTTPException(status_code=403, detail="Use the Restart hub button.")
+    if expect:
+        try:
+            now = hub_merge.full_head(hub_project.HUB_ROOT)
+        except ProjectError:
+            now = ""
+        if now != expect:
+            return HTMLResponse("The hub's code changed after the update, so it didn't restart. "
+                                "Look again before restarting.")
     if not instance.claim("restart"):           # from now on no new runs start
         return HTMLResponse("Agent Hub is already stopping or restarting.")
     try:
@@ -3525,7 +3535,7 @@ def _hub_merge_action(request: Request, project_id: int, action: str | None,
             else:
                 try:
                     context["notice"] = hub_merge.merge(hub_project.HUB_ROOT, _hub_test_results(), *confirmed)
-                    context["merged"] = True          # the panel restarts the hub next
+                    context["merged"] = hub_merge.full_head(hub_project.HUB_ROOT)   # restart only onto this
                 except ProjectError as exc:
                     context["error"] = str(exc)
         elif action == "bring_in":

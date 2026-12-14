@@ -4,9 +4,9 @@
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {% if notice %}<p aria-live="polite"><strong>{{ notice }}</strong></p>{% endif %}
   {% if merged %}
-  <div id="restart-status" role="status" hx-post="/hub/restart" hx-trigger="load" hx-swap="innerHTML"></div>
+  <div id="restart-status" role="status" hx-post="/hub/restart" hx-vals='{"expect": {{ merged|tojson }}}' hx-trigger="load" hx-swap="innerHTML"></div>
   <p class="muted">If the hub doesn't restart by itself:
-    <button type="button" class="quiet" hx-post="/hub/restart" hx-target="#restart-status" hx-swap="innerHTML"
+    <button type="button" class="quiet" hx-post="/hub/restart" hx-vals='{"expect": {{ merged|tojson }}}' hx-target="#restart-status" hx-swap="innerHTML"
             hx-disabled-elt="this">Restart the hub</button></p>
   {% endif %}
   {% if testing %}
@@ -14,13 +14,13 @@
     <span class="muted">· about 20 minutes. This updates by itself; you can leave the page.</span></p>
   {% endif %}
   {% if merge and not merged %}
-  {% if not merge.commits %}
+  {% if not merge.commits and not merge.behind %}
   <p>The hub already has every change from Hub Maintenance. Nothing to do.</p>
   {% else %}
-  <p>{{ merge.commits|length }}{% if merge.commits|length >= 30 %}+{% endif %} change{{ "" if merge.commits|length == 1 else "s" }} waiting:</p>
-  <ul>{% for line in merge.commits %}<li><code>{{ line }}</code></li>{% endfor %}</ul>
+  {% if merge.commits %}<p>{{ merge.commits|length }}{% if merge.commits|length >= 30 %}+{% endif %} change{{ "" if merge.commits|length == 1 else "s" }} waiting:</p>
+  <ul>{% for line in merge.commits %}<li><code>{{ line }}</code></li>{% endfor %}</ul>{% endif %}
   {% if merge.behind %}
-  <p>The hub's own code has changed since these changes were made. Get it first, then test again.</p>
+  <p>The hub's own code has changed{% if merge.commits %} since these changes were made. Get it first, then test again{% else %}. Get it, so Hub Maintenance works on the latest code{% endif %}.</p>
   <div class="actions">
     <button type="button"
             hx-post="/projects/{{ project.uid }}/hub-merge/bring-in" hx-vals='{"target": {{ merge.target|tojson }}, "tip": {{ merge.tip|tojson }}}'

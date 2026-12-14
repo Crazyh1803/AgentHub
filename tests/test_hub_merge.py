@@ -82,7 +82,7 @@ def test_tested_work_merges_into_the_running_branch_exactly_as_tested(hub_client
     before = git(hub_repo, "rev-parse", "main")
     answer = post(hub_client, settings, data=confirm(hub_repo, commit)).text
     assert "Put 1 change into the hub" in answer and "restarts" in answer
-    assert 'hx-post="/hub/restart" hx-trigger="load"' in answer
+    assert 'hx-trigger="load"' in answer and 'hx-post="/hub/restart"' in answer
     assert git(hub_repo, "rev-parse", "main^1") == before and git(hub_repo, "rev-parse", "main^2") == commit
     assert git(hub_repo, "rev-parse", "main^{tree}") == git(hub_repo, "rev-parse", f"{commit}^{{tree}}")
     assert "Nothing to do" in panel(hub_client, settings)
@@ -364,12 +364,33 @@ def test_bringing_in_nothing_new_keeps_the_test_result(hub_client, settings, hub
     assert "Tests passed" in page and "Update the hub</button>" in page
 
 
-def test_a_failed_result_for_the_same_files_still_blocks(hub_client, settings, hub_repo):
+def test_another_commits_failure_with_the_same_files_can_be_tested_again(hub_client, settings, hub_repo):
+    """It may have been a one-off: only a pass carries over."""
     commit = agent_commit(settings)
     mark_tested(settings, commit, passed=False)
     git(hub_folder(settings), "commit", "--allow-empty", "-m", "no new files")
     page = panel(hub_client, settings)
-    assert "The tests failed" in page and "Update the hub</button>" not in page
+    assert "Update the hub</button>" not in page and "Test the changes</button>" in page
+
+
+def test_the_hubs_own_new_code_is_offered_even_with_nothing_to_update(hub_client, settings, hub_repo):
+    (hub_repo / "src" / "dan.txt").write_text("Dan's own change\n", encoding="utf-8")
+    git(hub_repo, "add", "-A")
+    git(hub_repo, "commit", "-m", "Dan's change on main")
+    page = panel(hub_client, settings)
+    assert "Get the hub's latest code</button>" in page and "Nothing to do" not in page
+
+
+def test_a_git_error_comparing_files_is_reported_not_hidden(hub_client, settings, hub_repo, monkeypatch):
+    from app import hub_merge
+    commit = agent_commit(settings)
+    (hub_repo / "src" / "dan.txt").write_text("x\n", encoding="utf-8")
+    git(hub_repo, "add", "-A")
+    git(hub_repo, "commit", "-m", "Dan's change")
+    real = hub_merge._run
+    monkeypatch.setattr(hub_merge, "_run", lambda where, *args: subprocess.CompletedProcess(
+        args, 128, "", "fatal: unknown option") if args[0] == "merge-tree" else real(where, *args))
+    assert "git merge-tree failed" in panel(hub_client, settings)
 
 
 def test_test_the_changes_starts_the_suite_from_the_panel(hub_client, settings, hub_repo, monkeypatch):
@@ -399,3 +420,5 @@ def test_after_an_update_a_restart_button_stays_in_case_the_restart_is_refused(h
     mark_tested(settings, commit)
     answer = post(hub_client, settings, data=confirm(hub_repo, commit)).text
     assert 'hx-trigger="load"' in answer and "Restart the hub</button>" in answer
+    merged = git(hub_repo, "rev-parse", "HEAD")
+    assert f'"expect": "{merged}"' in answer

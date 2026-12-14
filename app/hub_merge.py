@@ -60,8 +60,10 @@ def _adds_nothing(root: Path, commit: str, tip: str) -> bool:
     no changes it lacks, so the tested files are still the whole story."""
     done = _run(root, "merge-tree", "--write-tree", commit, tip)
     lines = _lines(done.stdout)
-    if done.returncode != 0 or not lines:
+    if done.returncode == 1:                 # a conflict: there are real changes to bring in
         return False
+    if done.returncode != 0 or not lines:
+        raise ProjectError(f"git merge-tree failed: {_last_words(done)}")
     return lines[0].strip() == _git(root, "rev-parse", f"{commit}^{{tree}}").strip()
 
 
@@ -221,6 +223,11 @@ def _where(root: Path, target: str, tip: str, merged: str) -> str:
         return f"{target} now has the merge."
     return (f"{target} is now at {now[:7] or 'an unknown commit'}: check the hub's checkout "
             "(`git status`) before going on.")
+
+
+def full_head(root: Path) -> str:
+    """The running checkout's commit, in full."""
+    return _git(root, "rev-parse", "HEAD").strip()
 
 
 def short_head(root: Path) -> str:
