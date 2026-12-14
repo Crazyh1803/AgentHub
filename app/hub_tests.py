@@ -22,6 +22,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from app.instance import DESKTOP_ENV
 from app.procs import NO_WINDOW, TREE_FLAGS, ProcessTree, tree_options
 
 TIMEOUT_S = 60 * 60     # the whole suite took 19 minutes on the laptop (2026-12-13)
@@ -221,6 +222,7 @@ def _well_formed(result) -> bool:
 def _env() -> dict:
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)     # the checkout's own app/, never the running hub's
+    env.pop(DESKTOP_ENV, None)      # the tests expect a browser hub, whichever way this one runs
     return env
 
 
