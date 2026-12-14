@@ -236,9 +236,11 @@ launch status, and build confirmation expand in flow within the subheader.
 Settings, Plan, and Run omit the subheader cell and use a compact
 single-row desktop grid. In desktop windows wider than 48rem and 700px
 and at least 30rem tall, the header sits above independently scrolling
-Parking lot and content panes. Narrow or short windows use document
-scrolling. At 700px and below, the logo and utility share the first row,
-usage fills the second, and any subheader fills the third.
+Parking lot and content panes and caps its own height (`max-height: 65dvh`)
+so expanded project panels never crowd out the panes. Narrow or short
+windows use document scrolling. At 700px and below, the logo and utility
+share the first row, usage fills the second, and any subheader fills the
+third.
 
 *(added)* Theme switcher: the header has a select listing every file in
 `themes/`. Picking one swaps the stylesheet link in the page (no reload) and

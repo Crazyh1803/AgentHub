@@ -240,6 +240,120 @@ def test_header_css_defines_compact_and_two_row_grids_using_theme_colors(client)
     assert "@media (width > 48rem) and (width > 700px) and (min-height: 30rem)" in css
 
 
+def _iter_css_rules(css):
+    """Yield (media, selectors, declarations) for top-level and @media CSS rules."""
+    text = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+
+    def walk(chunk, media=None):
+        i, length = 0, len(chunk)
+        while i < length:
+            brace = chunk.find("{", i)
+            if brace == -1:
+                break
+            prelude = chunk[i:brace].strip()
+            depth = 1
+            j = brace + 1
+            while j < length and depth:
+                if chunk[j] == "{":
+                    depth += 1
+                elif chunk[j] == "}":
+                    depth -= 1
+                j += 1
+            body = chunk[brace + 1:j - 1]
+            i = j
+            if prelude.startswith("@media"):
+                yield from walk(body, prelude)
+            elif not prelude.startswith("@"):
+                selectors = [part.strip() for part in prelude.split(",") if part.strip()]
+                yield media, selectors, body
+
+    yield from walk(text)
+
+
+def _matches_menu_button(selector):
+    """True when `selector` could match `<button class="button quiet menu-button">` in `.header-utility`."""
+    parts = selector.split()
+    tail = parts[-1]
+    if ":not(.menu-button)" in tail:
+        return False
+    tokens = re.findall(r"(?:\.[a-zA-Z0-9_-]+|#[a-zA-Z0-9_-]+|[a-zA-Z][a-zA-Z0-9_-]*)", tail)
+    if not tokens:
+        return False
+    allowed = {"button", ".button", ".quiet", ".menu-button"}
+    if not set(tokens).issubset(allowed):
+        return False
+    allowed_ancestors = {
+        ".page-header", ".page-header.has-subheader", "header",
+        ".header-shell", "header.header-shell", ".header-utility", ">",
+    }
+    return all(part in allowed_ancestors for part in parts[:-1])
+
+
+def test_desktop_keeps_phone_menu_button_hidden_and_caps_header_height(client):
+    css = client.get("/static/base.css").text
+    rules = list(_iter_css_rules(css))
+
+    hides_menu_on_desktop = False
+    shows_menu_on_phone = False
+    phone_reading_flow = False
+    desktop_caps_header = False
+    subheader_aligns_start = False
+
+    for media, selectors, body in rules:
+        display_values = re.findall(r"\bdisplay\s*:\s*([^;]+)", body)
+        is_phone = media is not None and "max-width: 700px" in media
+
+        if not is_phone:
+            for selector in selectors:
+                if _matches_menu_button(selector):
+                    for value in display_values:
+                        value = value.strip()
+                        if selector == ".menu-button" and value == "none":
+                            hides_menu_on_desktop = True
+                        else:
+                            pytest.fail(f"Desktop rule `{selector}` overrides .menu-button display to `{value}`")
+        else:
+            if ".menu-button" in selectors and any(v.strip() in {"inline-flex", "inline-block"} for v in display_values):
+                shows_menu_on_phone = True
+            if ".header-shell" in selectors and re.search(r"\breading-flow\s*:\s*grid-rows\b", body):
+                phone_reading_flow = True
+
+        if media == "@media (width > 48rem) and (width > 700px) and (min-height: 30rem)":
+            if ".page-header" in selectors:
+                if re.search(r"\bmax-height\s*:", body) and re.search(r"\boverflow-y\s*:\s*auto\b", body):
+                    desktop_caps_header = True
+
+        if media is None and ".subheader" in selectors:
+            if re.search(r"\balign-self\s*:\s*start\b", body):
+                subheader_aligns_start = True
+
+    assert hides_menu_on_desktop
+    assert shows_menu_on_phone
+    assert phone_reading_flow
+    assert desktop_caps_header
+    assert subheader_aligns_start
+
+
+def _contrast_ratio(hex_a, hex_b):
+    def luminance(value):
+        rgb = [int(value[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    la, lb = luminance(hex_a.lstrip("#")), luminance(hex_b.lstrip("#"))
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+@pytest.mark.parametrize("theme", ["comfy", "hackers"])
+def test_theme_header_colors_meet_wcag_aa_contrast(client, theme):
+    css = client.get(f"/themes/{theme}.css").text
+    colors = dict(re.findall(r"(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{6})\b", css))
+    for fg in ("--text", "--muted", "--accent"):
+        for bg in ("--bg", "--panel"):
+            ratio = _contrast_ratio(colors[fg], colors[bg])
+            assert ratio >= 4.5, f"{theme}: {fg} ({colors[fg]}) on {bg} ({colors[bg]}) is {ratio:.2f}:1 (< 4.5:1)"
+
+
 @pytest.mark.parametrize("theme", ["comfy", "hackers"])
 def test_theme_stylesheets_only_declare_root_custom_properties(client, theme):
     response = client.get(f"/themes/{theme}.css")

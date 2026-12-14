@@ -76,3 +76,10 @@ def test_a_phone_never_starts_with_the_collapsed_strip(client):
     assert 'matchMedia("(min-width: 701px)").matches' in page
     js = client.get("/static/sidebar.js").text
     assert 'if (open) document.documentElement.classList.remove("sidebar-collapsed")' in js
+
+
+def test_toggle_menu_ignores_desktop_widths(client):
+    js = client.get("/static/sidebar.js").text
+    toggle = js.split("window.toggleMenu = function () {", 1)[1].split("};", 1)[0]
+    assert 'matchMedia("(min-width: 701px)").matches' in toggle
+    assert "return;" in toggle

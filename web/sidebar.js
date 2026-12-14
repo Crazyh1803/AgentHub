@@ -15,6 +15,7 @@
   // Phones (PA3): the projects list opens under the header's menu button.
   // Not remembered: each page starts with the content, not the list.
   window.toggleMenu = function () {
+    if (typeof matchMedia === "function" && matchMedia("(min-width: 701px)").matches) return;
     var open = document.documentElement.classList.toggle("menu-open");
     // A collapsed strip (a wide-screen choice) would hide the list: show it
     // in full here, without changing the saved choice.

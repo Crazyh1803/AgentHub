@@ -129,7 +129,7 @@ h1 a {
 .subheader {
   grid-area: subheader;
   min-width: 0;
-  align-self: end;
+  align-self: start;
 }
 
 .subheader > :is(.squirrel, .title-bar) {
@@ -151,21 +151,14 @@ h1 a {
 }
 
 .page-header.has-subheader .header-utility {
-  align-self: stretch;   /* Settings matches the collapsed subheader height and bottom edge. */
-  align-items: flex-end;
+  align-self: start;
+  align-items: flex-start;
 }
 
-@media (min-width: 701px) {
-  .page-header.has-subheader:has(.title-bar details[open], .title-bar #play-status:not(:empty), .title-bar #make-asking.htmx-request, .title-bar #make-panel:not(:empty)) .header-utility {
-    align-items: flex-start;
-  }
-}
-
-.page-header.has-subheader .header-utility .button {
+.page-header.has-subheader .header-utility .button:not(.menu-button) {
   display: inline-flex;
   align-items: center;
-  height: 100%;
-  max-height: 4.95rem;
+  min-height: 4.85rem;
   margin: 0;
 }
 
@@ -193,7 +186,8 @@ h1 a {
     width: 4.5rem;
   }
 
-  .subheader > :is(.squirrel, .title-bar) {
+  .subheader > :is(.squirrel, .title-bar),
+  .page-header.has-subheader .header-utility .button:not(.menu-button) {
     min-height: 0;
   }
 }
@@ -619,6 +613,11 @@ table.files td {
 
   .page-header {
     flex: none;
+    max-height: 65vh;
+    max-height: 65dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding: 0.25rem;
   }
 
   .layout {
@@ -640,8 +639,8 @@ table.files td {
 
   /* Only exceptionally tall project controls need their own scroll area. */
   .title-bar .play-menu:has(details[open], #play-status:not(:empty), #make-asking.htmx-request, #make-panel:not(:empty)) {
-    max-height: 55vh;
-    max-height: 55dvh;
+    max-height: 40vh;
+    max-height: 40dvh;
     padding-bottom: 0.15rem;
     overflow: auto;
     scroll-padding: 0.25rem;
@@ -1807,6 +1806,7 @@ form.git-new {
       "usage usage";
     align-items: center;
     gap: 0.4rem 0.5rem;
+    reading-flow: grid-rows;   /* Keyboard focus follows the visual rows on phones. */
   }
 
   .page-header.has-subheader .header-shell {
@@ -1834,7 +1834,8 @@ form.git-new {
     align-self: stretch;
   }
 
-  .subheader > :is(.squirrel, .title-bar) {
+  .subheader > :is(.squirrel, .title-bar),
+  .page-header.has-subheader .header-utility .button:not(.menu-button) {
     min-height: 0;
   }
 
@@ -1864,21 +1865,18 @@ form.git-new {
   }
 
   .header-utility .button,
-  .page-header.has-subheader .header-utility .button {
+  .page-header.has-subheader .header-utility .button:not(.menu-button) {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     height: auto;
     max-height: none;
     min-height: 2.75rem;   /* A comfortable tap target. */
     padding: 0.3rem 0.65rem;
     font-size: 0.875rem;
-    white-space: nowrap;
-  }
-
-  .header-utility .button {
-    display: inline-flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
     line-height: 1.2;
+    white-space: nowrap;
   }
 
   .settings-link .badge {
@@ -1904,7 +1902,7 @@ form.git-new {
   }
 
   .menu-button {
-    display: inline-block;
+    display: inline-flex;
   }
 
   .layout {
