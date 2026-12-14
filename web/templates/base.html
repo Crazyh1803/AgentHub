@@ -21,19 +21,27 @@
   {% if close_with_browser %}<script src="/static/autoclose.js" defer></script>{% endif %}
 </head>
 <body>
-  <header class="row">
-    <h1><a href="/"><img class="header-logo" src="/static/icons/logo.png?v={{ asset_version }}" alt="Agent Hub" width="448" height="500"></a></h1>
-    <button type="button" class="button quiet menu-button" onclick="toggleMenu()"
-            aria-controls="sidebar" aria-expanded="false">&#9776; Parking lot</button>
-    {% set agents_down = health.values()|reject|list|length %}
-    <a class="button quiet settings-link" href="/settings{% if current_project_uid %}?project={{ current_project_uid }}{% endif %}"
-       title="Theme, quality, agents and tools{% if current_project_id %}, this project{% endif %}">&#9881; Settings{% if agents_down %} <span class="badge">{{ agents_down }} agent{{ "s" if agents_down > 1 }} down</span>{% endif %}</a>
-  </header>
-  {% if disk_low %}<p class="disk-low-banner" role="status">{{ disk_low }} <a href="/settings?tab=tools">Tools &amp; disk</a></p>{% endif %}
+  <div class="page-header">
+    <header class="row">
+      <h1><a href="/"><img class="header-logo" src="/static/icons/logo.png?v={{ asset_version }}" alt="Agent Hub" width="448" height="500"></a></h1>
+      <div id="usage" hx-get="/usage" hx-trigger="load" hx-swap="outerHTML"></div>
+      <button type="button" class="button quiet menu-button" onclick="toggleMenu()"
+              aria-controls="sidebar" aria-expanded="false">&#9776; Parking lot</button>
+      {% set agents_down = health.values()|reject|list|length %}
+      <a class="button quiet settings-link" href="/settings{% if current_project_uid %}?project={{ current_project_uid }}{% endif %}"
+         title="Theme, quality, agents and tools{% if current_project_id %}, this project{% endif %}">&#9881; Settings{% if agents_down %} <span class="badge">{{ agents_down }} agent{{ "s" if agents_down > 1 }} down</span>{% endif %}</a>
+    </header>
+    {% if disk_low %}<p class="disk-low-banner" role="status">{{ disk_low }} <a href="/settings?tab=tools">Tools &amp; disk</a></p>{% endif %}
+    {% set _subheader %}{% block subheader %}{% endblock %}{% endset %}
+    {% if _subheader|trim %}
+    <div class="subheader">
+      {{ _subheader }}
+    </div>
+    {% endif %}
+  </div>
   <div class="layout">
     {% include "_sidebar.html" %}
     <div class="content">
-      <div id="usage" hx-get="/usage" hx-trigger="load" hx-swap="outerHTML"></div>
       <main>
         {% block content %}{% endblock %}
       </main>
