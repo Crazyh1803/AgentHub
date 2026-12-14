@@ -211,17 +211,36 @@ agent-hub/
 `config/settings.yaml`; swapping that link swaps the theme. The shared header
 links the full logo from `/static/icons/logo.png` to the home page.
 
-*(changed, 2026-12-14)* **Persistent header container.** `base.html` wraps
-the top header row (`<header class="row">`: Agent Hub logo, `#usage`,
-Parking lot menu button, and Settings link), the optional disk-low banner,
-and an optional `subheader` block (`.subheader`, omitted when empty) inside
-`.page-header` above `.layout`. `index.html` places `_squirrel.html` in
-`subheader` and `project.html` places `<section class="panel title-bar">`
-in `subheader`; `settings.html`, `plan.html` and `run.html` render without
-a subheader. On desktop, `web/base.css` anchors the header in a
-viewport-height shell with independent Parking lot and content scroll panes.
-The project menus and build confirmation stay in flow inside the header.
-Narrow and short windows use document scrolling.
+*(changed, 2026-12-14)* **Persistent header container.** `base.html` renders
+`.page-header` above `.layout`. It contains `<header class="header-shell">`
+followed by the optional disk-low banner. On Home (`/`) and Project
+(`/projects/<uid>`), the populated `subheader` block adds `.has-subheader`
+to the wrapper and a `.subheader` cell to the grid. In the two-row desktop
+grid, `.header-brand` spans both rows on the left and links the logo to
+`/`. The `#usage` strip fills both columns to the right of the logo in
+the first row and scrolls horizontally within its own cell. The subheader
+and `.header-utility` occupy the second row to the right of the logo.
+The utility cell holds the global Settings link, its badge when agents
+are down, and the Parking lot menu button shown on phones.
+
+Home renders `_squirrel.html` in the subheader. Its form posts to
+`/squirrel`, replaces `#workbench` in the content pane, and resets when
+the server signals `squirrel-saved`. The Project title bar puts the name
+and muted type above the monospace folder path and shows the status
+alongside the type when the project is outside the active bucket. Its
+actions hold the Play and Build menus when available and a gear that
+opens the project tab in Settings. The global Settings link opens the
+general tab and carries the current project UID on Project pages. Project menus,
+launch status, and build confirmation expand in flow within the subheader.
+
+Settings, Plan, and Run omit the subheader cell and use a compact
+single-row desktop grid. In desktop windows wider than 48rem and 700px
+and at least 30rem tall, the header sits above independently scrolling
+Parking lot and content panes and caps its own height (`max-height: 65dvh`)
+so expanded project panels never crowd out the panes. Narrow or short
+windows use document scrolling. At 700px and below, the logo and utility
+share the first row, usage fills the second, and any subheader fills the
+third.
 
 *(added)* Theme switcher: the header has a select listing every file in
 `themes/`. Picking one swaps the stylesheet link in the page (no reload) and
