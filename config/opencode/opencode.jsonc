@@ -1,0 +1,23 @@
+// OpenCode's settings for the hub's `opencode` runs (.ai/plans/opencode-agent.md).
+// The adapter passes this file with OPENCODE_CONFIG and sets
+// OPENCODE_DISABLE_PROJECT_CONFIG=1, so a project's own opencode.jsonc cannot
+// add allow rules after these. Runs use --auto: anything not denied here is
+// allowed. The last matching rule wins; access.yaml grants are added after
+// these per run (OC3), and full_access drops all but `git push`.
+// Ollama needs no provider entry: OpenCode finds it at 127.0.0.1:11434.
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    // Nothing outside the project folder.
+    { "action": "external_directory", "resource": "*", "effect": "deny" },
+    // A local run stays offline.
+    { "action": "webfetch", "resource": "*", "effect": "deny" },
+    { "action": "websearch", "resource": "*", "effect": "deny" },
+    // Git history and remotes are the hub's job, not the agent's.
+    { "action": "shell", "resource": "git push *", "effect": "deny" },
+    { "action": "shell", "resource": "git reset --hard *", "effect": "deny" },
+    { "action": "shell", "resource": "git clean *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf *", "effect": "deny" },
+    { "action": "shell", "resource": "Remove-Item * -Recurse*", "effect": "deny" }
+  ]
+}

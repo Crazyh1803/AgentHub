@@ -154,6 +154,7 @@ agent-hub/
     github.yaml      # (added, GH3) new GitHub repos: private or public by default, optional owner (org)
     tool_catalog_accepted.yaml  # (added, 2026-12-04, G4) proposals a person accepted; written by the hub, checked: false
     ollama/          # (added, 2026-12-07) Modelfiles for the local worker's models; README says how to create them
+    opencode/        # (added, OC1 2026-12-14) opencode.jsonc: OpenCode's settings for hub runs (deny rules), passed with OPENCODE_CONFIG
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends

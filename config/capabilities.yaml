@@ -177,6 +177,19 @@ ollama:                         # v0.2: a local model, free and offline
   models: [qwen3.5:9b-16k, qwen2.5-coder:14b-16k, ak-qwen, gemma4:12b]
   good_for: [docs]              # answers only: it cannot edit files
 
+opencode:                       # 2026-12-14 (.ai/plans/opencode-agent.md): open models as a coding agent
+  route: cli
+  command: opencode run --standalone --auto --format json --archived   # npm install -g @opencode/cli@2.5.1
+  check: opencode models        # exits 0 even with Ollama down: the adapter also checks the model is listed
+  auth: none
+  cost: free                    # local Ollama models; OpenCode's hosted models are switched off
+  config: config/opencode/opencode.jsonc   # OpenCode's own settings for hub runs: deny rules
+  brief_budget_chars: 10000     # OpenCode's own prompt takes ~8.6k of the model's 16k tokens
+  run_timeout_minutes: 20       # a cold model load alone took ~2 min in OC0
+  model: ollama/qwen3.5:9b-16k  # OpenCode's provider/model names
+  models: [ollama/qwen3.5:9b-16k, ollama/qwen2.5-coder:14b-16k]
+  good_for: [code]              # small, well-scoped changes; runs only when a task picks it
+
 # v0.4 step 6: models and sprites with no agent. The Blender ones share the
 # blender entry's executable (&blender above).
 model3d:                        # app/tools/model3d.py: image -> 3D model, TRELLIS.2 on ComfyUI
