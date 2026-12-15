@@ -4134,14 +4134,15 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
                                      int(seen), change, new_input)
     if error or plan["status"] == plans.RUNNING:
         return error
-    if plan["status"] == plans.DRAFT:
-        if action == "ok":
-            return None
-        return _start_plan(background, project, plan_id, plan, single=step["number"], htmx=htmx,
-                           read_as=plans.fingerprint(plan))
-    if plan["status"] in (plans.CHECKING, plans.ATTENTION):
-        return _start_plan(background, project, plan_id, plan, htmx=htmx, read_as=plans.fingerprint(plan))
-    return None
+    if plan["status"] == plans.DRAFT and action == "ok":
+        return None
+    if plan["status"] not in (plans.DRAFT, plans.CHECKING, plans.ATTENTION):
+        return None
+    single = step["number"] if plan["status"] == plans.DRAFT else None
+    error = _start_plan(background, project, plan_id, plan, single=single, htmx=htmx,
+                        read_as=plans.fingerprint(plan))
+    # The answer is saved either way; a plan that didn't start again waits for Carry on (CK3).
+    return f"Your answer is saved, but the plan didn't carry on: {error} Press Carry on." if error else None
 
 
 def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict,
@@ -4405,7 +4406,8 @@ def _change_request(step: dict, with_answer: bool = False) -> str:
             run = get_run(conn, step["redo_of"])
         answer = plans.unfence((run["stdout"] if run else "") or "")
         if answer:
-            previous = f"\n\nYour last answer was:\n{answer[:CHANGE_ANSWER_CHARS]}"
+            cut = "\n[... cut here; the rest is as you wrote it]" if len(answer) > CHANGE_ANSWER_CHARS else ""
+            previous = f"\n\nYour last answer was:\n{answer[:CHANGE_ANSWER_CHARS]}{cut}"
     return (f"{previous}\n\nDan checked what this step made (run #{step['redo_of']}) and wants changes:\n"
             f"{step['change']}\nChange what was made to match. Keep everything he didn't ask to change.")
 

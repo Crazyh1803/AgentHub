@@ -537,6 +537,46 @@ def test_answer_check_refuses_while_the_project_is_finishing_a_step(tmp_path, mo
     assert plans.read_plan(tmp_path, 7, 1) == plan
 
 
+def test_change_route_gives_an_agent_dan_s_notes_after_the_try_it_checked(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Crop code", "worker": "agent", "task_type": "code", "check": True},
+    ]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    seen = plan["steps"][0]["tries"][-1]
+    assert plan["status"] == "checking" and plan["steps"][1]["status"] == "pending"   # the final review waits
+
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/change", data={"seen": seen, "change": "Water the crops too"})
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, step["run_id"])
+    brief = (folder / run["brief_path"]).read_text(encoding="utf-8")
+    assert run["follows_run_id"] == seen and step["tries"] == [seen, run["id"]]
+    assert "Water the crops too" in brief and f"run #{seen}" in brief
+
+
+def test_looks_good_on_a_plan_that_needs_attention_runs_what_waited(hub, monkeypatch, settings):
+    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Item names", "worker": "ollama", "check": True},
+        {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops"},
+        {"title": "Labels", "worker": "ollama", "after": [1]},
+    ]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "attention"
+    seen = plan["steps"][0]["tries"][-1]
+
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/ok", data={"seen": seen})
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert [s["status"] for s in plan["steps"]] == ["done", "failed", "done"]
+    assert plan["status"] == "attention"
+
+
 def test_a_tool_s_new_input_from_a_form_counts_without_its_crlf(tmp_path):
     plans.write_plan(tmp_path, 7, {"status": "checking", "steps": [
         {"number": 1, "status": "checking", "worker": "faketool", "input": "prompt=a\nseed=1", "tries": [12]}]})
