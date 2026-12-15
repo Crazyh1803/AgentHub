@@ -214,10 +214,12 @@ class ComfyUI(Tool):
                                          headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
         try:
             answer = json.loads(self._open(request))
-            name = answer["name"]
-        except (ValueError, KeyError, TypeError):
-            raise _Failed("ComfyUI didn't say where it put the uploaded picture") from None
-        return f"{answer['subfolder']}/{name}" if answer.get("subfolder") else name
+            name, subfolder = answer["name"], answer.get("subfolder") or ""
+        except (ValueError, KeyError, TypeError, AttributeError):
+            name, subfolder = None, ""
+        if not isinstance(name, str) or not name.strip() or not isinstance(subfolder, str):
+            raise _Failed("ComfyUI didn't say where it put the uploaded picture")
+        return f"{subfolder}/{name}" if subfolder else name
 
     def _wait(self, prompt_id: str) -> dict:
         deadline = time.monotonic() + self.run_timeout_s
@@ -310,6 +312,8 @@ def _start_picture(params: dict[str, str], graph: dict, name: str, sampler: str,
         return None, None, None
     if image.startswith("step:"):
         raise ParamError(f"image={image}: that step has no picked picture yet (check it first)")
+    if len(loads) > 1:
+        raise ParamError(f"The workflow {name} has {len(loads)} LoadImage nodes; the hub fills one")
     if not loads:
         raise ParamError(f"The workflow {name} makes pictures from text only: for image= use "
                          "z-image-turbo-img2img, or wan22-i2v for a video")
@@ -322,7 +326,7 @@ def _start_picture(params: dict[str, str], graph: dict, name: str, sampler: str,
     if params.get("strength", "").strip():
         inputs = graph[sampler].get("inputs", {})
         latent = inputs.get("latent_image")
-        encoded = isinstance(latent, list) and graph.get(str(latent[0]), {}).get("class_type") == "VAEEncode"
+        encoded = isinstance(latent, list) and bool(latent) and graph.get(str(latent[0]), {}).get("class_type") == "VAEEncode"
         if "denoise" not in inputs or not encoded:     # a video's latent isn't the picture: nothing to keep
             raise ParamError(f"strength= doesn't apply to the workflow {name}: leave it out")
         strength = number_param(params, "strength", 1.0, 0.05, 1.0, whole=False)

@@ -352,6 +352,21 @@ def test_strength_is_refused_for_a_video_that_starts_from_a_picture(tool, comfy,
 
 def test_an_upload_reply_without_a_name_fails_the_run(tool, comfy, project, monkeypatch):
     (project / "source.png").write_bytes(PNG)
-    monkeypatch.setattr(tool, "_open", lambda request: b'{"subfolder": "hub"}')
-    result = tool.run("prompt=crate\nworkflow=from-picture\nimage=source.png", project)
-    assert result.exit_code == 1 and "didn't say where it put the uploaded picture" in result.stderr
+    for reply in (b'{"subfolder": "hub"}', b'{"name": ""}', b'{"name": null, "subfolder": "hub"}', b'[]', b'nope'):
+        monkeypatch.setattr(tool, "_open", lambda request, reply=reply: reply)
+        result = tool.run("prompt=crate\nworkflow=from-picture\nimage=source.png", project)
+        assert result.exit_code == 1 and "didn't say where it put the uploaded picture" in result.stderr
+
+
+def test_a_workflow_with_two_pictures_to_load_is_refused(tool, comfy, project, workflows):
+    graph = json.loads((workflows / "from-picture.json").read_text(encoding="utf-8"))
+    graph["12"] = {"class_type": "LoadImage", "inputs": {"image": "other.png"}}
+    graph["8"]["inputs"]["latent_image"] = []
+    (workflows / "two-pictures.json").write_text(json.dumps(graph), encoding="utf-8")
+    (project / "source.png").write_bytes(PNG)
+    result = tool.run("prompt=crate\nworkflow=two-pictures\nimage=source.png", project)
+    assert result.exit_code == EXIT_BAD_INPUT and "has 2 LoadImage nodes" in result.stderr
+    del graph["12"]
+    (workflows / "two-pictures.json").write_text(json.dumps(graph), encoding="utf-8")
+    result = tool.run("prompt=crate\nworkflow=two-pictures\nimage=source.png\nstrength=0.5", project)
+    assert result.exit_code == EXIT_BAD_INPUT and "doesn't apply" in result.stderr
