@@ -278,6 +278,13 @@ _SECRETS = [
     (re.compile(r"(?i)(\s--?(?:[a-z0-9]+[_-])*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key"
                 r"|private[_-]?key|client[_-]?secret|auth|storepass|keypass|ks[_-]?pass|key[_-]?pass)\b)(\s+)"
                 r"(\"(?:[^\"\\]|\\.)*\"?|'(?:[^'\\]|\\.)*'?|\S+)"), rf"\1\2{HIDDEN}"),     # even "-x"
+    # user:password given to --user (curl, wget), or to -u on a curl line;
+    # the user name stays. `-u 1000:1000` elsewhere (docker) is left alone.
+    (re.compile(r"(?i)((?:\s--user(?:\s+|=)|\bcurl\b[^\n]*?\s-u\s*)[\"']?[^\s:\"']+:)[^\s\"']+"), rf"\1{HIDDEN}"),
+    # A password stuck to -p on a MySQL/MariaDB line: mysql -pSECRET. A bare
+    # -p (it asks) and -p elsewhere (mkdir -p, tar -pxf) stay.
+    (re.compile(r"(?i)(\b(?:mysql|mariadb)[a-z-]*\b[^\n]*?\s-p)(?=\S)(\"(?:[^\"\\]|\\.)*\"?|'(?:[^'\\]|\\.)*'?|\S+)"),
+     rf"\1{HIDDEN}"),
     # Well-known key formats.
     (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}"
                 r"|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
