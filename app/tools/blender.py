@@ -25,8 +25,16 @@ SCRIPT = Path(__file__).parent / "scripts" / "blender_hub.py"
 
 class Blender(Tool):
     name = "blender"
+    looked_at = True                # IP3: its steps stop for Dan's check when later steps use them
     executable = "blender"          # capabilities.yaml `executable` can give a full path
     heavy_job = "blender"           # one heavy local job at a time (app/heavy_lock.py)
+
+    def makes_pictures(self, params: dict[str, str]) -> bool:
+        """IP3: `do=info` only reports the scene's numbers."""
+        try:
+            return any(action != "info" for action in _actions(params.get("do", "")))
+        except ParamError:
+            return True
 
     def commands(self, params: dict[str, str], workdir: Path) -> list[list[str]]:
         params = dict(params)

@@ -32,6 +32,7 @@ SCRIPT = Path(__file__).parent / "scripts" / "sprites.py"
 
 class Sprites(Tool):
     name = "sprites"
+    looked_at = True                # IP3: its steps stop for Dan's check when later steps use them
     executable = "blender"          # capabilities.yaml `executable` gives the full path
     heavy_job = "blender"           # one heavy local job at a time (app/heavy_lock.py)
 

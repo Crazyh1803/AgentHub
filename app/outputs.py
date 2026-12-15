@@ -91,3 +91,9 @@ def first_lines(path: Path) -> list[str]:
     except OSError:
         return []
     return text.splitlines()[:TEXT_LINES]
+
+
+def choices(folder: Path, changed: list[str]) -> list[Output]:
+    """IP2: what a check can pick one of, in the order shown: the run's
+    pictures, and its models that have a preview picture."""
+    return [o for o in outputs(folder, changed).files if o.picture]

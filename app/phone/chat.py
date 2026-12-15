@@ -36,6 +36,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from app import reports
 from app.phone import commands
@@ -73,6 +74,7 @@ class Pending:
     fingerprint: str = ""
     check_run: int | None = None    # CK5: a step check, the run Dan looks at
     worker: str = ""                # CK5: its worker (a tool takes name=value lines)
+    pictures: list = field(default_factory=list)    # IP2: what replying 1, 2, ... picks
     created: float = field(default_factory=time.monotonic)
 
 
@@ -134,6 +136,10 @@ class Chat:
         elif pending.kind == "plan_action" and pending.check_run is not None:
             if word in LOOKS_GOOD:
                 notice = self._press("o", token, "", None)
+            elif number and 1 <= int(word) <= len(pending.pictures):      # IP2: pick that picture
+                taken = self._take(token)       # single-use, before anything starts
+                notice = (self._check_answer("choose", taken, taken.pictures[int(word) - 1], token)
+                          if taken else "That check is no longer open.")
             else:
                 self._say(self._plan_hint(pending).strip())
                 return True
@@ -397,7 +403,8 @@ class Chat:
             return None
         pending = Pending("plan_action", project, spec.get("step_title", ""), "", {},
                           plan_id=spec["plan_id"], step=spec.get("step"), fingerprint=spec["fingerprint"],
-                          check_run=spec.get("check_run"), worker=spec.get("worker", ""))
+                          check_run=spec.get("check_run"), worker=spec.get("worker", ""),
+                          pictures=list(spec.get("pictures") or []))
         if pending.check_run is not None:       # CK5: a newer try of the step replaces older checks
             with self._lock:
                 for old, other in list(self._pending.items()):
@@ -464,6 +471,9 @@ class Chat:
         if pending.check_run is not None:       # CK5
             how = ("change: and its new name=value lines (a tool can't read notes)"
                    if pending.worker not in ("agent", "ollama") else "change: and what to change")
+            if pending.pictures:        # IP2
+                return (f"\n\nReply ok if any of them will do, 1-{len(pending.pictures)} to pick that picture, "
+                        f"{how}, or no to leave it.")
             return f"\n\nReply ok if it looks good, {how}, or no to leave it."
         if pending.step is None:
             return "\n\nReply approve to run it, or no to leave it."
@@ -506,6 +516,8 @@ class Chat:
             done = f"Not done: {error}"
         elif action == "ok":
             done = f"Step {pending.step} checked; plan {plan_id} carries on."
+        elif action == "choose":        # IP2
+            done = f"Step {pending.step} checked, picked {Path(text).name}; plan {plan_id} carries on."
         else:
             done = f"Step {pending.step} runs again with your change. I'll message you when it's ready to check."
         return "\n".join(part for part in (done, link) if part)

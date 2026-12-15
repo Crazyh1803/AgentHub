@@ -12,6 +12,7 @@ from app.tools import load_tools
 from app.tools.base import EXIT_BAD_INPUT, ParamError
 from app.tools.blender_make import BlenderMake
 from app.tools.blender_script import BlenderScript
+from app.tools.comfyui import ComfyUI
 from app.tools.mesh_finish import SCRIPT as FINISH_SCRIPT
 from app.tools.mesh_finish import MeshFinish
 from app.tools.model3d import Model3D, trellis_graph
@@ -187,16 +188,26 @@ def tool_for(comfy):
     return tool
 
 
-def test_model3d_uploads_queues_trellis_and_saves_the_glb(project, comfy):
+def test_model3d_uploads_queues_trellis_and_saves_the_glb(project, comfy, monkeypatch):
+    shared_upload = ComfyUI._upload
+    upload_paths = []
+
+    def record_upload(tool, image):
+        upload_paths.append(image)
+        return shared_upload(tool, image)
+
+    monkeypatch.setattr(ComfyUI, "_upload", record_upload)
     result = tool_for(comfy).run("image=assets/concepts/barn.png\nseed=7\nres=512", project)
     assert result.exit_code == 0, result.stderr
+    assert upload_paths == [project.resolve() / "assets/concepts/barn.png"]
     assert result.stdout == "Saved assets/models/raw/barn.glb"
     assert (project / "assets/models/raw/barn.glb").read_bytes() == GLB
     [graph] = comfy.queued
     assert graph["122"]["inputs"]["image"] == "hub/barn.png"
     assert graph["94"]["inputs"]["target_resolution"] == 512
     assert graph["3"]["inputs"]["seed"] == 7
-    assert b'filename="barn.png"' in comfy.uploads[0]
+    [upload] = comfy.uploads
+    assert b'filename="barn.png"' in upload
     sidecar = json.loads((project / "assets/models/raw/barn.json").read_text(encoding="utf-8"))
     assert (sidecar["image"], sidecar["seed"], sidecar["res"]) == ("assets/concepts/barn.png", 7, 512)
     assert "trellis_2_int8_convrot.safetensors" in sidecar["model"]

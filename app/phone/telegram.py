@@ -94,13 +94,15 @@ class Telegram:
         result = self.call("sendMessage", **params)
         return result.get("message_id") if isinstance(result, dict) else None
 
-    def send_photo(self, chat_id: int, path, http_timeout: float = 60) -> int | None:
+    def send_photo(self, chat_id: int, path, http_timeout: float = 60, caption: str = "") -> int | None:
         """CK5: upload one picture (multipart/form-data, as sendPhoto needs for
-        a local file); its message id."""
+        a local file); its message id. `caption` (IP2): its number."""
         boundary = f"----agenthub{secrets.token_hex(12)}"
         name = Path(path).name.replace('"', "")
         parts = [
             f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat_id}\r\n'.encode(),
+            *([f'--{boundary}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n{caption}\r\n'.encode()]
+              if caption else []),
             (f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="{name}"\r\n'
              "Content-Type: application/octet-stream\r\n\r\n").encode("utf-8"),
             Path(path).read_bytes(), f"\r\n--{boundary}--\r\n".encode(),

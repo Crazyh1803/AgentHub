@@ -134,6 +134,34 @@ def test_check_photos_skip_unsendable_files_and_stop_at_three(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_check_photos_are_numbered_only_when_there_is_a_choice(check_event, count):
+    folder = check_event["folder"]
+    choices = [("front.png", "front.png"), ("back.webp", "back.webp"), ("figure.png", "figure.glb")][:count]
+    check_event["files"] = [picked for _, picked in choices]
+    for picture, picked in choices:
+        (folder / picture).touch()
+        (folder / picked).touch()
+    offers, sent = [], []
+
+    class CheckClient(FakeClient):
+        def send(self, chat_id, text, buttons=None):
+            return super().send(chat_id, text)
+
+        def send_photo(self, chat_id, path, caption=""):
+            sent.append((path, caption))
+
+    client = CheckClient()
+    notifier = notify.Notifier(client, 42, notify.KINDS, lambda: BASE, retry_s=0, offer=offers.append)
+    notifier("step_checking", check_event)
+    notifier.send_waiting()
+
+    offer, = offers
+    assert offer["pictures"] == ([picked for _, picked in choices] if count > 1 else [])
+    assert sent == [(folder / picture, str(number) if count > 1 else "")
+                    for number, (picture, _) in enumerate(choices, 1)]
+
+
 @pytest.fixture
 def conn(settings, git_identity):
     settings.projects_root.mkdir()
@@ -178,7 +206,7 @@ def test_notifier_only_sends_check_photos_after_the_message(check_event, capsys,
                 raise TelegramError("message refused", 403)
             return 7
 
-        def send_photo(self, chat_id, path):
+        def send_photo(self, chat_id, path, caption=""):
             calls.append((path.name, chat_id))
             if path.name == "front.png":
                 raise TelegramError("photo refused")
@@ -363,7 +391,8 @@ def test_client_posts_json():
     assert seen["body"]["timeout"] == 30 and seen["timeout"] == 40
 
 
-def test_send_photo_posts_multipart(tmp_path):
+@pytest.mark.parametrize("caption", ["", "2"])
+def test_send_photo_posts_multipart(tmp_path, caption):
     photo = tmp_path / "sprite.png"
     contents = b"\x89PNG\x00\xff"
     photo.write_bytes(contents)
@@ -373,7 +402,7 @@ def test_send_photo_posts_multipart(tmp_path):
         requests.append(request)
         return io.BytesIO(b'{"ok":true}')
 
-    Telegram(TOKEN, opener=opener).send_photo(42, photo)
+    Telegram(TOKEN, opener=opener).send_photo(42, photo, caption=caption)
     request, = requests
     assert request.get_method() == "POST" and request.full_url.endswith("/sendPhoto")
     header = f"Content-Type: {request.get_header('Content-type')}\r\n\r\n".encode()
@@ -383,6 +412,10 @@ def test_send_photo_posts_multipart(tmp_path):
     assert parts["chat_id"].get_payload(decode=True) == b"42"
     assert parts["photo"].get_filename() == photo.name
     assert parts["photo"].get_payload(decode=True) == contents
+    if caption:
+        assert parts["caption"].get_payload(decode=True) == caption.encode()
+    else:
+        assert "caption" not in parts
 
 
 def test_send_photo_redacts_the_token_from_an_http_error(tmp_path):

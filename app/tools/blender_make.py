@@ -28,6 +28,7 @@ SCRIPT = Path(__file__).parent / "scripts" / "generators.py"
 
 class BlenderMake(Tool):
     name = "blender_make"
+    looked_at = True                # IP3: its steps stop for Dan's check when later steps use them
     executable = "blender"          # capabilities.yaml `executable` gives the full path
     heavy_job = "blender"           # one heavy local job at a time (app/heavy_lock.py)
 

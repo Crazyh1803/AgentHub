@@ -1875,7 +1875,8 @@ so SaveVideo's .mp4 comes through. A .png's sidecar is `<stem>.json` (what
 the sketchbook reads); any other output's is `<stem><ext>.json`
 (`comfyui.sidecar_name()`), so an image and a video with one name keep
 their own. The hub ships its own API-format
-workflows in `config/workflows/` (`wan21-t2v`, `wan22-ti2v`); a relative
+workflows in `config/workflows/` (`wan21-t2v`, `wan22-ti2v`, and from IP4
+`z-image-turbo-img2img` and `wan22-i2v`, which start from a picture); a relative
 folder in `capabilities.yaml` `workflows:` is read from the hub's folder.
 When an installed catalog option takes a `needs` step whose input has no
 `name=value` line, `main._with_params()` makes that text the `prompt=`.
@@ -2190,6 +2191,52 @@ that is gone (`chat.STALE_CHECK`), closes it. A newer try's offer drops
 older checks of the same step. A reply to a check's message or picture once
 answered says "That check is no longer open." (`Chat._check_messages`, the
 last 200 check message ids, filled by `bind()`).
+
+*(IP2)* Picking one picture. A check can also say which picture to use.
+`outputs.choices()` lists what a run made that can be picked: its images,
+and its models that have a preview. Under a checking step whose latest try
+made two or more, the output view (`/runs/<id>/outputs?plan=&step=`) gives
+each one **Use this one**, which posts `choose` (form: seen, picked) to
+`plan_step()`. `_answer_check()` refuses a file that try didn't make
+(`check_choices()`), and `plans.answer_check(picked=)` marks the step done
+with `picked` and the note "checked: picked <file> (run #N)". A new try
+drops the pick, and `recheck()` keeps it. `main.picks_for()` adds to an
+agent or Qwen step's brief the picks of every step it waits for, directly
+or through others: "use the one he picked, not the others". On the phone,
+a check that sent two or more pictures numbers them (their captions), and
+`plan_offer()` lists what each number picks (`pictures`). Replying 1, 2 or
+3 picks that one through `Hub.plan_check("choose")`, single-use like ok.
+
+*(IP3)* Picture steps stop for a check. A tool sets `looked_at = True` when
+what it makes is for Dan to see before later steps use it: ComfyUI (and
+model3d), Blender, blender_make, blender_script, sprites, sculta, OpenSCAD,
+mesh_finish. When the planner's answer becomes a new plan,
+`plans.save_new_plan()` runs `mark_checks()`: a step with such a tool that a
+later step waits for gets `check`, whatever the planner said, unless its
+input asks for a report only (`Tool.makes_pictures(params)`; Blender's
+`do=info`). This happens only when the plan is made, so if Dan unticks
+it, an edit keeps that. The planner brief says the hub marks these.
+
+*(IP4)* Starting from a picture. ComfyUI's `image=` is a picture in the
+project. The tool uploads it once per run (`ComfyUI._upload()`, shared
+with model3d) and puts it into the workflow's LoadImage node.
+`strength=` (0.05-1) sets the sampler's denoise, only where the sampler
+starts from the encoded picture (a VAEEncode latent); a video's latent
+isn't one, so wan22-i2v refuses it. `comfyui._start_picture()`
+checks the combination: a workflow with a LoadImage needs `image=`, and
+one without refuses it. Two hub workflows have a LoadImage:
+`z-image-turbo-img2img`, where LoadImage -> ImageScaleToTotalPixels ->
+VAEEncode replaces the empty latent (denoise 0.6), and `wan22-i2v`, the
+ti2v graph with LoadImage as `Wan22ImageToVideoLatent`'s `start_image`,
+in a portrait 544x736 frame, 49 frames (a wide frame crops a standing
+character and the video falls apart; tried on Racer Rex, 2026-12-15).
+The sidecar records the image and strength. In a plan, a tool step may
+write `image=step:N`. `main.step_pictures()` swaps that line, before the
+step runs, for the picture Dan picked at step N's check, or for step N's
+only picture. It fails the step if step N isn't done, or made several
+pictures and none was picked. The planner brief (with ComfyUI available)
+says to use these whenever a picture must match existing art, because
+text alone invents a new character.
 
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 

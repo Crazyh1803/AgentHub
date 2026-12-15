@@ -1630,11 +1630,47 @@ def start_planner(background, project, description: str,
                                answers if followed is not None else None)
     planned_by = {"agent": route.agent, "model": model, "run_id": run_id}
     planner_run = plans.AfterRun(adapter, lambda result, workdir: plans.save_new_plan(
-        result, workdir, run_id, description, planned_by, _plan_checker(project), may_ask))
+        result, workdir, run_id, description, planned_by, _plan_checker(project), may_ask,
+        _makes_pictures))
     note = "; ".join(["writes a plan", route.reason, *route.skipped])
     error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, planner_run, brief,
                       folder, note)
     return (None, error) if error else (run_id, None)
+
+
+STEP_PICTURE = re.compile(r"(?m)^([ \t]*image[ \t]*=[ \t]*)step:[ \t]*(\d+)(?=[ \t]*\r?$)")
+
+
+def step_pictures(project, text: str, plan: dict) -> str:
+    """IP4: a tool step's `image=step:N` becomes the picture Dan picked at
+    step N's check, or the one picture step N made. Raises StepError."""
+    by_number = {s["number"]: s for s in plan["steps"]}
+
+    def picture(match: re.Match) -> str:
+        number = int(match.group(2))
+        source = by_number.get(number)
+        if source is None or source["status"] != "done" or not source.get("run_id"):
+            raise plans.StepError(f"image=step:{number}: step {number} hasn't made its picture yet")
+        if source.get("picked"):
+            return match.group(1) + source["picked"]
+        found = [o.path for o in check_choices(project, source["run_id"]) if o.kind == "image"]
+        if len(found) != 1:
+            raise plans.StepError(f"image=step:{number}: step {number} made {len(found) or 'no'} pictures "
+                                  "and none was picked. Check it and press Use this one.")
+        return match.group(1) + found[0]
+
+    return STEP_PICTURE.sub(picture, text)
+
+
+def _makes_pictures(worker: str, text: str) -> bool:
+    """IP3: whether a new plan's step makes pictures or models to check."""
+    tool = tools.get(worker)
+    if tool is None or not tool.looked_at:
+        return False
+    try:
+        return tool.makes_pictures(parse_params(text))
+    except ParamError:
+        return True         # it fails when it runs; marking it costs nothing
 
 
 # --- the phone bot's view of the hub (PA5) -------------------------------------
@@ -1770,7 +1806,8 @@ def phone_hub() -> PhoneHub:
         found = project(shown)
         if found is None:
             return PROJECT_GONE
-        form = {"seen": str(seen), f"check_change_{number}": text, f"check_input_{number}": text}
+        form = {"seen": str(seen), f"check_change_{number}": text, f"check_input_{number}": text,
+                "picked": text}     # IP2: `choose` names one of the pictures
         try:
             return plan_step(_Threads(), found, plan_id, number, action, form)
         except HTTPException:
@@ -1838,7 +1875,8 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
     step; on a failed step all three carry on running the plan. `reviewer`
     (form: agent) picks who does a final review that found no free agent.
     `run` runs one step of a draft (v0.4 W4); the plan stays a draft.
-    `ok` and `change` answer a step waiting for a check (CK2, `_answer_check()`)."""
+    `ok` and `change` answer a step waiting for a check (CK2, `_answer_check()`);
+    `choose` (form: picked) is Looks good with one of its pictures (IP2)."""
     form = {key: str(value) for key, value in (await request.form()).items()}
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
@@ -1862,9 +1900,9 @@ def plan_step(background, project, plan_id: int, number: int, action: str, form:
     if expect is not None and (action not in ("retry", "skip") or read_as != expect):
         return PLAN_CHANGED
     step = next((s for s in plan["steps"] if s["number"] == number), None)
-    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run", "pick", "ok", "change"):
+    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run", "pick", "ok", "change", "choose"):
         raise HTTPException(status_code=404)
-    if action in ("ok", "change"):      # CK2: Dan's check
+    if action in ("ok", "change", "choose"):      # CK2: Dan's check
         return _answer_check(background, project, plan_id, step, action, form, htmx)
     error = None
     picked = form.get("agent", form.get(f"agent_{number}", ""))
@@ -2115,15 +2153,25 @@ def run_page(request: Request, run_id: int) -> HTMLResponse:
 
 
 @app.get("/runs/{run_id}/outputs", response_class=HTMLResponse)
-def run_outputs(request: Request, run_id: int) -> HTMLResponse:
+def run_outputs(request: Request, run_id: int, plan: int | None = None, step: int | None = None) -> HTMLResponse:
     """What the run made, to show in place (v0.4 L6): images, model
-    previews, sounds with a player, the first lines of text."""
+    previews, sounds with a player, the first lines of text. `plan` and
+    `step` (IP2): shown under a step waiting for a check, each of two or
+    more pictures gets Use this one, if this run is still its latest try."""
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
-    found = outputs.outputs(Path(run["project_path"]), json.loads(run["files_changed"] or "[]"))
-    context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/"}
+    folder = Path(run["project_path"])
+    found = outputs.outputs(folder, json.loads(run["files_changed"] or "[]"))
+    choose = None
+    if plan is not None and step is not None:
+        saved = plans.read_plan(folder, plan, run["project_id"]) or {"steps": []}
+        waiting = next((s for s in saved["steps"] if s["number"] == step and s["status"] == plans.CHECKING), None)
+        if (waiting and (waiting.get("tries") or [None])[-1] == run_id
+                and len([o for o in found.files if o.picture]) > 1):
+            choose = f"/projects/{run['project_uid']}/plans/{plan}/steps/{step}/choose"
+    context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose}
     return templates.TemplateResponse(request, "_outputs.html", context)
 
 
@@ -4153,7 +4201,11 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
     seen = form.get("seen", "")
     if not seen.isdecimal():       # not isdigit(): "²" is a digit int() refuses
         return "Which try did you look at? Reload the page."
-    change, new_input = None, None
+    change, new_input, picked = None, None, None
+    if action == "choose":      # IP2: one of the pictures that try made
+        picked = form.get("picked", "")
+        if picked not in [o.path for o in check_choices(project, int(seen))]:
+            return "That picture isn't one this step made. Reload the page."
     if action == "change":
         if step["worker"] in plans.TEXT_WORKERS:
             change = form.get(f"check_change_{number}", form.get("change", ""))
@@ -4164,11 +4216,11 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
             except ParamError as exc:
                 return str(exc)
     error, plan = plans.answer_check(Path(project["path"]), plan_id, project["id"], step["number"],
-                                     int(seen), change, new_input)
+                                     int(seen), change, new_input, picked)
     if error or plan["status"] == plans.RUNNING:
         return error
     draft = plan["status"] == plans.DRAFT
-    if (draft and action == "ok") or (not draft and not plans.can_carry_on(plan)):
+    if (draft and action != "change") or (not draft and not plans.can_carry_on(plan)):
         return None     # nothing to run: another check or a failed step still holds the rest
     error = _start_plan(background, project, plan_id, plan, single=number if draft else None, htmx=htmx,
                         read_as=plans.fingerprint(plan))
@@ -4177,6 +4229,16 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
     # The answer is saved either way: a draft's step waits for its Run, a plan for Carry on (CK3).
     then = f"Press Run on step {number}." if draft else "Press Carry on."
     return f"Your answer is saved, but the step didn't start: {error} {then}"
+
+
+def check_choices(project, run_id: int) -> list:
+    """IP2: the pictures run `run_id` made that a check can pick one of
+    (outputs.Output items; none for a run that isn't this project's)."""
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    if run is None or run["project_id"] != project["id"]:
+        return []
+    return outputs.choices(Path(project["path"]), json.loads(run["files_changed"] or "[]"))
 
 
 def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict,
@@ -4314,12 +4376,12 @@ def _prepare_step(project, step: dict, plan: dict):
         route = pick_tool(worker, tool_health, _drivers(project, worker))
         if route.agent is None:
             raise plans.StepError(route.reason)
-        params = settings_quality.tool_params(worker, step["input"], position)
+        params = settings_quality.tool_params(worker, step_pictures(project, step["input"], plan), position)
         return _tool_for_run(worker), params, worker, worker, None, f"{route.reason}; quality: {position}"
     with closing(connect(settings.db_path)) as conn:
         assets = list_assets(conn, project["id"])
         if worker == "ollama":
-            return _prepare_qwen_step(step, folder, assets)
+            return _prepare_qwen_step(step, folder, assets, plan)
         given = _plan_agents(conn, plan)
         # A review never goes to the agent that wrote what it reviews; the
         # plan's final review, to none that worked on the plan (W2).
@@ -4352,7 +4414,7 @@ def _prepare_step(project, step: dict, plan: dict):
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
     model = _quality_model(route.agent, position)
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
-    text += _change_request(step)
+    text += _change_request(step) + picks_for(step, plan)
     # The plan's last runs: what came just before; for a change (CK2), the try Dan checked and its own thread.
     follows = step.get("redo_of") or plan.get("last_run_id")
     with closing(connect(settings.db_path)) as conn:
@@ -4427,6 +4489,24 @@ def _prepare_needs_step(project, step: dict, plan: dict):
 CHANGE_ANSWER_CHARS = 4000      # CK2: how much of Qwen's last answer goes into its redo
 
 
+def picks_for(step: dict, plan: dict) -> str:
+    """IP2: the pictures Dan picked at the checks of the steps this one
+    waits for, directly or through others, for its brief ("" if none)."""
+    by_number = {s["number"]: s for s in plan["steps"]}
+    before, todo = set(), list(step.get("after") or ())
+    while todo:
+        number = todo.pop()
+        if number not in before and number in by_number:
+            before.add(number)
+            todo.extend(by_number[number].get("after") or ())
+    picked = [by_number[n] for n in sorted(before) if by_number[n].get("picked")]
+    if not picked:
+        return ""
+    lines = "\n".join(f"- step {s['number']} ({s['title']}): {s['picked']}" for s in picked)
+    return ("\n\nDan checked the pictures these steps made and picked one each. "
+            f"Use the one he picked, not the others:\n{lines}")
+
+
 def _change_request(step: dict, with_answer: bool = False) -> str:
     """CK2: what Dan asked to change after checking the step's last try, for
     the brief ("" if nothing). An agent sees that try in its thread; Qwen has
@@ -4446,14 +4526,14 @@ def _change_request(step: dict, with_answer: bool = False) -> str:
             f"{step['change']}\nChange what was made to match. Keep everything he didn't ask to change.")
 
 
-def _prepare_qwen_step(step: dict, folder: Path, assets):
+def _prepare_qwen_step(step: dict, folder: Path, assets, plan: dict):
     """A Qwen step: Ollama answers; with `file`, the answer is written there."""
     if not health.get("ollama") or "ollama" not in adapters:
         raise plans.StepError("Ollama is not running; start it, or give this step to an agent (uses tokens)")
     adapter = copy.copy(adapters["ollama"])
     adapter.run_timeout_s = run_timeout_s("ollama", CAPABILITIES_FILE)
     adapter.model = run_model("ollama", CAPABILITIES_FILE)
-    text = step["input"] + _change_request(step, with_answer=True)
+    text = step["input"] + _change_request(step, with_answer=True) + picks_for(step, plan)
     if step.get("file"):
         text += f"\n\nReply with only the full text for {step['file']}: no path line, no fence."
     brief = build_brief(step["title"], text, folder, assets, budget_for("ollama", CAPABILITIES_FILE),

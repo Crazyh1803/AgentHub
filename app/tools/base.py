@@ -79,6 +79,12 @@ class Tool:
     check_timeout_s: float = 30
     run_timeout_s: float = 600      # per command; the hub sets it from capabilities.yaml
     optional: bool = False          # a pipeline skips it, instead of refusing to start, while it can't run
+    looked_at: bool = False         # IP3: makes pictures or models Dan should see before later steps use them
+
+    def makes_pictures(self, params: dict[str, str]) -> bool:
+        """IP3: whether a step with these parameters makes something to look
+        at; a tool with a report-only mode says no for it."""
+        return self.looked_at
 
     def configure(self, entry: dict) -> None:
         """Take settings from the tool's capabilities.yaml entry. `executable`

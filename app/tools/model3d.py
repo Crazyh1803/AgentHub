@@ -23,7 +23,6 @@ import json
 import random
 import re
 import urllib.parse
-import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -112,19 +111,6 @@ class Model3D(comfyui.ComfyUI):
                    "glb": glb.relative_to(workdir).as_posix(), "graph": graph}
         (out / f"{job['name']}.json").write_text(json.dumps(sidecar, indent=2), encoding="utf-8")
         return glb.relative_to(workdir).as_posix()
-
-    def _upload(self, image: Path) -> str:
-        """Send the image to ComfyUI's input folder; its name there."""
-        boundary = uuid.uuid4().hex
-        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{image.name}\"\r\n"
-                "Content-Type: application/octet-stream\r\n\r\n").encode() + image.read_bytes() + (
-                f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"subfolder\"\r\n\r\nhub"
-                f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue"
-                f"\r\n--{boundary}--\r\n").encode()
-        request = urllib.request.Request(f"{self.url}/upload/image", data=body,
-                                         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
-        answer = json.loads(self._open(request))
-        return f"{answer['subfolder']}/{answer['name']}" if answer.get("subfolder") else answer["name"]
 
 
 def trellis_graph(image: str, res: int, seed: int, prefix: str) -> dict:
