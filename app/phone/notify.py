@@ -255,7 +255,9 @@ class Notifier:
             return
         for path in pictures:       # CK5: after the message, so its buttons come first
             try:
-                self._client.send_photo(self._chat_id, path)
+                photo_id = self._client.send_photo(self._chat_id, path)
+                if token and photo_id and self._bind:     # a reply to a picture answers the check too
+                    self._bind(photo_id, token)
             except (TelegramError, OSError) as exc:
                 print(f"Agent Hub: Telegram: a picture wasn't sent ({exc})", file=sys.stderr)
 

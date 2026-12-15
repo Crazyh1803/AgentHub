@@ -270,6 +270,58 @@ def plan_done(folder, plan_id):
     return lambda: plans.read_plan(folder, plan_id)["status"] == "done" and not plans.is_active(1)
 
 
+def test_change_with_nothing_after_the_colon_is_not_a_change(talk):
+    client, fake, chat = talk
+    message_id = offered(chat, client, step=2, check_run=12)
+    looks_good = client.sent[-1][2][0][0][1]
+    say(chat, "change:   ", reply_id=message_id)
+    assert fake.calls == []
+    press(chat, looks_good, message_id)        # still open: Looks good works
+    assert fake.calls == [(FARM, 7, 2, "ok", 12, "")]
+
+
+def test_a_refused_change_leaves_the_check_open(talk):
+    client, fake, chat = talk
+    fake.hub.plan_check = lambda *args: fake.calls.append(args) or "Line 1 is not name=value: red"
+    message_id = offered(chat, client, step=2, check_run=12)
+    say(chat, "change: red", reply_id=message_id)
+    assert "Not done: Line 1 is not name=value" in client.sent[-1][1]
+    say(chat, "change: colour=red", reply_id=message_id)
+    assert [call[-1] for call in fake.calls] == ["red", "colour=red"]
+
+
+def test_a_reply_to_a_check_already_answered_says_so(talk):
+    client, fake, chat = talk
+    message_id = offered(chat, client, step=2, check_run=12)
+    say(chat, "ok")
+    chat.on_message({"chat": {"id": DAN, "type": "private"}, "text": "change: make it red",
+                     "reply_to_message": {"text": "Plan 7, step 2 waits for your check: Crop sprites",
+                                          "from": {"is_bot": True}, "message_id": message_id}})
+    assert client.sent[-1][1] == "That check is no longer open."
+    assert len(fake.calls) == 1
+
+
+def test_a_check_s_pictures_answer_it_too(tmp_path):
+    bound = []
+
+    class Client:
+        def send(self, chat_id, text, buttons=None):
+            return 7
+
+        def send_photo(self, chat_id, path):
+            return 8
+
+    (tmp_path / "front.png").touch()
+    notifier = notify.Notifier(Client(), DAN, notify.KINDS, lambda: BASE, retry_s=0,
+                               offer=lambda spec: ("", [[("Looks good", "o:tok")]], "tok"),
+                               bind=lambda message_id, token: bound.append((message_id, token)))
+    notifier("step_checking", {"project_id": 1, "project_uid": FARM.uid, "project_name": "Farm", "plan_id": 7,
+                               "step": 2, "title": "Crop sprites", "worker": "faketool", "run_id": 12,
+                               "files": ["front.png"], "folder": tmp_path})
+    notifier.send_waiting()
+    assert bound == [(7, "tok"), (8, "tok")]
+
+
 def test_the_hub_accepts_a_check_and_carries_on(plan_waiting_for_check):  # noqa: F811
     folder, plan_id = plan_waiting_for_check
     phone = main.phone_hub()

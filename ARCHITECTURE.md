@@ -2164,7 +2164,11 @@ action `ok` or `change`, the text as both `check_change_<n>` and
 `check_input_<n>` (`_answer_check()` takes the one the step's worker
 reads). No fingerprint: a running plan changes all the time; the `seen` run
 is the guard, so a message about an older try is refused ("That step ran
-again meanwhile").
+again meanwhile"). Each picture sent is bound to the check too, so a reply
+to a picture answers it. `change:` needs text after the colon. An answer
+the hub refuses (a mistyped name=value line) puts the check back, so it can
+be answered again; a reply to a check message already answered says "That
+check is no longer open."
 
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 

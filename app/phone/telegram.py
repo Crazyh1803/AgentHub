@@ -94,8 +94,9 @@ class Telegram:
         result = self.call("sendMessage", **params)
         return result.get("message_id") if isinstance(result, dict) else None
 
-    def send_photo(self, chat_id: int, path, http_timeout: float = 60) -> None:
-        """CK5: upload one picture (multipart/form-data, as sendPhoto needs for a local file)."""
+    def send_photo(self, chat_id: int, path, http_timeout: float = 60) -> int | None:
+        """CK5: upload one picture (multipart/form-data, as sendPhoto needs for
+        a local file); its message id."""
         boundary = f"----agenthub{secrets.token_hex(12)}"
         name = Path(path).name.replace('"', "")
         parts = [
@@ -118,6 +119,8 @@ class Telegram:
             raise TelegramError(self._clean(f"sendPhoto: {type(exc).__name__} {exc}")) from None
         if not isinstance(body, dict) or not body.get("ok"):
             raise TelegramError(self._clean("sendPhoto: not ok"))
+        result = body.get("result")
+        return result.get("message_id") if isinstance(result, dict) else None
 
     def edit(self, chat_id: int, message_id: int, text: str,
              buttons: list[list[tuple[str, str]]] | None = None) -> None:

@@ -50,7 +50,8 @@ YES = {"yes", "y", "start", "ok", "go"}         # a task's Start
 PLAN_WORDS = {"approve", "retry", "skip"}       # a plan's buttons; never a task's
 NO = {"no", "n", "cancel", "stop"}
 LOOKS_GOOD = YES | {"approve", "looks good", "good"}    # CK5: a step check's Looks good
-CHANGE = re.compile(r"\s*change\s*:\s*(.+)", re.IGNORECASE | re.DOTALL)     # CK5: change: <notes or input>
+CHANGE = re.compile(r"\s*change\s*:\s*(\S.*)", re.IGNORECASE | re.DOTALL)    # CK5: change: <notes or input>
+CHECK_MESSAGE = re.compile(r"Plan \d+, step \d+ waits for your check")       # notify.check_message()
 CONFIRM_HINT = "\n\nReply yes to start, or no to cancel."
 CHOICE_HINT = "\n\nReply with a number, or no to cancel."
 
@@ -92,7 +93,7 @@ class Chat:
                                                or commands.QUESTIONS_MESSAGE.match(reply_to))
             question = replied.get("message_id") if from_bot else None
             change = CHANGE.fullmatch(msg.get("text") or "")
-            if not to_run and change and self._change(change.group(1).strip(), question):
+            if not to_run and change and self._change(change.group(1).strip(), question, reply_to):
                 return
             if not to_run and self._typed_answer(msg.get("text") or "", question):
                 return
@@ -297,13 +298,17 @@ class Chat:
 
     # --- buttons ----------------------------------------------------------
 
-    def _change(self, text: str, question: int | None) -> bool:
-        """CK5: "change: ..." answers a step check, the one replied to, else
-        the only open one. True if it was for a check (answered or not)."""
+    def _change(self, text: str, question: int | None, reply_to: str | None = None) -> bool:
+        """CK5: "change: ..." answers a step check, the one replied to (its
+        message or one of its pictures), else the only open one. True if it
+        was for a check (answered or not)."""
         if question is not None:
             with self._lock:
                 token = self._asked.get(question)
             pending = self._get(token) if token else None
+            if pending is None and reply_to and CHECK_MESSAGE.match(reply_to):
+                self._say("That check is no longer open.")
+                return True
             if pending is None or pending.check_run is None:
                 return False
         else:
@@ -320,7 +325,7 @@ class Chat:
         if pending is None:
             self._say("That check is no longer open.")
             return True
-        self._say(self._check_answer("change", pending, text))
+        self._say(self._check_answer("change", pending, text, token))
         return True
 
     def on_button(self, callback: dict) -> None:
@@ -347,7 +352,7 @@ class Chat:
             pending = self._take(token)         # single-use, before anything starts
             if pending is None or pending.kind != "plan_action":
                 return "Already done, left or expired."
-            text = (self._check_answer("ok", pending, "") if kind == "o" and pending.check_run is not None
+            text = (self._check_answer("ok", pending, "", token) if kind == "o" and pending.check_run is not None
                     else self._plan_action(kind, pending))
             self._show(text, message_id)
             return ""
@@ -472,13 +477,17 @@ class Chat:
         text = f"Not done: {error}" if error else done
         return "\n".join(part for part in (text, link) if part)
 
-    def _check_answer(self, action: str, pending: Pending, text: str) -> str:
+    def _check_answer(self, action: str, pending: Pending, text: str, token: str) -> str:
         """CK5: Looks good or Change it on a step check, as the plan page's
-        buttons do; refused there if the step ran again since this message."""
+        buttons do; refused there if the step ran again since this message.
+        A refused answer (a mistyped name=value line) puts the check back
+        under its token, so Dan can answer it again."""
         project, plan_id = pending.project, pending.plan_id
         link = plan_link(self._hub_url(), project.uid, plan_id)
         error = self._hub.plan_check(project, plan_id, pending.step, action, pending.check_run, text)
         if error:
+            with self._lock:
+                self._pending.setdefault(token, pending)
             done = f"Not done: {error}"
         elif action == "ok":
             done = f"Step {pending.step} checked; plan {plan_id} carries on."
