@@ -140,6 +140,17 @@ def test_a_blender_step_that_only_reports_numbers_is_not_marked():
     assert not main._makes_pictures("no such tool", "x=1")
 
 
+def test_a_dropped_step_keeps_the_later_steps_waiting_for_the_right_ones():
+    # IP3 review: a dropped row shifted the numbers, and a wait was lost.
+    steps = check([{"title": "A", "worker": "ollama", "input": "a"}, {"title": "B", "worker": "faketool", "input": "b=1"},
+                   {"title": "C", "worker": "faketool", "input": "c=1", "after": [1]},
+                   {"title": "D", "worker": "ollama", "input": "d", "after": [2, 3]}])
+    plan = plans.new_plan("x", steps, {})
+    plan["steps"][1]["status"] = plans.DROPPED
+    again = check(plans.raw_steps(plan))
+    assert [(s.title, s.after) for s in again][:3] == [("A", ()), ("C", (1,)), ("D", (2,))]
+
+
 def test_an_unusable_answer_fails_the_planner_run(tmp_path):
     answer = result("Sorry, I can't plan that.")
     plans.save_new_plan(answer, tmp_path, 7, "A game", {}, check)

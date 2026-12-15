@@ -161,14 +161,17 @@ def unroute(step: dict) -> None:
 def raw_steps(plan: dict) -> list[dict]:
     """The plan's kept steps as the checker reads them, for a recheck. A step
     given to an installed tool (G3b, `uses`) goes back to what was asked, so
-    the tool is found again (or offered again if it was removed)."""
+    the tool is found again (or offered again if it was removed). The
+    checker numbers the kept steps 1, 2, ... again, so `after` is renumbered
+    to match; a wait for a dropped step goes."""
     keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent", "needs",
             "check")
+    kept = [step for step in plan["steps"] if step["status"] != DROPPED]
+    renumber = {step["number"]: index for index, step in enumerate(kept, 1)}
     raw = []
-    for step in plan["steps"]:
-        if step["status"] == DROPPED:
-            continue
+    for step in kept:
         entry = {key: step.get(key) for key in keys}
+        entry["after"] = [renumber[n] for n in step.get("after") or () if n in renumber]
         if step.get("uses"):
             entry["worker"], entry["input"] = "", step.get("given_input") or ""
         raw.append(entry)
