@@ -14,6 +14,11 @@ sends it, so a slow or broken Telegram never holds up a run.
 A plan that waits for Dan (a draft, or a failed step) can also offer
 buttons (PA6): `plan_offer()` says what, and the chat (`offer`) turns that
 into buttons and a typed-answer hint; `bind` ties the sent message to them.
+
+A step waiting for Dan's check (CK5, `step_checking`) is an approval
+message too, followed by up to MAX_PHOTOS of the pictures it made
+(`photos()`): images, or a model's preview. Dan asked for these
+(2026-12-15); they go only to his own chat, like the rest.
 """
 
 import json
@@ -24,7 +29,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from app import reports
+from app import outputs, reports
 from app.phone.links import plan_link, run_link
 from app.plans import DRAFT, fingerprint, plan_path, read_plan
 from app.phone.telegram import TelegramError
@@ -33,6 +38,9 @@ RUN_DONE, RUN_FAILED, APPROVAL = "run_done", "run_failed", "approval_waiting"
 KINDS = (RUN_DONE, RUN_FAILED, APPROVAL)
 MAX_FILES = 8
 RETRY_S = 10
+MAX_PHOTOS = 3
+PHOTO_TYPES = {".png", ".jpg", ".jpeg", ".webp"}     # what Telegram's sendPhoto takes
+MAX_PHOTO_BYTES = 10_000_000
 
 
 def message(event: str, data: dict, base: str) -> tuple[str, str] | None:
@@ -40,7 +48,36 @@ def message(event: str, data: dict, base: str) -> tuple[str, str] | None:
         return run_message(data["run"], data.get("folder"), base)
     if event == "plan_settled":
         return plan_message(data, base)
+    if event == "step_checking":
+        return check_message(data, base)
     return None
+
+
+def check_message(data: dict, base: str) -> tuple[str, str]:
+    """CK5: a step waits for Dan's check; the rest of the plan may still run."""
+    lines = [f"Plan {data['plan_id']}, step {data['step']} waits for your check: {data.get('title', '')}",
+             f"Project: {data.get('project_name') or data.get('project_id')}",
+             f"Made (run {data.get('run_id')}): {_files(data.get('files'))}",
+             plan_link(base, data.get("project_uid"), data["plan_id"])]
+    return APPROVAL, _join(lines)
+
+
+def photos(event: str, data: dict) -> list[Path]:
+    """CK5: the pictures a step waiting for a check made, to send after its
+    message: images and models' previews inside the project, at most
+    MAX_PHOTOS, each one Telegram takes."""
+    if event != "step_checking" or not data.get("folder"):
+        return []
+    folder = Path(data["folder"]).resolve()
+    found = []
+    for item in outputs.outputs(folder, [str(f) for f in data.get("files") or []]).files:
+        if not item.picture:
+            continue
+        path = (folder / item.picture).resolve()
+        if (path.is_relative_to(folder) and path.suffix.lower() in PHOTO_TYPES and path.is_file()
+                and path.stat().st_size <= MAX_PHOTO_BYTES and path not in found):
+            found.append(path)
+    return found[:MAX_PHOTOS]
 
 
 QUESTIONS_HINT = "Reply to this message with your answers."
@@ -92,6 +129,11 @@ def plan_offer(event: str, data: dict) -> dict | None:
         if run.get("exit_code") != 0 or folder is None:
             return None
         project_id, uid, plan_id = run["project_id"], run.get("project_uid"), run["id"]
+    elif event == "step_checking" and data.get("folder"):        # CK5: Looks good, or change: ...
+        return {"project_id": data["project_id"], "project_uid": data.get("project_uid"),
+                "plan_id": data["plan_id"], "status": "checking", "fingerprint": "", "step": data["step"],
+                "step_title": data.get("title", ""), "check_run": data["run_id"],
+                "worker": data.get("worker", "")}
     elif event == "plan_settled" and data.get("status") == "attention" and data.get("folder"):
         project_id, uid, plan_id, folder = (data["project_id"], data.get("project_uid"), data["plan_id"],
                                             data["folder"])
@@ -171,7 +213,7 @@ class Notifier:
             return
         spec = plan_offer(event, data) if self._offer and built[0] == APPROVAL else None
         try:
-            self._queue.put_nowait((built[1], spec))
+            self._queue.put_nowait((built[1], spec, photos(event, data)))
         except queue.Full:
             print("Agent Hub: Telegram: too many messages waiting; one was dropped", file=sys.stderr)
 
@@ -201,14 +243,23 @@ class Notifier:
             if item:
                 self.send_one(*item)
 
-    def send_one(self, text: str, spec: dict | None = None) -> None:
+    def send_one(self, text: str, spec: dict | None = None, pictures: list[Path] = ()) -> None:
         buttons = token = None
         offered = self._offer(spec) if spec and self._offer else None
         if offered:
             extra, buttons, token = offered
             text += extra
-        if not self._send(text, buttons, token) and token and self._release:
-            self._release(token)
+        if not self._send(text, buttons, token):
+            if token and self._release:
+                self._release(token)
+            return
+        for path in pictures:       # CK5: after the message, so its buttons come first
+            try:
+                photo_id = self._client.send_photo(self._chat_id, path)
+                if token and photo_id and self._bind:     # a reply to a picture answers the check too
+                    self._bind(photo_id, token)
+            except (TelegramError, OSError) as exc:
+                print(f"Agent Hub: Telegram: a picture wasn't sent ({exc})", file=sys.stderr)
 
     def _send(self, text: str, buttons, token: str | None) -> bool:
         """Send, once more after a failure; True if it went out."""

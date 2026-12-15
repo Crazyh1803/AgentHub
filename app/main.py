@@ -1765,6 +1765,17 @@ def phone_hub() -> PhoneHub:
         except HTTPException:
             return "that plan or step is gone."
 
+    def check(shown: PhoneProject, plan_id: int, number: int, action: str, seen: int, text: str) -> str | None:
+        """CK5: Looks good or Change it on a step check, as the plan page does."""
+        found = project(shown)
+        if found is None:
+            return PROJECT_GONE
+        form = {"seen": str(seen), f"check_change_{number}": text, f"check_input_{number}": text}
+        try:
+            return plan_step(_Threads(), found, plan_id, number, action, form)
+        except HTTPException:
+            return "that plan or step is gone."
+
     def answer(shown: PhoneProject, run_id: int, answers: str):
         """R6: answer a run's questions from the phone, as its page would."""
         found = project(shown)
@@ -1777,7 +1788,7 @@ def phone_hub() -> PhoneHub:
 
     return PhoneHub(projects, preview_task, start_task, preview_plan, start_plan, status, runs, run,
                     task_form, plan_fingerprint=plan_fingerprint, approve_plan=plan_approve,
-                    plan_step=step_action, answer=answer)
+                    plan_step=step_action, plan_check=check, answer=answer)
 
 
 @app.get("/projects/{project_id}/plans/{plan_id}", response_class=HTMLResponse)
@@ -1826,7 +1837,8 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
     """Give a step to an agent (draft or failed), or Retry or Skip a failed
     step; on a failed step all three carry on running the plan. `reviewer`
     (form: agent) picks who does a final review that found no free agent.
-    `run` runs one step of a draft (v0.4 W4); the plan stays a draft."""
+    `run` runs one step of a draft (v0.4 W4); the plan stays a draft.
+    `ok` and `change` answer a step waiting for a check (CK2, `_answer_check()`)."""
     form = {key: str(value) for key, value in (await request.form()).items()}
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
@@ -1850,8 +1862,10 @@ def plan_step(background, project, plan_id: int, number: int, action: str, form:
     if expect is not None and (action not in ("retry", "skip") or read_as != expect):
         return PLAN_CHANGED
     step = next((s for s in plan["steps"] if s["number"] == number), None)
-    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run", "pick"):
+    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run", "pick", "ok", "change"):
         raise HTTPException(status_code=404)
+    if action in ("ok", "change"):      # CK2: Dan's check
+        return _answer_check(background, project, plan_id, step, action, form, htmx)
     error = None
     picked = form.get("agent", form.get(f"agent_{number}", ""))
     if picked and picked not in _agents_up():
@@ -2059,6 +2073,23 @@ def approve_plan(background, project, plan_id: int, htmx: bool = False,
             if error and expect is not None and error.startswith("The plan changed meanwhile"):
                 error = PLAN_CHANGED
     return error
+
+
+@app.post("/projects/{project_id}/plans/{plan_id}/carry-on", response_class=HTMLResponse)
+def carry_on_plan(request: Request, background: BackgroundTasks, project_id: int, plan_id: int) -> HTMLResponse:
+    """CK3: start a `checking` or `attention` plan again when a step can run
+    (an answer was saved but the plan couldn't start then)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    plan = _plan_or_404(project, plan_id)
+    error = None
+    if not plans.can_carry_on(plan):
+        error = "Nothing in this plan can run now."
+    else:
+        error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request),
+                            read_as=plans.fingerprint(plan))
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
 
 
 @app.post("/projects/{project_id}/plans/{plan_id}/stop", response_class=HTMLResponse)
@@ -4097,6 +4128,7 @@ def _rows_from_form(form: dict) -> list[dict]:
             "final": form.get(f"final_{key}") == "1",
             "agent": form.get(f"agent_{key}", ""),
             "needs": form.get(f"needs_{key}", ""),
+            "check": form.get(f"check_{key}") == "1",       # CK3: stop for Dan's check
             "delete": bool(form.get(f"delete_{key}")),
         })
     return rows
@@ -4105,6 +4137,46 @@ def _rows_from_form(form: dict) -> list[dict]:
 def _htmx(request: Request) -> bool:
     """A request from the hub's own page (htmx), not a cross-site form."""
     return request.headers.get("HX-Request") == "true"
+
+
+def _answer_check(background, project, plan_id: int, step: dict, action: str, form: dict,
+                  htmx: bool) -> str | None:
+    """CK2: Looks good (`ok`) or Change it (`change`) on a step waiting for
+    Dan's check. `seen` is the run he looked at; `change` his notes (an
+    agent or Qwen step) or `input` a tool step's new name=value lines. Then
+    the plan carries on: a running plan picks it up itself, a settled one
+    starts again if anything can run (or it can settle), a draft runs only a
+    changed step again. The page's fields carry the step's number
+    (`check_change_<n>`, `check_input_<n>`): a draft's form posts every row.
+    Why not, or None."""
+    number = step["number"]
+    seen = form.get("seen", "")
+    if not seen.isdecimal():       # not isdigit(): "²" is a digit int() refuses
+        return "Which try did you look at? Reload the page."
+    change, new_input = None, None
+    if action == "change":
+        if step["worker"] in plans.TEXT_WORKERS:
+            change = form.get(f"check_change_{number}", form.get("change", ""))
+        else:
+            new_input = form.get(f"check_input_{number}", form.get("input", ""))
+            try:
+                parse_params(new_input)
+            except ParamError as exc:
+                return str(exc)
+    error, plan = plans.answer_check(Path(project["path"]), plan_id, project["id"], step["number"],
+                                     int(seen), change, new_input)
+    if error or plan["status"] == plans.RUNNING:
+        return error
+    draft = plan["status"] == plans.DRAFT
+    if (draft and action == "ok") or (not draft and not plans.can_carry_on(plan)):
+        return None     # nothing to run: another check or a failed step still holds the rest
+    error = _start_plan(background, project, plan_id, plan, single=number if draft else None, htmx=htmx,
+                        read_as=plans.fingerprint(plan))
+    if not error:
+        return None
+    # The answer is saved either way: a draft's step waits for its Run, a plan for Carry on (CK3).
+    then = f"Press Run on step {number}." if draft else "Press Carry on."
+    return f"Your answer is saved, but the step didn't start: {error} {then}"
 
 
 def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict,
@@ -4280,8 +4352,11 @@ def _prepare_step(project, step: dict, plan: dict):
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
     model = _quality_model(route.agent, position)
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
-    with closing(connect(settings.db_path)) as conn:     # the plan's last runs: what came just before
-        thread = thread_for(conn, plan["last_run_id"], PLAN_THREAD_RUNS) if plan.get("last_run_id") else []
+    text += _change_request(step)
+    # The plan's last runs: what came just before; for a change (CK2), the try Dan checked and its own thread.
+    follows = step.get("redo_of") or plan.get("last_run_id")
+    with closing(connect(settings.db_path)) as conn:
+        thread = thread_for(conn, follows, PLAN_THREAD_RUNS) if follows else []
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     brief = build_brief(step["title"], text, folder, assets,
                         budget_for(route.agent, CAPABILITIES_FILE), thread,
@@ -4349,6 +4424,28 @@ def _prepare_needs_step(project, step: dict, plan: dict):
             f"installs {option.id} first (automatic install, {option.size_gb:g} GB, free)")
 
 
+CHANGE_ANSWER_CHARS = 4000      # CK2: how much of Qwen's last answer goes into its redo
+
+
+def _change_request(step: dict, with_answer: bool = False) -> str:
+    """CK2: what Dan asked to change after checking the step's last try, for
+    the brief ("" if nothing). An agent sees that try in its thread; Qwen has
+    no thread, so `with_answer` adds the try's answer (cut to
+    CHANGE_ANSWER_CHARS)."""
+    if not step.get("change") or not step.get("redo_of"):
+        return ""
+    previous = ""
+    if with_answer:
+        with closing(connect(settings.db_path)) as conn:
+            run = get_run(conn, step["redo_of"])
+        answer = plans.unfence((run["stdout"] if run else "") or "")
+        if answer:
+            cut = "\n[... cut here; the rest is as you wrote it]" if len(answer) > CHANGE_ANSWER_CHARS else ""
+            previous = f"\n\nYour last answer was:\n{answer[:CHANGE_ANSWER_CHARS]}{cut}"
+    return (f"{previous}\n\nDan checked what this step made (run #{step['redo_of']}) and wants changes:\n"
+            f"{step['change']}\nChange what was made to match. Keep everything he didn't ask to change.")
+
+
 def _prepare_qwen_step(step: dict, folder: Path, assets):
     """A Qwen step: Ollama answers; with `file`, the answer is written there."""
     if not health.get("ollama") or "ollama" not in adapters:
@@ -4356,7 +4453,7 @@ def _prepare_qwen_step(step: dict, folder: Path, assets):
     adapter = copy.copy(adapters["ollama"])
     adapter.run_timeout_s = run_timeout_s("ollama", CAPABILITIES_FILE)
     adapter.model = run_model("ollama", CAPABILITIES_FILE)
-    text = step["input"]
+    text = step["input"] + _change_request(step, with_answer=True)
     if step.get("file"):
         text += f"\n\nReply with only the full text for {step['file']}: no path line, no fence."
     brief = build_brief(step["title"], text, folder, assets, budget_for("ollama", CAPABILITIES_FILE),
@@ -4446,6 +4543,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "reply_to": reply_to,
         "reply_next": reply_next,
         "step_running": _step_running(plan),
+        "carry_on": plans.can_carry_on(plan) and not plans.is_active(project["id"]),     # CK3
     }
 
 

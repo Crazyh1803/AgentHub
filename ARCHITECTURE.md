@@ -2096,6 +2096,101 @@ review.
   routes it to another agent. It fails only when the router finds none
   ("every available agent hit its usage limit ... Retry with one below").
 
+**Step checks** *(added, CK1, Dan 2026-12-15)*: `.ai/plans/step-checks.md`.
+A step may carry `check` (`Step.check`, only a JSON `true`; kept through
+`raw_steps()`). When its run ends well (after any Fix and retry, M2),
+`plans.finish()` sets it to `checking`, not `done`, appends the run to its
+`tries` and notes "waiting for your check". `checking` is not
+`FINISHED_OK`, so only the steps waiting for it hold; the rest run (Dan).
+`settle()` then makes the plan `checking`, or `attention` if a step also
+failed. A recheck keeps a `checking` step with its `tries`, `change` and
+`redo_of`; Stop leaves it as it ran. `plans.answer_check(..., seen_run,
+change, new_input)` takes the answer under the plan lock, only if the
+step's last try is still `seen_run`: none means Looks good (`done`); for an
+agent or Qwen step `change` (Dan's notes) sets it `pending` with `change`
+and `redo_of`; a tool step takes `new_input` instead (a tool can't read
+notes). A redo that runs well drops `change` and `redo_of`. While the
+project is claimed but nothing would run the step (a settled plan still
+summing up, or one step of a draft running) the answer is refused: "try
+again in a moment".
+
+*(CK2)* The answers are `POST .../steps/<n>/ok` and `.../steps/<n>/change`
+(`plan_step()` -> `main._answer_check()`), form `seen` (the run Dan looked
+at), `change` (notes, for an agent or Qwen step) or `input` (a tool step's
+new `name=value` lines, checked with `parse_params()`). Then the plan
+carries on: a running one picks the step up itself; a `checking` or
+`attention` plan starts again (`_start_plan()`); in a draft, a changed step
+runs again alone and Looks good starts nothing. A redo's task follows the
+try Dan checked (`redo_of`, else the plan's last run). Its brief ends with
+`_change_request()`: the run Dan checked and his notes; an agent gets that
+try's thread (`thread_for(redo_of)`), Qwen (no thread) that try's answer, cut
+to `CHANGE_ANSWER_CHARS` (4000, with a mark where it was cut). If the plan
+can't start again, the answer stays saved and the page says to press Carry on.
+
+*(CK3)* The plan page (`_plan.html`): a draft step's details have **Stop
+for my check** (`check_<n>`, read by `_rows_from_form()`; a done or
+checking step posts it hidden, and can't be edited). A checked step's title
+ends "· check". A `checking` step shows "waiting for your check" (chat
+bubble, status line, Plans tab) and a row under it: **Looks good**, and
+**Change it** with a notes box (agent or Qwen) or its `name=value` input to
+edit (a tool), posting `seen` (its last try) and `check_change_<n>` or
+`check_input_<n>` (a draft's form posts every row, so each field names its
+step), plus its earlier tries. A draft redo that couldn't start stays
+`pending` with its `redo_of`, `change` and `tries` through a recheck, and
+the message says to press its Run. Its
+**Show** opens by itself once per try (`data-autoshow`; `web/plan.js` keys
+open rows by step and run, so Hide stays hidden across refreshes; what
+Dan types in a check box is kept per step and try, `data-keep`, so the
+2-second refresh of a running plan doesn't wipe it). A tool redo of a step
+run by an installed option (G3b, `uses`) also sets `given_input`, so a
+recheck keeps Dan's input. Stop
+shows for a `checking` plan too. **Carry on** (`POST .../plans/<id>/carry-on`,
+`carry_on_plan()`) shows when `plans.can_carry_on()`: a `checking` or
+`attention` plan, not running, with a step `next_step()` would start (an
+answer saved while the plan couldn't start, or a hub restart mid-plan), or
+a `checking` plan with no step left waiting for a check (starting it
+settles it). An answer starts the plan again only when Carry on would.
+
+*(CK4)* The planner suggests checks (Dan: the planner suggests, he can tick
+or untick any step before Approve). `PLAN_FORMAT` lists `"check"` and its
+example marks its first step; `planner_brief()` has "Stops for the owner's
+check": mark a step whose result later steps build on (a first draft, a
+concept image, a script, a look) before slow or costly steps use it,
+usually 1 to 3 per plan. The 3D recipe's concept image and the Digital Dan
+script are marked.
+
+*(CK5)* The phone. When a step of a whole plan (not one step of a draft,
+which announces its run) begins waiting, `plans.finish()` emits
+`step_checking` (`_announce_check()`: project, plan, step, title, worker,
+run, its files, folder) outside the plan lock. `notify.check_message()`
+makes it an `approval_waiting` message: "Plan <id>, step <n> waits for your
+check", the files it made by name and the plan link; then
+`notify.photos()` sends up to `MAX_PHOTOS` (3) pictures it made (images, or
+a model's preview, through `outputs.outputs()`; png, jpg or webp inside the
+project, 10 MB at most) with `Telegram.send_photo()` (multipart upload),
+after the message, so its buttons come first. Dan asked for the pictures;
+they go to his chat only. A picture that fails is logged, never retried.
+`plan_offer()` gives the chat a spec with `check_run` and `worker`;
+`Chat.offer()` shows **Looks good** (`o:`) and Leave it, and the hint
+"Reply ok if it looks good, change: and what to change (a tool: its new
+name=value lines), or no to leave it". Typed: ok, yes, approve, good or
+looks good answer the check replied to (or the latest); `change: <text>`
+(`chat.CHANGE`) answers the check replied to, else the only open one (two
+open: reply to one). Both are single-use and go through
+`Hub.plan_check()` -> `main.phone_hub().check()` -> `plan_step()` with
+action `ok` or `change`, the text as both `check_change_<n>` and
+`check_input_<n>` (`_answer_check()` takes the one the step's worker
+reads). No fingerprint: a running plan changes all the time; the `seen` run
+is the guard, so a message about an older try is refused ("That step ran
+again meanwhile"). Each picture sent is bound to the check too, so a reply
+to a picture answers it. `change:` needs text after the colon. A change
+the hub refuses for its text (a mistyped name=value line) puts the check
+back, so it can be answered again; a refused ok, or an answer about a try
+that is gone (`chat.STALE_CHECK`), closes it. A newer try's offer drops
+older checks of the same step. A reply to a check's message or picture once
+answered says "That check is no longer open." (`Chat._check_messages`, the
+last 200 check message ids, filled by `bind()`).
+
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 
 Browsers block `<script type="module">` and `fetch()` on a page opened by

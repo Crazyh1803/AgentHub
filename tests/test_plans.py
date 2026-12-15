@@ -54,6 +54,13 @@ def test_the_planner_brief_names_the_workers_rules_limit_and_format():
     assert "- src/main.py" in brief
     assert "## Project goal\nRelax" in brief
     assert '"worker"' in brief
+    assert "## Stops for the owner's check" in brief and '"check":     true' in brief
+
+
+def test_the_format_s_example_marks_its_first_step_for_a_check():
+    example = planner.PLAN_FORMAT.split("Example:\n", 1)[1]
+    first, second = check(json.loads(example, strict=False))[:2]     # its inputs hold raw newlines
+    assert (first.check, second.check) == (True, False)
 
 
 def test_parse_plan_finds_the_json_inside_a_sentence():
@@ -106,6 +113,87 @@ def test_next_step_waits_for_finished_steps_and_settle_sums_up():
     assert plan["status"] == "attention"
     plan["steps"][0]["status"] = "skipped"
     assert plans.next_step(plan)["number"] == 2
+
+
+@pytest.mark.parametrize(("statuses", "expected"), [
+    (("checking", "done"), "checking"),
+    (("checking", "failed"), "attention"),
+    (("done", "done"), "done"),
+])
+def test_settle_counts_steps_waiting_for_a_check(statuses, expected):
+    plan = {"status": "running", "steps": [{"status": status} for status in statuses]}
+    plans.settle(plan)
+    assert plan["status"] == expected
+
+
+@pytest.mark.parametrize(("status", "step_status", "seen_run", "message"), [
+    ("checking", "checking", 11, "ran again"),
+    ("checking", "done", 12, "isn't waiting"),
+    ("stopped", "checking", 12, "isn't waiting"),
+])
+def test_answer_check_refuses_an_answer_that_no_longer_applies(tmp_path, status, step_status, seen_run, message):
+    plan = {"status": status, "steps": [{"number": 1, "status": step_status, "tries": [11, 12]}]}
+    plans.write_plan(tmp_path, 7, plan)
+
+    error, saved = plans.answer_check(tmp_path, 7, 1, 1, seen_run)
+
+    assert saved is None and message in error
+    assert plans.read_plan(tmp_path, 7) == plan
+
+
+def test_answer_check_accepts_the_latest_try(tmp_path):
+    plans.write_plan(tmp_path, 7, {"status": "checking", "steps": [
+        {"number": 1, "status": "checking", "tries": [11, 12]},
+    ]})
+
+    error, saved = plans.answer_check(tmp_path, 7, 1, 1, 12)
+
+    assert error is None
+    assert saved["steps"][0]["status"] == "done"
+    assert plans.read_plan(tmp_path, 7) == saved
+
+
+@pytest.mark.parametrize("worker", ["agent", "ollama", "faketool"])
+def test_answer_check_requires_the_right_change_for_the_worker(tmp_path, worker):
+    step = {"number": 1, "status": "checking", "worker": worker, "input": "prompt=old", "tries": [12]}
+    plan = {"status": "checking", "steps": [step]}
+    plans.write_plan(tmp_path, 7, plan)
+
+    if worker == "faketool":
+        refused = [{"change": "make it larger"}, {"new_input": " prompt=old "}]
+        accepted = {"new_input": " prompt=new "}
+        expected = {"input": "prompt=new"}
+    else:
+        refused = [{"change": " ", "new_input": "prompt=new"}, {"change": " "}, {"change": ""}]
+        accepted = {"change": " make it larger "}
+        expected = {"input": "prompt=old", "change": "make it larger"}
+
+    for answer in refused:
+        error, saved = plans.answer_check(tmp_path, 7, 1, 1, 12, **answer)
+        assert error and saved is None
+        assert plans.read_plan(tmp_path, 7) == plan
+
+    error, saved = plans.answer_check(tmp_path, 7, 1, 1, 12, **accepted)
+    assert error is None
+    changed = saved["steps"][0]
+    assert (changed["status"], changed["redo_of"], changed["tries"]) == ("pending", 12, [12])
+    assert changed["input"] == expected["input"]
+    assert changed.get("change") == expected.get("change")
+    assert plans.read_plan(tmp_path, 7) == saved
+
+
+def test_recheck_keeps_a_step_waiting_for_a_check_and_its_redo_details():
+    step = plans.step_dict(check([{"title": "Items", "worker": "ollama", "check": True}])[0], "checking", 12)
+    details = {"tries": [11, 12], "change": "make it larger", "redo_of": 11,
+               "note": "waiting for your check (run #12)"}
+    step.update(details)
+    plan = {"status": "checking", "steps": [step]}
+
+    plans.recheck(plan, plans.raw_steps(plan), check)
+
+    saved = plan["steps"][0]
+    assert (saved["status"], saved["run_id"], saved["check"]) == ("checking", 12, True)
+    assert {key: saved[key] for key in details} == details
 
 
 def test_a_plan_left_running_by_a_restart_reads_as_needing_attention(tmp_path):
@@ -257,6 +345,349 @@ def test_a_failed_step_holds_its_dependants_and_the_rest_keep_going(hub, monkeyp
     plan = plans.read_plan(folder, plan_id, 1)
     assert [s["status"] for s in plan["steps"]] == ["skipped", "done", "done", "done"]
     assert plan["status"] == "done"
+
+
+@pytest.fixture
+def plan_waiting_for_check(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Item names", "worker": "ollama", "file": "notes/items.md", "check": True},
+        {"title": "Labels", "worker": "ollama", "file": "notes/labels.md", "after": [1]},
+        {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops"},
+    ]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    return next(settings.projects_root.glob("*")), plan_id
+
+
+def test_a_step_waiting_for_a_check_holds_only_its_dependants(plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    plan = plans.read_plan(folder, plan_id, 1)
+    checked, dependent, independent = plan["steps"]
+    assert plan["status"] == checked["status"] == "checking"
+    assert checked["run_id"] is not None
+    assert checked["tries"] == [checked["run_id"]]
+    assert "waiting for your check" in checked["note"]
+    assert (dependent["status"], dependent["run_id"]) == ("pending", None)
+    assert independent["status"] == "done" and independent["run_id"] is not None
+
+
+def test_a_successful_redo_waits_for_another_check(plan_waiting_for_check, settings):
+    folder, plan_id = plan_waiting_for_check
+    first_run = plans.read_plan(folder, plan_id, 1)["steps"][0]["run_id"]
+    error, plan = plans.answer_check(folder, plan_id, 1, 1, first_run, change="Add a crop")
+    assert error is None
+    plan["status"] = "running"
+    plans.write_plan(folder, plan_id, plan)
+    assert plans.claim(1)
+    plans.finish(settings.db_path, 1, folder, plan_id,
+                 lambda step, plan: (Qwen(), step["input"], "ollama", "ollama", None, ""),
+                 lambda: None)
+
+    plan = plans.read_plan(folder, plan_id, 1)
+    step = plan["steps"][0]
+    assert plan["status"] == step["status"] == "checking"
+    assert step["run_id"] != first_run
+    assert step["tries"] == [first_run, step["run_id"]]
+    assert "change" not in step and "redo_of" not in step
+
+
+def test_looks_good_lets_the_dependants_run_and_the_plan_finish(plan_waiting_for_check, settings):
+    folder, plan_id = plan_waiting_for_check
+    seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["run_id"]
+    error, plan = plans.answer_check(folder, plan_id, 1, 1, seen)
+    assert error is None and plan["status"] == "checking"
+    plan["status"] = "running"
+    plans.write_plan(folder, plan_id, plan)
+    assert plans.claim(1)
+    plans.finish(settings.db_path, 1, folder, plan_id,
+                 lambda step, plan: (Qwen(), step["input"], "ollama", "ollama", None, ""),
+                 lambda: None)
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "done"
+    assert [s["status"] for s in plan["steps"]] == ["done", "done", "done"]
+
+
+def test_ok_route_lets_the_dependant_run(hub, plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    before = plans.read_plan(folder, plan_id, 1)
+    seen = before["steps"][0]["tries"][-1]
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/ok", data={"seen": seen})
+
+    plan = plans.read_plan(folder, plan_id, 1)
+    checked, dependant, _ = plan["steps"]
+    assert plan["status"] == checked["status"] == dependant["status"] == "done"
+    assert checked["tries"] == [seen]
+    assert dependant["run_id"] is not None
+
+
+@pytest.mark.parametrize("form", [
+    pytest.param({}, id="missing"),
+    pytest.param({"seen": "not-a-run"}, id="non-digit"),
+    pytest.param({"seen": "\u00b2"}, id="non-decimal-digit"),
+])
+def test_ok_route_requires_a_run_id(hub, plan_waiting_for_check, form):
+    folder, plan_id = plan_waiting_for_check
+    before = plans.read_plan(folder, plan_id, 1)
+    page = hub.post(f"/projects/1/plans/{plan_id}/steps/1/ok", data=form).text
+    assert "Which try did you look at? Reload the page." in page
+    assert plans.read_plan(folder, plan_id, 1) == before
+
+
+def test_ok_route_refuses_an_older_try(hub, plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    url = f"/projects/1/plans/{plan_id}/steps/1"
+    seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
+    hub.post(f"{url}/change", data={"seen": seen, "change": "Add a crop"})
+
+    before = plans.read_plan(folder, plan_id, 1)
+    assert before["steps"][0]["tries"][-1] != seen
+    page = hub.post(f"{url}/ok", data={"seen": seen}).text
+    assert "That step ran again meanwhile. Look at its latest try." in page
+    assert plans.read_plan(folder, plan_id, 1) == before
+
+
+def test_change_route_sends_qwen_the_notes_and_previous_answer(hub, plan_waiting_for_check, settings):
+    folder, plan_id = plan_waiting_for_check
+    before = plans.read_plan(folder, plan_id, 1)
+    seen = before["steps"][0]["tries"][-1]
+    assert before["last_run_id"] != seen
+    notes = "Add barley and keep the other crops"
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/change", data={"seen": seen, "change": notes})
+
+    plan = plans.read_plan(folder, plan_id, 1)
+    step = plan["steps"][0]
+    redo = step["run_id"]
+    assert plan["status"] == step["status"] == "checking"
+    assert redo != seen and step["tries"] == [seen, redo]
+    with closing(connect(settings.db_path)) as conn:
+        previous = get_run(conn, seen)
+        run = get_run(conn, redo)
+    assert run["follows_run_id"] == seen
+    brief = (folder / run["brief_path"]).read_text(encoding="utf-8")
+    assert notes in brief and previous["stdout"] in brief
+
+
+def test_change_route_requires_notes_for_qwen(hub, plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    before = plans.read_plan(folder, plan_id, 1)
+    seen = before["steps"][0]["tries"][-1]
+    page = hub.post(f"/projects/1/plans/{plan_id}/steps/1/change", data={"seen": seen, "change": ""}).text
+    assert "Say what to change." in page
+    assert plans.read_plan(folder, plan_id, 1) == before
+
+
+def test_change_route_validates_and_runs_new_tool_input(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops", "check": True},
+    ]))
+    plan_id = make_plan(hub)
+    url = f"/projects/1/plans/{plan_id}"
+    hub.post(f"{url}/run")
+    folder = next(settings.projects_root.glob("*"))
+    before = plans.read_plan(folder, plan_id, 1)
+    seen = before["steps"][0]["tries"][-1]
+    params = folder / "out" / "params.txt"
+
+    page = hub.post(f"{url}/steps/1/change", data={"seen": seen, "input": "grow corn"}).text
+    assert "Line 1 is not name=value: grow corn" in page
+    assert plans.read_plan(folder, plan_id, 1) == before
+    assert params.read_text() == "prompt=crops"
+
+    hub.post(f"{url}/steps/1/change", data={"seen": seen, "input": "prompt=corn\nseed=7"})
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert step["status"] == "checking" and step["run_id"] != seen
+    assert params.read_text() == "prompt=corn seed=7"
+
+
+def test_answer_routes_keep_a_draft_as_a_draft(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Item names", "worker": "ollama", "check": True},
+        {"title": "Labels", "worker": "ollama", "after": [1]},
+    ]))
+    plan_id = make_plan(hub)
+    url = f"/projects/1/plans/{plan_id}/steps/1"
+    folder = next(settings.projects_root.glob("*"))
+    hub.post(f"{url}/run")
+    before = plans.read_plan(folder, plan_id, 1)
+    first = before["steps"][0]["tries"][-1]
+    assert before["status"] == "draft"
+
+    hub.post(f"{url}/change", data={"seen": first, "change": "Add barley"})
+    plan = plans.read_plan(folder, plan_id, 1)
+    checked, dependant = plan["steps"]
+    redo = checked["run_id"]
+    assert plan["status"] == "draft" and checked["status"] == "checking"
+    assert redo != first and checked["tries"] == [first, redo]
+    assert dependant == before["steps"][1]
+
+    hub.post(f"{url}/ok", data={"seen": redo})
+    plan = plans.read_plan(folder, plan_id, 1)
+    checked, dependant = plan["steps"]
+    assert plan["status"] == "draft" and checked["status"] == "done"
+    assert checked["tries"] == [first, redo]
+    assert dependant == before["steps"][1]
+
+
+@pytest.mark.parametrize("state", [{"status": "checking"}, {"status": "running", "single": 2}],
+                         ids=["settled-plan", "single-step"])
+def test_answer_check_refuses_while_the_project_is_finishing_a_step(tmp_path, monkeypatch, state):
+    monkeypatch.setattr(plans, "_active", set())
+    plan = state | {"steps": [{"number": 1, "status": "checking", "tries": [12]}]}
+    if "single" in plan:
+        plan["steps"].append({"number": 2, "status": "running"})
+    plans.write_plan(tmp_path, 7, plan)
+    assert plans.claim(1)
+
+    error, updated = plans.answer_check(tmp_path, 7, 1, 1, 12)
+    assert error == "The plan is busy finishing a step; try again in a moment."
+    assert updated is None
+    assert plans.read_plan(tmp_path, 7, 1) == plan
+
+
+def test_change_route_gives_an_agent_dan_s_notes_after_the_try_it_checked(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Crop code", "worker": "agent", "task_type": "code", "check": True},
+    ]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    seen = plan["steps"][0]["tries"][-1]
+    assert plan["status"] == "checking" and plan["steps"][1]["status"] == "pending"   # the final review waits
+
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/change", data={"seen": seen, "change": "Water the crops too"})
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, step["run_id"])
+    brief = (folder / run["brief_path"]).read_text(encoding="utf-8")
+    assert run["follows_run_id"] == seen and step["tries"] == [seen, run["id"]]
+    assert "Water the crops too" in brief and f"run #{seen}" in brief
+
+
+def test_looks_good_on_a_plan_that_needs_attention_runs_what_waited(hub, monkeypatch, settings):
+    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Item names", "worker": "ollama", "check": True},
+        {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops"},
+        {"title": "Labels", "worker": "ollama", "after": [1]},
+    ]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "attention"
+    seen = plan["steps"][0]["tries"][-1]
+
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/ok", data={"seen": seen})
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert [s["status"] for s in plan["steps"]] == ["done", "failed", "done"]
+    assert plan["status"] == "attention"
+
+
+def test_the_draft_s_check_box_is_saved_with_the_step(hub):
+    plan_id = make_plan(hub)
+    form = {"title_1": "Crop sprites", "worker_1": "faketool", "input_1": "prompt=crops", "check_1": "1",
+            "title_2": "Item names", "worker_2": "ollama", "input_2": "x"}
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    assert [s.get("check") for s in plan["steps"]] == [True, False]
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    assert 'name="check_1" value="1" checked' in page and 'name="check_2" value="1" >' in page
+
+
+def test_the_page_offers_the_check_and_lists_earlier_tries(hub, plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/change", data={"seen": seen, "change": "Add barley"})
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    assert "Step 1 is waiting for your check" in page and "Looks good" in page
+    assert 'name="check_change_1"' in page and "data-autoshow" in page
+    assert f'Earlier tries: <a href="/runs/{seen}">#{seen}</a>' in page
+    assert "Carry on" not in page
+
+
+def test_each_checking_step_in_a_draft_reads_its_own_change(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Item names", "worker": "ollama", "check": True},
+        {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops", "check": True},
+    ]))
+    plan_id = make_plan(hub)
+    url = f"/projects/1/plans/{plan_id}/steps"
+    hub.post(f"{url}/1/run")
+    hub.post(f"{url}/2/run")
+    folder = next(settings.projects_root.glob("*"))
+    first, second = plans.read_plan(folder, plan_id, 1)["steps"]
+    form = {"seen": first["tries"][-1], "check_change_1": "Add barley", "check_input_2": "prompt=corn"}
+    hub.post(f"{url}/1/change", data=form)       # a draft's form posts both rows' fields
+    first, second = plans.read_plan(folder, plan_id, 1)["steps"]
+    assert first["status"] == "checking" and len(first["tries"]) == 2
+    assert (second["status"], second["input"]) == ("checking", "prompt=crops")
+
+
+def test_looks_good_on_the_last_check_finishes_the_plan(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([{"title": "Item names", "worker": "ollama", "check": True}]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/ok", data={"seen": seen})
+    assert plans.read_plan(folder, plan_id, 1)["status"] == "done"
+
+
+def test_carry_on_settles_a_checking_plan_with_no_check_left():
+    plan = {"status": "checking", "steps": [{"number": 1, "status": "done", "after": []}]}
+    assert plans.can_carry_on(plan)
+    plan["steps"].append({"number": 2, "status": "checking", "after": []})
+    assert not plans.can_carry_on(plan)
+
+
+def test_recheck_keeps_a_draft_redo_that_has_not_run_yet():
+    step = plans.step_dict(check([{"title": "Items", "worker": "ollama", "check": True}])[0], "pending", 12)
+    step.update({"tries": [12], "change": "Add barley", "redo_of": 12, "note": "to change (run #12): Add barley"})
+    plan = {"status": "draft", "steps": [step]}
+    plans.recheck(plan, plans.raw_steps(plan), check)
+    saved = plan["steps"][0]
+    assert (saved["status"], saved["change"], saved["redo_of"], saved["tries"]) == ("pending", "Add barley", 12, [12])
+    assert saved["note"].startswith("to change")
+
+
+def test_carry_on_runs_a_step_left_waiting_to_start(hub, plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    plan = plans.read_plan(folder, plan_id, 1)
+    plan["steps"][0]["status"] = "done"     # an answer saved while the plan couldn't start again
+    plans.write_plan(folder, plan_id, plan)
+    assert "Carry on" in hub.get(f"/projects/1/plans/{plan_id}").text
+    hub.post(f"/projects/1/plans/{plan_id}/carry-on")
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "done" and plan["steps"][1]["status"] == "done"
+    page = hub.post(f"/projects/1/plans/{plan_id}/carry-on").text
+    assert "Nothing in this plan can run now." in page
+
+
+def test_a_redo_of_a_step_run_by_an_installed_option_keeps_dan_s_input(tmp_path):
+    plans.write_plan(tmp_path, 7, {"status": "checking", "steps": [
+        {"number": 1, "status": "checking", "worker": "comfyui", "uses": "wan", "given_input": "prompt=a",
+         "input": "steps=20\nprompt=a", "tries": [12]}]})
+    error, plan = plans.answer_check(tmp_path, 7, 1, 1, 12, new_input="steps=20\nprompt=b")
+    assert error is None and plan["steps"][0]["given_input"] == "steps=20\nprompt=b"
+    assert plans.raw_steps(plan)[0]["input"] == "steps=20\nprompt=b"
+
+
+def test_a_tool_s_new_input_from_a_form_counts_without_its_crlf(tmp_path):
+    plans.write_plan(tmp_path, 7, {"status": "checking", "steps": [
+        {"number": 1, "status": "checking", "worker": "faketool", "input": "prompt=a\nseed=1", "tries": [12]}]})
+    error, _ = plans.answer_check(tmp_path, 7, 1, 1, 12, new_input="prompt=a\r\nseed=1")
+    assert error and "can't read notes" in error
+    error, plan = plans.answer_check(tmp_path, 7, 1, 1, 12, new_input="prompt=a\r\nseed=2")
+    assert error is None and plan["steps"][0]["input"] == "prompt=a\nseed=2"
+
+
+def test_stop_keeps_a_step_waiting_for_a_check_and_cancels_its_dependants(plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    plans.stop(folder, plan_id)
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "stopped"
+    assert [s["status"] for s in plan["steps"]] == ["checking", "cancelled", "done"]
 
 
 def test_stop_cancels_what_has_not_run(hub, monkeypatch, settings):
@@ -1385,6 +1816,32 @@ def test_a_plan_that_needs_attention_says_so(hub, monkeypatch, settings):
     hub.post(f"/projects/1/plans/{make_plan(hub)}/run")
     assert notify.message(*heard[-1], "")[0] == notify.APPROVAL
     assert heard[-1][1]["status"] == "attention"
+
+
+@pytest.mark.parametrize("single", [False, True], ids=["whole-plan", "single-draft-step"])
+def test_only_a_whole_plan_announces_a_step_waiting_for_a_check(hub, monkeypatch, settings, single):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Item names", "worker": "ollama", "file": "notes/items.md", "check": True},
+    ]))
+    plan_id = make_plan(hub)
+    heard = []
+    monkeypatch.setattr(events, "_listeners", [])      # this test's listener goes with it
+    events.subscribe(lambda event, data: heard.append((event, data)))
+    route = "steps/1/run" if single else "run"
+    hub.post(f"/projects/1/plans/{plan_id}/{route}")
+
+    folder = next(settings.projects_root.glob("*"))
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert step["status"] == "checking" and step["run_id"]
+    checks = [data for event, data in heard if event == "step_checking"]
+    if single:
+        assert checks == []
+        assert any(event == "run_finished" and data["run"]["id"] == step["run_id"]
+                   for event, data in heard)
+    else:
+        check, = checks
+        assert (check["plan_id"], check["step"], check["run_id"]) == (plan_id, 1, step["run_id"])
+        assert "notes/items.md" in check["files"]
 
 
 # --- M2: a failed tool step fixes itself before the plan needs attention ----------

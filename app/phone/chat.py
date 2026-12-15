@@ -49,6 +49,11 @@ RECENT = 5
 YES = {"yes", "y", "start", "ok", "go"}         # a task's Start
 PLAN_WORDS = {"approve", "retry", "skip"}       # a plan's buttons; never a task's
 NO = {"no", "n", "cancel", "stop"}
+LOOKS_GOOD = YES | {"approve", "looks good", "good"}    # CK5: a step check's Looks good
+CHANGE = re.compile(r"\s*change\s*:\s*(\S.*)", re.IGNORECASE | re.DOTALL)    # CK5: change: <notes or input>
+STALE_CHECK = ("isn't waiting", "ran again meanwhile", "gone")      # answers that can never work again
+MAX_CHECK_MESSAGES = 200
+CHECK_MESSAGE = re.compile(r"Plan \d+, step \d+ waits for your check")       # notify.check_message()
 CONFIRM_HINT = "\n\nReply yes to start, or no to cancel."
 CHOICE_HINT = "\n\nReply with a number, or no to cancel."
 
@@ -66,6 +71,8 @@ class Pending:
     plan_id: int | None = None      # plan_action: the plan, its failed step and fingerprint
     step: int | None = None
     fingerprint: str = ""
+    check_run: int | None = None    # CK5: a step check, the run Dan looks at
+    worker: str = ""                # CK5: its worker (a tool takes name=value lines)
     created: float = field(default_factory=time.monotonic)
 
 
@@ -76,6 +83,7 @@ class Chat:
         self._lock = threading.Lock()
         self._latest: str | None = None     # the token of the last question asked
         self._asked: dict[int, str] = {}    # question message id -> its token
+        self._check_messages: list[int] = []    # CK5: message ids (text and pictures) of step checks
 
     # --- messages ---------------------------------------------------------
 
@@ -87,6 +95,9 @@ class Chat:
             to_run = reply_to is not None and (commands.RUN_MESSAGE.match(reply_to)
                                                or commands.QUESTIONS_MESSAGE.match(reply_to))
             question = replied.get("message_id") if from_bot else None
+            change = CHANGE.fullmatch(msg.get("text") or "")
+            if not to_run and change and self._change(change.group(1).strip(), question, reply_to):
+                return
             if not to_run and self._typed_answer(msg.get("text") or "", question):
                 return
             self._dispatch(commands.parse(msg.get("text") or "", reply_to))
@@ -98,9 +109,9 @@ class Chat:
         """yes / no / a number answers a question like its buttons: the one
         replied to (`question`, a message id), else the latest. True if the
         text was one of those."""
-        word = text.strip().strip(".!").casefold()
+        word = " ".join(text.strip().strip(".!").casefold().split())
         number = re.fullmatch(r"[0-9]{1,3}", word) is not None
-        if word not in YES and word not in NO and word not in PLAN_WORDS and not number:
+        if word not in YES and word not in NO and word not in PLAN_WORDS and word not in LOOKS_GOOD and not number:
             return False
         if question is not None:
             with self._lock:
@@ -120,6 +131,12 @@ class Chat:
             return True
         if word in NO:
             notice = self._press("c", token, "", None)
+        elif pending.kind == "plan_action" and pending.check_run is not None:
+            if word in LOOKS_GOOD:
+                notice = self._press("o", token, "", None)
+            else:
+                self._say(self._plan_hint(pending).strip())
+                return True
         elif pending.kind == "plan_action":
             if pending.step is None and word == "approve":
                 notice = self._press("a", token, "", None)
@@ -128,7 +145,7 @@ class Chat:
             else:
                 self._say(self._plan_hint(pending).strip())
                 return True
-        elif word in PLAN_WORDS:
+        elif word in PLAN_WORDS or word in LOOKS_GOOD - YES:
             self._say("Reply yes to start, or no to cancel.")
             return True
         elif pending.choices:
@@ -284,6 +301,37 @@ class Chat:
 
     # --- buttons ----------------------------------------------------------
 
+    def _change(self, text: str, question: int | None, reply_to: str | None = None) -> bool:
+        """CK5: "change: ..." answers a step check, the one replied to (its
+        message or one of its pictures), else the only open one. True if it
+        was for a check (answered or not)."""
+        if question is not None:
+            with self._lock:
+                token = self._asked.get(question)
+            pending = self._get(token) if token else None
+            if pending is None and ((reply_to and CHECK_MESSAGE.match(reply_to))
+                                    or question in self._check_messages):
+                self._say("That check is no longer open.")
+                return True
+            if pending is None or pending.check_run is None:
+                return False
+        else:
+            with self._lock:
+                self._expire()
+                checks = [t for t, p in self._pending.items() if p.kind == "plan_action" and p.check_run is not None]
+            if not checks:
+                return False
+            if len(checks) > 1:
+                self._say("More than one step is waiting for your check. Reply to its message with change: ...")
+                return True
+            token = checks[0]
+        pending = self._take(token)         # single-use, before anything starts
+        if pending is None:
+            self._say("That check is no longer open.")
+            return True
+        self._say(self._check_answer("change", pending, text, token))
+        return True
+
     def on_button(self, callback: dict) -> None:
         data = str(callback.get("data") or "")
         message_id = (callback.get("message") or {}).get("message_id")
@@ -304,11 +352,13 @@ class Chat:
             self._show("Left as it is. Open the plan in the hub to change it." if left else "Cancelled.",
                        message_id)
             return ""
-        if kind in ("a", "r", "k"):
+        if kind in ("a", "r", "k", "o"):
             pending = self._take(token)         # single-use, before anything starts
             if pending is None or pending.kind != "plan_action":
                 return "Already done, left or expired."
-            self._show(self._plan_action(kind, pending), message_id)
+            text = (self._check_answer("ok", pending, "", token) if kind == "o" and pending.check_run is not None
+                    else self._plan_action(kind, pending))
+            self._show(text, message_id)
             return ""
         if kind == "p":
             pending = self._get(token)
@@ -346,9 +396,18 @@ class Chat:
         if project is None:     # gone, or its id reused by another project since
             return None
         pending = Pending("plan_action", project, spec.get("step_title", ""), "", {},
-                          plan_id=spec["plan_id"], step=spec.get("step"), fingerprint=spec["fingerprint"])
+                          plan_id=spec["plan_id"], step=spec.get("step"), fingerprint=spec["fingerprint"],
+                          check_run=spec.get("check_run"), worker=spec.get("worker", ""))
+        if pending.check_run is not None:       # CK5: a newer try of the step replaces older checks
+            with self._lock:
+                for old, other in list(self._pending.items()):
+                    if (other.kind == "plan_action" and other.check_run is not None and other.plan_id == pending.plan_id
+                            and other.step == pending.step and other.project and other.project.uid == project.uid):
+                        del self._pending[old]
         token = self._keep(pending)
-        if pending.step is None:
+        if pending.check_run is not None:       # CK5
+            buttons = [[("Looks good", f"o:{token}"), ("Leave it", f"c:{token}")]]
+        elif pending.step is None:
             buttons = [[("Approve and run", f"a:{token}"), ("Leave it", f"c:{token}")]]
         else:
             buttons = [[(f"Retry step {pending.step}", f"r:{token}"), (f"Skip step {pending.step}", f"k:{token}")],
@@ -360,6 +419,10 @@ class Chat:
     def bind(self, message_id: int, token: str) -> None:
         """For the notifier: replies to this message answer its offer. It is
         the latest question only if no other question is open."""
+        pending = self._get(token)
+        if pending is not None and pending.check_run is not None:      # CK5: known even once answered
+            with self._lock:
+                self._check_messages = [*self._check_messages, message_id][-MAX_CHECK_MESSAGES:]
         self._remember(message_id, token, latest=False)
 
     def _remember(self, message_id: int | None, token: str, latest: bool) -> None:
@@ -398,6 +461,10 @@ class Chat:
 
     @staticmethod
     def _plan_hint(pending: Pending) -> str:
+        if pending.check_run is not None:       # CK5
+            how = ("change: and its new name=value lines (a tool can't read notes)"
+                   if pending.worker not in ("agent", "ollama") else "change: and what to change")
+            return f"\n\nReply ok if it looks good, {how}, or no to leave it."
         if pending.step is None:
             return "\n\nReply approve to run it, or no to leave it."
         title = f": {reports.phone_line(pending.words)}" if pending.words else ""     # planner-written
@@ -423,6 +490,25 @@ class Chat:
                     f"plan {plan_id} carries on.")
         text = f"Not done: {error}" if error else done
         return "\n".join(part for part in (text, link) if part)
+
+    def _check_answer(self, action: str, pending: Pending, text: str, token: str) -> str:
+        """CK5: Looks good or Change it on a step check, as the plan page's
+        buttons do; refused there if the step ran again since this message.
+        A refused answer (a mistyped name=value line) puts the check back
+        under its token, so Dan can answer it again."""
+        project, plan_id = pending.project, pending.plan_id
+        link = plan_link(self._hub_url(), project.uid, plan_id)
+        error = self._hub.plan_check(project, plan_id, pending.step, action, pending.check_run, text)
+        if error:
+            if action == "change" and not any(part in error for part in STALE_CHECK):
+                with self._lock:        # a mistyped change: the check is still open
+                    self._pending.setdefault(token, pending)
+            done = f"Not done: {error}"
+        elif action == "ok":
+            done = f"Step {pending.step} checked; plan {plan_id} carries on."
+        else:
+            done = f"Step {pending.step} runs again with your change. I'll message you when it's ready to check."
+        return "\n".join(part for part in (done, link) if part)
 
     def _start(self, pending: Pending) -> str:
         base = self._hub_url()

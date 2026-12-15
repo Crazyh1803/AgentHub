@@ -38,10 +38,10 @@
       {% elif summarizing %}
       <p class="muted">writing its summary…</p>
       {% else %}
-      <p>{% if plan.status == "done" %}Every step is done.{% elif plan.status == "attention" %}It needs you: a step failed or could not run.{% else %}The plan was stopped.{% endif %}</p>
+      <p>{% if plan.status == "done" %}Every step is done.{% elif plan.status == "attention" %}It needs you: a step failed or could not run.{% elif plan.status == "checking" %}It needs your check: look at what the step made, then say Looks good or what to change.{% else %}The plan was stopped.{% endif %}</p>
       <ul class="chat-steps">
         {% for step in kept %}
-        <li>Step {{ step.number }}: {{ step.title }} · {% if step.status == "failed" %}<span class="failed">failed</span>{% else %}{{ step.status }}{% endif %}{% if step.run_id %} · <a href="/runs/{{ step.run_id }}">run #{{ step.run_id }}</a>{% endif %}</li>
+        <li>Step {{ step.number }}: {{ step.title }} · {% if step.status == "failed" %}<span class="failed">failed</span>{% elif step.status == "checking" %}<strong>waiting for your check</strong>{% else %}{{ step.status }}{% endif %}{% if step.run_id %} · <a href="/runs/{{ step.run_id }}">run #{{ step.run_id }}</a>{% endif %}</li>
         {% endfor %}
       </ul>
       {% endif %}
@@ -69,7 +69,7 @@
   <h2>Plan #{{ plan_id }}: {{ plan|plan_summary }}</h2>
   <p class="plan-status">
     {% if summarizing %}<span class="muted">writing its summary…</span> {% endif %}
-    {% if plan.status == "attention" %}<span class="failed">needs attention: a step failed</span>{% elif running and plan.single %}draft, running step {{ plan.single }}…{% elif running %}running…{% else %}{{ plan.status }}{% endif %}
+    {% if plan.status == "attention" %}<span class="failed">needs attention: a step failed</span>{% elif plan.status == "checking" %}<strong>waiting for your check</strong>{% elif running and plan.single %}draft, running step {{ plan.single }}…{% elif running %}running…{% else %}{{ plan.status }}{% endif %}
     <span class="muted">· <a href="/projects/{{ project.uid }}">{{ project.name }}</a></span>
   </p>
   <details id="plan-details">
@@ -106,10 +106,10 @@
     <tbody>
       {% for step in plan.steps %}
       {% set n = step.number %}
-      {% set ran = step.status in ("done", "failed", "running", "skipped", "cancelled") %}
+      {% set ran = step.status in ("done", "failed", "running", "skipped", "cancelled", "checking") %}
       <tr class="{% if step.status == 'dropped' %}dropped{% endif %}">
         <td>{% if step.status != "dropped" %}{{ row_toggle(n, "step " ~ n) }}{% endif %}</td>
-        <td>{{ n }}. {{ step.title }}</td>
+        <td>{{ n }}. {{ step.title }}{% if step.check %} <span class="muted" title="Stops after it runs, for your OK or changes">· check</span>{% endif %}</td>
         <td>{{ step.worker }}<br><span class="muted">{{ costs[n] }}</span></td>
         <td class="muted">{{ step.after|join(", ") or "—" }}</td>
         <td>
@@ -157,12 +157,13 @@
           {% if step.status == "failed" %}<span class="failed">failed</span>
           {% elif step.status == "pending" and waiting.get(step.number) and not running and not draft %}<span class="muted">waiting for step {{ waiting[step.number]|join(", ") }}</span>
           {% elif step.status == "running" %}running…
+          {% elif step.status == "checking" %}<strong>waiting for your check</strong>
           {% else %}{{ step.status }}{% endif %}
           {% if step.run_id %}<a href="/runs/{{ step.run_id }}">#{{ step.run_id }}</a>{% endif %}
         </td>
         <td>
           {% if step.run_id and step.status != "running" %}
-          <button type="button" class="quiet show-toggle" aria-expanded="false" aria-controls="plan-detail-out-{{ n }}" data-row="out-{{ n }}" title="What step {{ n }} made">Show</button>
+          <button type="button" class="quiet show-toggle" aria-expanded="false" aria-controls="plan-detail-out-{{ n }}" data-row="out-{{ n }}-{{ step.run_id }}" title="What step {{ n }} made"{% if step.status == "checking" %} data-autoshow{% endif %}>Show</button>
           {% endif %}
           {% if draft and step.status in ("pending", "failed") %}
           {% set waits = run_alone[n] %}
@@ -191,7 +192,7 @@
           {# a step given to an installed tool (G3b) posts what was asked, so a save finds the tool again #}
           {% set asked_worker = "none" if step.uses else step.worker %}
           {% set asked_input = step.given_input if step.uses else step.input %}
-          {% if draft and step.status != "done" %}
+          {% if draft and step.status not in ("done", "checking") %}
           <div class="plan-fields">
             <label>Title <input type="text" name="title_{{ n }}" value="{{ step.title }}"></label>
             <input type="hidden" name="needs_{{ n }}" value="{{ step.needs or '' }}">
@@ -214,6 +215,7 @@
             </label>
           </div>
           <div class="actions">
+            <label class="inline"><input type="checkbox" name="check_{{ n }}" value="1" {% if step.check %}checked{% endif %}> Stop for my check <span class="muted">(after it runs, the steps that need it wait for your OK or changes)</span></label>
             <label class="inline"><input type="checkbox" name="delete_{{ n }}" value="1"> Delete this step</label>
             {% if step.worker != "agent" %}
             <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/agent" hx-target="#plan" hx-swap="outerHTML">Give to an agent (uses tokens)</button>
@@ -229,7 +231,8 @@
           <input type="hidden" name="file_{{ n }}" value="{{ step.file or '' }}">
           <input type="hidden" name="input_{{ n }}" value="{{ asked_input }}">
           <input type="hidden" name="agent_{{ n }}" value="{{ step.agent or '' }}">
-          <p class="muted">Done, so it can't be edited. Its run has what it changed.</p>
+          {% if step.check %}<input type="hidden" name="check_{{ n }}" value="1">{% endif %}
+          <p class="muted">{{ "Waiting for your check" if step.status == "checking" else "Done" }}, so it can't be edited. Its run has what it changed.</p>
           {% endif %}
           {% if not draft %}<div class="plan-fields">{{ agent_picker(step, true) }}</div>{% endif %}
           <pre class="block">{{ step.input or "(no input)" }}</pre>
@@ -262,6 +265,38 @@
             {% endfor %}
             {% endif %}
           </div>
+        </td>
+      </tr>
+      {% endif %}
+      {% if step.status == "checking" and plan.status != "stopped" %}
+      {# CK3: Dan's check. Show (above) opens by itself on each new try. #}
+      <tr class="plan-check">
+        <td></td>
+        <td colspan="6">
+          {% set seen = step.tries[-1] if step.tries else step.run_id %}
+          <p>Step {{ n }} is waiting for your check: look at what it made (Show), then:</p>
+          <div class="actions">
+            <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/ok" hx-vals='{"seen": "{{ seen }}"}'
+                    hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Looks good</button>
+          </div>
+          <div class="plan-fields" id="plan-change-{{ n }}">
+            {% if step.worker in ("agent", "ollama") %}
+            <label class="wide">Or say what to change <span class="muted">({{ "uses tokens: " if step.worker == "agent" }}it runs again with your notes, then waits for your check)</span>
+              <textarea name="check_change_{{ n }}" data-keep="{{ n }}-{{ seen }}" rows="3" placeholder="e.g. make the walk cycle slower and the hat red"></textarea>
+            </label>
+            {% else %}
+            <label class="wide">Or change its input <span class="muted">({{ step.worker }} can't read notes: one name=value per line; it runs again, then waits for your check)</span>
+              <textarea name="check_input_{{ n }}" data-keep="{{ n }}-{{ seen }}" rows="4">{{ step.input }}</textarea>
+            </label>
+            {% endif %}
+          </div>
+          <div class="actions">
+            <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/change" hx-vals='{"seen": "{{ seen }}"}'
+                    hx-include="#plan-change-{{ n }}" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Change it</button>
+          </div>
+          {% if step.tries and step.tries|length > 1 %}
+          <p class="muted">Earlier tries: {% for run in step.tries[:-1] %}<a href="/runs/{{ run }}">#{{ run }}</a>{{ ", " if not loop.last }}{% endfor %}</p>
+          {% endif %}
         </td>
       </tr>
       {% endif %}
@@ -305,8 +340,12 @@
             hx-confirm="Run the rest of this plan now? Agent steps use tokens." hx-disabled-elt="this">Approve and run</button>
     <span class="muted">Save first if you changed anything: Run and Approve use the saved plan.</span>
   </div>
-  {% elif plan.status in ("running", "attention") and not plan.single %}
+  {% elif plan.status in ("running", "attention", "checking") and not plan.single %}
   <div class="actions">
+    {% if carry_on %}
+    <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/carry-on" hx-target="#plan" hx-swap="outerHTML"
+            hx-disabled-elt="this">Carry on</button>
+    {% endif %}
     <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/stop" hx-target="#plan" hx-swap="outerHTML"
             hx-confirm="Stop this plan? The step running now finishes; nothing after it starts.">Stop the plan</button>
   </div>

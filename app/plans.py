@@ -29,6 +29,13 @@ One step of a draft (v0.4 W4): `plan["single"]` names it while the plan is
 `running`; once that step ends the plan is a draft again. Steps that ran
 keep their status and run through edits (matched on title, worker and
 input), and Approve runs only what is left.
+
+Step checks (CK1, Dan 2026-12-15): a step with `check` that ran well goes
+to `checking`, not `done`, and its run joins `tries`. Only the steps waiting
+for it hold. Once nothing more can run the plan is `checking` (or
+`attention` if a step also failed). `answer_check()` takes Dan's answer:
+Looks good makes it `done`; Change it makes it `pending` again with his
+notes (`change`) or a tool's new input, following its last try (`redo_of`).
 """
 
 import dataclasses
@@ -49,6 +56,7 @@ from app.runs import create_task, execute_run, get_run, start_run
 
 DRAFT, RUNNING, DONE, ATTENTION, STOPPED = "draft", "running", "done", "attention", "stopped"
 PENDING, FAILED, SKIPPED, CANCELLED = "pending", "failed", "skipped", "cancelled"
+CHECKING = "checking"               # CK1: a step waiting for Dan's check, and a plan with one
 FINISHED_OK = ("done", SKIPPED)     # a step that waits for these may run
 
 _active: set[int] = set()       # project ids with a plan running
@@ -154,7 +162,8 @@ def raw_steps(plan: dict) -> list[dict]:
     """The plan's kept steps as the checker reads them, for a recheck. A step
     given to an installed tool (G3b, `uses`) goes back to what was asked, so
     the tool is found again (or offered again if it was removed)."""
-    keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent", "needs")
+    keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent", "needs",
+            "check")
     raw = []
     for step in plan["steps"]:
         if step["status"] == DROPPED:
@@ -172,7 +181,8 @@ def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step
     check_plan."""
     noted = {step["title"]: step for step in plan["steps"]
              if step["worker"] == "agent" and step["note"] and step["verdict"] in ("ok", "moved to agent")}
-    ran = {_same(step): step for step in plan["steps"] if step["status"] in RAN}
+    ran = {_same(step): step for step in plan["steps"]
+           if step["status"] in RAN or (step["status"] == PENDING and step.get("redo_of"))}   # CK3: a redo not run yet
     steps = check(raw)
     plan["steps"] = []
     for step in steps:
@@ -182,15 +192,18 @@ def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step
         done = ran.get(_same(dataclasses.asdict(step)))
         if done and step.verdict != DROPPED:
             data = step_dict(step, done["status"], done["run_id"])
-            data["note"] = done["note"] if done["status"] == FAILED else data["note"]
+            data["note"] = done["note"] if done["status"] in (FAILED, CHECKING) or done.get("redo_of") else data["note"]
             if done.get("fixed_by"):        # M2: its fixers stay authors after an edit
                 data["fixed_by"] = done["fixed_by"]
+            for key in ("tries", "change", "redo_of"):      # CK1: earlier drafts and Dan's notes
+                if key in done:
+                    data[key] = done[key]
             plan["steps"].append(data)
         else:
             plan["steps"].append(step_dict(step))
 
 
-RAN = ("done", "failed")       # statuses a draft's step keeps through a recheck
+RAN = ("done", "failed", CHECKING)     # statuses a draft's step keeps through a recheck
 
 
 def _same(step: dict) -> tuple:
@@ -351,6 +364,17 @@ def next_step(plan: dict) -> dict | None:
     return None
 
 
+def can_carry_on(plan: dict) -> bool:
+    """CK3: a settled plan (`checking` or `attention`) with a step that can
+    run now, or a `checking` plan with no step left waiting for a check
+    (starting it settles it): an answer was saved while the plan couldn't
+    start again."""
+    if plan["status"] not in (CHECKING, ATTENTION):
+        return False
+    return next_step(plan) is not None or (
+        plan["status"] == CHECKING and not any(s["status"] == CHECKING for s in plan["steps"]))
+
+
 def can_run_alone(plan: dict, step: dict) -> list[int] | None:
     """For one step of a draft: None if it can run now, else the steps it
     still waits for (empty if it can't run for another reason)."""
@@ -371,7 +395,12 @@ def settle(plan: dict) -> None:
         plan["status"] = DRAFT
         return
     live = [s for s in plan["steps"] if s["status"] not in (DROPPED, CANCELLED)]
-    plan["status"] = DONE if all(s["status"] in FINISHED_OK for s in live) else ATTENTION
+    if all(s["status"] in FINISHED_OK for s in live):
+        plan["status"] = DONE
+    elif any(s["status"] == CHECKING for s in live) and not any(s["status"] == FAILED for s in live):
+        plan["status"] = CHECKING       # CK1: only Dan's check holds it
+    else:
+        plan["status"] = ATTENTION
 
 
 def waiting_on(plan: dict, step: dict) -> list[int]:
@@ -409,6 +438,7 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
     step counts as failed: (the id of the run that worked, or None; the
     agents that made fixes). It must not raise, and must start nothing once
     `still_running()` is False (Stop)."""
+    to_check = None         # CK5: (step, run) that just began waiting for a check
     try:
         while True:
             with _lock:
@@ -434,7 +464,7 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                         title = f"Plan {plan_id}, step {step['number']}: install {step['install_tried']}"
                     task_id = create_task(conn, project_id, title, step["input"] or step["title"],
                                           step["task_type"] if step["worker"] == "agent" else "other",
-                                          asked, plan.get("last_run_id"))
+                                          asked, step.get("redo_of") or plan.get("last_run_id"))
                     run_id = start_run(conn, task_id, agent, model)
                 step["status"], step["run_id"] = RUNNING, run_id
                 plan["last_run_id"] = run_id
@@ -471,12 +501,26 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                             saved.pop("reviewer")
                     else:
                         saved["status"] = "done" if ok else FAILED
+                        if ok and saved.get("check"):       # CK1: Dan looks first
+                            saved["status"] = CHECKING
+                            saved["tries"] = [*saved.get("tries", ()), run_id]
+                        if ok:
+                            saved.pop("change", None)
+                            saved.pop("redo_of", None)
                         if fixers:
                             saved["fixed_by"] = sorted({*saved.get("fixed_by", ()), *fixers})
                         if fixed_by is not None:
                             saved["run_id"] = plan["last_run_id"] = run_id
                             saved["note"] = f"failed, then fixed and run again (run #{run_id})"
+                        if saved["status"] == CHECKING:
+                            checking = f"waiting for your check (run #{run_id})"
+                            saved["note"] = f"{saved['note']}; {checking}" if fixed_by is not None else checking
+                            if not plan.get("single"):      # CK5: a whole plan says so at once
+                                to_check = (dict(saved), dict(run))
                 write_plan(folder, plan_id, plan)
+            if to_check:
+                _announce_check(db_path, project_id, folder, plan_id, *to_check)
+                to_check = None
         # Settled. Outside the lock: a summary run takes a while.
         if plan.get("summarizing"):
             summary_run = summarize(plan)
@@ -530,6 +574,20 @@ def _announce(db_path: Path, project_id: int, folder: Path, plan_id: int, plan: 
                 folder=folder)
 
 
+def _announce_check(db_path: Path, project_id: int, folder: Path, plan_id: int, step: dict, run) -> None:
+    """CK5: a `step_checking` event (app/events.py) for a step of a whole plan
+    that began waiting for Dan's check; other steps may still be running."""
+    with closing(connect(db_path)) as conn:
+        row = conn.execute("SELECT name, uid FROM projects WHERE id = ?", (project_id,)).fetchone()
+    try:
+        files = json.loads(run["files_changed"] or "[]")
+    except (TypeError, ValueError):
+        files = []
+    events.emit("step_checking", project_id=project_id, project_name=row["name"] if row else "",
+                project_uid=row["uid"] if row else None, plan_id=plan_id, step=step["number"],
+                title=step["title"], worker=step["worker"], run_id=run["id"], files=files, folder=folder)
+
+
 def set_declined(folder: Path, plan_id: int, project_id: int, capability: str, declined: bool) -> str | None:
     """Go on without the free option for a capability (G5), or take that
     back, on a draft read again under the lock, so a plan approved meanwhile
@@ -563,16 +621,66 @@ def set_agent(folder: Path, plan_id: int, number: int, agent: str) -> bool:
         return True
 
 
+TEXT_WORKERS = ("agent", "ollama")     # workers that read Dan's notes; a tool takes new input instead
+
+
+def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_run: int,
+                 change: str | None = None, new_input: str | None = None) -> tuple[str | None, dict | None]:
+    """CK1: Dan's answer to a step waiting for his check, written under the
+    lock, only if its last try is still the run he looked at (`seen_run`).
+    `change` and `new_input` both None: Looks good, the step is done. Otherwise
+    Change it: the step is pending again, following that run (`redo_of`),
+    with his notes (`change`, for an agent or Qwen) or a tool's new input.
+    (Why not, or None; the plan as written.) The caller starts the plan
+    again unless it is still running."""
+    looks_good = change is None and new_input is None      # an empty change is never an approval
+    change = (change or "").strip()
+    new_input = None if new_input is None else "\n".join(new_input.strip().splitlines())    # a form's CRLF
+    with _lock:
+        plan = read_plan(folder, plan_id, project_id)
+        step = next((s for s in plan["steps"] if s["number"] == number), None) if plan else None
+        if step is None or step["status"] != CHECKING or plan["status"] == STOPPED:
+            return "That step isn't waiting for a check.", None
+        if project_id in _active and (plan["status"] != RUNNING or plan.get("single")):
+            # CK2: a settled plan still summing up, or one step of a draft running: nothing would run it
+            return "The plan is busy finishing a step; try again in a moment.", None
+        if (step.get("tries") or [None])[-1] != seen_run:
+            return "That step ran again meanwhile. Look at its latest try.", None
+        if looks_good:
+            step["status"], step["note"] = "done", f"checked: looks good (run #{seen_run})"
+        elif step["worker"] in TEXT_WORKERS:
+            if not change:
+                return "Say what to change.", None
+            step["status"], step["change"], step["redo_of"] = PENDING, change, seen_run
+            step["note"] = f"to change (run #{seen_run}): {_cut(change)}"
+        else:
+            if not new_input or new_input == "\n".join((step["input"] or "").strip().splitlines()):
+                return "A tool can't read notes: change its input (prompt, seed...).", None
+            step["status"], step["input"], step["redo_of"] = PENDING, new_input, seen_run
+            if step.get("uses"):        # G3b: a recheck rebuilds the input from given_input; Dan's wins
+                step["given_input"] = new_input
+            step.pop("change", None)
+            step["note"] = f"to run again with new input (after run #{seen_run})"
+        write_plan(folder, plan_id, plan)
+        return None, plan
+
+
+def _cut(text: str, size: int = 80) -> str:
+    line = " ".join(text.split())
+    return line if len(line) <= size else line[:size - 1].rstrip() + "…"
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def stop(folder: Path, plan_id: int) -> None:
-    """Stop a running plan or one that needs attention: the step running now
-    finishes, every step not run yet is cancelled."""
+    """Stop a running plan, or one that needs attention or a check: the step
+    running now finishes, every step not run yet is cancelled (a step
+    waiting for a check stays as it ran)."""
     with _lock:
         plan = read_plan(folder, plan_id)
-        if plan is None or plan["status"] not in (RUNNING, ATTENTION) or plan.get("single"):
+        if plan is None or plan["status"] not in (RUNNING, ATTENTION, CHECKING) or plan.get("single"):
             return      # one step of a draft: it finishes, nothing follows it
         plan["status"] = STOPPED
         for step in plan["steps"]:
