@@ -384,6 +384,31 @@ def test_a_successful_redo_waits_for_another_check(plan_waiting_for_check, setti
     assert "change" not in step and "redo_of" not in step
 
 
+def test_looks_good_lets_the_dependants_run_and_the_plan_finish(plan_waiting_for_check, settings):
+    folder, plan_id = plan_waiting_for_check
+    seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["run_id"]
+    error, plan = plans.answer_check(folder, plan_id, 1, 1, seen)
+    assert error is None and plan["status"] == "checking"
+    plan["status"] = "running"
+    plans.write_plan(folder, plan_id, plan)
+    assert plans.claim(1)
+    plans.finish(settings.db_path, 1, folder, plan_id,
+                 lambda step, plan: (Qwen(), step["input"], "ollama", "ollama", None, ""),
+                 lambda: None)
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "done"
+    assert [s["status"] for s in plan["steps"]] == ["done", "done", "done"]
+
+
+def test_a_tool_s_new_input_from_a_form_counts_without_its_crlf(tmp_path):
+    plans.write_plan(tmp_path, 7, {"status": "checking", "steps": [
+        {"number": 1, "status": "checking", "worker": "faketool", "input": "prompt=a\nseed=1", "tries": [12]}]})
+    error, _ = plans.answer_check(tmp_path, 7, 1, 1, 12, new_input="prompt=a\r\nseed=1")
+    assert error and "can't read notes" in error
+    error, plan = plans.answer_check(tmp_path, 7, 1, 1, 12, new_input="prompt=a\r\nseed=2")
+    assert error is None and plan["steps"][0]["input"] == "prompt=a\nseed=2"
+
+
 def test_stop_keeps_a_step_waiting_for_a_check_and_cancels_its_dependants(plan_waiting_for_check):
     folder, plan_id = plan_waiting_for_check
     plans.stop(folder, plan_id)

@@ -603,7 +603,7 @@ def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_
     again unless it is still running."""
     looks_good = change is None and new_input is None      # an empty change is never an approval
     change = (change or "").strip()
-    new_input = None if new_input is None else new_input.strip()
+    new_input = None if new_input is None else "\n".join(new_input.strip().splitlines())    # a form's CRLF
     with _lock:
         plan = read_plan(folder, plan_id, project_id)
         step = next((s for s in plan["steps"] if s["number"] == number), None) if plan else None
@@ -619,7 +619,7 @@ def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_
             step["status"], step["change"], step["redo_of"] = PENDING, change, seen_run
             step["note"] = f"to change (run #{seen_run}): {_cut(change)}"
         else:
-            if not new_input or new_input == (step["input"] or "").strip():
+            if not new_input or new_input == "\n".join((step["input"] or "").strip().splitlines()):
                 return "A tool can't read notes: change its input (prompt, seed...).", None
             step["status"], step["input"], step["redo_of"] = PENDING, new_input, seen_run
             step.pop("change", None)
