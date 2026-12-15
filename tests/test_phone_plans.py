@@ -335,7 +335,7 @@ def test_a_check_s_pictures_answer_it_too(tmp_path):
         def send(self, chat_id, text, buttons=None):
             return 7
 
-        def send_photo(self, chat_id, path):
+        def send_photo(self, chat_id, path, caption=""):
             return 8
 
     (tmp_path / "front.png").touch()

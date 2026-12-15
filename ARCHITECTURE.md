@@ -2191,6 +2191,21 @@ older checks of the same step. A reply to a check's message or picture once
 answered says "That check is no longer open." (`Chat._check_messages`, the
 last 200 check message ids, filled by `bind()`).
 
+*(IP2)* Picking one picture. A check can also say which picture to use.
+`outputs.choices()` lists what a run made that can be picked: its images,
+and its models that have a preview. Under a checking step whose latest try
+made two or more, the output view (`/runs/<id>/outputs?plan=&step=`) gives
+each one **Use this one**, which posts `choose` (form: seen, picked) to
+`plan_step()`. `_answer_check()` refuses a file that try didn't make
+(`check_choices()`), and `plans.answer_check(picked=)` marks the step done
+with `picked` and the note "checked: picked <file> (run #N)". A new try
+drops the pick, and `recheck()` keeps it. `main.picks_for()` adds to an
+agent or Qwen step's brief the picks of every step it waits for, directly
+or through others: "use the one he picked, not the others". On the phone,
+a check that sent two or more pictures numbers them (their captions), and
+`plan_offer()` lists what each number picks (`pictures`). Replying 1, 2 or
+3 picks that one through `Hub.plan_check("choose")`, single-use like ok.
+
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 
 Browsers block `<script type="module">` and `fetch()` on a page opened by

@@ -178,7 +178,7 @@ def test_notifier_only_sends_check_photos_after_the_message(check_event, capsys,
                 raise TelegramError("message refused", 403)
             return 7
 
-        def send_photo(self, chat_id, path):
+        def send_photo(self, chat_id, path, caption=""):
             calls.append((path.name, chat_id))
             if path.name == "front.png":
                 raise TelegramError("photo refused")

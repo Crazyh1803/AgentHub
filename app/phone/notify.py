@@ -68,15 +68,26 @@ def photos(event: str, data: dict) -> list[Path]:
     MAX_PHOTOS, each one Telegram takes."""
     if event != "step_checking" or not data.get("folder"):
         return []
+    return [path for path, _ in check_pictures(data)]
+
+
+def _numbered(data: dict) -> list[str]:
+    """IP2: what replying 1, 2, ... to a check picks; none for one picture."""
+    picks = [pick for _, pick in check_pictures(data)]
+    return picks if len(picks) > 1 else []
+
+
+def check_pictures(data: dict) -> list[tuple[Path, str]]:
+    """(picture to send, what picking it picks) for a step check: an image
+    picks itself, a model's preview picks the model (IP2)."""
     folder = Path(data["folder"]).resolve()
-    found = []
-    for item in outputs.outputs(folder, [str(f) for f in data.get("files") or []]).files:
-        if not item.picture:
-            continue
+    found, seen = [], set()
+    for item in outputs.choices(folder, [str(f) for f in data.get("files") or []]):
         path = (folder / item.picture).resolve()
         if (path.is_relative_to(folder) and path.suffix.lower() in PHOTO_TYPES and path.is_file()
-                and path.stat().st_size <= MAX_PHOTO_BYTES and path not in found):
-            found.append(path)
+                and path.stat().st_size <= MAX_PHOTO_BYTES and path not in seen):
+            seen.add(path)
+            found.append((path, item.path))
     return found[:MAX_PHOTOS]
 
 
@@ -133,7 +144,8 @@ def plan_offer(event: str, data: dict) -> dict | None:
         return {"project_id": data["project_id"], "project_uid": data.get("project_uid"),
                 "plan_id": data["plan_id"], "status": "checking", "fingerprint": "", "step": data["step"],
                 "step_title": data.get("title", ""), "check_run": data["run_id"],
-                "worker": data.get("worker", "")}
+                "worker": data.get("worker", ""),
+                "pictures": _numbered(data)}       # IP2: "2" picks the second picture
     elif event == "plan_settled" and data.get("status") == "attention" and data.get("folder"):
         project_id, uid, plan_id, folder = (data["project_id"], data.get("project_uid"), data["plan_id"],
                                             data["folder"])
@@ -253,9 +265,10 @@ class Notifier:
             if token and self._release:
                 self._release(token)
             return
-        for path in pictures:       # CK5: after the message, so its buttons come first
+        for number, path in enumerate(pictures, 1):     # CK5: after the message, so its buttons come first
             try:
-                photo_id = self._client.send_photo(self._chat_id, path)
+                caption = str(number) if len(pictures) > 1 else ""      # IP2: reply that number to pick it
+                photo_id = self._client.send_photo(self._chat_id, path, caption=caption)
                 if token and photo_id and self._bind:     # a reply to a picture answers the check too
                     self._bind(photo_id, token)
             except (TelegramError, OSError) as exc:
