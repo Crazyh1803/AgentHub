@@ -415,3 +415,9 @@ def test_unresolved_steps_that_need_different_things_are_not_duplicates():
 def test_the_brief_says_the_hub_marks_picture_steps_for_a_check():
     brief = planner_brief("A barn", {"name": "Farm"}, {}, (), 12)
     assert "the hub marks those itself" in " ".join(brief.split())
+
+
+def test_the_brief_says_how_to_start_from_existing_art_only_with_comfyui():
+    brief = " ".join(planner_brief("Rex walks", {"name": "Fight"}, {"comfyui": "images"}, (), 12).split())
+    assert "workflow=z-image-turbo-img2img" in brief and "image=step:N" in brief
+    assert "Pictures that must match" not in planner_brief("Rex walks", {"name": "Fight"}, {}, (), 12)

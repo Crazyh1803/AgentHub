@@ -489,6 +489,15 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
               "routine ones the owner doesn't need to see.",
               "Pictures and models that later steps build on (concept art, sprite sheets, textures,",
               "3D models) always stop for the owner's check; the hub marks those itself."]
+    if "comfyui" in workers:        # IP4: text alone draws a new character every time
+        lines += ["", "## Pictures that must match existing art",
+                  "ComfyUI never sees the project's art: from text alone it invents a new character",
+                  "(a fighter called Rex comes out as a dinosaur). When a picture or video must match",
+                  "an existing character, object or style (more poses, sprite sheets, animation), give",
+                  "the comfyui step image=<that picture in the project> with workflow=z-image-turbo-img2img",
+                  "(a still; strength=0.5-0.8, higher moves further from it) or workflow=wan22-i2v (a video",
+                  "that starts from it). For a picture an earlier step makes, write image=step:N (N in",
+                  "\"after\"): the hub uses the one the owner picks at step N's check."]
     lines += ["", "## What no agent can do",
               "Agents and ollama write text and code only. They can't make images, speech, music,",
               "sound or video themselves, and must not fake it (no placeholder files)."]

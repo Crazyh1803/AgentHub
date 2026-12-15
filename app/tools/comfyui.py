@@ -17,6 +17,13 @@ Parameters (one name=value per line):
   out=      the project folder for the images (default assets/generated)
   name=     the file name (v0.4), so a later step can name the image; with
             count, name_1, name_2, ... Default: the prompt's words and the seed
+  image=    (IP4) a picture in the project to start from: uploaded to
+            ComfyUI and put into the workflow's LoadImage node. Needs a
+            workflow that has one (z-image-turbo-img2img, wan22-i2v). A plan
+            step may write image=step:N, the picture Dan picked at step N's
+            check; the hub swaps in the file before the step runs.
+  strength= (IP4) with image=, how far the result may move from the
+            picture, 0.05-1 (the sampler's denoise; default: the workflow's)
 
 Everything else in the workflow runs as saved. Each output is written as
 <out>/<prompt words>_<seed>.<ext> (or <name>.<ext>) with a sidecar .json:
@@ -41,9 +48,11 @@ from pathlib import Path
 
 from app.settings import ROOT
 from app.adapters.base import EXIT_NOT_FOUND, EXIT_TIMED_OUT, RunResult, make_result
-from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, parse_params
+from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, number_param, parse_params
 
-PARAMS = ("prompt", "workflow", "seed", "count", "out", "name")
+PARAMS = ("prompt", "workflow", "seed", "count", "out", "name", "image", "strength")
+IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".webp")
+LOAD_IMAGE = "LoadImage"
 MAX_COUNT = 16
 MODEL_INPUTS = ("ckpt_name", "unet_name")
 OUTPUT_KEYS = ("images", "gifs", "videos")     # where save nodes list their files in /history
@@ -95,6 +104,13 @@ class ComfyUI(Tool):
         out = workdir / job["out"]
         out.mkdir(parents=True, exist_ok=True)
         lines, exit_code, error = [], 0, ""
+        if job["image"]:            # IP4: once, before the images that start from it
+            try:
+                job["uploaded"] = self._upload(workdir / job["image"])
+            except _Failed as exc:
+                result = make_result(self.name, started, exc.exit_code, "", str(exc))
+                result.command = "\n".join(_describe(self.url, job, seed) for seed in job["seeds"])
+                return result
         for seed in job["seeds"]:
             try:
                 saved = self._generate(job, seed, out, workdir)
@@ -134,8 +150,10 @@ class ComfyUI(Tool):
         seeds = [seed + i for i in range(count)]
         stems = {s: (f"{stem}_{i + 1}" if count > 1 else stem) if stem else f"{_slug(prompt)}_{s}"
                  for i, s in enumerate(seeds)}
+        image, load, strength = _start_picture(dict(params), graph, name, sampler, workdir)
         return {"name": name, "graph": graph, "sampler": sampler, "text_node": text_node,
-                "prompt": prompt, "seeds": seeds, "stems": stems, "out": Path(out).as_posix()}
+                "prompt": prompt, "seeds": seeds, "stems": stems, "out": Path(out).as_posix(),
+                "image": image, "load": load, "strength": strength, "uploaded": None}
 
     def _workflow_file(self, name: str, workdir: Path) -> Path:
         for folder in [workdir / "workflows", *self.workflow_dirs]:
@@ -152,6 +170,10 @@ class ComfyUI(Tool):
         graph = copy.deepcopy(job["graph"])
         graph[job["text_node"]]["inputs"]["text"] = job["prompt"]
         graph[job["sampler"]]["inputs"]["seed"] = seed
+        if job["uploaded"]:         # IP4: start from Dan's picture
+            graph[job["load"]]["inputs"]["image"] = job["uploaded"]
+            if job["strength"] is not None:
+                graph[job["sampler"]]["inputs"]["denoise"] = job["strength"]
         queued = self._post("/prompt", {"prompt": graph, "client_id": str(uuid.uuid4())})
         prompt_id = queued.get("prompt_id")
         if not prompt_id:
@@ -173,11 +195,25 @@ class ComfyUI(Tool):
             saved.append((out / name).relative_to(workdir).as_posix())
         sidecar = {
             "workflow": job["name"], "prompt": job["prompt"], "seed": seed,
+            **({"image": job["image"], "strength": job["strength"]} if job["image"] else {}),
             "model": _models(graph), "comfyui": self.url, "prompt_id": prompt_id,
             "images": saved, "graph": graph,
         }
         (out / sidecar_name(stem, saved)).write_text(json.dumps(sidecar, indent=2), encoding="utf-8")
         return saved
+
+    def _upload(self, image: Path) -> str:
+        """Send the image to ComfyUI's input folder; its name there."""
+        boundary = uuid.uuid4().hex
+        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{image.name}\"\r\n"
+                "Content-Type: application/octet-stream\r\n\r\n").encode() + image.read_bytes() + (
+                f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"subfolder\"\r\n\r\nhub"
+                f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue"
+                f"\r\n--{boundary}--\r\n").encode()
+        request = urllib.request.Request(f"{self.url}/upload/image", data=body,
+                                         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        answer = json.loads(self._open(request))
+        return f"{answer['subfolder']}/{answer['name']}" if answer.get("subfolder") else answer["name"]
 
     def _wait(self, prompt_id: str) -> dict:
         deadline = time.monotonic() + self.run_timeout_s
@@ -254,6 +290,36 @@ def _prompt_targets(graph: dict) -> tuple[str, str]:
                 return node_id, text_node
     raise ParamError("The workflow has no sampler with a seed whose positive input comes "
                      "from a text encoder, so the hub can't set the prompt")
+
+
+def _start_picture(params: dict[str, str], graph: dict, name: str, sampler: str,
+                   workdir: Path) -> tuple[str | None, str | None, float | None]:
+    """IP4: (the picture's path in the project, the LoadImage node, strength),
+    or Nones for a workflow that makes pictures from text only. Raises ParamError."""
+    loads = [node_id for node_id, node in graph.items() if node.get("class_type") == LOAD_IMAGE]
+    image = params.get("image", "").strip()
+    if not image:
+        if loads:
+            raise ParamError(f"The workflow {name} starts from a picture: give image= (a picture in the project)")
+        if params.get("strength", "").strip():
+            raise ParamError("strength= only goes with image=")
+        return None, None, None
+    if image.startswith("step:"):
+        raise ParamError(f"image={image}: that step has no picked picture yet (check it first)")
+    if not loads:
+        raise ParamError(f"The workflow {name} makes pictures from text only: for image= use "
+                         "z-image-turbo-img2img, or wan22-i2v for a video")
+    path = (workdir / image).resolve()
+    if path.suffix.lower() not in IMAGE_TYPES or not path.is_relative_to(workdir.resolve()):
+        raise ParamError(f"image={image} must be a {', '.join(IMAGE_TYPES)} file inside the project")
+    if not path.is_file():
+        raise ParamError(f"image={image} does not exist")
+    strength = None
+    if params.get("strength", "").strip():
+        if "denoise" not in graph[sampler].get("inputs", {}):
+            raise ParamError(f"The workflow {name} has no denoise to set: leave strength= out")
+        strength = number_param(params, "strength", 1.0, 0.05, 1.0, whole=False)
+    return path.relative_to(workdir.resolve()).as_posix(), loads[0], strength
 
 
 def _models(graph: dict) -> list[str]:

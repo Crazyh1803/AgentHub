@@ -1638,6 +1638,30 @@ def start_planner(background, project, description: str,
     return (None, error) if error else (run_id, None)
 
 
+STEP_PICTURE = re.compile(r"(?m)^(\s*image\s*=\s*)step:\s*(\d+)\s*$")
+
+
+def step_pictures(project, text: str, plan: dict) -> str:
+    """IP4: a tool step's `image=step:N` becomes the picture Dan picked at
+    step N's check, or the one picture step N made. Raises StepError."""
+    by_number = {s["number"]: s for s in plan["steps"]}
+
+    def picture(match: re.Match) -> str:
+        number = int(match.group(2))
+        source = by_number.get(number)
+        if source is None or source["status"] != "done" or not source.get("run_id"):
+            raise plans.StepError(f"image=step:{number}: step {number} hasn't made its picture yet")
+        if source.get("picked"):
+            return match.group(1) + source["picked"]
+        found = [o.path for o in check_choices(project, source["run_id"]) if o.kind == "image"]
+        if len(found) != 1:
+            raise plans.StepError(f"image=step:{number}: step {number} made {len(found) or 'no'} pictures "
+                                  "and none was picked. Check it and press Use this one.")
+        return match.group(1) + found[0]
+
+    return STEP_PICTURE.sub(picture, text)
+
+
 def _makes_pictures(worker: str, text: str) -> bool:
     """IP3: whether a new plan's step makes pictures or models to check."""
     tool = tools.get(worker)
@@ -4352,7 +4376,7 @@ def _prepare_step(project, step: dict, plan: dict):
         route = pick_tool(worker, tool_health, _drivers(project, worker))
         if route.agent is None:
             raise plans.StepError(route.reason)
-        params = settings_quality.tool_params(worker, step["input"], position)
+        params = settings_quality.tool_params(worker, step_pictures(project, step["input"], plan), position)
         return _tool_for_run(worker), params, worker, worker, None, f"{route.reason}; quality: {position}"
     with closing(connect(settings.db_path)) as conn:
         assets = list_assets(conn, project["id"])

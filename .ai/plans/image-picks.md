@@ -51,5 +51,9 @@ after a check wipes a tool step's note. Test in test_plans.py.
 - Tests use a fake ComfyUI, like the existing ones. Then one real run on
   Racer Rex's concept picture, which Dan looks at.
 
-Later, not in this build: animating from a picture with Wan 2.2 ti2v
-(image-to-video), already installed.
+- Dan added on 2026-12-15: the Wan 2.2 video workflow takes a picture
+  too. New `wan22-i2v` workflow in `config/workflows`: the wan22-ti2v
+  graph with a LoadImage feeding `Wan22ImageToVideoLatent`'s
+  `start_image`, so the video starts from that picture (Racer Rex
+  walking, not a new character). It uses the same `image=` parameter;
+  `strength=` does not apply to video.
