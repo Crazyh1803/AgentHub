@@ -577,6 +577,41 @@ def test_looks_good_on_a_plan_that_needs_attention_runs_what_waited(hub, monkeyp
     assert plan["status"] == "attention"
 
 
+def test_the_draft_s_check_box_is_saved_with_the_step(hub):
+    plan_id = make_plan(hub)
+    form = {"title_1": "Crop sprites", "worker_1": "faketool", "input_1": "prompt=crops", "check_1": "1",
+            "title_2": "Item names", "worker_2": "ollama", "input_2": "x"}
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    assert [s.get("check") for s in plan["steps"]] == [True, False]
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    assert 'name="check_1" value="1" checked' in page and 'name="check_2" value="1" >' in page
+
+
+def test_the_page_offers_the_check_and_lists_earlier_tries(hub, plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/change", data={"seen": seen, "change": "Add barley"})
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    assert "Step 1 is waiting for your check" in page and "Looks good" in page
+    assert 'name="change"' in page and "data-autoshow" in page
+    assert f'Earlier tries: <a href="/runs/{seen}">#{seen}</a>' in page
+    assert "Carry on" not in page
+
+
+def test_carry_on_runs_a_step_left_waiting_to_start(hub, plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    plan = plans.read_plan(folder, plan_id, 1)
+    plan["steps"][0]["status"] = "done"     # an answer saved while the plan couldn't start again
+    plans.write_plan(folder, plan_id, plan)
+    assert "Carry on" in hub.get(f"/projects/1/plans/{plan_id}").text
+    hub.post(f"/projects/1/plans/{plan_id}/carry-on")
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "done" and plan["steps"][1]["status"] == "done"
+    page = hub.post(f"/projects/1/plans/{plan_id}/carry-on").text
+    assert "Nothing in this plan can run now." in page
+
+
 def test_a_tool_s_new_input_from_a_form_counts_without_its_crlf(tmp_path):
     plans.write_plan(tmp_path, 7, {"status": "checking", "steps": [
         {"number": 1, "status": "checking", "worker": "faketool", "input": "prompt=a\nseed=1", "tries": [12]}]})

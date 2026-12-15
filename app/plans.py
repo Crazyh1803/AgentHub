@@ -363,6 +363,12 @@ def next_step(plan: dict) -> dict | None:
     return None
 
 
+def can_carry_on(plan: dict) -> bool:
+    """CK3: a settled plan (`checking` or `attention`) with a step that can
+    run now: an answer was saved while the plan couldn't start again."""
+    return plan["status"] in (CHECKING, ATTENTION) and next_step(plan) is not None
+
+
 def can_run_alone(plan: dict, step: dict) -> list[int] | None:
     """For one step of a draft: None if it can run now, else the steps it
     still waits for (empty if it can't run for another reason)."""

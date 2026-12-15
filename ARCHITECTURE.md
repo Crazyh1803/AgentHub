@@ -2106,7 +2106,22 @@ runs again alone and Looks good starts nothing. A redo's task follows the
 try Dan checked (`redo_of`, else the plan's last run). Its brief ends with
 `_change_request()`: the run Dan checked and his notes; an agent gets that
 try's thread (`thread_for(redo_of)`), Qwen (no thread) that try's answer, cut
-to `CHANGE_ANSWER_CHARS` (4000). The page comes in CK3.
+to `CHANGE_ANSWER_CHARS` (4000, with a mark where it was cut). If the plan
+can't start again, the answer stays saved and the page says to press Carry on.
+
+*(CK3)* The plan page (`_plan.html`): a draft step's details have **Stop
+for my check** (`check_<n>`, read by `_rows_from_form()`; a done or
+checking step posts it hidden, and can't be edited). A checked step's title
+ends "· check". A `checking` step shows "waiting for your check" (chat
+bubble, status line, Plans tab) and a row under it: **Looks good**, and
+**Change it** with a notes box (agent or Qwen) or its `name=value` input to
+edit (a tool), posting `seen` (its last try), plus its earlier tries. Its
+**Show** opens by itself once per try (`data-autoshow`; `web/plan.js` keys
+open rows by step and run, so Hide stays hidden across refreshes). Stop
+shows for a `checking` plan too. **Carry on** (`POST .../plans/<id>/carry-on`,
+`carry_on_plan()`) shows when `plans.can_carry_on()`: a `checking` or
+`attention` plan, not running, with a step `next_step()` would start (an
+answer saved while the plan couldn't start, or a hub restart mid-plan).
 
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 

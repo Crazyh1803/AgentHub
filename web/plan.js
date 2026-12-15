@@ -31,7 +31,27 @@
     if (event.target.id === "plan-details") detailsOpen = event.target.open;
   }, true);
 
+  // CK3: a step waiting for a check shows what it made, once per try
+  // (its key names the run), so Hide stays hidden across refreshes.
+  const autoShown = new Set();
+  function autoShow() {
+    document.querySelectorAll(".show-toggle[data-autoshow]").forEach(function (button) {
+      const key = button.dataset.row;
+      if (autoShown.has(key)) return;
+      autoShown.add(key);
+      open.add(key);
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    autoShow();
+    document.querySelectorAll(".show-toggle").forEach(function (button) {
+      if (open.has(button.dataset.row)) show(button, true);
+    });
+  });
+
   document.addEventListener("htmx:afterSwap", function () {
+    autoShow();
     document.querySelectorAll(".row-toggle, .show-toggle").forEach(function (button) {
       if (open.has(button.dataset.row)) show(button, true);
     });

@@ -2064,6 +2064,23 @@ def approve_plan(background, project, plan_id: int, htmx: bool = False,
     return error
 
 
+@app.post("/projects/{project_id}/plans/{plan_id}/carry-on", response_class=HTMLResponse)
+def carry_on_plan(request: Request, background: BackgroundTasks, project_id: int, plan_id: int) -> HTMLResponse:
+    """CK3: start a `checking` or `attention` plan again when a step can run
+    (an answer was saved but the plan couldn't start then)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    plan = _plan_or_404(project, plan_id)
+    error = None
+    if not plans.can_carry_on(plan):
+        error = "Nothing in this plan can run now."
+    else:
+        error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request),
+                            read_as=plans.fingerprint(plan))
+    context = _plan_page_context(project, plan_id) | {"plan_error": error}
+    return templates.TemplateResponse(request, "_plan.html", context)
+
+
 @app.post("/projects/{project_id}/plans/{plan_id}/stop", response_class=HTMLResponse)
 def stop_plan(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
     """Stop: the step running now finishes; nothing after it starts."""
@@ -4100,6 +4117,7 @@ def _rows_from_form(form: dict) -> list[dict]:
             "final": form.get(f"final_{key}") == "1",
             "agent": form.get(f"agent_{key}", ""),
             "needs": form.get(f"needs_{key}", ""),
+            "check": form.get(f"check_{key}") == "1",       # CK3: stop for Dan's check
             "delete": bool(form.get(f"delete_{key}")),
         })
     return rows
@@ -4509,6 +4527,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "reply_to": reply_to,
         "reply_next": reply_next,
         "step_running": _step_running(plan),
+        "carry_on": plans.can_carry_on(plan) and not plans.is_active(project["id"]),     # CK3
     }
 
 
