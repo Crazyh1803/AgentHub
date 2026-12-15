@@ -673,6 +673,53 @@ def test_picks_for_includes_only_direct_and_indirect_dependencies():
     assert main.picks_for(plan["steps"][0], plan) == ""
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_step_pictures_uses_the_pick_and_preserves_surrounding_lines(newline):
+    plan = {"steps": [{"number": 2, "status": "done", "run_id": 17, "picked": "out/turnip.png"}]}
+    text = newline.join(["prompt=Draw image=step:2", "", "image=step:2", "", "strength=0.5", ""])
+    expected = newline.join(["prompt=Draw image=step:2", "", "image=out/turnip.png", "", "strength=0.5", ""])
+
+    assert main.step_pictures({}, text, plan) == expected
+
+
+def test_step_pictures_leaves_other_image_values_alone():
+    text = "prompt=Draw a turnip\nimage=references/turnip.png\nstrength=0.5\n"
+
+    assert main.step_pictures({}, text, {"steps": []}) == text
+
+
+def test_step_pictures_uses_the_only_image_from_the_source_run(monkeypatch):
+    project = {"id": 1}
+    plan = {"steps": [
+        {"number": 1, "status": "done", "run_id": 11},
+        {"number": 2, "status": "done", "run_id": 17},
+    ]}
+
+    def choices(source_project, run_id):
+        assert source_project == project
+        assert run_id == 17
+        return [outputs.Output("out/turnip.png", "image"), outputs.Output("out/model.glb", "model")]
+
+    monkeypatch.setattr(main, "check_choices", choices)
+
+    assert main.step_pictures(project, "image=step:2", plan) == "image=out/turnip.png"
+
+
+@pytest.mark.parametrize("status, pictures, problem", [
+    ("checking", ["out/turnip.png"], "step 2 hasn't made its picture yet"),
+    ("done", ["out/carrot.png", "out/turnip.png"], "made 2 pictures and none was picked"),
+    ("done", [], "made no pictures and none was picked"),
+])
+def test_step_pictures_refuses_an_unusable_source(monkeypatch, status, pictures, problem):
+    plan = {"steps": [{"number": 2, "status": status, "run_id": 17}]}
+    monkeypatch.setattr(main, "check_choices", lambda project, run_id: [
+        outputs.Output(path, "image") for path in pictures
+    ])
+
+    with pytest.raises(plans.StepError, match=problem):
+        main.step_pictures({}, "image=step:2", plan)
+
+
 def test_change_route_sends_qwen_the_notes_and_previous_answer(hub, plan_waiting_for_check, settings):
     folder, plan_id = plan_waiting_for_check
     before = plans.read_plan(folder, plan_id, 1)

@@ -1638,7 +1638,7 @@ def start_planner(background, project, description: str,
     return (None, error) if error else (run_id, None)
 
 
-STEP_PICTURE = re.compile(r"(?m)^(\s*image\s*=\s*)step:\s*(\d+)\s*$")
+STEP_PICTURE = re.compile(r"(?m)^([ \t]*image[ \t]*=[ \t]*)step:[ \t]*(\d+)(?=[ \t]*\r?$)")
 
 
 def step_pictures(project, text: str, plan: dict) -> str:
