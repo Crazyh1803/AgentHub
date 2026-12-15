@@ -23,10 +23,12 @@ WORKFLOW = {
 
 
 class FakeComfy:
-    """A stand-in ComfyUI: /system_stats, /prompt, /history/<id>, /view."""
+    """A stand-in ComfyUI: /system_stats, /upload/image, /prompt, /history/<id>, /view."""
 
     def __init__(self):
         self.queued = []                # the graphs it was sent
+        self.uploads = []
+        self.upload_error = None
         self.polls = {}                 # prompt id -> history calls so far
         self.fail_with = None           # an HTTP status to refuse /prompt with
         self.ext = ".png"               # what the save node names its file (".mp4" for SaveVideo)
@@ -62,10 +64,15 @@ class FakeComfy:
                 self._send(404, {})
 
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                if self.path == "/upload/image":
+                    fake.uploads.append(body)
+                    if fake.upload_error:
+                        return self._send(fake.upload_error, {"error": "upload rejected"})
+                    return self._send(200, {"name": "server-picture.png", "subfolder": "hub", "type": "input"})
                 if fake.fail_with:
                     return self._send(fake.fail_with, {"error": "value_not_in_list", "node_errors": {"1": "no model"}})
-                fake.queued.append(body["prompt"])
+                fake.queued.append(json.loads(body)["prompt"])
                 self._send(200, {"prompt_id": f"p{len(fake.queued)}", "number": 1})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -85,6 +92,10 @@ def workflows(tmp_path):
     folder = tmp_path / "shared-workflows"
     folder.mkdir()
     (folder / "turbo.json").write_text(json.dumps(WORKFLOW), encoding="utf-8")
+    picture_graph = json.loads(json.dumps(WORKFLOW))
+    picture_graph["8"]["inputs"]["denoise"] = 0.6
+    picture_graph["9"] = {"class_type": "LoadImage", "inputs": {"image": "placeholder.png"}}
+    (folder / "from-picture.json").write_text(json.dumps(picture_graph), encoding="utf-8")
     return folder
 
 
@@ -136,6 +147,89 @@ def test_count_makes_one_image_per_seed(tool, comfy, project):
     assert [g["8"]["inputs"]["seed"] for g in comfy.queued] == [7, 8, 9]
     assert sorted(p.name for p in (project / "assets" / "textures").glob("*.png")) == [
         "crate_7.png", "crate_8.png", "crate_9.png"]
+
+
+@pytest.mark.parametrize("extension, count, strength", [
+    ("png", 3, 0.35),
+    ("jpg", 1, 0.05),
+    ("jpeg", 1, 1),
+    ("webp", 1, 0.7),
+])
+def test_start_picture_is_uploaded_once_and_reused(tool, comfy, project, extension, count, strength):
+    picture = f"concepts/source.{extension}"
+    (project / "concepts").mkdir()
+    (project / picture).write_bytes(PNG)
+
+    result = tool.run(
+        f"prompt=crate\nworkflow=from-picture\nimage={picture}\nstrength={strength}\nseed=7\ncount={count}",
+        project,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    [upload] = comfy.uploads
+    assert f'name="image"; filename="source.{extension}"'.encode() in upload
+    assert PNG in upload
+    assert len(comfy.queued) == count
+    for seed, graph in enumerate(comfy.queued, start=7):
+        assert graph["9"]["inputs"]["image"] == "hub/server-picture.png"
+        assert graph["8"]["inputs"]["denoise"] == strength
+        sidecar = json.loads((project / f"assets/generated/crate_{seed}.json").read_text(encoding="utf-8"))
+        assert sidecar["image"] == picture
+        assert sidecar["strength"] == strength
+
+
+@pytest.mark.parametrize("params, problem", [
+    ("workflow=from-picture", "starts from a picture: give image="),
+    ("image=source.png", "makes pictures from text only"),
+    ("strength=0.5", "strength= only goes with image="),
+    ("workflow=from-picture\nimage=source.png\nstrength=0.049", "strength must be 0.05 to 1"),
+    ("workflow=from-picture\nimage=source.png\nstrength=1.01", "strength must be 0.05 to 1"),
+    ("workflow=from-picture\nimage=../outside.png", "file inside the project"),
+    ("workflow=from-picture\nimage=missing.png", "does not exist"),
+    ("workflow=from-picture\nimage=source.gif", "must be a .png, .jpg, .jpeg, .webp file"),
+    ("workflow=from-picture\nimage=step:2", "that step has no picked picture yet"),
+])
+def test_invalid_start_picture_input_is_refused_before_upload(tool, comfy, project, params, problem):
+    (project / "source.png").write_bytes(PNG)
+    (project / "source.gif").write_bytes(PNG)
+    (project.parent / "outside.png").write_bytes(PNG)
+
+    result = tool.run(f"prompt=crate\n{params}", project)
+
+    assert result.exit_code == EXIT_BAD_INPUT
+    assert problem in result.stderr
+    assert comfy.uploads == []
+    assert comfy.queued == []
+
+
+def test_a_failed_start_picture_upload_stops_the_run_before_queueing(tool, comfy, project):
+    (project / "source.png").write_bytes(PNG)
+    comfy.upload_error = 400
+
+    result = tool.run("prompt=crate\nworkflow=from-picture\nimage=source.png\ncount=3", project)
+
+    assert result.exit_code == 1
+    assert "upload rejected" in result.stderr
+    assert len(comfy.uploads) == 1
+    assert comfy.queued == []
+
+
+@pytest.mark.parametrize("workflow", ["z-image-turbo-img2img", "wan22-i2v"])
+def test_shipped_start_picture_workflows_load_and_queue(tool, comfy, project, workflow):
+    tool.configure({"url": comfy.url, "workflows": [str(ROOT / "config" / "workflows")]})
+    (project / "source.png").write_bytes(PNG)
+
+    result = tool.run(f"prompt=Racer walking\nworkflow={workflow}\nimage=source.png\nseed=42", project)
+
+    assert result.exit_code == 0, result.stderr
+    [graph] = comfy.queued
+    [load_image] = [node for node in graph.values() if node["class_type"] == "LoadImage"]
+    assert load_image["inputs"]["image"] == "hub/server-picture.png"
+    [sampler] = [node for node in graph.values() if node["class_type"] == "KSampler"]
+    assert sampler["inputs"]["seed"] == 42
+    [text_id, _] = sampler["inputs"]["positive"]
+    assert graph[text_id]["class_type"] == "CLIPTextEncode"
+    assert graph[text_id]["inputs"]["text"] == "Racer walking"
 
 
 def test_without_a_seed_one_is_picked_and_recorded(tool, comfy, project):
