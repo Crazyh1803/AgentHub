@@ -1622,10 +1622,12 @@ report a bug or ask for a feature. Still five concepts: an ordinary project.
   so a PEM block that began earlier is still hidden), and what to do, all
   through `reports.redact()`, which also hides secret options given with
   a space or `=` (`--password "two words"`, `--ks-pass=pass:x`,
-  `-storepass -dashed`), the password of `--user user:pass` (and of
-  `-u user:pass` on a curl line) and a password stuck to `-p` on a
-  MySQL/MariaDB line (`mysql -pSECRET`); `mkdir -p`, `docker -u 1000:1000`
-  and a bare `mysql -p` stay. An out-of-range
+  `-storepass -dashed`), a whole `user:pass` argument of `--user` (and of
+  every `-u` inside a curl command, also as in `-sSLu`) and a password stuck to `-p` inside a
+  MySQL/MariaDB command (`mysql -pSECRET`), each read as one shell argument
+  (quotes, `\ ` escapes, a whole quoted option such as `"-pX Y"`) and kept
+  within its command (`;`, `&`, `|` end it, a backslash-newline does not);
+  `mkdir -p`, `docker -u 1000:1000` and a bare `mysql -p` stay. An out-of-range
   `report` id is ignored.
   Nothing is sent until Dan sends the form; `report` is ignored on other
   projects and for an ordinary failure.

@@ -707,13 +707,20 @@ def test_redact_hides_json_credentials_and_authorization_headers():
 
 def test_redact_hides_credentials_given_as_command_line_arguments():
     hidden = {
-        "curl -u bob:hunter2 http://x": "curl -u bob:[hidden] http://x",
-        "curl -s -ubob:hunter2 x": "curl -s -ubob:[hidden] x",
-        "curl -u 'bob:hunter2' x": "curl -u 'bob:[hidden]' x",
-        "curl --user bob:hunter2 x": "curl --user bob:[hidden] x",
-        "wget --user=bob:hunter2 x": "wget --user=bob:[hidden] x",
+        "curl -u bob:hunter2 http://x": "curl -u [hidden] http://x",
+        "curl -s -ubob:hunter2 x": "curl -s -u[hidden] x",
+        "curl -u 'bob:two words' x": "curl -u [hidden] x",
+        "curl -u bob:two\\ words x": "curl -u [hidden] x",
+        "curl -u bob:first x --next -u alice:second y": "curl -u [hidden] x --next -u [hidden] y",
+        "curl --user bob:hunter2 x": "curl --user [hidden] x",
+        "wget --user=bob:hunter2 x": "wget --user=[hidden] x",
         "mysql -u root -pSECRET shop": "mysql -u root -p[hidden] shop",
         "mysqldump -p'two words' shop": "mysqldump -p[hidden] shop",
+        "mysql -p'first part'second shop": "mysql -p[hidden] shop",
+        "curl -sSLu bob:secret x": "curl -sSLu [hidden] x",
+        "curl x \\\n  -u bob:secret": "curl x \\\n  -u [hidden]",
+        "mysql shop \\\n  -pSECRET": "mysql shop \\\n  -p[hidden]",
+        'mysql "-psecret with spaces" shop': 'mysql "-p[hidden]" shop',
         "x --password hunter2": "x --password [hidden]",
         "git clone https://bob:tok@github.com/a.git": "git clone https://[hidden]@github.com/a.git",
         "x --token abc --api-key def --secret ghi": "x --token [hidden] --api-key [hidden] --secret [hidden]",
@@ -725,7 +732,8 @@ def test_redact_hides_credentials_given_as_command_line_arguments():
 def test_redact_keeps_ordinary_flags_and_short_options():
     for text in ["python -m pytest -q", "mysql -u root -p shop", "mkdir -p a/b", "tar -pxf a.tar",
                  "git log -p", "ssh -p 22 host", "docker run -u 1000:1000 img", "curl -u bob x",
-                 "pip install --user requests", "curl -X POST http://a:8080/x"]:
+                 "pip install --user requests", "curl -X POST http://a:8080/x",
+                 "curl x && docker run -u 1000:1000 img", "mysql shop; tar -pxf a.tar"]:
         assert reports.redact(text) == text
 
 
