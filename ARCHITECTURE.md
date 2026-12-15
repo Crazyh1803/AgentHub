@@ -439,7 +439,9 @@ class RunResult:
   `shell=False`, and the brief is always written to the CLI's stdin.
   Claude Code: `claude -p --permission-mode acceptEdits`. Codex:
   `codex exec --sandbox workspace-write -` (`--full-auto` is gone from
-  codex-cli 0.166).
+  codex-cli 0.166). OpenCode *(added, OC2)*: `opencode run --standalone
+  --auto --format json --archived --model ollama/<model>`; no tool's
+  `can_drive` names it, so it gets no Agent tools.
 - `run()` never raises for a missing CLI or a timeout: it returns exit code
   127 (not found) or 124 (timed out) with the reason in `stderr`. On a
   timeout the output and log the CLI wrote before it was stopped are kept.

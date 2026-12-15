@@ -158,9 +158,11 @@ imports it.
       qwen2.5-coder removed from the `opencode` models list. Follow-up idea
       (not in this plan): treat an agent run that changed no files and made
       no tool calls as suspicious on the run page.
-- [ ] OC6. Docs: ARCHITECTURE.md (adapters list, `config/opencode/`, the
-      event parsing note), README install line, Settings shows it under
-      Agents and tools with no code change (health is automatic).
+- [x] OC6. Docs (2026-12-15): README (install line, what it's for, its
+      fences, health check), ARCHITECTURE.md (adapters list, `config/opencode/`,
+      command line, event parsing, tool log, access rules: added in OC1-OC4).
+      Settings > Agents and tools lists it with no code change (health is
+      the adapter's `available()`).
 
 ## Who does what
 
