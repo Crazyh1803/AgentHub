@@ -113,6 +113,7 @@ agent-hub/
       codex.py
       gemini.py      # (added, v0.3) Gemini via the Antigravity CLI (`agy`)
       ollama.py      # (added, v0.2) local model via `ollama run`; answers only
+      opencode.py    # headless OpenCode CLI for coding with local Ollama models
     tools/           # (added, v0.3) programs the hub runs itself, no agent
       __init__.py    # finds every Tool subclass here; reads can_drive
       base.py        # the Tool interface + name=value parameter parsing
@@ -463,6 +464,10 @@ class RunResult:
   router falls back to another agent, that agent uses its own default and the
   run notes why. When a model is set, `--model <name>` goes before
   `stdin_args`; the run row, run page and `runs/<id>.md` record it.
+- OpenCode runs and model checks use environment variables to load the
+  hub's permission config and disable project config, auto-updates and
+  hosted free models. The adapter parses JSON events into reply text, token
+  totals and retry or error messages. A successful run requires a stop event.
 - The run log names the hub's own exit codes: 124 "timed out", 125 "hub
   error", 127 "CLI not found". Any other non-zero code is the agent's.
 - Health: every adapter's `available()` runs at startup and the result is

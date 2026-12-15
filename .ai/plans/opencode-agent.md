@@ -123,11 +123,7 @@ imports it.
       `brief_budget_chars`, `run_timeout_minutes: 20`, `good_for: [code]`,
       no `usage`). `config/opencode/opencode.jsonc` with the Ollama provider
       and deny rules. Install note: `npm install -g @opencode/cli`.
-- [ ] OC2. Adapter `app/adapters/opencode.py`: args, `available()`,
-      `run()` → `read_events`, `heavy_job` property. Tests in
-      `tests/test_adapters.py` against a JSONL fixture taken from the trial
-      (paths replaced): success, no stop event, retry noted, token sums,
-      health check parsing, `heavy_job` by model prefix.
+- [x] OC2. Added the OpenCode adapter with hub config, model health checks, JSON event parsing, Ollama locking and tests.
 - [ ] OC3. Permissions: `access.extend` / `full_access` branch for
       `opencode`, building the rule set from `access.yaml`. Tests for the
       rules produced with and without folders, commands and full access.
