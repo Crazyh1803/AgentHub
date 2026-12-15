@@ -451,7 +451,7 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                         title = f"Plan {plan_id}, step {step['number']}: install {step['install_tried']}"
                     task_id = create_task(conn, project_id, title, step["input"] or step["title"],
                                           step["task_type"] if step["worker"] == "agent" else "other",
-                                          asked, plan.get("last_run_id"))
+                                          asked, step.get("redo_of") or plan.get("last_run_id"))
                     run_id = start_run(conn, task_id, agent, model)
                 step["status"], step["run_id"] = RUNNING, run_id
                 plan["last_run_id"] = run_id
@@ -609,6 +609,9 @@ def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_
         step = next((s for s in plan["steps"] if s["number"] == number), None) if plan else None
         if step is None or step["status"] != CHECKING or plan["status"] == STOPPED:
             return "That step isn't waiting for a check.", None
+        if project_id in _active and (plan["status"] != RUNNING or plan.get("single")):
+            # CK2: a settled plan still summing up, or one step of a draft running: nothing would run it
+            return "The plan is busy finishing a step; try again in a moment.", None
         if (step.get("tries") or [None])[-1] != seen_run:
             return "That step ran again meanwhile. Look at its latest try.", None
         if looks_good:

@@ -1826,7 +1826,8 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
     """Give a step to an agent (draft or failed), or Retry or Skip a failed
     step; on a failed step all three carry on running the plan. `reviewer`
     (form: agent) picks who does a final review that found no free agent.
-    `run` runs one step of a draft (v0.4 W4); the plan stays a draft."""
+    `run` runs one step of a draft (v0.4 W4); the plan stays a draft.
+    `ok` and `change` answer a step waiting for a check (CK2, `_answer_check()`)."""
     form = {key: str(value) for key, value in (await request.form()).items()}
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
@@ -1850,8 +1851,10 @@ def plan_step(background, project, plan_id: int, number: int, action: str, form:
     if expect is not None and (action not in ("retry", "skip") or read_as != expect):
         return PLAN_CHANGED
     step = next((s for s in plan["steps"] if s["number"] == number), None)
-    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run", "pick"):
+    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run", "pick", "ok", "change"):
         raise HTTPException(status_code=404)
+    if action in ("ok", "change"):      # CK2: Dan's check
+        return _answer_check(background, project, plan_id, step, action, form, htmx)
     error = None
     picked = form.get("agent", form.get(f"agent_{number}", ""))
     if picked and picked not in _agents_up():
@@ -4107,6 +4110,40 @@ def _htmx(request: Request) -> bool:
     return request.headers.get("HX-Request") == "true"
 
 
+def _answer_check(background, project, plan_id: int, step: dict, action: str, form: dict,
+                  htmx: bool) -> str | None:
+    """CK2: Looks good (`ok`) or Change it (`change`) on a step waiting for
+    Dan's check. `seen` is the run he looked at; `change` his notes (an
+    agent or Qwen step) or `input` a tool step's new name=value lines. Then
+    the plan carries on: a running plan picks it up itself, a settled one
+    starts again, a draft runs only a changed step again. Why not, or None."""
+    seen = form.get("seen", "")
+    if not seen.isdigit():
+        return "Which try did you look at? Reload the page."
+    change, new_input = None, None
+    if action == "change":
+        if step["worker"] in plans.TEXT_WORKERS:
+            change = form.get("change", "")
+        else:
+            new_input = form.get("input", "")
+            try:
+                parse_params(new_input)
+            except ParamError as exc:
+                return str(exc)
+    error, plan = plans.answer_check(Path(project["path"]), plan_id, project["id"], step["number"],
+                                     int(seen), change, new_input)
+    if error or plan["status"] == plans.RUNNING:
+        return error
+    if plan["status"] == plans.DRAFT:
+        if action == "ok":
+            return None
+        return _start_plan(background, project, plan_id, plan, single=step["number"], htmx=htmx,
+                           read_as=plans.fingerprint(plan))
+    if plan["status"] in (plans.CHECKING, plans.ATTENTION):
+        return _start_plan(background, project, plan_id, plan, htmx=htmx, read_as=plans.fingerprint(plan))
+    return None
+
+
 def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict,
                   number: int, htmx: bool) -> str | None:
     """Run one step of a draft (v0.4 W4): checked again first, and only
@@ -4280,8 +4317,11 @@ def _prepare_step(project, step: dict, plan: dict):
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
     model = _quality_model(route.agent, position)
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
-    with closing(connect(settings.db_path)) as conn:     # the plan's last runs: what came just before
-        thread = thread_for(conn, plan["last_run_id"], PLAN_THREAD_RUNS) if plan.get("last_run_id") else []
+    text += _change_request(step)
+    # The plan's last runs: what came just before; for a change (CK2), the try Dan checked and its own thread.
+    follows = step.get("redo_of") or plan.get("last_run_id")
+    with closing(connect(settings.db_path)) as conn:
+        thread = thread_for(conn, follows, PLAN_THREAD_RUNS) if follows else []
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     brief = build_brief(step["title"], text, folder, assets,
                         budget_for(route.agent, CAPABILITIES_FILE), thread,
@@ -4349,6 +4389,27 @@ def _prepare_needs_step(project, step: dict, plan: dict):
             f"installs {option.id} first (automatic install, {option.size_gb:g} GB, free)")
 
 
+CHANGE_ANSWER_CHARS = 4000      # CK2: how much of Qwen's last answer goes into its redo
+
+
+def _change_request(step: dict, with_answer: bool = False) -> str:
+    """CK2: what Dan asked to change after checking the step's last try, for
+    the brief ("" if nothing). An agent sees that try in its thread; Qwen has
+    no thread, so `with_answer` adds the try's answer (cut to
+    CHANGE_ANSWER_CHARS)."""
+    if not step.get("change") or not step.get("redo_of"):
+        return ""
+    previous = ""
+    if with_answer:
+        with closing(connect(settings.db_path)) as conn:
+            run = get_run(conn, step["redo_of"])
+        answer = plans.unfence((run["stdout"] if run else "") or "")
+        if answer:
+            previous = f"\n\nYour last answer was:\n{answer[:CHANGE_ANSWER_CHARS]}"
+    return (f"{previous}\n\nDan checked what this step made (run #{step['redo_of']}) and wants changes:\n"
+            f"{step['change']}\nChange what was made to match. Keep everything he didn't ask to change.")
+
+
 def _prepare_qwen_step(step: dict, folder: Path, assets):
     """A Qwen step: Ollama answers; with `file`, the answer is written there."""
     if not health.get("ollama") or "ollama" not in adapters:
@@ -4356,7 +4417,7 @@ def _prepare_qwen_step(step: dict, folder: Path, assets):
     adapter = copy.copy(adapters["ollama"])
     adapter.run_timeout_s = run_timeout_s("ollama", CAPABILITIES_FILE)
     adapter.model = run_model("ollama", CAPABILITIES_FILE)
-    text = step["input"]
+    text = step["input"] + _change_request(step, with_answer=True)
     if step.get("file"):
         text += f"\n\nReply with only the full text for {step['file']}: no path line, no fence."
     brief = build_brief(step["title"], text, folder, assets, budget_for("ollama", CAPABILITIES_FILE),

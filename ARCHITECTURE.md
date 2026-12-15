@@ -2091,9 +2091,22 @@ change, new_input)` takes the answer under the plan lock, only if the
 step's last try is still `seen_run`: none means Looks good (`done`); for an
 agent or Qwen step `change` (Dan's notes) sets it `pending` with `change`
 and `redo_of`; a tool step takes `new_input` instead (a tool can't read
-notes). A redo that runs well drops `change` and `redo_of`. The caller
-starts the plan again unless it still runs. Routes, the redo's brief and
-the page come in CK2-CK3.
+notes). A redo that runs well drops `change` and `redo_of`. While the
+project is claimed but nothing would run the step (a settled plan still
+summing up, or one step of a draft running) the answer is refused: "try
+again in a moment".
+
+*(CK2)* The answers are `POST .../steps/<n>/ok` and `.../steps/<n>/change`
+(`plan_step()` -> `main._answer_check()`), form `seen` (the run Dan looked
+at), `change` (notes, for an agent or Qwen step) or `input` (a tool step's
+new `name=value` lines, checked with `parse_params()`). Then the plan
+carries on: a running one picks the step up itself; a `checking` or
+`attention` plan starts again (`_start_plan()`); in a draft, a changed step
+runs again alone and Looks good starts nothing. A redo's task follows the
+try Dan checked (`redo_of`, else the plan's last run). Its brief ends with
+`_change_request()`: the run Dan checked and his notes; an agent gets that
+try's thread (`thread_for(redo_of)`), Qwen (no thread) that try's answer, cut
+to `CHANGE_ANSWER_CHARS` (4000). The page comes in CK3.
 
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 
