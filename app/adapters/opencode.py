@@ -85,8 +85,10 @@ def read_events(result: RunResult) -> RunResult:
         elif kind in ("retry", "error"):
             failed |= kind == "error"
             error = event.get("error")
-            message = error.get("message") if isinstance(error, dict) else None
-            if isinstance(message, str) and message:
+            message = error.get("message") if isinstance(error, dict) else error
+            if not (isinstance(message, str) and message):
+                message = "" if kind == "retry" else "opencode reported an error"
+            if message:
                 notes.append(f"retry: {message}" if kind == "retry" else message)
 
     result.tokens_in = tokens_in

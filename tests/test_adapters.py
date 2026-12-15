@@ -508,6 +508,19 @@ def test_opencode_error_event_fails_even_when_the_cli_exits_zero(stop):
         assert result.stderr == "Model unavailable: ollama/x\nopencode finished without a final reply"
 
 
+@pytest.mark.parametrize(("error", "note"), [('"plain text"', "plain text"), ("{}", "opencode reported an error"),
+                                             ("null", "opencode reported an error")])
+def test_opencode_error_event_without_a_message_still_says_why(error, note):
+    from datetime import datetime, timezone
+    from app.adapters.opencode import read_events
+
+    raw = f'{{"type":"error","error":{error}}}\n{{"type":"step_finish","part":{{"reason":"stop"}}}}\n'
+    result = read_events(base.make_result("opencode", datetime.now(timezone.utc), 0, raw, ""))
+
+    assert result.exit_code == 1
+    assert result.stderr == note
+
+
 @pytest.mark.parametrize(("model", "job"), [("ollama/x", "qwen"), ("other/ollama/x", ""), (None, "")])
 def test_opencode_uses_the_heavy_job_lock_only_for_ollama_models(model, job):
     from app.adapters.opencode import OpenCode
