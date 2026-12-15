@@ -416,9 +416,7 @@ def test_ok_route_lets_the_dependant_run(hub, plan_waiting_for_check):
 @pytest.mark.parametrize("form", [
     pytest.param({}, id="missing"),
     pytest.param({"seen": "not-a-run"}, id="non-digit"),
-    pytest.param({"seen": "\u00b2"}, id="non-decimal-digit", marks=pytest.mark.xfail(
-        reason="seen.isdigit() accepts superscript digits that int(seen) rejects",
-        raises=ValueError, strict=True)),
+    pytest.param({"seen": "\u00b2"}, id="non-decimal-digit"),
 ])
 def test_ok_route_requires_a_run_id(hub, plan_waiting_for_check, form):
     folder, plan_id = plan_waiting_for_check

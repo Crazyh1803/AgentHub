@@ -4118,7 +4118,7 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
     the plan carries on: a running plan picks it up itself, a settled one
     starts again, a draft runs only a changed step again. Why not, or None."""
     seen = form.get("seen", "")
-    if not seen.isdigit():
+    if not seen.isdecimal():       # not isdigit(): "²" is a digit int() refuses
         return "Which try did you look at? Reload the page."
     change, new_input = None, None
     if action == "change":
