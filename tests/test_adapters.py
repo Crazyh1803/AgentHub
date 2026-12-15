@@ -6,6 +6,8 @@ import sys
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from app.adapters import check_health, load_adapters, run_timeout_s
 from app.adapters import base
 from app.adapters.base import EXIT_NOT_FOUND, EXIT_TIMED_OUT, Adapter
@@ -185,7 +187,7 @@ def test_run_timeout_comes_from_capabilities_with_a_default(tmp_path):
 
 def test_load_adapters_finds_every_provider():
     adapters = load_adapters()
-    assert list(adapters) == ["claude_code", "codex", "gemini", "ollama"]
+    assert list(adapters) == ["claude_code", "codex", "gemini", "ollama", "opencode"]
     assert adapters["claude_code"].executable == "claude"
     assert adapters["claude_code"].run_args[0] == "-p"
     assert adapters["codex"].run_args[0] == "exec"
@@ -423,6 +425,143 @@ def test_gemini_joins_its_settings_into_one():
     assert gemini.merge_settings(["-p", "x"]) == ["-p", "x"]
 
 
+OPENCODE_EVENTS = (
+    '{"type":"text","part":{"text":"I will run the tests."}}\n'
+    '{"type":"retry","error":{"message":"llama-server process has terminated"}}\n'
+    '{"type":"tool_use","part":{"tool":"shell","state":{"status":"error",'
+    '"error":"Permission denied: shell"}}}\n'
+    '{"type":"step_finish","part":{"reason":"tool-calls","tokens":'
+    '{"input":8641,"output":159,"reasoning":8,"cache":{"read":0,"write":10}}}}\n'
+    'standalone server log\n'
+    '{"type":"text","part":{"text":"The shell command was denied."}}\n'
+    '{"type":"step_finish","part":{"reason":"stop","tokens":'
+    '{"input":21,"output":91,"reasoning":true,"cache":{"read":9919,"write":0}}}}\n'
+)
+
+
+def _opencode_env():
+    from app.settings import ROOT
+
+    return {
+        "OPENCODE_CONFIG": str(ROOT / "config" / "opencode" / "opencode.jsonc"),
+        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+        "OPENCODE_DISABLE_AUTOUPDATE": "1",
+        "OPENCODE_DISABLE_FREE_MODELS": "1",
+    }
+
+
+def test_opencode_runs_headless_with_the_hub_config_and_parses_events(monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+    from app.adapters.opencode import OpenCode
+
+    def fake_run(name, executable, args, workdir, timeout_s, stdin=None, *, env=None):
+        assert name == executable == "opencode"
+        assert args == [
+            "run", "--standalone", "--auto", "--format", "json", "--archived", "--model", "ollama/x",
+        ]
+        assert workdir == tmp_path
+        assert timeout_s == adapter.run_timeout_s
+        assert stdin == "Run the tests.\nReport the result."
+        assert env == _opencode_env()
+        return base.make_result(name, datetime.now(timezone.utc), 0, OPENCODE_EVENTS, "CLI warning\n")
+
+    monkeypatch.setattr(base, "run_command", fake_run)
+    adapter = OpenCode()
+    adapter.model = "ollama/x"
+    assert adapter.read_only_args is None
+
+    result = adapter.run("Run the tests.\nReport the result.", tmp_path)
+
+    assert result.exit_code == 0
+    assert result.stdout == "I will run the tests.\n\nThe shell command was denied."
+    assert result.stderr == ("Tool calls (1):\n  shell -> Permission denied: shell\nCLI warning\n"
+                             "retry: llama-server process has terminated")
+    assert (result.tokens_in, result.tokens_out) == (18581, 258)
+
+
+@pytest.mark.parametrize("exit_code", [0, EXIT_TIMED_OUT, EXIT_NOT_FOUND])
+def test_opencode_without_a_stop_event_fails_and_keeps_raw_output(exit_code):
+    from datetime import datetime, timezone
+    from app.adapters.opencode import read_events
+
+    raw = '{"type":"text","part":{"text":"partial reply"}}\nstandalone server log\n'
+    result = read_events(base.make_result("opencode", datetime.now(timezone.utc), exit_code, raw, ""))
+
+    assert result.exit_code == (exit_code or 1)
+    assert result.stdout == raw
+    assert result.stderr == "opencode finished without a final reply"
+    assert (result.tokens_in, result.tokens_out) == (None, None)
+
+
+@pytest.mark.parametrize("stop", ["", '{"type":"step_finish","part":{"reason":"stop"}}\n'])
+def test_opencode_error_event_fails_even_when_the_cli_exits_zero(stop):
+    from datetime import datetime, timezone
+    from app.adapters.opencode import read_events
+
+    raw = '{"type":"error","error":{"type":"provider.no-route","message":"Model unavailable: ollama/x"}}\n'
+    result = read_events(base.make_result("opencode", datetime.now(timezone.utc), 0, raw + stop, ""))
+
+    assert result.exit_code == 1
+    if stop:
+        assert result.stderr == "Model unavailable: ollama/x"
+    else:
+        assert result.stdout == raw
+        assert result.stderr == "Model unavailable: ollama/x\nopencode finished without a final reply"
+
+
+@pytest.mark.parametrize(("error", "note"), [('"plain text"', "plain text"), ("{}", "opencode reported an error"),
+                                             ("null", "opencode reported an error")])
+def test_opencode_error_event_without_a_message_still_says_why(error, note):
+    from datetime import datetime, timezone
+    from app.adapters.opencode import read_events
+
+    raw = f'{{"type":"error","error":{error}}}\n{{"type":"step_finish","part":{{"reason":"stop"}}}}\n'
+    result = read_events(base.make_result("opencode", datetime.now(timezone.utc), 0, raw, ""))
+
+    assert result.exit_code == 1
+    assert result.stderr == note
+
+
+@pytest.mark.parametrize(("model", "job"), [("ollama/x", "qwen"), ("other/ollama/x", ""), (None, "")])
+def test_opencode_uses_the_heavy_job_lock_only_for_ollama_models(model, job):
+    from app.adapters.opencode import OpenCode
+
+    adapter = OpenCode()
+    adapter.model = model
+    assert adapter.heavy_job == job
+
+
+@pytest.mark.parametrize(("model", "listing", "exit_code", "available"), [
+    ("ollama/x", "other/y\n ollama/x \n", 0, True),
+    ("ollama/x", "ollama/xyz\n", 0, False),
+    (None, "ollama/x\n", 0, False),
+    ("ollama/x", "ollama/x\n", 1, False),
+    ("ollama/x", "", EXIT_NOT_FOUND, False),
+])
+def test_opencode_health_requires_a_successful_listing_with_the_model(
+    monkeypatch, model, listing, exit_code, available,
+):
+    from datetime import datetime, timezone
+    from app.adapters.opencode import OpenCode
+    from app.settings import ROOT
+
+    def fake_run(name, executable, args, workdir, timeout_s, stdin=None, *, env=None):
+        assert model is not None
+        assert name == executable == "opencode"
+        assert args == ["models", "--standalone"]
+        assert workdir == ROOT
+        assert timeout_s == 60
+        assert stdin is None
+        assert env == _opencode_env()
+        return base.make_result(name, datetime.now(timezone.utc), exit_code, listing, "")
+
+    monkeypatch.setattr(base, "run_command", fake_run)
+    adapter = OpenCode()
+    adapter.model = model
+    assert adapter.health_checks_model is True
+    assert adapter.available() is available
+
+
 
 def test_codex_briefs_say_not_to_start_a_browser():
     from app.adapters.codex import NO_BROWSER_RULE
@@ -433,3 +572,103 @@ def test_codex_briefs_say_not_to_start_a_browser():
     assert rules.startswith(OUTPUT_RULES) and rules.endswith(NO_BROWSER_RULE)
     assert "browser" in rules.splitlines()[-1]
     assert adapters["claude_code"].output_rules is None      # the others keep the shared rules
+
+
+def test_opencode_lists_tool_calls_in_the_log():
+    from datetime import datetime, timezone
+    from app.adapters.opencode import read_events
+
+    raw = (
+        '{"type":"tool_use","part":{"tool":"read","state":{"status":"completed","input":{"path":"src/a.py"}}}}\n'
+        '{"type":"tool_use","part":{"tool":"shell","state":{"status":"completed",'
+        '"input":{"command":"python  run_tests.py\\n --fast"},"output":"ok"}}}\n'
+        '{"type":"tool_use","part":{"tool":"read","state":{"status":"error","input":{"path":"C:/x/y"},'
+        '"error":"Permission denied: external_directory"}}}\n'
+        '{"type":"tool_use","part":{"tool":"question","state":{"status":"error","input":{"questions":[]}}}}\n'
+        '{"type":"step_finish","part":{"reason":"stop"}}\n'
+    )
+    result = read_events(base.make_result("opencode", datetime.now(timezone.utc), 0, raw, ""))
+
+    assert result.exit_code == 0
+    assert result.stderr == (
+        "Tool calls (4):\n"
+        "  read: src/a.py\n"
+        "  shell: python run_tests.py --fast\n"
+        "  read: C:/x/y -> Permission denied: external_directory\n"
+        "  question -> failed"
+    )
+
+
+def test_opencode_tool_list_is_capped_and_notes_stay_last():
+    from datetime import datetime, timezone
+    from app.adapters import opencode
+
+    call = '{"type":"tool_use","part":{"tool":"glob","state":{"status":"completed","input":{"pattern":"%s"}}}}\n'
+    raw = "".join(call % ("x" * 200 if n == 0 else f"p{n}") for n in range(opencode.MAX_TOOL_LINES + 5))
+    result = opencode.read_events(base.make_result("opencode", datetime.now(timezone.utc), 0, raw, ""))
+
+    lines = result.stderr.splitlines()
+    assert lines[0] == f"Tool calls ({opencode.MAX_TOOL_LINES + 5}):"
+    assert lines[1] == "  glob: " + "x" * 117 + "..."
+    assert lines[-2] == "  ... and 5 more"
+    assert lines[-1] == "opencode finished without a final reply"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows paths: drive letters, case-blind")
+def test_opencode_tool_paths_inside_the_project_are_relative():
+    from pathlib import Path
+    from app.adapters.opencode import tool_line
+
+    project = Path("C:/Work/Proj")
+
+    def line(tool, given, **state):
+        return tool_line({"tool": tool, "state": {"status": "completed", "input": given, **state}}, project)
+
+    assert line("read", {"path": "C:\\Work\\Proj\\src\\a.py"}) == "read: src/a.py"
+    assert line("read", {"path": "c:/work/proj"}) == "read: ."
+    assert line("glob", {"path": "C:\\Work\\Proj", "pattern": "**/*.py"}) == "glob: **/*.py"
+    assert line("read", {"path": "C:/Work/Project2/x.py"}) == "read: C:/Work/Project2/x.py"
+    assert line("shell", {"command": "python run.py"}) == "shell: python run.py"
+
+
+def test_opencode_tool_log_hides_secrets_and_keeps_only_known_fields():
+    from app.adapters.opencode import tool_line
+
+    secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    command = tool_line({"tool": "shell", "state": {"status": "error",
+                         "input": {"command": f"curl -H 'Authorization: token {secret}' https://x"},
+                         "error": f"bad token {secret}"}})
+    assert secret not in command and "[hidden]" in command
+    url = tool_line({"tool": "webfetch", "state": {"input": {"url": "https://user:pa55word@example.com/a"}}})
+    assert "pa55word" not in url
+    write = tool_line({"tool": "write", "state": {"input": {"content": "API_KEY=abc", "filePath": "a.env"}}})
+    assert write == "write: a.env"
+    code = tool_line({"tool": "execute", "state": {"input": {"code": "const k = 'abc'"}}})
+    assert code == "execute"
+
+
+def test_opencode_quota_message_stays_at_the_end_of_the_log():
+    from datetime import datetime, timezone
+    from app import limits
+    from app.adapters import opencode
+
+    call = '{"type":"tool_use","part":{"tool":"read","state":{"input":{"path":"src/%s.py"}}}}\n'
+    raw = call % ("dir/" * 28 + "file") * opencode.MAX_TOOL_LINES
+    quota = "You have hit your usage limit."
+    result = opencode.read_events(base.make_result("opencode", datetime.now(timezone.utc), 1, raw, quota))
+
+    assert len(result.stderr) > 4000
+    assert result.stderr.splitlines()[0].startswith("Tool calls")
+    assert limits.hit_limit(result.exit_code, result.stderr) == limits.hit_limit(1, quota)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows paths: drive letters, case-blind")
+def test_opencode_relative_paths_resolve_dot_dot_first():
+    from pathlib import Path
+    from app.adapters.opencode import tool_line
+
+    project = Path("C:/Work/Proj")
+    line = tool_line({"tool": "read", "state": {"input": {"path": "C:/Work/Proj/../outside.txt"}}}, project)
+    assert line == "read: C:/Work/Proj/../outside.txt"
+    inside = tool_line({"tool": "read", "state": {"input": {"path": "C:/Work/Proj/src/../a.py"}}}, project)
+    assert inside == "read: a.py"

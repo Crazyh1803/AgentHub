@@ -113,6 +113,7 @@ agent-hub/
       codex.py
       gemini.py      # (added, v0.3) Gemini via the Antigravity CLI (`agy`)
       ollama.py      # (added, v0.2) local model via `ollama run`; answers only
+      opencode.py    # (added, OC2 2026-12-15) OpenCode CLI headless: local Ollama models that edit and run commands
     tools/           # (added, v0.3) programs the hub runs itself, no agent
       __init__.py    # finds every Tool subclass here; reads can_drive
       base.py        # the Tool interface + name=value parameter parsing
@@ -155,6 +156,7 @@ agent-hub/
     github.yaml      # (added, GH3) new GitHub repos: private or public by default, optional owner (org)
     tool_catalog_accepted.yaml  # (added, 2026-12-04, G4) proposals a person accepted; written by the hub, checked: false
     ollama/          # (added, 2026-12-07) Modelfiles for the local worker's models; README says how to create them
+    opencode/        # (added, OC1 2026-12-14) opencode.jsonc: OpenCode's settings for hub runs (deny rules), passed with OPENCODE_CONFIG
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
@@ -438,7 +440,9 @@ class RunResult:
   `shell=False`, and the brief is always written to the CLI's stdin.
   Claude Code: `claude -p --permission-mode acceptEdits`. Codex:
   `codex exec --sandbox workspace-write -` (`--full-auto` is gone from
-  codex-cli 0.166).
+  codex-cli 0.166). OpenCode *(added, OC2)*: `opencode run --standalone
+  --auto --format json --archived --model ollama/<model>`; no tool's
+  `can_drive` names it, so it gets no Agent tools.
 - `run()` never raises for a missing CLI or a timeout: it returns exit code
   127 (not found) or 124 (timed out) with the reason in `stderr`. On a
   timeout the output and log the CLI wrote before it was stopped are kept.
@@ -463,6 +467,14 @@ class RunResult:
   router falls back to another agent, that agent uses its own default and the
   run notes why. When a model is set, `--model <name>` goes before
   `stdin_args`; the run row, run page and `runs/<id>.md` record it.
+- OpenCode runs and model checks use environment variables to load the
+  hub's permission config and disable project config, auto-updates and
+  hosted free models. The adapter parses JSON events into reply text, token
+  totals and retry or error messages. A successful run requires a stop event.
+  *(OC4, 2026-12-15)* The run's tool calls go into its log (stderr, shown as
+  "Errors and log"): one line each, tool, command or path (relative to the
+  project when inside it) and the error if one failed, at most 40, before
+  the retry/error notes so the log's end still says what went wrong.
 - The run log names the hub's own exit codes: 124 "timed out", 125 "hub
   error", 127 "CLI not found". Any other non-zero code is the agent's.
 - Health: every adapter's `available()` runs at startup and the result is
@@ -2214,12 +2226,24 @@ copy of the adapter, after the Agent tools flags (task runs and plan steps):
 - Codex: `--add-dir <folder>` (writable); it already runs commands without
   asking, inside its sandbox.
 - agy and Ollama: nothing (agy already allows commands; Ollama runs none).
+- OpenCode *(added, OC3 2026-12-15)*: OpenCode permission rules,
+  `external_directory` allow `<folder>/*` and `shell` allow `<command> *`,
+  as one `--hub-permissions <json>` pair. That is not an OpenCode flag: the
+  adapter takes it out and passes the rules as `OPENCODE_CONFIG_CONTENT`,
+  which loads after `config/opencode/opencode.jsonc`, so they follow its
+  deny rules and win (last match wins; checked with the real CLI). Folders
+  are resolved first (OpenCode matches canonical paths). After the grants
+  come the file's `shell` deny rules again (`access.hub_shell_denies()`), so
+  a `git` grant can't reopen `git push`, `git -C x push` (`git * push *`)
+  or `git reset --hard`.
 
 `full_access: true` on a project's entry *(added, Dan 2026-12-13)* lifts
 the agents' own limits instead, because runs kept reporting they couldn't
 run Godot or the build: Claude Code gets `--permission-mode
 bypassPermissions`, Codex `--sandbox danger-full-access`, and agy loses
-`--sandbox` (`access.full_access()`). The run can then do anything Dan can
+`--sandbox` (`access.full_access()`). OpenCode gets allow-all rules for
+every action the hub's deny rules cover, then only the two `git push`
+denies again (`access.PUSH_DENIES`). The run can then do anything Dan can
 on the laptop. It applies only when the entry's `project_folder` is the
 project's own folder (names can be reused). Off unless set; folders and
 commands still apply with it. Automatic Fix and retry runs get it too: Dan

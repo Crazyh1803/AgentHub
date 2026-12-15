@@ -22,6 +22,16 @@ organised is in `ARCHITECTURE.md`.
     `config/capabilities.yaml`. The default, `qwen3.5:9b-16k`, is made
     once with `ollama pull qwen3.5:9b`, then
     `ollama create qwen3.5:9b-16k -f config/ollama/qwen3.5-9b-16k.Modelfile`.
+  - Optional: OpenCode (`opencode`), for free local tasks that edit files
+    and run commands. Install it with `npm install -g @opencode/cli@2.5.1`,
+    and have Ollama running with `qwen3.5:9b-16k` (above). Pick `opencode`
+    on a task: it runs only when a task picks it, never by automatic
+    routing. Best for small, well-scoped changes (one function, a two-file
+    change, a bug a failing test shows). Its runs follow the deny rules in
+    `config/opencode/opencode.jsonc` (nothing outside the project, no web,
+    no `git push`, `git reset --hard`, `git clean` or recursive deletes)
+    plus the project's `config/access.yaml` grants. Its tool calls are
+    listed in the run's "Errors and log".
 
 ## Install (once)
 
@@ -346,7 +356,8 @@ every available agent has. Change the 10% reserve with `quota_reserve` in
 **Settings > Agents and tools** shows which CLIs were found at startup (the
 header's Settings link counts agents that are down); press Recheck after
 installing, fixing or logging in to one. "Available" means the CLI is
-installed and logged in (`claude auth status`, `codex login status`).
+installed and logged in (`claude auth status`, `codex login status`); for
+`opencode`, that `opencode models` lists its model (so Ollama must be up).
 
 ## Settings
 
