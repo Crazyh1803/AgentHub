@@ -1818,6 +1818,32 @@ def test_a_plan_that_needs_attention_says_so(hub, monkeypatch, settings):
     assert heard[-1][1]["status"] == "attention"
 
 
+@pytest.mark.parametrize("single", [False, True], ids=["whole-plan", "single-draft-step"])
+def test_only_a_whole_plan_announces_a_step_waiting_for_a_check(hub, monkeypatch, settings, single):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Item names", "worker": "ollama", "file": "notes/items.md", "check": True},
+    ]))
+    plan_id = make_plan(hub)
+    heard = []
+    monkeypatch.setattr(events, "_listeners", [])      # this test's listener goes with it
+    events.subscribe(lambda event, data: heard.append((event, data)))
+    route = "steps/1/run" if single else "run"
+    hub.post(f"/projects/1/plans/{plan_id}/{route}")
+
+    folder = next(settings.projects_root.glob("*"))
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert step["status"] == "checking" and step["run_id"]
+    checks = [data for event, data in heard if event == "step_checking"]
+    if single:
+        assert checks == []
+        assert any(event == "run_finished" and data["run"]["id"] == step["run_id"]
+                   for event, data in heard)
+    else:
+        check, = checks
+        assert (check["plan_id"], check["step"], check["run_id"]) == (plan_id, 1, step["run_id"])
+        assert "notes/items.md" in check["files"]
+
+
 # --- M2: a failed tool step fixes itself before the plan needs attention ----------
 
 class FailsUntilFixed(FakeTool):
