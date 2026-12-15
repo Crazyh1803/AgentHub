@@ -2224,7 +2224,9 @@ checks the combination: a workflow with a LoadImage needs `image=`, and
 one without refuses it. Two hub workflows have a LoadImage:
 `z-image-turbo-img2img`, where LoadImage -> ImageScaleToTotalPixels ->
 VAEEncode replaces the empty latent (denoise 0.6), and `wan22-i2v`, the
-ti2v graph with LoadImage as `Wan22ImageToVideoLatent`'s `start_image`.
+ti2v graph with LoadImage as `Wan22ImageToVideoLatent`'s `start_image`,
+in a portrait 544x736 frame, 49 frames (a wide frame crops a standing
+character and the video falls apart; tried on Racer Rex, 2026-12-15).
 The sidecar records the image and strength. In a plan, a tool step may
 write `image=step:N`. `main.step_pictures()` swaps that line, before the
 step runs, for the picture Dan picked at step N's check, or for step N's
