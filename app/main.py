@@ -4134,16 +4134,20 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
     Dan's check. `seen` is the run he looked at; `change` his notes (an
     agent or Qwen step) or `input` a tool step's new name=value lines. Then
     the plan carries on: a running plan picks it up itself, a settled one
-    starts again, a draft runs only a changed step again. Why not, or None."""
+    starts again if anything can run (or it can settle), a draft runs only a
+    changed step again. The page's fields carry the step's number
+    (`check_change_<n>`, `check_input_<n>`): a draft's form posts every row.
+    Why not, or None."""
+    number = step["number"]
     seen = form.get("seen", "")
     if not seen.isdecimal():       # not isdigit(): "²" is a digit int() refuses
         return "Which try did you look at? Reload the page."
     change, new_input = None, None
     if action == "change":
         if step["worker"] in plans.TEXT_WORKERS:
-            change = form.get("change", "")
+            change = form.get(f"check_change_{number}", form.get("change", ""))
         else:
-            new_input = form.get("input", "")
+            new_input = form.get(f"check_input_{number}", form.get("input", ""))
             try:
                 parse_params(new_input)
             except ParamError as exc:
@@ -4152,15 +4156,16 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
                                      int(seen), change, new_input)
     if error or plan["status"] == plans.RUNNING:
         return error
-    if plan["status"] == plans.DRAFT and action == "ok":
-        return None
-    if plan["status"] not in (plans.DRAFT, plans.CHECKING, plans.ATTENTION):
-        return None
-    single = step["number"] if plan["status"] == plans.DRAFT else None
-    error = _start_plan(background, project, plan_id, plan, single=single, htmx=htmx,
+    draft = plan["status"] == plans.DRAFT
+    if (draft and action == "ok") or (not draft and not plans.can_carry_on(plan)):
+        return None     # nothing to run: another check or a failed step still holds the rest
+    error = _start_plan(background, project, plan_id, plan, single=number if draft else None, htmx=htmx,
                         read_as=plans.fingerprint(plan))
-    # The answer is saved either way; a plan that didn't start again waits for Carry on (CK3).
-    return f"Your answer is saved, but the plan didn't carry on: {error} Press Carry on." if error else None
+    if not error:
+        return None
+    # The answer is saved either way: a draft's step waits for its Run, a plan for Carry on (CK3).
+    then = f"Press Run on step {number}." if draft else "Press Carry on."
+    return f"Your answer is saved, but the step didn't start: {error} {then}"
 
 
 def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict,

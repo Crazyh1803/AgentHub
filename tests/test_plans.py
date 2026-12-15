@@ -594,9 +594,54 @@ def test_the_page_offers_the_check_and_lists_earlier_tries(hub, plan_waiting_for
     hub.post(f"/projects/1/plans/{plan_id}/steps/1/change", data={"seen": seen, "change": "Add barley"})
     page = hub.get(f"/projects/1/plans/{plan_id}").text
     assert "Step 1 is waiting for your check" in page and "Looks good" in page
-    assert 'name="change"' in page and "data-autoshow" in page
+    assert 'name="check_change_1"' in page and "data-autoshow" in page
     assert f'Earlier tries: <a href="/runs/{seen}">#{seen}</a>' in page
     assert "Carry on" not in page
+
+
+def test_each_checking_step_in_a_draft_reads_its_own_change(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Item names", "worker": "ollama", "check": True},
+        {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops", "check": True},
+    ]))
+    plan_id = make_plan(hub)
+    url = f"/projects/1/plans/{plan_id}/steps"
+    hub.post(f"{url}/1/run")
+    hub.post(f"{url}/2/run")
+    folder = next(settings.projects_root.glob("*"))
+    first, second = plans.read_plan(folder, plan_id, 1)["steps"]
+    form = {"seen": first["tries"][-1], "check_change_1": "Add barley", "check_input_2": "prompt=corn"}
+    hub.post(f"{url}/1/change", data=form)       # a draft's form posts both rows' fields
+    first, second = plans.read_plan(folder, plan_id, 1)["steps"]
+    assert first["status"] == "checking" and len(first["tries"]) == 2
+    assert (second["status"], second["input"]) == ("checking", "prompt=crops")
+
+
+def test_looks_good_on_the_last_check_finishes_the_plan(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([{"title": "Item names", "worker": "ollama", "check": True}]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/ok", data={"seen": seen})
+    assert plans.read_plan(folder, plan_id, 1)["status"] == "done"
+
+
+def test_carry_on_settles_a_checking_plan_with_no_check_left():
+    plan = {"status": "checking", "steps": [{"number": 1, "status": "done", "after": []}]}
+    assert plans.can_carry_on(plan)
+    plan["steps"].append({"number": 2, "status": "checking", "after": []})
+    assert not plans.can_carry_on(plan)
+
+
+def test_recheck_keeps_a_draft_redo_that_has_not_run_yet():
+    step = plans.step_dict(check([{"title": "Items", "worker": "ollama", "check": True}])[0], "pending", 12)
+    step.update({"tries": [12], "change": "Add barley", "redo_of": 12, "note": "to change (run #12): Add barley"})
+    plan = {"status": "draft", "steps": [step]}
+    plans.recheck(plan, plans.raw_steps(plan), check)
+    saved = plan["steps"][0]
+    assert (saved["status"], saved["change"], saved["redo_of"], saved["tries"]) == ("pending", "Add barley", 12, [12])
+    assert saved["note"].startswith("to change")
 
 
 def test_carry_on_runs_a_step_left_waiting_to_start(hub, plan_waiting_for_check):

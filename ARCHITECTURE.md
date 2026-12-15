@@ -2115,13 +2115,19 @@ checking step posts it hidden, and can't be edited). A checked step's title
 ends "· check". A `checking` step shows "waiting for your check" (chat
 bubble, status line, Plans tab) and a row under it: **Looks good**, and
 **Change it** with a notes box (agent or Qwen) or its `name=value` input to
-edit (a tool), posting `seen` (its last try), plus its earlier tries. Its
+edit (a tool), posting `seen` (its last try) and `check_change_<n>` or
+`check_input_<n>` (a draft's form posts every row, so each field names its
+step), plus its earlier tries. A draft redo that couldn't start stays
+`pending` with its `redo_of`, `change` and `tries` through a recheck, and
+the message says to press its Run. Its
 **Show** opens by itself once per try (`data-autoshow`; `web/plan.js` keys
 open rows by step and run, so Hide stays hidden across refreshes). Stop
 shows for a `checking` plan too. **Carry on** (`POST .../plans/<id>/carry-on`,
 `carry_on_plan()`) shows when `plans.can_carry_on()`: a `checking` or
 `attention` plan, not running, with a step `next_step()` would start (an
-answer saved while the plan couldn't start, or a hub restart mid-plan).
+answer saved while the plan couldn't start, or a hub restart mid-plan), or
+a `checking` plan with no step left waiting for a check (starting it
+settles it). An answer starts the plan again only when Carry on would.
 
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 

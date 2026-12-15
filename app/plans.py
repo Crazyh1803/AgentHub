@@ -181,7 +181,8 @@ def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step
     check_plan."""
     noted = {step["title"]: step for step in plan["steps"]
              if step["worker"] == "agent" and step["note"] and step["verdict"] in ("ok", "moved to agent")}
-    ran = {_same(step): step for step in plan["steps"] if step["status"] in RAN}
+    ran = {_same(step): step for step in plan["steps"]
+           if step["status"] in RAN or (step["status"] == PENDING and step.get("redo_of"))}   # CK3: a redo not run yet
     steps = check(raw)
     plan["steps"] = []
     for step in steps:
@@ -191,7 +192,7 @@ def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step
         done = ran.get(_same(dataclasses.asdict(step)))
         if done and step.verdict != DROPPED:
             data = step_dict(step, done["status"], done["run_id"])
-            data["note"] = done["note"] if done["status"] in (FAILED, CHECKING) else data["note"]
+            data["note"] = done["note"] if done["status"] in (FAILED, CHECKING) or done.get("redo_of") else data["note"]
             if done.get("fixed_by"):        # M2: its fixers stay authors after an edit
                 data["fixed_by"] = done["fixed_by"]
             for key in ("tries", "change", "redo_of"):      # CK1: earlier drafts and Dan's notes
@@ -365,8 +366,13 @@ def next_step(plan: dict) -> dict | None:
 
 def can_carry_on(plan: dict) -> bool:
     """CK3: a settled plan (`checking` or `attention`) with a step that can
-    run now: an answer was saved while the plan couldn't start again."""
-    return plan["status"] in (CHECKING, ATTENTION) and next_step(plan) is not None
+    run now, or a `checking` plan with no step left waiting for a check
+    (starting it settles it): an answer was saved while the plan couldn't
+    start again."""
+    if plan["status"] not in (CHECKING, ATTENTION):
+        return False
+    return next_step(plan) is not None or (
+        plan["status"] == CHECKING and not any(s["status"] == CHECKING for s in plan["steps"]))
 
 
 def can_run_alone(plan: dict, step: dict) -> list[int] | None:
