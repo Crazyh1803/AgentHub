@@ -76,7 +76,9 @@ def extend(agent: str, args: list[str], access: Access) -> list[str]:
     if agent == "codex":
         return [*args, *[part for folder in folders for part in ("--add-dir", folder)]]
     if agent == "opencode":
-        rules = opencode_rules(folders, access.commands, access.full)
+        # OpenCode matches canonical absolute paths: resolve relative ones and junctions.
+        resolved = [f.resolve().as_posix() for f in access.folders if f.is_dir()]
+        rules = opencode_rules(resolved, access.commands, access.full)
         return [*args, OPENCODE_RULES_FLAG, json.dumps(rules)] if rules else args
     return args
 
@@ -90,11 +92,15 @@ OPENCODE_RULES_FLAG = "--hub-permissions"
 def opencode_rules(folders: list[str], commands: tuple[str, ...], full: bool) -> list[dict]:
     """OpenCode permission rules granting the folders and commands. They load
     after the hub's deny rules, and the last matching rule wins. Full access
-    allows everything the deny rules block, then denies `git push` again."""
+    allows everything the deny rules block. Either way `git push` is denied
+    again last, so no grant (`git`, full access) reopens it; a granted
+    command can reopen the hub's other shell denies, e.g. `git` reopens
+    `git reset --hard`."""
     rules = [_rule("external_directory", f"{folder.rstrip('/')}/*") for folder in folders]
     rules += [_rule("shell", f"{command} *") for command in commands]
     if full:
         rules += [_rule(action, "*") for action in ("external_directory", "webfetch", "websearch", "shell")]
+    if rules:
         rules.append({"action": "shell", "resource": "git push *", "effect": "deny"})
     return rules
 

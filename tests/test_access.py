@@ -118,10 +118,24 @@ def test_opencode_gets_folder_and_command_rules(tmp_path):
     args = extend("opencode", ["run"], Access((tmp_path, tmp_path / "missing"), ("python", "C:/x/ffmpeg.exe")))
     assert args[0] == "run"
     assert _opencode_rules(args) == [
-        {"action": "external_directory", "resource": f"{tmp_path.as_posix()}/*", "effect": "allow"},
+        {"action": "external_directory", "resource": f"{tmp_path.resolve().as_posix()}/*", "effect": "allow"},
         {"action": "shell", "resource": "python *", "effect": "allow"},
         {"action": "shell", "resource": "C:/x/ffmpeg.exe *", "effect": "allow"},
+        {"action": "shell", "resource": "git push *", "effect": "deny"},
     ]
+
+
+def test_opencode_git_grant_does_not_reopen_git_push():
+    rules = _opencode_rules(extend("opencode", ["run"], Access(commands=("git",))))
+    assert rules == [{"action": "shell", "resource": "git *", "effect": "allow"},
+                     {"action": "shell", "resource": "git push *", "effect": "deny"}]
+
+
+def test_opencode_folder_rules_use_the_resolved_path(monkeypatch, tmp_path):
+    (tmp_path / "ref").mkdir()
+    monkeypatch.chdir(tmp_path)
+    rules = _opencode_rules(extend("opencode", ["run"], Access((Path("ref"),))))
+    assert rules[0]["resource"] == f"{(tmp_path / 'ref').resolve().as_posix()}/*"
 
 
 def test_opencode_with_nothing_granted_keeps_args():
@@ -154,8 +168,9 @@ def test_opencode_rules_reach_the_cli_as_config_not_as_a_flag(monkeypatch, tmp_p
     assert "--hub-permissions" not in seen["args"]
     assert seen["args"][-2:] == ["--model", "ollama/x"]
     assert json.loads(seen["env"]["OPENCODE_CONFIG_CONTENT"]) == {"permissions": [
-        {"action": "external_directory", "resource": f"{tmp_path.as_posix()}/*", "effect": "allow"},
+        {"action": "external_directory", "resource": f"{tmp_path.resolve().as_posix()}/*", "effect": "allow"},
         {"action": "shell", "resource": "python *", "effect": "allow"},
+        {"action": "shell", "resource": "git push *", "effect": "deny"},
     ]}
 
 

@@ -2224,7 +2224,9 @@ copy of the adapter, after the Agent tools flags (task runs and plan steps):
   as one `--hub-permissions <json>` pair. That is not an OpenCode flag: the
   adapter takes it out and passes the rules as `OPENCODE_CONFIG_CONTENT`,
   which loads after `config/opencode/opencode.jsonc`, so they follow its
-  deny rules and win (last match wins; checked with the real CLI).
+  deny rules and win (last match wins; checked with the real CLI). Folders
+  are resolved first (OpenCode matches canonical paths), and `git push` is
+  denied again after any grant, so a `git` grant can't reopen it.
 
 `full_access: true` on a project's entry *(added, Dan 2026-12-13)* lifts
 the agents' own limits instead, because runs kept reporting they couldn't
