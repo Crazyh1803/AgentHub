@@ -804,6 +804,17 @@ def test_one_step_of_a_draft_runs_alone_and_the_plan_stays_a_draft(hub, settings
     assert plan["steps"][0]["run_id"]
 
 
+def test_a_draft_loads_what_a_step_made_into_its_own_row(hub, settings):
+    # The draft's table sits in a form that targets #plan; the output
+    # loader must not inherit that, or the pictures replace the whole plan.
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    assert 'class="plan-form"' in page
+    loader = page[page.index('class="output-loader"'):].split(">", 1)[0]
+    assert 'hx-target="this"' in loader
+
+
 def test_edits_keep_a_step_that_ran_and_approve_runs_only_the_rest(hub, settings):
     plan_id = make_plan(hub)
     folder = next(settings.projects_root.glob("*"))
