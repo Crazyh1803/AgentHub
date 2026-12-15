@@ -192,7 +192,8 @@ def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step
         done = ran.get(_same(dataclasses.asdict(step)))
         if done and step.verdict != DROPPED:
             data = step_dict(step, done["status"], done["run_id"])
-            data["note"] = done["note"] if done["status"] in (FAILED, CHECKING) or done.get("redo_of") else data["note"]
+            kept = done["status"] in (FAILED, CHECKING) or done.get("redo_of") or done.get("tries")  # IP1: "checked: ..."
+            data["note"] = done["note"] if kept else data["note"]
             if done.get("fixed_by"):        # M2: its fixers stay authors after an edit
                 data["fixed_by"] = done["fixed_by"]
             for key in ("tries", "change", "redo_of"):      # CK1: earlier drafts and Dan's notes

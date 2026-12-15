@@ -595,6 +595,21 @@ def test_the_draft_s_check_box_is_saved_with_the_step(hub):
     assert 'name="check_1" value="1" checked' in page and 'name="check_2" value="1" >' in page
 
 
+def test_a_checked_tool_step_keeps_its_note_when_the_draft_is_saved(hub, settings):
+    # IP1: approving a draft after a check used to wipe a tool step's note.
+    plan_id = make_plan(hub)
+    form = {"title_1": "Crop sprites", "worker_1": "faketool", "input_1": "prompt=crops", "check_1": "1",
+            "title_2": "Item names", "worker_2": "ollama", "input_2": "x"}
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
+    folder = next(settings.projects_root.glob("*"))
+    seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/ok", data={"seen": seen})
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert (step["status"], step["note"]) == ("done", f"checked: looks good (run #{seen})")
+
+
 def test_the_page_offers_the_check_and_lists_earlier_tries(hub, plan_waiting_for_check):
     folder, plan_id = plan_waiting_for_check
     seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
