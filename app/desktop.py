@@ -594,7 +594,7 @@ def main() -> int:
 
     icon = icon_path()
     window = webview.create_window(TITLE, f"http://{HOST}:{port}/", width=1360, height=900,
-                                   min_size=(800, 560))
+                                   min_size=(800, 560), text_select=True)  # pywebview blocks selecting by default
     if icon is not None and sys.platform == "win32":
         window.events.shown += lambda: apply_window_icon(window, icon)
     window.events.closing += lambda: confirm_close(lambda: hub.idle_after_starts(timeout_s=3))

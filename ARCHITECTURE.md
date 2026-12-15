@@ -205,6 +205,7 @@ agent-hub/
     gitpanel.js      # (added, GH6 finding) the Git panel: nothing redraws it while an action waits
     restart.js       # (added, M4c 2026-12-13) after Restart hub: reload once another hub process answers
     plan.js          # (added, v0.4 W4) the plan table's rows that open in place
+    copy.js          # (added, 2026-12-15) hover "Copy" button on output blocks (pre, .idea-reply, .copyable)
   tests/             # (added) pytest tests, one file per core module
 ```
 
