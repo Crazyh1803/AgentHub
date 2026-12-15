@@ -7,11 +7,18 @@ A project's access.yaml grants arrive as extra rules (RULES_FLAG below).
 """
 
 import json
+import os
 from pathlib import Path
 
 from app.adapters import base
 from app.adapters.base import Adapter, RunResult
 from app.settings import ROOT
+
+try:   # hides tokens, passwords and keys in what the run log keeps
+    from app.reports import redact
+except ImportError:   # app/reports.py deleted: the hub redacts nothing anywhere
+    def redact(text: str) -> str:
+        return text
 
 CONFIG_FILE = ROOT / "config" / "opencode" / "opencode.jsonc"
 # A project's extra permission rules (app/access.py adds them to run_args as
@@ -127,9 +134,9 @@ def read_events(result: RunResult, workdir: Path | None = None) -> RunResult:
     if result.exit_code == 0 and (failed or not stopped):
         result.exit_code = 1
     if calls or notes:
-        # The tool calls before the notes: the end of the log (which Fix and
-        # retry quotes) keeps what went wrong.
-        result.stderr = "\n".join(filter(None, [result.stderr.rstrip(), tool_block(calls), *notes]))
+        # The tool calls first: the end of the log (which Fix and retry quotes
+        # and the out-of-usage check reads) keeps the CLI's stderr and notes.
+        result.stderr = "\n".join(filter(None, [tool_block(calls), result.stderr.rstrip(), *notes]))
     return result
 
 
@@ -151,33 +158,36 @@ def tool_line(part: dict, workdir: Path | None = None) -> str:
     relative to it), and why it failed, if it did."""
     state = part.get("state") if isinstance(part.get("state"), dict) else {}
     tool = part.get("tool") if isinstance(part.get("tool"), str) and part.get("tool") else "?"
-    target = _short(_relative(_target(state.get("input")), workdir))
+    target = _short(redact(_relative(_target(state.get("input")), workdir)))
     line = f"{tool}: {target}" if target else tool
     if state.get("status") == "error":
         error = state.get("error")
-        line += f" -> {_short(error) if isinstance(error, str) and error.strip() else 'failed'}"
+        line += f" -> {_short(redact(error)) if isinstance(error, str) and error.strip() else 'failed'}"
     return line
 
 
 def _target(given) -> str:
-    """The command, path or pattern a tool was given; else its first text value."""
+    """The command, pattern, path, URL or query a tool was given; nothing
+    else (file contents, code), so the log keeps no more than it needs."""
     if not isinstance(given, dict):
         return ""
     for key in ("command", "pattern", "path", "filePath", "url", "query"):
         if isinstance(given.get(key), str) and given[key].strip():
             return given[key]
-    return next((value for value in given.values() if isinstance(value, str) and value.strip()), "")
+    return ""
 
 
 def _relative(text: str, workdir: Path | None) -> str:
-    """text as a path relative to workdir when it is inside it; else as is."""
-    if not workdir or not text:
+    """text as a path relative to workdir when it is inside it (after
+    resolving `..`; case-blind on Windows only); else as it was."""
+    if not workdir or not text or not os.path.isabs(text):
         return text
-    base_dir = workdir.as_posix().rstrip("/").lower()
-    path = text.replace("\\", "/")
-    if path.lower() == base_dir:
+    fold = (lambda s: s.lower()) if os.name == "nt" else (lambda s: s)
+    base_dir = os.path.normpath(str(workdir)).replace("\\", "/").rstrip("/")
+    path = os.path.normpath(text).replace("\\", "/")
+    if fold(path) == fold(base_dir):
         return "."
-    if path.lower().startswith(base_dir + "/"):
+    if fold(path).startswith(fold(base_dir) + "/"):
         return path[len(base_dir) + 1:]
     return text
 

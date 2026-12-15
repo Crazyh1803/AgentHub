@@ -474,7 +474,7 @@ def test_opencode_runs_headless_with_the_hub_config_and_parses_events(monkeypatc
 
     assert result.exit_code == 0
     assert result.stdout == "I will run the tests.\n\nThe shell command was denied."
-    assert result.stderr == ("CLI warning\nTool calls (1):\n  shell -> Permission denied: shell\n"
+    assert result.stderr == ("Tool calls (1):\n  shell -> Permission denied: shell\nCLI warning\n"
                              "retry: llama-server process has terminated")
     assert (result.tokens_in, result.tokens_out) == (18581, 258)
 
@@ -628,3 +628,45 @@ def test_opencode_tool_paths_inside_the_project_are_relative():
     assert line("glob", {"path": "C:\\Work\\Proj", "pattern": "**/*.py"}) == "glob: **/*.py"
     assert line("read", {"path": "C:/Work/Project2/x.py"}) == "read: C:/Work/Project2/x.py"
     assert line("shell", {"command": "python run.py"}) == "shell: python run.py"
+
+
+def test_opencode_tool_log_hides_secrets_and_keeps_only_known_fields():
+    from app.adapters.opencode import tool_line
+
+    secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    command = tool_line({"tool": "shell", "state": {"status": "error",
+                         "input": {"command": f"curl -H 'Authorization: token {secret}' https://x"},
+                         "error": f"bad token {secret}"}})
+    assert secret not in command and "[hidden]" in command
+    url = tool_line({"tool": "webfetch", "state": {"input": {"url": "https://user:pa55word@example.com/a"}}})
+    assert "pa55word" not in url
+    write = tool_line({"tool": "write", "state": {"input": {"content": "API_KEY=abc", "filePath": "a.env"}}})
+    assert write == "write: a.env"
+    code = tool_line({"tool": "execute", "state": {"input": {"code": "const k = 'abc'"}}})
+    assert code == "execute"
+
+
+def test_opencode_quota_message_stays_at_the_end_of_the_log():
+    from datetime import datetime, timezone
+    from app import limits
+    from app.adapters import opencode
+
+    call = '{"type":"tool_use","part":{"tool":"read","state":{"input":{"path":"src/%s.py"}}}}\n'
+    raw = call % ("dir/" * 28 + "file") * opencode.MAX_TOOL_LINES
+    quota = "You have hit your usage limit."
+    result = opencode.read_events(base.make_result("opencode", datetime.now(timezone.utc), 1, raw, quota))
+
+    assert len(result.stderr) > 4000
+    assert result.stderr.splitlines()[0].startswith("Tool calls")
+    assert limits.hit_limit(result.exit_code, result.stderr) == limits.hit_limit(1, quota)
+
+
+def test_opencode_relative_paths_resolve_dot_dot_first():
+    from pathlib import Path
+    from app.adapters.opencode import tool_line
+
+    project = Path("C:/Work/Proj")
+    line = tool_line({"tool": "read", "state": {"input": {"path": "C:/Work/Proj/../outside.txt"}}}, project)
+    assert line == "read: C:/Work/Proj/../outside.txt"
+    inside = tool_line({"tool": "read", "state": {"input": {"path": "C:/Work/Proj/src/../a.py"}}}, project)
+    assert inside == "read: a.py"
