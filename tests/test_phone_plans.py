@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 from conftest import FakeTool
-from test_plans import BrokenTool, hub, make_plan, plan_waiting_for_check  # noqa: F401 (fixtures)
+from test_plans import (BrokenTool, hub, make_plan, plan_waiting_for_check,  # noqa: F401 (fixtures)
+                        plan_waiting_for_picture_check)
 
 from app import events, main, plans
 from app.db import connect
@@ -59,14 +60,14 @@ def talk():
     return client, fake, Chat(client, DAN, fake.hub, lambda: BASE)
 
 
-def offered(chat, client, step=None, check_run=None):
+def offered(chat, client, step=None, check_run=None, folder=FARM.path, files=()):
     """The notifier's part: offer, send with the buttons, bind. The message id."""
     spec = {"project_id": 1, "project_uid": "uid-1", "plan_id": 7, "status": "attention" if step else "draft",
             "fingerprint": "abc", "step": step, "step_title": "Crop sprites" if step else ""}
     if check_run is not None:
         spec = notify.plan_offer("step_checking", {
             "project_id": 1, "project_uid": FARM.uid, "plan_id": 7, "step": step,
-            "title": "Crop sprites", "run_id": check_run, "worker": "faketool", "folder": FARM.path,
+            "title": "Crop sprites", "run_id": check_run, "worker": "faketool", "folder": folder, "files": files,
         })
     hint, buttons, token = chat.offer(spec)
     message_id = client.send(DAN, "Plan message" + hint, buttons)
@@ -328,6 +329,41 @@ def test_a_reply_to_an_answered_check_s_picture_says_so(talk):
     assert client.sent[-1][1] == "That check is no longer open." and len(fake.calls) == 1
 
 
+def test_numbered_check_reply_picks_the_second_picture_once(talk, tmp_path):
+    client, fake, chat = talk
+    files = ["front.png", "side.png", "back.png"]
+    for name in files:
+        (tmp_path / name).touch()
+    message_id = offered(chat, client, step=2, check_run=12, folder=tmp_path, files=files)
+    _, text, buttons = client.sent[-1]
+    hint = "1-3 to pick that picture"
+    assert hint in text
+    assert [label for label, _ in buttons[0]] == ["Looks good", "Leave it"]
+
+    say(chat, "4", reply_id=message_id)
+    assert hint in client.sent[-1][1]
+    assert fake.calls == []
+
+    say(chat, "2", reply_id=message_id)
+    assert fake.calls == [(FARM, 7, 2, "choose", 12, "side.png")]
+    assert "picked side.png" in client.sent[-1][1]
+    say(chat, "2", reply_id=message_id)
+    assert len(fake.calls) == 1
+    assert "no longer open" in client.sent[-1][1]
+
+
+def test_single_picture_check_offers_no_numbered_reply(talk, tmp_path):
+    client, fake, chat = talk
+    (tmp_path / "front.png").touch()
+    message_id = offered(chat, client, step=2, check_run=12, folder=tmp_path, files=["front.png"])
+    assert "Reply ok if it looks good" in client.sent[-1][1]
+
+    say(chat, "1", reply_id=message_id)
+
+    assert "Reply ok if it looks good" in client.sent[-1][1]
+    assert fake.calls == []
+
+
 def test_a_check_s_pictures_answer_it_too(tmp_path):
     bound = []
 
@@ -358,6 +394,18 @@ def test_the_hub_accepts_a_check_and_carries_on(plan_waiting_for_check):  # noqa
     wait_until(plan_done(folder, plan_id))
     checked, dependent, _ = plans.read_plan(folder, plan_id)["steps"]
     assert (checked["status"], checked["tries"], dependent["status"]) == ("done", [seen], "done")
+
+
+def test_the_hub_accepts_a_phone_picture_pick(plan_waiting_for_picture_check):  # noqa: F811
+    folder, plan_id = plan_waiting_for_picture_check
+    phone = main.phone_hub()
+    farm, = phone.projects()
+    seen = plans.read_plan(folder, plan_id)["steps"][0]["tries"][-1]
+
+    assert phone.plan_check(farm, plan_id, 1, "choose", seen, "out/turnip.png") is None
+    wait_until(plan_done(folder, plan_id))
+    checked = plans.read_plan(folder, plan_id)["steps"][0]
+    assert (checked["status"], checked["picked"]) == ("done", "out/turnip.png")
 
 
 def test_the_hub_reruns_a_qwen_check_and_refuses_the_old_try(plan_waiting_for_check, settings):  # noqa: F811
