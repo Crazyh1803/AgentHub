@@ -408,9 +408,11 @@ Reply with only a JSON list of steps, no other text. Each step is an object:
   "task_type": for "agent" steps: code, review, docs or other
   "needs":     only when no worker listed can do the step: leave "worker" out
                and name what it needs, one of the capabilities listed
+  "check":     true to stop after this step so the owner can look at what it
+               made and approve it or ask for changes; leave it out otherwise
 Example:
 [{"title": "Crop sprites", "worker": "comfyui", "input": "prompt=five pixel-art crops, white background\ncount=5\nout=assets/sprites",
-  "reason": "images are free in ComfyUI", "after": []},
+  "reason": "images are free in ComfyUI", "after": [], "check": true},
  {"title": "Inventory code", "worker": "agent", "input": "Add an inventory that holds the crops", "reason": "game logic needs an agent",
   "after": [1], "task_type": "code"}]"""
 
@@ -451,7 +453,8 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
     if "model3d" in workers and "mesh_finish" in workers:
         lines += ["", "## Recipe: a 3D model with no agent",
                   "1. comfyui: a concept image of ONE object on a plain white background,",
-                  "   three-quarter view; set name=<model> and out=assets/concepts.",
+                  "   three-quarter view; set name=<model> and out=assets/concepts. \"check\": true:",
+                  "   the owner approves the look before the 3D steps.",
                   "2. model3d: image=assets/concepts/<model>.png (after step 1).",
                   "3. mesh_finish: file=assets/models/raw/<model>.glb (after step 2).",
                   "Then sprites: file=assets/models/<model>.glb for a 2D game. For quick filler",
@@ -472,10 +475,18 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
                   "   tools/local_avatar/dan_script.py: name (use <date>-<slug>: voice takes are kept",
                   "   by name, so it must be unique), then lines with id, text and pause",
                   "   (optional label, deadpan, brow, image for a cut-away, music). Short lines.",
+                  "   \"check\": true: the owner approves the script before the voice is made.",
                   "2. dan_voice: script=posts/<date>-<slug>/script.yaml (after step 1).",
                   "3. dan_video: script=posts/<date>-<slug>/script.yaml (after step 2).",
                   "4. ollama: one caption per platform, file=posts/<date>-<slug>/<platform>-caption.txt.",
                   "Nothing is scheduled or posted in the plan: the owner approves the files first."]
+    lines += ["", "## Stops for the owner's check",
+              "Set \"check\": true on a step whose result later steps build on and that the owner",
+              "should see first: a first draft, a concept image, a script, a look or a layout,",
+              "before slow or costly steps use it (animation, 3D, video, agent work built on it).",
+              "The plan stops after it until the owner approves it or asks for changes; steps",
+              "that don't need it keep going. Mark only those few steps (usually 1 to 3), not",
+              "routine ones the owner doesn't need to see."]
     lines += ["", "## What no agent can do",
               "Agents and ollama write text and code only. They can't make images, speech, music,",
               "sound or video themselves, and must not fake it (no placeholder files)."]

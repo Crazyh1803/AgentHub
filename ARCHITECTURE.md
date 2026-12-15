@@ -2129,6 +2129,14 @@ answer saved while the plan couldn't start, or a hub restart mid-plan), or
 a `checking` plan with no step left waiting for a check (starting it
 settles it). An answer starts the plan again only when Carry on would.
 
+*(CK4)* The planner suggests checks (Dan: the planner suggests, he can tick
+or untick any step before Approve). `PLAN_FORMAT` lists `"check"` and its
+example marks its first step; `planner_brief()` has "Stops for the owner's
+check": mark a step whose result later steps build on (a first draft, a
+concept image, a script, a look) before slow or costly steps use it,
+usually 1 to 3 per plan. The 3D recipe's concept image and the Digital Dan
+script are marked.
+
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 
 Browsers block `<script type="module">` and `fetch()` on a page opened by

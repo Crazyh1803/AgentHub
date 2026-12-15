@@ -54,6 +54,13 @@ def test_the_planner_brief_names_the_workers_rules_limit_and_format():
     assert "- src/main.py" in brief
     assert "## Project goal\nRelax" in brief
     assert '"worker"' in brief
+    assert "## Stops for the owner's check" in brief and '"check":     true' in brief
+
+
+def test_the_format_s_example_marks_its_first_step_for_a_check():
+    example = planner.PLAN_FORMAT.split("Example:\n", 1)[1]
+    first, second = check(json.loads(example, strict=False))[:2]     # its inputs hold raw newlines
+    assert (first.check, second.check) == (True, False)
 
 
 def test_parse_plan_finds_the_json_inside_a_sentence():
