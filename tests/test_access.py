@@ -106,3 +106,68 @@ def test_the_real_adapters_get_full_access():
     assert codex[codex.index("--sandbox") + 1] == "danger-full-access"
     assert "--sandbox" not in extend("gemini", Gemini.run_args, full)
     assert ClaudeCode.run_args[-1] == "acceptEdits"  # the adapter itself is untouched
+
+
+def _opencode_rules(args):
+    import json
+    assert args.count("--hub-permissions") == 1
+    return json.loads(args[args.index("--hub-permissions") + 1])
+
+
+def test_opencode_gets_folder_and_command_rules(tmp_path):
+    args = extend("opencode", ["run"], Access((tmp_path, tmp_path / "missing"), ("python", "C:/x/ffmpeg.exe")))
+    assert args[0] == "run"
+    assert _opencode_rules(args) == [
+        {"action": "external_directory", "resource": f"{tmp_path.as_posix()}/*", "effect": "allow"},
+        {"action": "shell", "resource": "python *", "effect": "allow"},
+        {"action": "shell", "resource": "C:/x/ffmpeg.exe *", "effect": "allow"},
+    ]
+
+
+def test_opencode_with_nothing_granted_keeps_args():
+    assert extend("opencode", ["run", "--auto"], Access()) == ["run", "--auto"]
+
+
+def test_opencode_full_access_undoes_the_deny_rules_but_git_push():
+    rules = _opencode_rules(extend("opencode", ["run"], Access(full=True)))
+    allowed = {(r["action"], r["resource"]) for r in rules if r["effect"] == "allow"}
+    assert {("external_directory", "*"), ("webfetch", "*"), ("websearch", "*"), ("shell", "*")} <= allowed
+    assert rules[-1] == {"action": "shell", "resource": "git push *", "effect": "deny"}
+
+
+def test_opencode_rules_reach_the_cli_as_config_not_as_a_flag(monkeypatch, tmp_path):
+    import json
+    from app.adapters import base, opencode
+
+    seen = {}
+
+    def fake_run(name, executable, args, workdir, timeout_s, stdin=None, *, env=None):
+        seen.update(args=args, env=env)
+        return base.make_result(name, base.datetime.now(base.timezone.utc), 1, "", "")
+
+    monkeypatch.setattr(base, "run_command", fake_run)
+    adapter = opencode.OpenCode()
+    adapter.model = "ollama/x"
+    adapter.run_args = extend("opencode", adapter.run_args, Access((tmp_path,), ("python",)))
+    adapter.run("brief", tmp_path)
+
+    assert "--hub-permissions" not in seen["args"]
+    assert seen["args"][-2:] == ["--model", "ollama/x"]
+    assert json.loads(seen["env"]["OPENCODE_CONFIG_CONTENT"]) == {"permissions": [
+        {"action": "external_directory", "resource": f"{tmp_path.as_posix()}/*", "effect": "allow"},
+        {"action": "shell", "resource": "python *", "effect": "allow"},
+    ]}
+
+
+def test_opencode_without_rules_sends_no_config_content(monkeypatch, tmp_path):
+    from app.adapters import base, opencode
+
+    seen = {}
+
+    def fake_run(name, executable, args, workdir, timeout_s, stdin=None, *, env=None):
+        seen.update(env=env)
+        return base.make_result(name, base.datetime.now(base.timezone.utc), 1, "", "")
+
+    monkeypatch.setattr(base, "run_command", fake_run)
+    opencode.OpenCode().run("brief", tmp_path)
+    assert "OPENCODE_CONFIG_CONTENT" not in seen["env"]

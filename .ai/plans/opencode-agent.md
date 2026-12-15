@@ -124,9 +124,14 @@ imports it.
       no `usage`). `config/opencode/opencode.jsonc` with the Ollama provider
       and deny rules. Install note: `npm install -g @opencode/cli`.
 - [x] OC2. Added the OpenCode adapter with hub config, model health checks, JSON event parsing, Ollama locking and tests.
-- [ ] OC3. Permissions: `access.extend` / `full_access` branch for
-      `opencode`, building the rule set from `access.yaml`. Tests for the
-      rules produced with and without folders, commands and full access.
+- [x] OC3. Permissions (2026-12-15). `access.extend("opencode", ...)` adds
+      the project's rules as one `--hub-permissions <json>` pair; the
+      adapter takes it out and passes `OPENCODE_CONFIG_CONTENT`. Checked
+      with the real CLI: that content loads after `OPENCODE_CONFIG` and its
+      rules are added after the file's (not replacing them), so a granted
+      folder and `python` worked while another outside file stayed denied.
+      Full access: allow-all for the denied actions, then `git push` denied.
+      main.py unchanged. Tests in `tests/test_access.py`.
 - [ ] OC4. Run page: show the tool calls (tool, path or command, status)
       from the event stream as the run log, so a failed local run is easy to
       read. Smallest version: keep a short tool-call list in `stderr` notes.

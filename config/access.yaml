@@ -2,12 +2,13 @@
 # A headless agent can't ask for permission, so it is refused anything
 # outside its project folder and any command it would ask about. List here
 # what a project's runs may use. Read at each run; no restart needed.
-#   folders:  outside the project; Claude Code and Codex may read and edit them
-#   commands: Claude Code may run them without asking (a command and anything
-#             after it, e.g. "ffmpeg" allows "ffmpeg -i ..."). Codex and agy
-#             already run commands without asking.
+#   folders:  outside the project; Claude Code, Codex and OpenCode may read and edit them
+#   commands: Claude Code and OpenCode may run them without asking (a command
+#             and anything after it, e.g. "ffmpeg" allows "ffmpeg -i ...").
+#             Codex and agy already run commands without asking.
 #   full_access: true lifts every limit instead: Claude Code skips all
-#             permission checks, Codex and agy run without their sandbox. The
+#             permission checks, Codex and agy run without their sandbox,
+#             OpenCode drops the hub's deny rules except git push. The
 #             run can do anything you can on this laptop (any program,
 #             installs, .git). Only for projects you trust the runs of.
 #             Needs project_folder: the project's own folder, so a different

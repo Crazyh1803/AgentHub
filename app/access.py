@@ -7,16 +7,22 @@ python or ffmpeg. This module turns a project's entry into flags for one run:
   claude_code  --add-dir <folder> ... and the commands as Bash(<cmd>:*) rules
                in --allowedTools (merged with any --allowedTools already there)
   codex        --add-dir <folder> ... (it already runs commands without asking)
+  opencode     OpenCode permission rules after the hub's deny rules
+               (config/opencode/opencode.jsonc): external_directory allow
+               <folder>/*, shell allow "<cmd> *"; carried as one
+               --hub-permissions <json> pair the adapter turns into config
 Other agents get nothing: agy already allows commands, Ollama runs none.
 
 `full_access: true` lifts the limits instead (Dan, 2026-12-13): Claude Code
 runs with --permission-mode bypassPermissions, Codex with --sandbox
-danger-full-access, agy without --sandbox. The run can then do anything Dan
-can on this laptop (run any program, install tools, write .git).
+danger-full-access, agy without --sandbox, OpenCode with every hub deny rule
+undone except `git push`. The run can then do anything Dan can on this
+laptop (run any program, install tools, write .git).
 Missing folders are skipped. Deleting this module and its two calls in
 main.py leaves runs as they were.
 """
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -69,7 +75,32 @@ def extend(agent: str, args: list[str], access: Access) -> list[str]:
         return merge_allowed_tools([*args, *added], rules)
     if agent == "codex":
         return [*args, *[part for folder in folders for part in ("--add-dir", folder)]]
+    if agent == "opencode":
+        rules = opencode_rules(folders, access.commands, access.full)
+        return [*args, OPENCODE_RULES_FLAG, json.dumps(rules)] if rules else args
     return args
+
+
+# The same marker as RULES_FLAG in app/adapters/opencode.py, which takes it
+# out of the command line again. Kept as a string so neither module imports
+# the other.
+OPENCODE_RULES_FLAG = "--hub-permissions"
+
+
+def opencode_rules(folders: list[str], commands: tuple[str, ...], full: bool) -> list[dict]:
+    """OpenCode permission rules granting the folders and commands. They load
+    after the hub's deny rules, and the last matching rule wins. Full access
+    allows everything the deny rules block, then denies `git push` again."""
+    rules = [_rule("external_directory", f"{folder.rstrip('/')}/*") for folder in folders]
+    rules += [_rule("shell", f"{command} *") for command in commands]
+    if full:
+        rules += [_rule(action, "*") for action in ("external_directory", "webfetch", "websearch", "shell")]
+        rules.append({"action": "shell", "resource": "git push *", "effect": "deny"})
+    return rules
+
+
+def _rule(action: str, resource: str) -> dict:
+    return {"action": action, "resource": resource, "effect": "allow"}
 
 
 def full_access(agent: str, args: list[str]) -> list[str]:
