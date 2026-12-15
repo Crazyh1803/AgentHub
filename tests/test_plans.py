@@ -4,12 +4,13 @@ import json
 import re
 from contextlib import closing
 from datetime import datetime, timezone
+from html import unescape
 
 import pytest
 import yaml
 from conftest import FakeAgent, FakeTool, link
 
-from app import events, limits, main, planner, plans
+from app import events, limits, main, outputs, planner, plans
 from app.phone import notify
 from app.adapters.base import RunResult
 from app.db import connect
@@ -444,6 +445,166 @@ def test_ok_route_refuses_an_older_try(hub, plan_waiting_for_check):
     page = hub.post(f"{url}/ok", data={"seen": seen}).text
     assert "That step ran again meanwhile. Look at its latest try." in page
     assert plans.read_plan(folder, plan_id, 1) == before
+
+
+class PictureTool(FakeTool):
+    script = """\
+import sys
+from pathlib import Path
+
+prompt = sys.argv[1]
+out = Path("out")
+out.mkdir(exist_ok=True)
+(out / "carrot.png").write_text(prompt)
+if prompt != "prompt=single":
+    (out / "turnip.png").write_text(prompt)
+(out / "params.txt").write_text(prompt)
+"""
+
+
+@pytest.fixture
+def plan_waiting_for_picture_check(hub, monkeypatch, settings):
+    monkeypatch.setitem(main.tools, "faketool", PictureTool())
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops", "check": True},
+        {"title": "Add the sprite to inventory", "worker": "agent", "task_type": "code", "after": [1]},
+    ]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    return next(settings.projects_root.glob("*")), plan_id
+
+
+def test_choose_route_saves_the_pick_and_passes_it_to_the_agent(hub, plan_waiting_for_picture_check):
+    folder, plan_id = plan_waiting_for_picture_check
+    before = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert before["status"] == "checking"
+    seen = before["tries"][-1]
+    picked = "out/turnip.png"
+
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/choose", data={"seen": seen, "picked": picked})
+
+    plan = plans.read_plan(folder, plan_id, 1)
+    checked, agent = plan["steps"][:2]
+    assert checked["status"] == agent["status"] == "done"
+    assert checked["picked"] == picked
+    assert checked["note"] == f"checked: picked turnip.png (run #{seen})"
+    brief = (folder / "runs" / f"{agent['run_id']}-brief.md").read_text(encoding="utf-8")
+    assert f"- step 1 (Crop sprites): {picked}" in brief
+    assert "Use the one he picked, not the others" in brief
+    done_outputs = hub.get(f"/runs/{seen}/outputs?plan={plan_id}&step=1").text
+    assert "out/carrot.png" in done_outputs and picked in done_outputs
+    assert "Use this one" not in done_outputs
+
+    plans.recheck(plan, plans.raw_steps(plan), check)
+    assert plan["steps"][0]["picked"] == picked
+    assert plan["steps"][0]["note"] == checked["note"]
+
+
+@pytest.mark.parametrize("picked", ["out/unrelated.png", "out/params.txt"])
+def test_choose_route_only_accepts_a_picture_the_try_made(hub, plan_waiting_for_picture_check, picked):
+    folder, plan_id = plan_waiting_for_picture_check
+    (folder / "out" / "unrelated.png").touch()
+    before = plans.read_plan(folder, plan_id, 1)
+    assert before["steps"][0]["status"] == "checking"
+    seen = before["steps"][0]["tries"][-1]
+    page = hub.post(f"/projects/1/plans/{plan_id}/steps/1/choose",
+                    data={"seen": seen, "picked": picked}).text
+
+    assert "That picture isn't one this step made." in unescape(page)
+    assert plans.read_plan(folder, plan_id, 1) == before
+
+
+def test_new_picture_try_drops_the_pick_and_refuses_a_stale_choose(hub, plan_waiting_for_picture_check):
+    folder, plan_id = plan_waiting_for_picture_check
+    url = f"/projects/1/plans/{plan_id}/steps/1"
+    plan = plans.read_plan(folder, plan_id, 1)
+    step = plan["steps"][0]
+    first = step["tries"][-1]
+    step["picked"] = "out/turnip.png"
+    plans.write_plan(folder, plan_id, plan)
+
+    hub.post(f"{url}/change", data={"seen": first, "input": "prompt=more crops"})
+
+    before = plans.read_plan(folder, plan_id, 1)
+    checked = before["steps"][0]
+    latest = checked["run_id"]
+    assert checked["status"] == "checking" and latest != first
+    assert checked["tries"] == [first, latest]
+    assert "picked" not in checked
+    page = hub.post(f"{url}/choose", data={"seen": first, "picked": "out/turnip.png"}).text
+    assert "That step ran again meanwhile. Look at its latest try." in page
+    assert plans.read_plan(folder, plan_id, 1) == before
+
+
+def test_looks_good_clears_an_old_pick(tmp_path):
+    plans.write_plan(tmp_path, 7, {"status": "checking", "steps": [
+        {"number": 1, "status": "checking", "tries": [11, 12], "picked": "out/turnip.png"},
+    ]})
+
+    error, saved = plans.answer_check(tmp_path, 7, 1, 1, 12)
+
+    assert error is None
+    step = saved["steps"][0]
+    assert step["status"] == "done" and "picked" not in step
+    assert step["note"] == "checked: looks good (run #12)"
+    assert plans.read_plan(tmp_path, 7) == saved
+
+
+def test_picture_choices_are_only_shown_for_the_latest_check_with_multiple_pictures(
+    hub, plan_waiting_for_picture_check,
+):
+    folder, plan_id = plan_waiting_for_picture_check
+    url = f"/projects/1/plans/{plan_id}/steps/1"
+    query = f"?plan={plan_id}&step=1"
+    first = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
+    page = hub.get(f"/runs/{first}/outputs{query}").text
+    assert page.count("Use this one") == 2
+    assert page.count(f'hx-post="{link(1)}/plans/{plan_id}/steps/1/choose"') == 2
+    forms = [json.loads(value) for value in re.findall(r"hx-vals='([^']+)'", page)]
+    assert forms == [
+        {"seen": str(first), "picked": "out/carrot.png"},
+        {"seen": str(first), "picked": "out/turnip.png"},
+    ]
+
+    hub.post(f"{url}/change", data={"seen": first, "input": "prompt=single"})
+
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert step["status"] == "checking" and step["run_id"] != first
+    older = hub.get(f"/runs/{first}/outputs{query}").text
+    assert "out/carrot.png" in older and "out/turnip.png" in older
+    assert "Use this one" not in older
+    latest = hub.get(f"/runs/{step['run_id']}/outputs{query}").text
+    assert "out/carrot.png" in latest and "out/turnip.png" not in latest
+    assert "Use this one" not in latest
+
+
+def test_choices_include_images_and_models_with_previews(tmp_path):
+    for name in ("notes.txt", "carrot.png", "turnip.glb", "turnip.png", "farm.glb"):
+        (tmp_path / name).touch()
+    changed = ["notes.txt", "turnip.glb", "turnip.png", "carrot.png", "farm.glb", "missing.png"]
+
+    assert [(item.path, item.picture) for item in outputs.choices(tmp_path, changed)] == [
+        ("carrot.png", "carrot.png"),
+        ("turnip.glb", "turnip.png"),
+    ]
+
+
+def test_picks_for_includes_only_direct_and_indirect_dependencies():
+    plan = {"steps": [
+        {"number": 1, "title": "Concept", "picked": "out/concept.png"},
+        {"number": 2, "title": "Unused crop", "picked": "out/carrot.png"},
+        {"number": 3, "title": "Sprite", "after": [1], "picked": "out/turnip.png"},
+        {"number": 4, "title": "Labels", "after": [1]},
+        {"number": 5, "title": "Inventory", "after": [3, 4]},
+    ]}
+
+    brief = main.picks_for(plan["steps"][4], plan)
+
+    assert [line for line in brief.splitlines() if line.startswith("- step ")] == [
+        "- step 1 (Concept): out/concept.png",
+        "- step 3 (Sprite): out/turnip.png",
+    ]
+    assert main.picks_for(plan["steps"][0], plan) == ""
 
 
 def test_change_route_sends_qwen_the_notes_and_previous_answer(hub, plan_waiting_for_check, settings):
