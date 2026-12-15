@@ -78,10 +78,11 @@ class Adapter:
         or logged out."""
         return check_command(self.executable, self.check_args, self.check_timeout_s)
 
-    def run(self, brief: str, workdir: Path) -> RunResult:
+    def run(self, brief: str, workdir: Path, *, env: dict[str, str] | None = None) -> RunResult:
         """Send the brief headless on stdin, wait, return output + exit code."""
         return run_command(
-            self.name, self.executable, self.command_args(), workdir, self.run_timeout_s, stdin=brief
+            self.name, self.executable, self.command_args(), workdir, self.run_timeout_s,
+            stdin=brief, env=env,
         )
 
     def _result(self, started: datetime, exit_code: int, stdout: str, stderr: str) -> RunResult:
