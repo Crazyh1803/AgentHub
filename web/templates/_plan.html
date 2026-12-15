@@ -179,7 +179,7 @@
       <tr class="plan-detail" id="plan-detail-out-{{ n }}" hidden>
         <td></td>
         <td colspan="6">
-          <div hx-get="/runs/{{ step.run_id }}/outputs" hx-trigger="show-output once" class="output-loader" hx-swap="outerHTML"><p class="muted">Loading what step {{ n }} made…</p></div>
+          <div hx-get="/runs/{{ step.run_id }}/outputs" hx-trigger="show-output once" class="output-loader" hx-target="this" hx-swap="outerHTML"><p class="muted">Loading what step {{ n }} made…</p></div>
         </td>
       </tr>
       {% endif %}
