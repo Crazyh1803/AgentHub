@@ -50,7 +50,21 @@
     });
   });
 
+  // CK3: what Dan is typing in a check box survives the 2-second refresh
+  // (kept per step and try; a new try starts empty).
+  const typed = new Map();
+  document.addEventListener("input", function (event) {
+    const key = event.target.dataset && event.target.dataset.keep;
+    if (key) typed.set(key, event.target.value);
+  });
+  function restoreTyped() {
+    document.querySelectorAll("textarea[data-keep]").forEach(function (box) {
+      if (typed.has(box.dataset.keep)) box.value = typed.get(box.dataset.keep);
+    });
+  }
+
   document.addEventListener("htmx:afterSwap", function () {
+    restoreTyped();
     autoShow();
     document.querySelectorAll(".row-toggle, .show-toggle").forEach(function (button) {
       if (open.has(button.dataset.row)) show(button, true);

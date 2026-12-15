@@ -282,11 +282,11 @@
           <div class="plan-fields" id="plan-change-{{ n }}">
             {% if step.worker in ("agent", "ollama") %}
             <label class="wide">Or say what to change <span class="muted">({{ "uses tokens: " if step.worker == "agent" }}it runs again with your notes, then waits for your check)</span>
-              <textarea name="check_change_{{ n }}" rows="3" placeholder="e.g. make the walk cycle slower and the hat red"></textarea>
+              <textarea name="check_change_{{ n }}" data-keep="{{ n }}-{{ seen }}" rows="3" placeholder="e.g. make the walk cycle slower and the hat red"></textarea>
             </label>
             {% else %}
             <label class="wide">Or change its input <span class="muted">({{ step.worker }} can't read notes: one name=value per line; it runs again, then waits for your check)</span>
-              <textarea name="check_input_{{ n }}" rows="4">{{ step.input }}</textarea>
+              <textarea name="check_input_{{ n }}" data-keep="{{ n }}-{{ seen }}" rows="4">{{ step.input }}</textarea>
             </label>
             {% endif %}
           </div>

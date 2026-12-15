@@ -637,6 +637,8 @@ def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_
             if not new_input or new_input == "\n".join((step["input"] or "").strip().splitlines()):
                 return "A tool can't read notes: change its input (prompt, seed...).", None
             step["status"], step["input"], step["redo_of"] = PENDING, new_input, seen_run
+            if step.get("uses"):        # G3b: a recheck rebuilds the input from given_input; Dan's wins
+                step["given_input"] = new_input
             step.pop("change", None)
             step["note"] = f"to run again with new input (after run #{seen_run})"
         write_plan(folder, plan_id, plan)

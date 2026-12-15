@@ -2121,7 +2121,11 @@ step), plus its earlier tries. A draft redo that couldn't start stays
 `pending` with its `redo_of`, `change` and `tries` through a recheck, and
 the message says to press its Run. Its
 **Show** opens by itself once per try (`data-autoshow`; `web/plan.js` keys
-open rows by step and run, so Hide stays hidden across refreshes). Stop
+open rows by step and run, so Hide stays hidden across refreshes; what
+Dan types in a check box is kept per step and try, `data-keep`, so the
+2-second refresh of a running plan doesn't wipe it). A tool redo of a step
+run by an installed option (G3b, `uses`) also sets `given_input`, so a
+recheck keeps Dan's input. Stop
 shows for a `checking` plan too. **Carry on** (`POST .../plans/<id>/carry-on`,
 `carry_on_plan()`) shows when `plans.can_carry_on()`: a `checking` or
 `attention` plan, not running, with a step `next_step()` would start (an

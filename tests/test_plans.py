@@ -664,6 +664,15 @@ def test_carry_on_runs_a_step_left_waiting_to_start(hub, plan_waiting_for_check)
     assert "Nothing in this plan can run now." in page
 
 
+def test_a_redo_of_a_step_run_by_an_installed_option_keeps_dan_s_input(tmp_path):
+    plans.write_plan(tmp_path, 7, {"status": "checking", "steps": [
+        {"number": 1, "status": "checking", "worker": "comfyui", "uses": "wan", "given_input": "prompt=a",
+         "input": "steps=20\nprompt=a", "tries": [12]}]})
+    error, plan = plans.answer_check(tmp_path, 7, 1, 1, 12, new_input="steps=20\nprompt=b")
+    assert error is None and plan["steps"][0]["given_input"] == "steps=20\nprompt=b"
+    assert plans.raw_steps(plan)[0]["input"] == "steps=20\nprompt=b"
+
+
 def test_a_tool_s_new_input_from_a_form_counts_without_its_crlf(tmp_path):
     plans.write_plan(tmp_path, 7, {"status": "checking", "steps": [
         {"number": 1, "status": "checking", "worker": "faketool", "input": "prompt=a\nseed=1", "tries": [12]}]})
