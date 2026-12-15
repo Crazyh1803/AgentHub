@@ -468,6 +468,10 @@ class RunResult:
   hub's permission config and disable project config, auto-updates and
   hosted free models. The adapter parses JSON events into reply text, token
   totals and retry or error messages. A successful run requires a stop event.
+  *(OC4, 2026-12-15)* The run's tool calls go into its log (stderr, shown as
+  "Errors and log"): one line each, tool, command or path (relative to the
+  project when inside it) and the error if one failed, at most 40, before
+  the retry/error notes so the log's end still says what went wrong.
 - The run log names the hub's own exit codes: 124 "timed out", 125 "hub
   error", 127 "CLI not found". Any other non-zero code is the agent's.
 - Health: every adapter's `available()` runs at startup and the result is

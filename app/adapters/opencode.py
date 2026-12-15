@@ -77,11 +77,12 @@ class OpenCode(Adapter):
             self.name, self.executable, args, workdir, self.run_timeout_s,
             stdin=brief, env=_environment(rules),
         )
-        return read_events(result)
+        return read_events(result, workdir)
 
 
-def read_events(result: RunResult) -> RunResult:
+def read_events(result: RunResult, workdir: Path | None = None) -> RunResult:
     replies: list[str] = []
+    calls: list[str] = []
     notes: list[str] = []
     stopped = failed = False
     tokens_in = tokens_out = None
@@ -106,6 +107,8 @@ def read_events(result: RunResult) -> RunResult:
                 cache_read = _count(cache.get("read")) if isinstance(cache, dict) else 0
                 tokens_in = (tokens_in or 0) + _count(tokens.get("input")) + cache_read
                 tokens_out = (tokens_out or 0) + _count(tokens.get("output")) + _count(tokens.get("reasoning"))
+        elif kind == "tool_use" and isinstance(part, dict):
+            calls.append(tool_line(part, workdir))
         elif kind in ("retry", "error"):
             failed |= kind == "error"
             error = event.get("error")
@@ -123,9 +126,65 @@ def read_events(result: RunResult) -> RunResult:
         notes.append("opencode finished without a final reply")
     if result.exit_code == 0 and (failed or not stopped):
         result.exit_code = 1
-    if notes:
-        result.stderr = "\n".join(filter(None, [result.stderr.rstrip(), *notes]))
+    if calls or notes:
+        # The tool calls before the notes: the end of the log (which Fix and
+        # retry quotes) keeps what went wrong.
+        result.stderr = "\n".join(filter(None, [result.stderr.rstrip(), tool_block(calls), *notes]))
     return result
+
+
+MAX_TOOL_LINES = 40
+
+
+def tool_block(calls: list[str]) -> str:
+    """The run's tool calls for its log, one per line; at most MAX_TOOL_LINES."""
+    if not calls:
+        return ""
+    lines = [f"Tool calls ({len(calls)}):", *(f"  {call}" for call in calls[:MAX_TOOL_LINES])]
+    if len(calls) > MAX_TOOL_LINES:
+        lines.append(f"  ... and {len(calls) - MAX_TOOL_LINES} more")
+    return "\n".join(lines)
+
+
+def tool_line(part: dict, workdir: Path | None = None) -> str:
+    """One tool call: the tool, what it worked on (paths inside workdir
+    relative to it), and why it failed, if it did."""
+    state = part.get("state") if isinstance(part.get("state"), dict) else {}
+    tool = part.get("tool") if isinstance(part.get("tool"), str) and part.get("tool") else "?"
+    target = _short(_relative(_target(state.get("input")), workdir))
+    line = f"{tool}: {target}" if target else tool
+    if state.get("status") == "error":
+        error = state.get("error")
+        line += f" -> {_short(error) if isinstance(error, str) and error.strip() else 'failed'}"
+    return line
+
+
+def _target(given) -> str:
+    """The command, path or pattern a tool was given; else its first text value."""
+    if not isinstance(given, dict):
+        return ""
+    for key in ("command", "pattern", "path", "filePath", "url", "query"):
+        if isinstance(given.get(key), str) and given[key].strip():
+            return given[key]
+    return next((value for value in given.values() if isinstance(value, str) and value.strip()), "")
+
+
+def _relative(text: str, workdir: Path | None) -> str:
+    """text as a path relative to workdir when it is inside it; else as is."""
+    if not workdir or not text:
+        return text
+    base_dir = workdir.as_posix().rstrip("/").lower()
+    path = text.replace("\\", "/")
+    if path.lower() == base_dir:
+        return "."
+    if path.lower().startswith(base_dir + "/"):
+        return path[len(base_dir) + 1:]
+    return text
+
+
+def _short(text: str, limit: int = 120) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit - 3] + "..."
 
 
 def _count(value) -> int:

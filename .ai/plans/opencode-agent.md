@@ -136,9 +136,11 @@ imports it.
       `git -C . push` and `git reset --hard` were denied). Full access:
       allow-all for the denied actions, then the two push denies.
       main.py unchanged. Tests in `tests/test_access.py`.
-- [ ] OC4. Run page: show the tool calls (tool, path or command, status)
-      from the event stream as the run log, so a failed local run is easy to
-      read. Smallest version: keep a short tool-call list in `stderr` notes.
+- [x] OC4. Run page (2026-12-15), the smallest version: a "Tool calls (N):"
+      block in the run's stderr ("Errors and log" on the run page), one line
+      per call, paths relative to the project, failures with their error,
+      capped at 40. No template change. Real run: 7 calls listed, the
+      failed read with its reason.
 - [ ] OC5. Trial in the hub: three small tasks on a throwaway project
       (one-file function + tests, two-file change, a bug fix from a failing
       test), each with `qwen3.5:9b-16k` and `qwen2.5-coder:14b-16k`. Record

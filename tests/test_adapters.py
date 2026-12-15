@@ -474,7 +474,8 @@ def test_opencode_runs_headless_with_the_hub_config_and_parses_events(monkeypatc
 
     assert result.exit_code == 0
     assert result.stdout == "I will run the tests.\n\nThe shell command was denied."
-    assert result.stderr == "CLI warning\nretry: llama-server process has terminated"
+    assert result.stderr == ("CLI warning\nTool calls (1):\n  shell -> Permission denied: shell\n"
+                             "retry: llama-server process has terminated")
     assert (result.tokens_in, result.tokens_out) == (18581, 258)
 
 
@@ -571,3 +572,59 @@ def test_codex_briefs_say_not_to_start_a_browser():
     assert rules.startswith(OUTPUT_RULES) and rules.endswith(NO_BROWSER_RULE)
     assert "browser" in rules.splitlines()[-1]
     assert adapters["claude_code"].output_rules is None      # the others keep the shared rules
+
+
+def test_opencode_lists_tool_calls_in_the_log():
+    from datetime import datetime, timezone
+    from app.adapters.opencode import read_events
+
+    raw = (
+        '{"type":"tool_use","part":{"tool":"read","state":{"status":"completed","input":{"path":"src/a.py"}}}}\n'
+        '{"type":"tool_use","part":{"tool":"shell","state":{"status":"completed",'
+        '"input":{"command":"python  run_tests.py\\n --fast"},"output":"ok"}}}\n'
+        '{"type":"tool_use","part":{"tool":"read","state":{"status":"error","input":{"path":"C:/x/y"},'
+        '"error":"Permission denied: external_directory"}}}\n'
+        '{"type":"tool_use","part":{"tool":"question","state":{"status":"error","input":{"questions":[]}}}}\n'
+        '{"type":"step_finish","part":{"reason":"stop"}}\n'
+    )
+    result = read_events(base.make_result("opencode", datetime.now(timezone.utc), 0, raw, ""))
+
+    assert result.exit_code == 0
+    assert result.stderr == (
+        "Tool calls (4):\n"
+        "  read: src/a.py\n"
+        "  shell: python run_tests.py --fast\n"
+        "  read: C:/x/y -> Permission denied: external_directory\n"
+        "  question -> failed"
+    )
+
+
+def test_opencode_tool_list_is_capped_and_notes_stay_last():
+    from datetime import datetime, timezone
+    from app.adapters import opencode
+
+    call = '{"type":"tool_use","part":{"tool":"glob","state":{"status":"completed","input":{"pattern":"%s"}}}}\n'
+    raw = "".join(call % ("x" * 200 if n == 0 else f"p{n}") for n in range(opencode.MAX_TOOL_LINES + 5))
+    result = opencode.read_events(base.make_result("opencode", datetime.now(timezone.utc), 0, raw, ""))
+
+    lines = result.stderr.splitlines()
+    assert lines[0] == f"Tool calls ({opencode.MAX_TOOL_LINES + 5}):"
+    assert lines[1] == "  glob: " + "x" * 117 + "..."
+    assert lines[-2] == "  ... and 5 more"
+    assert lines[-1] == "opencode finished without a final reply"
+
+
+def test_opencode_tool_paths_inside_the_project_are_relative():
+    from pathlib import Path
+    from app.adapters.opencode import tool_line
+
+    project = Path("C:/Work/Proj")
+
+    def line(tool, given, **state):
+        return tool_line({"tool": tool, "state": {"status": "completed", "input": given, **state}}, project)
+
+    assert line("read", {"path": "C:\\Work\\Proj\\src\\a.py"}) == "read: src/a.py"
+    assert line("read", {"path": "c:/work/proj"}) == "read: ."
+    assert line("glob", {"path": "C:\\Work\\Proj", "pattern": "**/*.py"}) == "glob: **/*.py"
+    assert line("read", {"path": "C:/Work/Project2/x.py"}) == "read: C:/Work/Project2/x.py"
+    assert line("shell", {"command": "python run.py"}) == "shell: python run.py"
