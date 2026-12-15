@@ -5,6 +5,8 @@ import json
 import time
 import urllib.error
 from contextlib import closing
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 
 import pytest
@@ -92,6 +94,47 @@ def test_plan_messages():
 
 
 @pytest.fixture
+def check_event(tmp_path):
+    return {"project_id": 2, "project_uid": UID, "project_name": "Sketchbook", "plan_id": 9,
+            "step": 2, "title": "Crop sprites", "worker": "faketool", "run_id": 12,
+            "files": ["front.png", "back.webp"], "folder": tmp_path}
+
+
+def test_check_message_lists_the_step_and_its_files(check_event):
+    kind, text = notify.check_message(check_event, BASE)
+    assert kind == "approval_waiting"
+    assert text.splitlines() == [
+        "Plan 9, step 2 waits for your check: Crop sprites",
+        "Project: Sketchbook",
+        "Made (run 12): front.png, back.webp",
+        f"{BASE}/projects/{UID}/plans/9",
+    ]
+
+
+@pytest.mark.parametrize("name", ["front.png", "side.jpg", "back.webp", "figure.glb"])
+def test_check_photos_include_images_and_model_previews(tmp_path, name):
+    (tmp_path / name).touch()
+    photo = (tmp_path / name).with_suffix(".png") if name == "figure.glb" else tmp_path / name
+    photo.touch()
+    assert notify.photos("step_checking", {"folder": tmp_path, "files": [name]}) == [photo]
+
+
+def test_check_photos_skip_unsendable_files_and_stop_at_three(tmp_path):
+    folder = tmp_path / "project"
+    folder.mkdir()
+    (tmp_path / "outside.png").touch()
+    (folder / "drawing.svg").touch()
+    names = ["first.png", "second.jpg", "third.webp", "fourth.png"]
+    for name in names:
+        (folder / name).touch()
+    rejected = ["missing.png", "drawing.svg", "../outside.png"]
+    assert notify.photos("step_checking", {"folder": folder, "files": rejected}) == []
+    assert notify.photos("step_checking", {"folder": folder, "files": rejected + names}) == [
+        folder / name for name in names[:3]
+    ]
+
+
+@pytest.fixture
 def conn(settings, git_identity):
     settings.projects_root.mkdir()
     with closing(connect(settings.db_path)) as conn:
@@ -121,6 +164,40 @@ def test_notifier_without_chat_id_sends_nothing():
     notifier("run_finished", {"run": run_row(), "folder": None})
     notifier.send_waiting()
     assert client.sent == []
+
+
+@pytest.mark.parametrize("message_fails", [False, True])
+def test_notifier_only_sends_check_photos_after_the_message(check_event, capsys, message_fails):
+    calls = []
+
+    class CheckClient(FakeClient):
+        def send(self, chat_id, text, buttons=None):
+            calls.append(("message", chat_id))
+            assert buttons == [[("Looks good", "o:tok")]]
+            if message_fails:
+                raise TelegramError("message refused", 403)
+            return 7
+
+        def send_photo(self, chat_id, path):
+            calls.append((path.name, chat_id))
+            if path.name == "front.png":
+                raise TelegramError("photo refused")
+
+    for name in check_event["files"]:
+        (check_event["folder"] / name).touch()
+    notifier = notify.Notifier(
+        CheckClient(), 42, notify.KINDS, lambda: BASE, retry_s=0,
+        offer=lambda spec: ("", [[("Looks good", "o:tok")]], "tok"),
+        bind=lambda *args: calls.append(("bind", *args)),
+        release=lambda token: calls.append(("release", token)),
+    )
+    notifier("step_checking", check_event)
+    notifier.send_waiting()
+    if message_fails:
+        assert calls == [("message", 42), ("release", "tok")]
+    else:
+        assert calls == [("message", 42), ("bind", 7, "tok"), ("front.png", 42), ("back.webp", 42)]
+        assert "a picture wasn't sent (photo refused)" in capsys.readouterr().err
 
 
 def test_a_finished_run_reaches_the_phone(conn, settings, folder):
@@ -284,6 +361,41 @@ def test_client_posts_json():
     assert Telegram(TOKEN, opener=opener).updates(5, wait_s=30) == []
     assert seen["url"].endswith("/getUpdates") and seen["body"]["offset"] == 5
     assert seen["body"]["timeout"] == 30 and seen["timeout"] == 40
+
+
+def test_send_photo_posts_multipart(tmp_path):
+    photo = tmp_path / "sprite.png"
+    contents = b"\x89PNG\x00\xff"
+    photo.write_bytes(contents)
+    requests = []
+
+    def opener(request, timeout):
+        requests.append(request)
+        return io.BytesIO(b'{"ok":true}')
+
+    Telegram(TOKEN, opener=opener).send_photo(42, photo)
+    request, = requests
+    assert request.get_method() == "POST" and request.full_url.endswith("/sendPhoto")
+    header = f"Content-Type: {request.get_header('Content-type')}\r\n\r\n".encode()
+    body = BytesParser(policy=policy.default).parsebytes(header + request.data)
+    assert body.get_content_type() == "multipart/form-data"
+    parts = {part.get_param("name", header="content-disposition"): part for part in body.iter_parts()}
+    assert parts["chat_id"].get_payload(decode=True) == b"42"
+    assert parts["photo"].get_filename() == photo.name
+    assert parts["photo"].get_payload(decode=True) == contents
+
+
+def test_send_photo_redacts_the_token_from_an_http_error(tmp_path):
+    photo = tmp_path / "sprite.png"
+    photo.touch()
+
+    def opener(request, timeout):
+        body = json.dumps({"ok": False, "description": f"Refused {TOKEN}"}).encode()
+        raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(body))
+
+    with pytest.raises(TelegramError) as caught:
+        Telegram(TOKEN, opener=opener).send_photo(42, photo)
+    assert str(caught.value) == "sendPhoto: HTTP 400 Refused <token>"
 
 
 def test_a_truncated_response_is_a_telegram_error_and_the_next_call_works():

@@ -1,17 +1,20 @@
 """PA6: Approve / Retry / Skip on plan messages, by button or typed answer."""
 
 import time
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 from conftest import FakeTool
-from test_plans import BrokenTool, hub, make_plan  # noqa: F401 (hub is a fixture)
+from test_plans import BrokenTool, hub, make_plan, plan_waiting_for_check  # noqa: F401 (fixtures)
 
 from app import events, main, plans
+from app.db import connect
 from app.phone import notify
 from app.phone.chat import Chat
 from app.phone.commands import Hub, Project
 from app.phone.telegram import keyboard
+from app.runs import get_run
 
 BASE = "https://omen.example.ts.net"
 DAN = 42
@@ -46,6 +49,7 @@ class PlanHub:
             plan_fingerprint=lambda p, plan_id: self.print,
             approve_plan=lambda p, plan_id, fp: self.calls.append(("approve", plan_id, fp)) and None,
             plan_step=lambda p, plan_id, n, action, fp: self.calls.append((action, plan_id, n, fp)) and None,
+            plan_check=lambda *args: self.calls.append(args),
         )
 
 
@@ -55,10 +59,15 @@ def talk():
     return client, fake, Chat(client, DAN, fake.hub, lambda: BASE)
 
 
-def offered(chat, client, step=None):
+def offered(chat, client, step=None, check_run=None):
     """The notifier's part: offer, send with the buttons, bind. The message id."""
     spec = {"project_id": 1, "project_uid": "uid-1", "plan_id": 7, "status": "attention" if step else "draft",
             "fingerprint": "abc", "step": step, "step_title": "Crop sprites" if step else ""}
+    if check_run is not None:
+        spec = notify.plan_offer("step_checking", {
+            "project_id": 1, "project_uid": FARM.uid, "plan_id": 7, "step": step,
+            "title": "Crop sprites", "run_id": check_run, "worker": "faketool", "folder": FARM.path,
+        })
     hint, buttons, token = chat.offer(spec)
     message_id = client.send(DAN, "Plan message" + hint, buttons)
     chat.bind(message_id, token)
@@ -78,6 +87,45 @@ def say(chat, text, reply_id=None):
     if reply_id:
         msg["reply_to_message"] = {"text": "Plan message", "from": {"is_bot": True}, "message_id": reply_id}
     chat.on_message(msg)
+
+
+def test_check_offer_has_buttons_and_tool_hint(talk):
+    client, fake, chat = talk
+    message_id = offered(chat, client, step=2, check_run=12)
+    _, text, buttons = client.sent[-1]
+    assert [label for label, _ in buttons[0]] == ["Looks good", "Leave it"]
+    assert "name=value" in text
+    button = buttons[0][0][1]
+    press(chat, button, message_id)
+    press(chat, button, message_id)
+    assert fake.calls == [(FARM, 7, 2, "ok", 12, "")]
+    assert client.answers[-1] == "Already done, left or expired."
+
+
+@pytest.mark.parametrize("word", ["ok", "looks good"])
+def test_typed_check_approval_is_single_use(talk, word):
+    client, fake, chat = talk
+    message_id = offered(chat, client, step=2, check_run=12)
+    say(chat, word)
+    say(chat, word, reply_id=message_id)
+    assert fake.calls == [(FARM, 7, 2, "ok", 12, "")]
+
+
+def test_change_with_two_open_checks_needs_a_reply(talk):
+    client, fake, chat = talk
+    offered(chat, client, step=2, check_run=12)
+    second = offered(chat, client, step=3, check_run=13)
+    say(chat, "change: make it red")
+    assert fake.calls == [] and "Reply to its message" in client.sent[-1][1]
+    say(chat, "change: make it red", reply_id=second)
+    say(chat, "change: make it red", reply_id=second)
+    assert fake.calls == [(FARM, 7, 3, "change", 13, "make it red")]
+
+
+def test_change_without_an_open_check_falls_through_to_commands(talk):
+    client, fake, chat = talk
+    say(chat, "change: make it red")
+    assert fake.calls == [] and client.sent[-1][1] == "Send /help to see what I can do."
 
 
 def test_a_draft_offers_approve_leave_and_open(talk):
@@ -220,6 +268,37 @@ def plan_done(folder, plan_id):
     """Done, and its thread has let go of the project (nothing leaks into
     the next test)."""
     return lambda: plans.read_plan(folder, plan_id)["status"] == "done" and not plans.is_active(1)
+
+
+def test_the_hub_accepts_a_check_and_carries_on(plan_waiting_for_check):  # noqa: F811
+    folder, plan_id = plan_waiting_for_check
+    phone = main.phone_hub()
+    farm, = phone.projects()
+    seen = plans.read_plan(folder, plan_id)["steps"][0]["run_id"]
+    assert phone.plan_check(farm, plan_id, 1, "ok", seen, "") is None
+    wait_until(plan_done(folder, plan_id))
+    checked, dependent, _ = plans.read_plan(folder, plan_id)["steps"]
+    assert (checked["status"], checked["tries"], dependent["status"]) == ("done", [seen], "done")
+
+
+def test_the_hub_reruns_a_qwen_check_and_refuses_the_old_try(plan_waiting_for_check, settings):  # noqa: F811
+    folder, plan_id = plan_waiting_for_check
+    phone = main.phone_hub()
+    farm, = phone.projects()
+    seen = plans.read_plan(folder, plan_id)["steps"][0]["run_id"]
+    notes = "Add barley"
+    assert phone.plan_check(farm, plan_id, 1, "change", seen, notes) is None
+    wait_until(lambda: not plans.is_active(farm.id))
+    before = plans.read_plan(folder, plan_id)
+    step = before["steps"][0]
+    redo = step["run_id"]
+    assert step["status"] == "checking" and redo != seen and step["tries"] == [seen, redo]
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, redo)
+    assert run["agent"] == "ollama" and run["follows_run_id"] == seen
+    assert notes in (folder / run["brief_path"]).read_text(encoding="utf-8")
+    assert "ran again meanwhile" in phone.plan_check(farm, plan_id, 1, "ok", seen, "")
+    assert plans.read_plan(folder, plan_id) == before
 
 
 def test_the_hub_approves_a_draft_like_the_plan_page(hub, settings):     # noqa: F811
