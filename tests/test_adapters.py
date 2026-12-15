@@ -614,6 +614,7 @@ def test_opencode_tool_list_is_capped_and_notes_stay_last():
     assert lines[-1] == "opencode finished without a final reply"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows paths: drive letters, case-blind")
 def test_opencode_tool_paths_inside_the_project_are_relative():
     from pathlib import Path
     from app.adapters.opencode import tool_line
@@ -661,6 +662,7 @@ def test_opencode_quota_message_stays_at_the_end_of_the_log():
     assert limits.hit_limit(result.exit_code, result.stderr) == limits.hit_limit(1, quota)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows paths: drive letters, case-blind")
 def test_opencode_relative_paths_resolve_dot_dot_first():
     from pathlib import Path
     from app.adapters.opencode import tool_line
