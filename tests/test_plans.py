@@ -108,6 +108,86 @@ def test_next_step_waits_for_finished_steps_and_settle_sums_up():
     assert plans.next_step(plan)["number"] == 2
 
 
+@pytest.mark.parametrize(("statuses", "expected"), [
+    (("checking", "done"), "checking"),
+    (("checking", "failed"), "attention"),
+    (("done", "done"), "done"),
+])
+def test_settle_counts_steps_waiting_for_a_check(statuses, expected):
+    plan = {"status": "running", "steps": [{"status": status} for status in statuses]}
+    plans.settle(plan)
+    assert plan["status"] == expected
+
+
+@pytest.mark.parametrize(("status", "step_status", "seen_run", "message"), [
+    ("checking", "checking", 11, "ran again"),
+    ("checking", "done", 12, "isn't waiting"),
+    ("stopped", "checking", 12, "isn't waiting"),
+])
+def test_answer_check_refuses_an_answer_that_no_longer_applies(tmp_path, status, step_status, seen_run, message):
+    plan = {"status": status, "steps": [{"number": 1, "status": step_status, "tries": [11, 12]}]}
+    plans.write_plan(tmp_path, 7, plan)
+
+    error, saved = plans.answer_check(tmp_path, 7, 1, 1, seen_run)
+
+    assert saved is None and message in error
+    assert plans.read_plan(tmp_path, 7) == plan
+
+
+def test_answer_check_accepts_the_latest_try(tmp_path):
+    plans.write_plan(tmp_path, 7, {"status": "checking", "steps": [
+        {"number": 1, "status": "checking", "tries": [11, 12]},
+    ]})
+
+    error, saved = plans.answer_check(tmp_path, 7, 1, 1, 12)
+
+    assert error is None
+    assert saved["steps"][0]["status"] == "done"
+    assert plans.read_plan(tmp_path, 7) == saved
+
+
+@pytest.mark.parametrize("worker", ["agent", "ollama", "faketool"])
+def test_answer_check_requires_the_right_change_for_the_worker(tmp_path, worker):
+    step = {"number": 1, "status": "checking", "worker": worker, "input": "prompt=old", "tries": [12]}
+    plan = {"status": "checking", "steps": [step]}
+    plans.write_plan(tmp_path, 7, plan)
+
+    if worker == "faketool":
+        refused = [{"change": "make it larger"}, {"new_input": " prompt=old "}]
+        accepted = {"new_input": " prompt=new "}
+        expected = {"input": "prompt=new"}
+    else:
+        refused = [{"change": " ", "new_input": "prompt=new"}]
+        accepted = {"change": " make it larger "}
+        expected = {"input": "prompt=old", "change": "make it larger"}
+
+    for answer in refused:
+        error, saved = plans.answer_check(tmp_path, 7, 1, 1, 12, **answer)
+        assert error and saved is None
+        assert plans.read_plan(tmp_path, 7) == plan
+
+    error, saved = plans.answer_check(tmp_path, 7, 1, 1, 12, **accepted)
+    assert error is None
+    changed = saved["steps"][0]
+    assert (changed["status"], changed["redo_of"], changed["tries"]) == ("pending", 12, [12])
+    assert changed["input"] == expected["input"]
+    assert changed.get("change") == expected.get("change")
+    assert plans.read_plan(tmp_path, 7) == saved
+
+
+def test_recheck_keeps_a_step_waiting_for_a_check_and_its_redo_details():
+    step = plans.step_dict(check([{"title": "Items", "worker": "ollama", "check": True}])[0], "checking", 12)
+    details = {"tries": [11, 12], "change": "make it larger", "redo_of": 11}
+    step.update(details)
+    plan = {"status": "checking", "steps": [step]}
+
+    plans.recheck(plan, plans.raw_steps(plan), check)
+
+    saved = plan["steps"][0]
+    assert (saved["status"], saved["run_id"], saved["check"]) == ("checking", 12, True)
+    assert {key: saved[key] for key in details} == details
+
+
 def test_a_plan_left_running_by_a_restart_reads_as_needing_attention(tmp_path):
     plans.write_plan(tmp_path, 3, {"status": "running", "steps": [{"number": 1, "status": "running", "note": ""}]})
     plan = plans.read_plan(tmp_path, 3, project_id=99)
@@ -257,6 +337,50 @@ def test_a_failed_step_holds_its_dependants_and_the_rest_keep_going(hub, monkeyp
     plan = plans.read_plan(folder, plan_id, 1)
     assert [s["status"] for s in plan["steps"]] == ["skipped", "done", "done", "done"]
     assert plan["status"] == "done"
+
+
+@pytest.fixture
+def plan_waiting_for_check(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Item names", "worker": "ollama", "file": "notes/items.md", "check": True},
+        {"title": "Labels", "worker": "ollama", "file": "notes/labels.md", "after": [1]},
+        {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops"},
+    ]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    return next(settings.projects_root.glob("*")), plan_id
+
+
+def test_a_step_waiting_for_a_check_holds_only_its_dependants(plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    plan = plans.read_plan(folder, plan_id, 1)
+    checked, dependent, independent = plan["steps"]
+    assert plan["status"] == checked["status"] == "checking"
+    assert checked["run_id"] is not None
+    assert checked["tries"] == [checked["run_id"]]
+    assert "waiting for your check" in checked["note"]
+    assert (dependent["status"], dependent["run_id"]) == ("pending", None)
+    assert independent["status"] == "done" and independent["run_id"] is not None
+
+
+def test_a_successful_redo_waits_for_another_check(plan_waiting_for_check, settings):
+    folder, plan_id = plan_waiting_for_check
+    first_run = plans.read_plan(folder, plan_id, 1)["steps"][0]["run_id"]
+    error, plan = plans.answer_check(folder, plan_id, 1, 1, first_run, change="Add a crop")
+    assert error is None
+    plan["status"] = "running"
+    plans.write_plan(folder, plan_id, plan)
+    assert plans.claim(1)
+    plans.finish(settings.db_path, 1, folder, plan_id,
+                 lambda step, plan: (Qwen(), step["input"], "ollama", "ollama", None, ""),
+                 lambda: None)
+
+    plan = plans.read_plan(folder, plan_id, 1)
+    step = plan["steps"][0]
+    assert plan["status"] == step["status"] == "checking"
+    assert step["run_id"] != first_run
+    assert step["tries"] == [first_run, step["run_id"]]
+    assert "change" not in step and "redo_of" not in step
 
 
 def test_stop_cancels_what_has_not_run(hub, monkeypatch, settings):

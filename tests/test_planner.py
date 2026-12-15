@@ -28,6 +28,13 @@ def test_a_good_plan_passes_as_written():
     assert steps[1].file == "notes/shop.md"
 
 
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ('"true"', False), ("1", False)])
+def test_only_json_true_requests_a_step_check_and_raw_steps_keeps_it(value, expected):
+    step = check(parse_plan(f'[{{"title": "Shop text", "worker": "ollama", "check": {value}}}]'))[0]
+    assert step.check is expected
+    assert raw_steps({"steps": [dataclasses.asdict(step) | {"status": "pending"}]})[0]["check"] is expected
+
+
 def test_a_step_with_no_worker_goes_to_an_agent_and_unknown_task_types_are_other():
     step = check([{"title": "Game loop", "task_type": "gameplay"}])[0]
     assert (step.worker, step.verdict, step.task_type) == ("agent", OK, "other")
