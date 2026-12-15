@@ -47,10 +47,23 @@
     return ok;
   }
 
+  // Live output is swapped in by htmx every few seconds, so the block the
+  // button was placed on may be gone: copy whatever block is under it now.
+  function liveTarget() {
+    if (current && current.isConnected) return current;
+    const box = button.getBoundingClientRect();
+    button.style.pointerEvents = "none";
+    const under = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    button.style.pointerEvents = "";
+    return target(under);
+  }
+
   async function copy(event) {
     event.preventDefault();
-    if (!current) return;
-    const text = current.innerText;
+    const el = liveTarget();
+    if (!el) { hide(); return; }
+    current = el;
+    const text = el.innerText;
     let ok = false;
     try {
       await navigator.clipboard.writeText(text);
@@ -58,7 +71,7 @@
     } catch (_) {
       ok = fallbackCopy(text);
     }
-    button.textContent = ok ? "✓ Copied" : "Copy failed";
+    if (current === el) button.textContent = ok ? "✓ Copied" : "Copy failed";  // mouse may have moved on
   }
 
   document.addEventListener("mouseover", function (event) {
@@ -68,4 +81,7 @@
     else hide();
   });
   window.addEventListener("scroll", hide, true);
+  document.addEventListener("htmx:afterSwap", function () {
+    if (current && !current.isConnected) current = null;   // liveTarget finds the new block
+  });
 })();

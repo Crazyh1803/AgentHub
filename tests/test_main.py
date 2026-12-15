@@ -30,6 +30,12 @@ def test_base_css_and_htmx_are_served(client):
     assert client.get("/static/vendor/htmx.min.js").status_code == 200
 
 
+def test_every_page_loads_the_copy_button(client):
+    assert "/static/copy.js" in client.get("/").text
+    script = client.get("/static/copy.js").text
+    assert "isConnected" in script          # live output swapped by htmx is not copied stale
+
+
 def test_index_shows_empty_list_and_form_with_all_types(client):
     page = client.get("/").text
     assert "No projects yet" in page
