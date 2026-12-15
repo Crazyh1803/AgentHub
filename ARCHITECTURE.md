@@ -2225,15 +2225,18 @@ copy of the adapter, after the Agent tools flags (task runs and plan steps):
   adapter takes it out and passes the rules as `OPENCODE_CONFIG_CONTENT`,
   which loads after `config/opencode/opencode.jsonc`, so they follow its
   deny rules and win (last match wins; checked with the real CLI). Folders
-  are resolved first (OpenCode matches canonical paths), and `git push` is
-  denied again after any grant, so a `git` grant can't reopen it.
+  are resolved first (OpenCode matches canonical paths). After the grants
+  come the file's `shell` deny rules again (`access.hub_shell_denies()`), so
+  a `git` grant can't reopen `git push`, `git -C x push` (`git * push *`)
+  or `git reset --hard`.
 
 `full_access: true` on a project's entry *(added, Dan 2026-12-13)* lifts
 the agents' own limits instead, because runs kept reporting they couldn't
 run Godot or the build: Claude Code gets `--permission-mode
 bypassPermissions`, Codex `--sandbox danger-full-access`, and agy loses
 `--sandbox` (`access.full_access()`). OpenCode gets allow-all rules for
-every action the hub's deny rules cover, then `git push` denied again. The run can then do anything Dan can
+every action the hub's deny rules cover, then only the two `git push`
+denies again (`access.PUSH_DENIES`). The run can then do anything Dan can
 on the laptop. It applies only when the entry's `project_folder` is the
 project's own folder (names can be reused). Off unless set; folders and
 commands still apply with it. Automatic Fix and retry runs get it too: Dan

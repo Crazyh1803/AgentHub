@@ -89,20 +89,40 @@ def extend(agent: str, args: list[str], access: Access) -> list[str]:
 OPENCODE_RULES_FLAG = "--hub-permissions"
 
 
-def opencode_rules(folders: list[str], commands: tuple[str, ...], full: bool) -> list[dict]:
+OPENCODE_CONFIG = ROOT / "config" / "opencode" / "opencode.jsonc"
+# Kept under full access too, and used when the file can't be read.
+PUSH_DENIES = [{"action": "shell", "resource": pattern, "effect": "deny"}
+               for pattern in ("git push *", "git * push *")]
+
+
+def opencode_rules(folders: list[str], commands: tuple[str, ...], full: bool,
+                   config: Path | None = None) -> list[dict]:
     """OpenCode permission rules granting the folders and commands. They load
-    after the hub's deny rules, and the last matching rule wins. Full access
-    allows everything the deny rules block. Either way `git push` is denied
-    again last, so no grant (`git`, full access) reopens it; a granted
-    command can reopen the hub's other shell denies, e.g. `git` reopens
-    `git reset --hard`."""
+    after the hub's deny rules, and the last matching rule wins, so the hub's
+    shell denies follow the grants again: a `git` grant can't reopen
+    `git reset --hard` or `git push`. Full access allows everything the deny
+    rules block, then denies only `git push` again."""
     rules = [_rule("external_directory", f"{folder.rstrip('/')}/*") for folder in folders]
     rules += [_rule("shell", f"{command} *") for command in commands]
     if full:
         rules += [_rule(action, "*") for action in ("external_directory", "webfetch", "websearch", "shell")]
-    if rules:
-        rules.append({"action": "shell", "resource": "git push *", "effect": "deny"})
-    return rules
+        return [*rules, *PUSH_DENIES]
+    return [*rules, *hub_shell_denies(config or OPENCODE_CONFIG)] if rules else []
+
+
+def hub_shell_denies(path: Path) -> list[dict]:
+    """The `shell` deny rules in the hub's OpenCode config (JSONC with
+    comments on their own lines); PUSH_DENIES if it can't be read."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = json.loads("\n".join(line for line in text.splitlines()
+                                    if not line.strip().startswith("//")))
+    except (OSError, ValueError):
+        return list(PUSH_DENIES)
+    rules = data.get("permissions") if isinstance(data, dict) else None
+    denies = [rule for rule in rules or [] if isinstance(rule, dict)
+              and rule.get("action") == "shell" and rule.get("effect") == "deny"]
+    return denies or list(PUSH_DENIES)
 
 
 def _rule(action: str, resource: str) -> dict:

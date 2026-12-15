@@ -121,14 +121,15 @@ def test_opencode_gets_folder_and_command_rules(tmp_path):
         {"action": "external_directory", "resource": f"{tmp_path.resolve().as_posix()}/*", "effect": "allow"},
         {"action": "shell", "resource": "python *", "effect": "allow"},
         {"action": "shell", "resource": "C:/x/ffmpeg.exe *", "effect": "allow"},
-        {"action": "shell", "resource": "git push *", "effect": "deny"},
+        *access.hub_shell_denies(access.OPENCODE_CONFIG),
     ]
 
 
 def test_opencode_git_grant_does_not_reopen_git_push():
     rules = _opencode_rules(extend("opencode", ["run"], Access(commands=("git",))))
-    assert rules == [{"action": "shell", "resource": "git *", "effect": "allow"},
-                     {"action": "shell", "resource": "git push *", "effect": "deny"}]
+    assert rules[0] == {"action": "shell", "resource": "git *", "effect": "allow"}
+    denied = {r["resource"] for r in rules[1:] if r["effect"] == "deny"}
+    assert {"git push *", "git * push *", "git reset --hard *", "git clean *"} <= denied
 
 
 def test_opencode_folder_rules_use_the_resolved_path(monkeypatch, tmp_path):
@@ -146,7 +147,7 @@ def test_opencode_full_access_undoes_the_deny_rules_but_git_push():
     rules = _opencode_rules(extend("opencode", ["run"], Access(full=True)))
     allowed = {(r["action"], r["resource"]) for r in rules if r["effect"] == "allow"}
     assert {("external_directory", "*"), ("webfetch", "*"), ("websearch", "*"), ("shell", "*")} <= allowed
-    assert rules[-1] == {"action": "shell", "resource": "git push *", "effect": "deny"}
+    assert rules[-2:] == access.PUSH_DENIES
 
 
 def test_opencode_rules_reach_the_cli_as_config_not_as_a_flag(monkeypatch, tmp_path):
@@ -170,7 +171,7 @@ def test_opencode_rules_reach_the_cli_as_config_not_as_a_flag(monkeypatch, tmp_p
     assert json.loads(seen["env"]["OPENCODE_CONFIG_CONTENT"]) == {"permissions": [
         {"action": "external_directory", "resource": f"{tmp_path.resolve().as_posix()}/*", "effect": "allow"},
         {"action": "shell", "resource": "python *", "effect": "allow"},
-        {"action": "shell", "resource": "git push *", "effect": "deny"},
+        *access.hub_shell_denies(access.OPENCODE_CONFIG),
     ]}
 
 
@@ -186,3 +187,20 @@ def test_opencode_without_rules_sends_no_config_content(monkeypatch, tmp_path):
     monkeypatch.setattr(base, "run_command", fake_run)
     opencode.OpenCode().run("brief", tmp_path)
     assert "OPENCODE_CONFIG_CONTENT" not in seen["env"]
+
+
+def test_hub_shell_denies_come_from_the_opencode_config(tmp_path):
+    config = tmp_path / "opencode.jsonc"
+    config.write_text('// note\n{"permissions": [\n  // inline\n'
+                      '  {"action": "shell", "resource": "x *", "effect": "deny"},\n'
+                      '  {"action": "webfetch", "resource": "*", "effect": "deny"},\n'
+                      '  {"action": "shell", "resource": "y *", "effect": "allow"}\n]}\n', encoding="utf-8")
+    assert access.hub_shell_denies(config) == [{"action": "shell", "resource": "x *", "effect": "deny"}]
+    assert access.hub_shell_denies(tmp_path / "missing.jsonc") == access.PUSH_DENIES
+    (tmp_path / "bad.jsonc").write_text("{not json", encoding="utf-8")
+    assert access.hub_shell_denies(tmp_path / "bad.jsonc") == access.PUSH_DENIES
+
+
+def test_the_real_opencode_config_denies_both_push_forms():
+    resources = {r["resource"] for r in access.hub_shell_denies(access.OPENCODE_CONFIG)}
+    assert {"git push *", "git * push *", "git reset --hard *", "git clean *"} <= resources

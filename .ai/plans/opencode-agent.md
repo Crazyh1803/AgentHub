@@ -130,7 +130,11 @@ imports it.
       with the real CLI: that content loads after `OPENCODE_CONFIG` and its
       rules are added after the file's (not replacing them), so a granted
       folder and `python` worked while another outside file stayed denied.
-      Full access: allow-all for the denied actions, then `git push` denied.
+      After the grants the hub file's shell denies follow again, so no grant
+      reopens them; `git * push *` added for `git -C x push` (review round
+      2; checked with the real CLI: with `git` granted, `git status` ran,
+      `git -C . push` and `git reset --hard` were denied). Full access:
+      allow-all for the denied actions, then the two push denies.
       main.py unchanged. Tests in `tests/test_access.py`.
 - [ ] OC4. Run page: show the tool calls (tool, path or command, status)
       from the event stream as the run log, so a failed local run is easy to
