@@ -80,6 +80,8 @@ def _numbered(data: dict) -> list[str]:
 def check_pictures(data: dict) -> list[tuple[Path, str]]:
     """(picture to send, what picking it picks) for a step check: an image
     picks itself, a model's preview picks the model (IP2)."""
+    if not data.get("folder"):
+        return []
     folder = Path(data["folder"]).resolve()
     found, seen = [], set()
     for item in outputs.choices(folder, [str(f) for f in data.get("files") or []]):
