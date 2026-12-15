@@ -157,7 +157,7 @@ def test_answer_check_requires_the_right_change_for_the_worker(tmp_path, worker)
         accepted = {"new_input": " prompt=new "}
         expected = {"input": "prompt=new"}
     else:
-        refused = [{"change": " ", "new_input": "prompt=new"}]
+        refused = [{"change": " ", "new_input": "prompt=new"}, {"change": " "}, {"change": ""}]
         accepted = {"change": " make it larger "}
         expected = {"input": "prompt=old", "change": "make it larger"}
 
@@ -177,7 +177,8 @@ def test_answer_check_requires_the_right_change_for_the_worker(tmp_path, worker)
 
 def test_recheck_keeps_a_step_waiting_for_a_check_and_its_redo_details():
     step = plans.step_dict(check([{"title": "Items", "worker": "ollama", "check": True}])[0], "checking", 12)
-    details = {"tries": [11, 12], "change": "make it larger", "redo_of": 11}
+    details = {"tries": [11, 12], "change": "make it larger", "redo_of": 11,
+               "note": "waiting for your check (run #12)"}
     step.update(details)
     plan = {"status": "checking", "steps": [step]}
 
@@ -381,6 +382,14 @@ def test_a_successful_redo_waits_for_another_check(plan_waiting_for_check, setti
     assert step["run_id"] != first_run
     assert step["tries"] == [first_run, step["run_id"]]
     assert "change" not in step and "redo_of" not in step
+
+
+def test_stop_keeps_a_step_waiting_for_a_check_and_cancels_its_dependants(plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    plans.stop(folder, plan_id)
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert plan["status"] == "stopped"
+    assert [s["status"] for s in plan["steps"]] == ["checking", "cancelled", "done"]
 
 
 def test_stop_cancels_what_has_not_run(hub, monkeypatch, settings):

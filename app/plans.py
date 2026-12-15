@@ -191,7 +191,7 @@ def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step
         done = ran.get(_same(dataclasses.asdict(step)))
         if done and step.verdict != DROPPED:
             data = step_dict(step, done["status"], done["run_id"])
-            data["note"] = done["note"] if done["status"] == FAILED else data["note"]
+            data["note"] = done["note"] if done["status"] in (FAILED, CHECKING) else data["note"]
             if done.get("fixed_by"):        # M2: its fixers stay authors after an edit
                 data["fixed_by"] = done["fixed_by"]
             for key in ("tries", "change", "redo_of"):      # CK1: earlier drafts and Dan's notes
@@ -593,14 +593,15 @@ TEXT_WORKERS = ("agent", "ollama")     # workers that read Dan's notes; a tool t
 
 
 def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_run: int,
-                 change: str = "", new_input: str | None = None) -> tuple[str | None, dict | None]:
+                 change: str | None = None, new_input: str | None = None) -> tuple[str | None, dict | None]:
     """CK1: Dan's answer to a step waiting for his check, written under the
     lock, only if its last try is still the run he looked at (`seen_run`).
-    No `change` and no `new_input`: Looks good, the step is done. Otherwise
+    `change` and `new_input` both None: Looks good, the step is done. Otherwise
     Change it: the step is pending again, following that run (`redo_of`),
     with his notes (`change`, for an agent or Qwen) or a tool's new input.
     (Why not, or None; the plan as written.) The caller starts the plan
     again unless it is still running."""
+    looks_good = change is None and new_input is None      # an empty change is never an approval
     change = (change or "").strip()
     new_input = None if new_input is None else new_input.strip()
     with _lock:
@@ -610,7 +611,7 @@ def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_
             return "That step isn't waiting for a check.", None
         if (step.get("tries") or [None])[-1] != seen_run:
             return "That step ran again meanwhile. Look at its latest try.", None
-        if not change and new_input is None:
+        if looks_good:
             step["status"], step["note"] = "done", f"checked: looks good (run #{seen_run})"
         elif step["worker"] in TEXT_WORKERS:
             if not change:
