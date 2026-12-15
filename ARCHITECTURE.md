@@ -2214,12 +2214,15 @@ mesh_finish. When the planner's answer becomes a new plan,
 `plans.save_new_plan()` runs `mark_checks()`: a step with such a tool that a
 later step waits for gets `check`, whatever the planner said, unless its
 input asks for a report only (`Tool.makes_pictures(params)`; Blender's
-`do=info`).
+`do=info`). This happens only when the plan is made, so if Dan unticks
+it, an edit keeps that. The planner brief says the hub marks these.
 
 *(IP4)* Starting from a picture. ComfyUI's `image=` is a picture in the
 project. The tool uploads it once per run (`ComfyUI._upload()`, shared
 with model3d) and puts it into the workflow's LoadImage node.
-`strength=` (0.05-1) sets the sampler's denoise. `comfyui._start_picture()`
+`strength=` (0.05-1) sets the sampler's denoise, only where the sampler
+starts from the encoded picture (a VAEEncode latent); a video's latent
+isn't one, so wan22-i2v refuses it. `comfyui._start_picture()`
 checks the combination: a workflow with a LoadImage needs `image=`, and
 one without refuses it. Two hub workflows have a LoadImage:
 `z-image-turbo-img2img`, where LoadImage -> ImageScaleToTotalPixels ->
@@ -2233,9 +2236,7 @@ step runs, for the picture Dan picked at step N's check, or for step N's
 only picture. It fails the step if step N isn't done, or made several
 pictures and none was picked. The planner brief (with ComfyUI available)
 says to use these whenever a picture must match existing art, because
-text alone invents a new character. This happens
-only when the plan is made, so if Dan unticks it, an edit keeps that. The
-planner brief says the hub marks these.
+text alone invents a new character.
 
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 

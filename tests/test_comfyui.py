@@ -95,6 +95,8 @@ def workflows(tmp_path):
     picture_graph = json.loads(json.dumps(WORKFLOW))
     picture_graph["8"]["inputs"]["denoise"] = 0.6
     picture_graph["9"] = {"class_type": "LoadImage", "inputs": {"image": "placeholder.png"}}
+    picture_graph["11"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["9", 0], "vae": ["4", 2]}}
+    picture_graph["8"]["inputs"]["latent_image"] = ["11", 0]     # img2img: the sampler starts from the picture
     (folder / "from-picture.json").write_text(json.dumps(picture_graph), encoding="utf-8")
     return folder
 
@@ -337,3 +339,19 @@ def test_other_history_keys_are_saved_too(tool, comfy, project, key):
     comfy.ext, comfy.key = ".webm", key
     assert tool.run(f"prompt=x\nseed=1\nname={key}", project).exit_code == 0
     assert (project / "assets" / "generated" / f"{key}.webm").read_bytes() == PNG
+
+
+def test_strength_is_refused_for_a_video_that_starts_from_a_picture(tool, comfy, project):
+    # IP4 review: a video's latent isn't the picture, so there is nothing to keep of it.
+    tool.configure({"url": comfy.url, "workflows": [str(ROOT / "config" / "workflows")]})
+    (project / "source.png").write_bytes(PNG)
+    result = tool.run("prompt=Racer walking\nworkflow=wan22-i2v\nimage=source.png\nstrength=0.5", project)
+    assert result.exit_code == EXIT_BAD_INPUT and "doesn't apply to the workflow wan22-i2v" in result.stderr
+    assert comfy.uploads == []
+
+
+def test_an_upload_reply_without_a_name_fails_the_run(tool, comfy, project, monkeypatch):
+    (project / "source.png").write_bytes(PNG)
+    monkeypatch.setattr(tool, "_open", lambda request: b'{"subfolder": "hub"}')
+    result = tool.run("prompt=crate\nworkflow=from-picture\nimage=source.png", project)
+    assert result.exit_code == 1 and "didn't say where it put the uploaded picture" in result.stderr

@@ -212,8 +212,12 @@ class ComfyUI(Tool):
                 f"\r\n--{boundary}--\r\n").encode()
         request = urllib.request.Request(f"{self.url}/upload/image", data=body,
                                          headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
-        answer = json.loads(self._open(request))
-        return f"{answer['subfolder']}/{answer['name']}" if answer.get("subfolder") else answer["name"]
+        try:
+            answer = json.loads(self._open(request))
+            name = answer["name"]
+        except (ValueError, KeyError, TypeError):
+            raise _Failed("ComfyUI didn't say where it put the uploaded picture") from None
+        return f"{answer['subfolder']}/{name}" if answer.get("subfolder") else name
 
     def _wait(self, prompt_id: str) -> dict:
         deadline = time.monotonic() + self.run_timeout_s
@@ -316,8 +320,11 @@ def _start_picture(params: dict[str, str], graph: dict, name: str, sampler: str,
         raise ParamError(f"image={image} does not exist")
     strength = None
     if params.get("strength", "").strip():
-        if "denoise" not in graph[sampler].get("inputs", {}):
-            raise ParamError(f"The workflow {name} has no denoise to set: leave strength= out")
+        inputs = graph[sampler].get("inputs", {})
+        latent = inputs.get("latent_image")
+        encoded = isinstance(latent, list) and graph.get(str(latent[0]), {}).get("class_type") == "VAEEncode"
+        if "denoise" not in inputs or not encoded:     # a video's latent isn't the picture: nothing to keep
+            raise ParamError(f"strength= doesn't apply to the workflow {name}: leave it out")
         strength = number_param(params, "strength", 1.0, 0.05, 1.0, whole=False)
     return path.relative_to(workdir.resolve()).as_posix(), loads[0], strength
 
