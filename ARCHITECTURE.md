@@ -2078,6 +2078,23 @@ review.
   routes it to another agent. It fails only when the router finds none
   ("every available agent hit its usage limit ... Retry with one below").
 
+**Step checks** *(added, CK1, Dan 2026-12-15)*: `.ai/plans/step-checks.md`.
+A step may carry `check` (`Step.check`, only a JSON `true`; kept through
+`raw_steps()`). When its run ends well (after any Fix and retry, M2),
+`plans.finish()` sets it to `checking`, not `done`, appends the run to its
+`tries` and notes "waiting for your check". `checking` is not
+`FINISHED_OK`, so only the steps waiting for it hold; the rest run (Dan).
+`settle()` then makes the plan `checking`, or `attention` if a step also
+failed. A recheck keeps a `checking` step with its `tries`, `change` and
+`redo_of`; Stop leaves it as it ran. `plans.answer_check(..., seen_run,
+change, new_input)` takes the answer under the plan lock, only if the
+step's last try is still `seen_run`: none means Looks good (`done`); for an
+agent or Qwen step `change` (Dan's notes) sets it `pending` with `change`
+and `redo_of`; a tool step takes `new_input` instead (a tool can't read
+notes). A redo that runs well drops `change` and `redo_of`. The caller
+starts the plan again unless it still runs. Routes, the redo's brief and
+the page come in CK2-CK3.
+
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 
 Browsers block `<script type="module">` and `fetch()` on a page opened by

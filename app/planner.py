@@ -139,6 +139,7 @@ class Step:
     no_free: bool = False       # G5: no free option fits (or none exists): it fails with paid advice
     uses: str = ""              # G3b: the installed catalog option this `needs` step runs as
     given_input: str = ""       # G3b: with uses, the step's own input (before the option's parameters)
+    check: bool = False         # CK1: stop after this step for Dan's check
 
 
 FINAL_TITLE = "Independent review"
@@ -261,6 +262,7 @@ def _step(number: int, data: dict, tool_health, drivers, ollama_available, rules
         final=bool(data.get("final")),
         agent=_text(data, "agent") if worker == AGENT else "",
         needs=needs,
+        check=data.get("check") is True,
     )
     if not step.title:
         step.verdict, step.note = DROPPED, "no title"
