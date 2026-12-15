@@ -410,3 +410,8 @@ def test_unresolved_steps_that_need_different_things_are_not_duplicates():
     steps = check([{"title": "Clip", "needs": "video_generation"}, {"title": "Clip", "needs": "music"}],
                   capabilities=CAPS)
     assert [s.verdict for s in steps] == [NEEDS, NEEDS]
+
+
+def test_the_brief_says_the_hub_marks_picture_steps_for_a_check():
+    brief = planner_brief("A barn", {"name": "Farm"}, {}, (), 12)
+    assert "the hub marks those itself" in " ".join(brief.split())

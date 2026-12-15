@@ -25,6 +25,7 @@ SCRIPT = Path(__file__).parent / "scripts" / "blender_hub.py"
 
 class Blender(Tool):
     name = "blender"
+    looked_at = True                # IP3: its steps stop for Dan's check when later steps use them
     executable = "blender"          # capabilities.yaml `executable` can give a full path
     heavy_job = "blender"           # one heavy local job at a time (app/heavy_lock.py)
 

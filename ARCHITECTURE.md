@@ -2206,6 +2206,15 @@ a check that sent two or more pictures numbers them (their captions), and
 `plan_offer()` lists what each number picks (`pictures`). Replying 1, 2 or
 3 picks that one through `Hub.plan_check("choose")`, single-use like ok.
 
+*(IP3)* Picture steps stop for a check. A tool sets `looked_at = True` when
+what it makes is for Dan to see before later steps use it: ComfyUI (and
+model3d), Blender, blender_make, blender_script, sprites, sculta, OpenSCAD,
+mesh_finish. When the planner's answer becomes a new plan,
+`plans.save_new_plan()` runs `mark_checks()`: a step with such a tool that a
+later step waits for gets `check`, whatever the planner said. This happens
+only when the plan is made, so if Dan unticks it, an edit keeps that. The
+planner brief says the hub marks these.
+
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 
 Browsers block `<script type="module">` and `fetch()` on a page opened by

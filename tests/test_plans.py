@@ -85,6 +85,53 @@ def test_save_new_plan_writes_the_checked_plan(tmp_path):
     assert plans.list_plans(tmp_path) == [(7, plan)]
 
 
+def test_a_new_plan_marks_picture_steps_that_later_steps_use(tmp_path):
+    # IP3: the planner didn't mark them; a looked-at tool with dependants stops anyway.
+    answer = result(json.dumps([
+        {"title": "Concept", "worker": "faketool", "input": "x=1"},
+        {"title": "Sheet", "worker": "faketool", "input": "x=2", "after": [1]},
+        {"title": "Loose art", "worker": "faketool", "input": "x=3"},
+        {"title": "Notes", "worker": "ollama", "input": "x"},
+        {"title": "Code", "after": [2, 4]},
+    ]))
+    plans.save_new_plan(answer, tmp_path, 7, "A game", {}, check, looked_at=lambda worker: worker == "faketool")
+    marked = {s["title"]: s["check"] for s in plans.read_plan(tmp_path, 7)["steps"]}
+    assert marked["Concept"] and marked["Sheet"]           # later steps build on them
+    assert not marked["Loose art"]                          # nothing waits for it
+    assert not marked["Notes"] and not marked["Code"]       # not pictures
+
+
+def test_plans_without_a_looked_at_tool_mark_nothing(tmp_path):
+    answer = result('[{"title": "Sprites", "worker": "faketool", "input": "x=1"}, {"title": "Code", "after": [1]}]')
+    plans.save_new_plan(answer, tmp_path, 7, "A game", {}, check)
+    assert [s["check"] for s in plans.read_plan(tmp_path, 7)["steps"]] == [False, False, False]
+
+
+def test_the_hub_marks_steps_of_its_picture_tools(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops"},
+        {"title": "Item names", "worker": "ollama", "after": [1]},
+    ]))
+    monkeypatch.setattr(main.tools["faketool"], "looked_at", True, raising=False)
+    plan_id = make_plan(hub)
+    steps = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"]
+    assert [s["check"] for s in steps[:2]] == [True, False]
+    # Dan unticks it; an edit keeps his choice.
+    form = {"title_1": "Crop sprites", "worker_1": "faketool", "input_1": "prompt=crops",
+            "title_2": "Item names", "worker_2": "ollama", "input_2": "x", "after_2": "1"}
+    hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
+    steps = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"]
+    assert steps[0]["check"] is False
+
+
+def test_every_picture_and_model_tool_is_looked_at():
+    from app.tools import blender, blender_make, blender_script, comfyui, mesh_finish, model3d, openscad, sculta, sprites
+    from app.tools.base import Tool
+    looked = [comfyui.ComfyUI, model3d.Model3D, blender.Blender, blender_make.BlenderMake, blender_script.BlenderScript,
+              sprites.Sprites, sculta.Sculta, openscad.OpenSCAD, mesh_finish.MeshFinish]
+    assert all(tool.looked_at for tool in looked) and not Tool.looked_at
+
+
 def test_an_unusable_answer_fails_the_planner_run(tmp_path):
     answer = result("Sorry, I can't plan that.")
     plans.save_new_plan(answer, tmp_path, 7, "A game", {}, check)

@@ -24,6 +24,7 @@ from app.tools.blender import hub_lines_first
 
 class BlenderScript(Tool):
     name = "blender_script"
+    looked_at = True                # IP3: its steps stop for Dan's check when later steps use them
     executable = "blender"          # capabilities.yaml `executable` gives the full path
     heavy_job = "blender"           # one heavy local job at a time (app/heavy_lock.py)
     hub_only = True                 # never offered to agents over MCP (app/mcp_server.py)

@@ -1630,7 +1630,8 @@ def start_planner(background, project, description: str,
                                answers if followed is not None else None)
     planned_by = {"agent": route.agent, "model": model, "run_id": run_id}
     planner_run = plans.AfterRun(adapter, lambda result, workdir: plans.save_new_plan(
-        result, workdir, run_id, description, planned_by, _plan_checker(project), may_ask))
+        result, workdir, run_id, description, planned_by, _plan_checker(project), may_ask,
+        lambda worker: getattr(tools.get(worker), "looked_at", False)))
     note = "; ".join(["writes a plan", route.reason, *route.skipped])
     error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, planner_run, brief,
                       folder, note)

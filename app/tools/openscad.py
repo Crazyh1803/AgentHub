@@ -29,6 +29,7 @@ _LITERAL = re.compile(r'-?\d+(\.\d+)?([eE][-+]?\d+)?|true|false|undef|\[.*\]|".*
 
 class OpenSCAD(Tool):
     name = "openscad"
+    looked_at = True                # IP3: its steps stop for Dan's check when later steps use them
     executable = "openscad"         # capabilities.yaml `executable` can give a full path
 
     def commands(self, params: dict[str, str], workdir: Path) -> list[list[str]]:

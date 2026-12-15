@@ -486,7 +486,9 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
               "before slow or costly steps use it (animation, 3D, video, agent work built on it).",
               "The plan stops after it until the owner approves it or asks for changes; steps",
               "that don't need it keep going. Mark only those few steps (usually 1 to 3), not",
-              "routine ones the owner doesn't need to see."]
+              "routine ones the owner doesn't need to see.",
+              "Pictures and models that later steps build on (concept art, sprite sheets, textures,",
+              "3D models) always stop for the owner's check; the hub marks those itself."]
     lines += ["", "## What no agent can do",
               "Agents and ollama write text and code only. They can't make images, speech, music,",
               "sound or video themselves, and must not fake it (no placeholder files)."]

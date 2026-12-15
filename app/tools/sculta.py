@@ -63,6 +63,7 @@ _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 
 class Sculta(Tool):
     name = "sculta"
+    looked_at = True                # IP3: its steps stop for Dan's check when later steps use them
     executable = "node"             # runs the package's bin/sculta.mjs
     launcher = "sculta"             # capabilities.yaml `executable`: the npm launcher, to find the package
 
