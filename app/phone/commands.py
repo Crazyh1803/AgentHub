@@ -61,6 +61,8 @@ class Hub:
     plan_fingerprint: Callable[[Project, int], str | None] = lambda project, plan_id: None
     approve_plan: Callable[[Project, int, str], str | None] = lambda *args: "not available"
     plan_step: Callable[[Project, int, int, str, str], str | None] = lambda *args: "not available"
+    # CK5: plan_check(project, plan_id, n, "ok" | "change", seen run, notes or name=value lines)
+    plan_check: Callable[[Project, int, int, str, int, str], str | None] = lambda *args: "not available"
     answer: Callable[[Project, int, str], tuple[int | None, str | None]] | None = None
 
 

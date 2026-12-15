@@ -438,6 +438,7 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
     step counts as failed: (the id of the run that worked, or None; the
     agents that made fixes). It must not raise, and must start nothing once
     `still_running()` is False (Stop)."""
+    to_check = None         # CK5: (step, run) that just began waiting for a check
     try:
         while True:
             with _lock:
@@ -514,7 +515,12 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                         if saved["status"] == CHECKING:
                             checking = f"waiting for your check (run #{run_id})"
                             saved["note"] = f"{saved['note']}; {checking}" if fixed_by is not None else checking
+                            if not plan.get("single"):      # CK5: a whole plan says so at once
+                                to_check = (dict(saved), dict(run))
                 write_plan(folder, plan_id, plan)
+            if to_check:
+                _announce_check(db_path, project_id, folder, plan_id, *to_check)
+                to_check = None
         # Settled. Outside the lock: a summary run takes a while.
         if plan.get("summarizing"):
             summary_run = summarize(plan)
@@ -566,6 +572,20 @@ def _announce(db_path: Path, project_id: int, folder: Path, plan_id: int, plan: 
                 project_uid=row["uid"] if row else None,
                 plan_id=plan_id, status=plan["status"], summary=summary(plan), report=report,
                 folder=folder)
+
+
+def _announce_check(db_path: Path, project_id: int, folder: Path, plan_id: int, step: dict, run) -> None:
+    """CK5: a `step_checking` event (app/events.py) for a step of a whole plan
+    that began waiting for Dan's check; other steps may still be running."""
+    with closing(connect(db_path)) as conn:
+        row = conn.execute("SELECT name, uid FROM projects WHERE id = ?", (project_id,)).fetchone()
+    try:
+        files = json.loads(run["files_changed"] or "[]")
+    except (TypeError, ValueError):
+        files = []
+    events.emit("step_checking", project_id=project_id, project_name=row["name"] if row else "",
+                project_uid=row["uid"] if row else None, plan_id=plan_id, step=step["number"],
+                title=step["title"], worker=step["worker"], run_id=run["id"], files=files, folder=folder)
 
 
 def set_declined(folder: Path, plan_id: int, project_id: int, capability: str, declined: bool) -> str | None:

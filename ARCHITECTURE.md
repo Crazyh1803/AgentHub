@@ -2141,6 +2141,31 @@ concept image, a script, a look) before slow or costly steps use it,
 usually 1 to 3 per plan. The 3D recipe's concept image and the Digital Dan
 script are marked.
 
+*(CK5)* The phone. When a step of a whole plan (not one step of a draft,
+which announces its run) begins waiting, `plans.finish()` emits
+`step_checking` (`_announce_check()`: project, plan, step, title, worker,
+run, its files, folder) outside the plan lock. `notify.check_message()`
+makes it an `approval_waiting` message: "Plan <id>, step <n> waits for your
+check", the files it made by name and the plan link; then
+`notify.photos()` sends up to `MAX_PHOTOS` (3) pictures it made (images, or
+a model's preview, through `outputs.outputs()`; png, jpg or webp inside the
+project, 10 MB at most) with `Telegram.send_photo()` (multipart upload),
+after the message, so its buttons come first. Dan asked for the pictures;
+they go to his chat only. A picture that fails is logged, never retried.
+`plan_offer()` gives the chat a spec with `check_run` and `worker`;
+`Chat.offer()` shows **Looks good** (`o:`) and Leave it, and the hint
+"Reply ok if it looks good, change: and what to change (a tool: its new
+name=value lines), or no to leave it". Typed: ok, yes, approve, good or
+looks good answer the check replied to (or the latest); `change: <text>`
+(`chat.CHANGE`) answers the check replied to, else the only open one (two
+open: reply to one). Both are single-use and go through
+`Hub.plan_check()` -> `main.phone_hub().check()` -> `plan_step()` with
+action `ok` or `change`, the text as both `check_change_<n>` and
+`check_input_<n>` (`_answer_check()` takes the one the step's worker
+reads). No fingerprint: a running plan changes all the time; the `seen` run
+is the guard, so a message about an older try is refused ("That step ran
+again meanwhile").
+
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 
 Browsers block `<script type="module">` and `fetch()` on a page opened by

@@ -1765,6 +1765,17 @@ def phone_hub() -> PhoneHub:
         except HTTPException:
             return "that plan or step is gone."
 
+    def check(shown: PhoneProject, plan_id: int, number: int, action: str, seen: int, text: str) -> str | None:
+        """CK5: Looks good or Change it on a step check, as the plan page does."""
+        found = project(shown)
+        if found is None:
+            return PROJECT_GONE
+        form = {"seen": str(seen), f"check_change_{number}": text, f"check_input_{number}": text}
+        try:
+            return plan_step(_Threads(), found, plan_id, number, action, form)
+        except HTTPException:
+            return "that plan or step is gone."
+
     def answer(shown: PhoneProject, run_id: int, answers: str):
         """R6: answer a run's questions from the phone, as its page would."""
         found = project(shown)
@@ -1777,7 +1788,7 @@ def phone_hub() -> PhoneHub:
 
     return PhoneHub(projects, preview_task, start_task, preview_plan, start_plan, status, runs, run,
                     task_form, plan_fingerprint=plan_fingerprint, approve_plan=plan_approve,
-                    plan_step=step_action, answer=answer)
+                    plan_step=step_action, plan_check=check, answer=answer)
 
 
 @app.get("/projects/{project_id}/plans/{plan_id}", response_class=HTMLResponse)
