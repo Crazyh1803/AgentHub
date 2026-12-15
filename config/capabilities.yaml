@@ -185,8 +185,8 @@ opencode:                       # 2026-12-14 (.ai/plans/opencode-agent.md): open
   cost: free                    # local Ollama models; OpenCode's hosted models are switched off
   brief_budget_chars: 10000     # OpenCode's own prompt takes ~8.6k of the model's 16k tokens
   run_timeout_minutes: 20       # a cold model load alone took ~2 min in OC0
-  model: ollama/qwen3.5:9b-16k  # OpenCode's provider/model names
-  models: [ollama/qwen3.5:9b-16k, ollama/qwen2.5-coder:14b-16k]
+  model: ollama/qwen3.5:9b-16k  # OpenCode's provider/model names; 3/3 in the OC5 trial
+  models: [ollama/qwen3.5:9b-16k]   # not qwen2.5-coder:14b-16k: it writes tool calls as text (0/3 in OC5)
   good_for: [code]              # small, well-scoped changes; runs only when a task picks it
 
 # v0.4 step 6: models and sprites with no agent. The Blender ones share the

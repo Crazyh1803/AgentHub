@@ -141,10 +141,23 @@ imports it.
       per call, paths relative to the project, failures with their error,
       capped at 40. No template change. Real run: 7 calls listed, the
       failed read with its reason.
-- [ ] OC5. Trial in the hub: three small tasks on a throwaway project
-      (one-file function + tests, two-file change, a bug fix from a failing
-      test), each with `qwen3.5:9b-16k` and `qwen2.5-coder:14b-16k`. Record
-      pass/fail, time, steps in this file. Decide the default model.
+- [x] OC5. Trial (2026-12-15), through the real adapter (`OpenCode().run`,
+      hub env and deny rules; not via the hub UI, which was closed), on a
+      throwaway project with `python check.py <task>`, fresh repo per run:
+
+      | Model | text: slugify (1 file) | cart: discount (2 files) | stats: median bug |
+      |---|---|---|---|
+      | qwen3.5:9b-16k | pass, 157 s, 5 calls | pass, 55 s, 8 calls | pass, 168 s, 8 calls |
+      | qwen2.5-coder:14b-16k | fail, 0 calls | fail, 0 calls | fail, 0 calls |
+
+      qwen3.5 never touched check.py; one failed edit (stale oldString) it
+      recovered from by reading the file again. qwen2.5-coder wrote its tool
+      calls as JSON text in the reply instead of calling tools, so nothing
+      changed, yet every run exited 0 with a stop event: the hub would show
+      them as succeeded. Decision: default `ollama/qwen3.5:9b-16k`, and
+      qwen2.5-coder removed from the `opencode` models list. Follow-up idea
+      (not in this plan): treat an agent run that changed no files and made
+      no tool calls as suspicious on the run page.
 - [ ] OC6. Docs: ARCHITECTURE.md (adapters list, `config/opencode/`, the
       event parsing note), README install line, Settings shows it under
       Agents and tools with no code change (health is automatic).
