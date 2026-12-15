@@ -113,7 +113,7 @@ agent-hub/
       codex.py
       gemini.py      # (added, v0.3) Gemini via the Antigravity CLI (`agy`)
       ollama.py      # (added, v0.2) local model via `ollama run`; answers only
-      opencode.py    # headless OpenCode CLI for coding with local Ollama models
+      opencode.py    # (added, OC2 2026-12-15) OpenCode CLI headless: local Ollama models that edit and run commands
     tools/           # (added, v0.3) programs the hub runs itself, no agent
       __init__.py    # finds every Tool subclass here; reads can_drive
       base.py        # the Tool interface + name=value parameter parsing

@@ -49,7 +49,11 @@ class OpenCode(Adapter):
         )
 
     def run(self, brief: str, workdir: Path) -> RunResult:
-        return read_events(super().run(brief, workdir, env=_environment()))
+        result = base.run_command(
+            self.name, self.executable, self.command_args(), workdir, self.run_timeout_s,
+            stdin=brief, env=_environment(),
+        )
+        return read_events(result)
 
 
 def read_events(result: RunResult) -> RunResult:
