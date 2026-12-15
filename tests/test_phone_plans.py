@@ -301,6 +301,33 @@ def test_a_reply_to_a_check_already_answered_says_so(talk):
     assert len(fake.calls) == 1
 
 
+def test_a_stale_or_failed_ok_answer_closes_the_check(talk):
+    client, fake, chat = talk
+    fake.hub.plan_check = lambda *args: fake.calls.append(args) or "That step ran again meanwhile. Look at its latest try."
+    message_id = offered(chat, client, step=2, check_run=12)
+    say(chat, "change: red", reply_id=message_id)
+    say(chat, "change: blue", reply_id=message_id)
+    assert len(fake.calls) == 1 and client.sent[-1][1] == "That check is no longer open."
+
+
+def test_a_newer_try_replaces_the_older_check(talk):
+    client, fake, chat = talk
+    offered(chat, client, step=2, check_run=12)
+    offered(chat, client, step=2, check_run=14)
+    say(chat, "change: make it red")
+    assert fake.calls == [(FARM, 7, 2, "change", 14, "make it red")]
+
+
+def test_a_reply_to_an_answered_check_s_picture_says_so(talk):
+    client, fake, chat = talk
+    message_id = offered(chat, client, step=2, check_run=12)
+    token = chat._asked[message_id]
+    chat.bind(99, token)            # its picture
+    say(chat, "ok")
+    say(chat, "change: make it red", reply_id=99)
+    assert client.sent[-1][1] == "That check is no longer open." and len(fake.calls) == 1
+
+
 def test_a_check_s_pictures_answer_it_too(tmp_path):
     bound = []
 

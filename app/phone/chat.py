@@ -51,6 +51,8 @@ PLAN_WORDS = {"approve", "retry", "skip"}       # a plan's buttons; never a task
 NO = {"no", "n", "cancel", "stop"}
 LOOKS_GOOD = YES | {"approve", "looks good", "good"}    # CK5: a step check's Looks good
 CHANGE = re.compile(r"\s*change\s*:\s*(\S.*)", re.IGNORECASE | re.DOTALL)    # CK5: change: <notes or input>
+STALE_CHECK = ("isn't waiting", "ran again meanwhile", "gone")      # answers that can never work again
+MAX_CHECK_MESSAGES = 200
 CHECK_MESSAGE = re.compile(r"Plan \d+, step \d+ waits for your check")       # notify.check_message()
 CONFIRM_HINT = "\n\nReply yes to start, or no to cancel."
 CHOICE_HINT = "\n\nReply with a number, or no to cancel."
@@ -81,6 +83,7 @@ class Chat:
         self._lock = threading.Lock()
         self._latest: str | None = None     # the token of the last question asked
         self._asked: dict[int, str] = {}    # question message id -> its token
+        self._check_messages: list[int] = []    # CK5: message ids (text and pictures) of step checks
 
     # --- messages ---------------------------------------------------------
 
@@ -306,7 +309,8 @@ class Chat:
             with self._lock:
                 token = self._asked.get(question)
             pending = self._get(token) if token else None
-            if pending is None and reply_to and CHECK_MESSAGE.match(reply_to):
+            if pending is None and ((reply_to and CHECK_MESSAGE.match(reply_to))
+                                    or question in self._check_messages):
                 self._say("That check is no longer open.")
                 return True
             if pending is None or pending.check_run is None:
@@ -394,6 +398,12 @@ class Chat:
         pending = Pending("plan_action", project, spec.get("step_title", ""), "", {},
                           plan_id=spec["plan_id"], step=spec.get("step"), fingerprint=spec["fingerprint"],
                           check_run=spec.get("check_run"), worker=spec.get("worker", ""))
+        if pending.check_run is not None:       # CK5: a newer try of the step replaces older checks
+            with self._lock:
+                for old, other in list(self._pending.items()):
+                    if (other.kind == "plan_action" and other.check_run is not None and other.plan_id == pending.plan_id
+                            and other.step == pending.step and other.project and other.project.uid == project.uid):
+                        del self._pending[old]
         token = self._keep(pending)
         if pending.check_run is not None:       # CK5
             buttons = [[("Looks good", f"o:{token}"), ("Leave it", f"c:{token}")]]
@@ -409,6 +419,10 @@ class Chat:
     def bind(self, message_id: int, token: str) -> None:
         """For the notifier: replies to this message answer its offer. It is
         the latest question only if no other question is open."""
+        pending = self._get(token)
+        if pending is not None and pending.check_run is not None:      # CK5: known even once answered
+            with self._lock:
+                self._check_messages = [*self._check_messages, message_id][-MAX_CHECK_MESSAGES:]
         self._remember(message_id, token, latest=False)
 
     def _remember(self, message_id: int | None, token: str, latest: bool) -> None:
@@ -486,8 +500,9 @@ class Chat:
         link = plan_link(self._hub_url(), project.uid, plan_id)
         error = self._hub.plan_check(project, plan_id, pending.step, action, pending.check_run, text)
         if error:
-            with self._lock:
-                self._pending.setdefault(token, pending)
+            if action == "change" and not any(part in error for part in STALE_CHECK):
+                with self._lock:        # a mistyped change: the check is still open
+                    self._pending.setdefault(token, pending)
             done = f"Not done: {error}"
         elif action == "ok":
             done = f"Step {pending.step} checked; plan {plan_id} carries on."

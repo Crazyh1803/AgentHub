@@ -2165,10 +2165,13 @@ action `ok` or `change`, the text as both `check_change_<n>` and
 reads). No fingerprint: a running plan changes all the time; the `seen` run
 is the guard, so a message about an older try is refused ("That step ran
 again meanwhile"). Each picture sent is bound to the check too, so a reply
-to a picture answers it. `change:` needs text after the colon. An answer
-the hub refuses (a mistyped name=value line) puts the check back, so it can
-be answered again; a reply to a check message already answered says "That
-check is no longer open."
+to a picture answers it. `change:` needs text after the colon. A change
+the hub refuses for its text (a mistyped name=value line) puts the check
+back, so it can be answered again; a refused ok, or an answer about a try
+that is gone (`chat.STALE_CHECK`), closes it. A newer try's offer drops
+older checks of the same step. A reply to a check's message or picture once
+answered says "That check is no longer open." (`Chat._check_messages`, the
+last 200 check message ids, filled by `bind()`).
 
 ## Play *(added, v0.4 W3, Dan 2026-11-27)*
 
