@@ -400,6 +400,145 @@ def test_looks_good_lets_the_dependants_run_and_the_plan_finish(plan_waiting_for
     assert [s["status"] for s in plan["steps"]] == ["done", "done", "done"]
 
 
+def test_ok_route_lets_the_dependant_run(hub, plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    before = plans.read_plan(folder, plan_id, 1)
+    seen = before["steps"][0]["tries"][-1]
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/ok", data={"seen": seen})
+
+    plan = plans.read_plan(folder, plan_id, 1)
+    checked, dependant, _ = plan["steps"]
+    assert plan["status"] == checked["status"] == dependant["status"] == "done"
+    assert checked["tries"] == [seen]
+    assert dependant["run_id"] is not None
+
+
+@pytest.mark.parametrize("form", [
+    pytest.param({}, id="missing"),
+    pytest.param({"seen": "not-a-run"}, id="non-digit"),
+    pytest.param({"seen": "\u00b2"}, id="non-decimal-digit", marks=pytest.mark.xfail(
+        reason="seen.isdigit() accepts superscript digits that int(seen) rejects",
+        raises=ValueError, strict=True)),
+])
+def test_ok_route_requires_a_run_id(hub, plan_waiting_for_check, form):
+    folder, plan_id = plan_waiting_for_check
+    before = plans.read_plan(folder, plan_id, 1)
+    page = hub.post(f"/projects/1/plans/{plan_id}/steps/1/ok", data=form).text
+    assert "Which try did you look at? Reload the page." in page
+    assert plans.read_plan(folder, plan_id, 1) == before
+
+
+def test_ok_route_refuses_an_older_try(hub, plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    url = f"/projects/1/plans/{plan_id}/steps/1"
+    seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
+    hub.post(f"{url}/change", data={"seen": seen, "change": "Add a crop"})
+
+    before = plans.read_plan(folder, plan_id, 1)
+    assert before["steps"][0]["tries"][-1] != seen
+    page = hub.post(f"{url}/ok", data={"seen": seen}).text
+    assert "That step ran again meanwhile. Look at its latest try." in page
+    assert plans.read_plan(folder, plan_id, 1) == before
+
+
+def test_change_route_sends_qwen_the_notes_and_previous_answer(hub, plan_waiting_for_check, settings):
+    folder, plan_id = plan_waiting_for_check
+    before = plans.read_plan(folder, plan_id, 1)
+    seen = before["steps"][0]["tries"][-1]
+    assert before["last_run_id"] != seen
+    notes = "Add barley and keep the other crops"
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/change", data={"seen": seen, "change": notes})
+
+    plan = plans.read_plan(folder, plan_id, 1)
+    step = plan["steps"][0]
+    redo = step["run_id"]
+    assert plan["status"] == step["status"] == "checking"
+    assert redo != seen and step["tries"] == [seen, redo]
+    with closing(connect(settings.db_path)) as conn:
+        previous = get_run(conn, seen)
+        run = get_run(conn, redo)
+    assert run["follows_run_id"] == seen
+    brief = (folder / run["brief_path"]).read_text(encoding="utf-8")
+    assert notes in brief and previous["stdout"] in brief
+
+
+def test_change_route_requires_notes_for_qwen(hub, plan_waiting_for_check):
+    folder, plan_id = plan_waiting_for_check
+    before = plans.read_plan(folder, plan_id, 1)
+    seen = before["steps"][0]["tries"][-1]
+    page = hub.post(f"/projects/1/plans/{plan_id}/steps/1/change", data={"seen": seen, "change": ""}).text
+    assert "Say what to change." in page
+    assert plans.read_plan(folder, plan_id, 1) == before
+
+
+def test_change_route_validates_and_runs_new_tool_input(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops", "check": True},
+    ]))
+    plan_id = make_plan(hub)
+    url = f"/projects/1/plans/{plan_id}"
+    hub.post(f"{url}/run")
+    folder = next(settings.projects_root.glob("*"))
+    before = plans.read_plan(folder, plan_id, 1)
+    seen = before["steps"][0]["tries"][-1]
+    params = folder / "out" / "params.txt"
+
+    page = hub.post(f"{url}/steps/1/change", data={"seen": seen, "input": "grow corn"}).text
+    assert "Line 1 is not name=value: grow corn" in page
+    assert plans.read_plan(folder, plan_id, 1) == before
+    assert params.read_text() == "prompt=crops"
+
+    hub.post(f"{url}/steps/1/change", data={"seen": seen, "input": "prompt=corn\nseed=7"})
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert step["status"] == "checking" and step["run_id"] != seen
+    assert params.read_text() == "prompt=corn seed=7"
+
+
+def test_answer_routes_keep_a_draft_as_a_draft(hub, monkeypatch, settings):
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Item names", "worker": "ollama", "check": True},
+        {"title": "Labels", "worker": "ollama", "after": [1]},
+    ]))
+    plan_id = make_plan(hub)
+    url = f"/projects/1/plans/{plan_id}/steps/1"
+    folder = next(settings.projects_root.glob("*"))
+    hub.post(f"{url}/run")
+    before = plans.read_plan(folder, plan_id, 1)
+    first = before["steps"][0]["tries"][-1]
+    assert before["status"] == "draft"
+
+    hub.post(f"{url}/change", data={"seen": first, "change": "Add barley"})
+    plan = plans.read_plan(folder, plan_id, 1)
+    checked, dependant = plan["steps"]
+    redo = checked["run_id"]
+    assert plan["status"] == "draft" and checked["status"] == "checking"
+    assert redo != first and checked["tries"] == [first, redo]
+    assert dependant == before["steps"][1]
+
+    hub.post(f"{url}/ok", data={"seen": redo})
+    plan = plans.read_plan(folder, plan_id, 1)
+    checked, dependant = plan["steps"]
+    assert plan["status"] == "draft" and checked["status"] == "done"
+    assert checked["tries"] == [first, redo]
+    assert dependant == before["steps"][1]
+
+
+@pytest.mark.parametrize("state", [{"status": "checking"}, {"status": "running", "single": 2}],
+                         ids=["settled-plan", "single-step"])
+def test_answer_check_refuses_while_the_project_is_finishing_a_step(tmp_path, monkeypatch, state):
+    monkeypatch.setattr(plans, "_active", set())
+    plan = state | {"steps": [{"number": 1, "status": "checking", "tries": [12]}]}
+    if "single" in plan:
+        plan["steps"].append({"number": 2, "status": "running"})
+    plans.write_plan(tmp_path, 7, plan)
+    assert plans.claim(1)
+
+    error, updated = plans.answer_check(tmp_path, 7, 1, 1, 12)
+    assert error == "The plan is busy finishing a step; try again in a moment."
+    assert updated is None
+    assert plans.read_plan(tmp_path, 7, 1) == plan
+
+
 def test_a_tool_s_new_input_from_a_form_counts_without_its_crlf(tmp_path):
     plans.write_plan(tmp_path, 7, {"status": "checking", "steps": [
         {"number": 1, "status": "checking", "worker": "faketool", "input": "prompt=a\nseed=1", "tries": [12]}]})
