@@ -1950,3 +1950,20 @@ form.git-new {
     max-width: 100%;
   }
 }
+
+/* Hover copy button for output text (web/copy.js); one button, moved to the block under the mouse. */
+.copy-button {
+  position: absolute;
+  z-index: 20;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  opacity: 0.85;
+  cursor: pointer;
+}
+.copy-button:hover { opacity: 1; }
+.copy-button[hidden] { display: none; }

@@ -510,6 +510,7 @@ def test_main_sets_app_id_before_window_and_hooks_icon(monkeypatch, tmp_path):
 
     def fake_create_window(*args, **kwargs):
         order.append("create_window")
+        assert kwargs.get("text_select") is True     # output text can be selected and copied
         win = FakeWindow()
         created.append(win)
         return win
