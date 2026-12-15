@@ -260,6 +260,39 @@ def step_report(stdout: str | None) -> str:
 
 HIDDEN = "[hidden]"
 PHONE_LINE_CHARS = 300      # one summary line or question in a phone message
+# One shell argument: quoted parts, escaped characters and plain characters
+# run together (-p'two words'rest, bob:two\ words), up to a space or ; & |.
+_ARG = r"""(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|\\.|[^\s"'\\;&|])+"""
+# The rest of one shell command: it stops at an unquoted ; & | or line end,
+# and goes on past a backslash-newline.
+_COMMAND_REST = r"""(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|\\[\s\S]|[^\n"'\\;&|])*"""
+
+
+def _option(flag: str, gap: str) -> re.Pattern:
+    """`flag` and its value, plain (-u bob:x, -pX) or the whole option quoted
+    ("-pX Y"). Groups: 1 quote, 2 flag, 3 value | 4 flag, 5 value."""
+    return re.compile(rf"""\s(?:(["'])({flag}{gap})((?:\\.|(?!\1)[^\\\n])*)\1?|({flag}{gap})({_ARG}))""")
+
+
+_CURL_U = _option(r"-[A-Za-z]*?u", r"\s*")      # -u, or the last of -su, -sSLu
+_MYSQL_P = _option(r"-p", "")
+
+
+def _hide_value(match: re.Match, user_password: bool = False) -> str:
+    """An option from _option() with its value hidden; left alone when it
+    has no value, or when `user_password` and the value has no colon."""
+    quote = match.group(1) or ""
+    flag, value = (match.group(2), match.group(3)) if quote else (match.group(4), match.group(5))
+    if not value or (user_password and ":" not in value):
+        return match.group(0)
+    return f"{match.group(0)[0]}{quote}{flag}{HIDDEN}{quote}"
+
+
+def _hide_if_colon(match: re.Match) -> str:
+    """An option and its argument, the argument hidden if it is user:password."""
+    return match.group(1) + HIDDEN if ":" in match.group(2) else match.group(0)
+
+
 _SECRETS = [
     # A PEM block (private keys, certificates).
     (re.compile(r"-----BEGIN [A-Z ]+-----.*?(?:-----END [A-Z ]+-----|$)", re.DOTALL), HIDDEN),
@@ -278,6 +311,14 @@ _SECRETS = [
     (re.compile(r"(?i)(\s--?(?:[a-z0-9]+[_-])*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key"
                 r"|private[_-]?key|client[_-]?secret|auth|storepass|keypass|ks[_-]?pass|key[_-]?pass)\b)(\s+)"
                 r"(\"(?:[^\"\\]|\\.)*\"?|'(?:[^'\\]|\\.)*'?|\S+)"), rf"\1\2{HIDDEN}"),     # even "-x"
+    # A whole user:password argument of --user (curl, wget) or of -u inside a
+    # curl command; `docker run -u 1000:1000` is left alone.
+    (re.compile(rf"(\s--user(?:\s+|=))({_ARG})"), _hide_if_colon),
+    (re.compile(rf"\bcurl\b{_COMMAND_REST}"), lambda m: _CURL_U.sub(lambda o: _hide_value(o, True), m.group())),
+    # A password stuck to -p inside a MySQL/MariaDB command: mysql -pSECRET.
+    # A bare -p (it asks) and -p elsewhere (mkdir -p, tar -pxf) stay.
+    (re.compile(rf"(?i)\b(?:mysql|mariadb)[a-z-]*\b{_COMMAND_REST}"),
+     lambda m: _MYSQL_P.sub(_hide_value, m.group())),
     # Well-known key formats.
     (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}"
                 r"|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
