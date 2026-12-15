@@ -249,11 +249,11 @@ class AfterRun:
 
 def save_new_plan(result: RunResult, workdir: Path, plan_id: int, description: str,
                   planned_by: dict, check: Callable[[list[dict]], list[Step]],
-                  may_ask: bool = False, looked_at: Callable[[str], bool] = lambda worker: False) -> None:
+                  may_ask: bool = False, looked_at: Callable[[str, str], bool] = lambda worker, text: False) -> None:
     """After the planner's run: parse and check its answer and write the plan
     file. An answer that can't be used fails the run, with why in stderr.
     A planner that was let ask and did (R4) writes no plan and doesn't fail.
-    `looked_at(worker)` (IP3): see `mark_checks()`."""
+    `looked_at(worker, input)` (IP3): see `mark_checks()`."""
     if result.exit_code != 0:
         return
     if may_ask and reports.parse_questions(result.stdout):
@@ -268,13 +268,13 @@ def save_new_plan(result: RunResult, workdir: Path, plan_id: int, description: s
     write_plan(workdir, plan_id, new_plan(description, steps, planned_by))
 
 
-def mark_checks(steps: list[Step], looked_at: Callable[[str], bool]) -> None:
-    """IP3: a step whose tool makes pictures or models (`looked_at`) stops for
+def mark_checks(steps: list[Step], looked_at: Callable[[str, str], bool]) -> None:
+    """IP3: a step whose tool makes pictures or models with its input (`looked_at`) stops for
     Dan's check when a later step waits for it, whatever the planner said.
     Only for a new plan: Dan can untick it, and an edit keeps his choice."""
     used = {number for step in steps if step.verdict != DROPPED for number in step.after}
     for step in steps:
-        if step.number in used and step.verdict != DROPPED and step.worker and looked_at(step.worker):
+        if step.number in used and step.verdict != DROPPED and step.worker and looked_at(step.worker, step.input):
             step.check = True
 
 

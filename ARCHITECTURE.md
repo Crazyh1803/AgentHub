@@ -2211,7 +2211,9 @@ what it makes is for Dan to see before later steps use it: ComfyUI (and
 model3d), Blender, blender_make, blender_script, sprites, sculta, OpenSCAD,
 mesh_finish. When the planner's answer becomes a new plan,
 `plans.save_new_plan()` runs `mark_checks()`: a step with such a tool that a
-later step waits for gets `check`, whatever the planner said. This happens
+later step waits for gets `check`, whatever the planner said, unless its
+input asks for a report only (`Tool.makes_pictures(params)`; Blender's
+`do=info`). This happens
 only when the plan is made, so if Dan unticks it, an edit keeps that. The
 planner brief says the hub marks these.
 

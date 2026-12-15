@@ -1631,11 +1631,22 @@ def start_planner(background, project, description: str,
     planned_by = {"agent": route.agent, "model": model, "run_id": run_id}
     planner_run = plans.AfterRun(adapter, lambda result, workdir: plans.save_new_plan(
         result, workdir, run_id, description, planned_by, _plan_checker(project), may_ask,
-        lambda worker: getattr(tools.get(worker), "looked_at", False)))
+        _makes_pictures))
     note = "; ".join(["writes a plan", route.reason, *route.skipped])
     error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, planner_run, brief,
                       folder, note)
     return (None, error) if error else (run_id, None)
+
+
+def _makes_pictures(worker: str, text: str) -> bool:
+    """IP3: whether a new plan's step makes pictures or models to check."""
+    tool = tools.get(worker)
+    if tool is None or not tool.looked_at:
+        return False
+    try:
+        return tool.makes_pictures(parse_params(text))
+    except ParamError:
+        return True         # it fails when it runs; marking it costs nothing
 
 
 # --- the phone bot's view of the hub (PA5) -------------------------------------

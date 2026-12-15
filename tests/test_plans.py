@@ -94,7 +94,7 @@ def test_a_new_plan_marks_picture_steps_that_later_steps_use(tmp_path):
         {"title": "Notes", "worker": "ollama", "input": "x"},
         {"title": "Code", "after": [2, 4]},
     ]))
-    plans.save_new_plan(answer, tmp_path, 7, "A game", {}, check, looked_at=lambda worker: worker == "faketool")
+    plans.save_new_plan(answer, tmp_path, 7, "A game", {}, check, looked_at=lambda worker, text: worker == "faketool")
     marked = {s["title"]: s["check"] for s in plans.read_plan(tmp_path, 7)["steps"]}
     assert marked["Concept"] and marked["Sheet"]           # later steps build on them
     assert not marked["Loose art"]                          # nothing waits for it
@@ -130,6 +130,14 @@ def test_every_picture_and_model_tool_is_looked_at():
     looked = [comfyui.ComfyUI, model3d.Model3D, blender.Blender, blender_make.BlenderMake, blender_script.BlenderScript,
               sprites.Sprites, sculta.Sculta, openscad.OpenSCAD, mesh_finish.MeshFinish]
     assert all(tool.looked_at for tool in looked) and not Tool.looked_at
+
+
+def test_a_blender_step_that_only_reports_numbers_is_not_marked():
+    from app.tools.blender import Blender
+    assert not Blender().makes_pictures({"do": "info"})
+    assert Blender().makes_pictures({"do": "info,preview"}) and Blender().makes_pictures({})
+    assert main._makes_pictures("blender", "do=preview") and not main._makes_pictures("blender", "do=info")
+    assert not main._makes_pictures("no such tool", "x=1")
 
 
 def test_an_unusable_answer_fails_the_planner_run(tmp_path):

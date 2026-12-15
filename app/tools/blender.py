@@ -29,6 +29,13 @@ class Blender(Tool):
     executable = "blender"          # capabilities.yaml `executable` can give a full path
     heavy_job = "blender"           # one heavy local job at a time (app/heavy_lock.py)
 
+    def makes_pictures(self, params: dict[str, str]) -> bool:
+        """IP3: `do=info` only reports the scene's numbers."""
+        try:
+            return any(action != "info" for action in _actions(params.get("do", "")))
+        except ParamError:
+            return True
+
     def commands(self, params: dict[str, str], workdir: Path) -> list[list[str]]:
         params = dict(params)
         sources = source_files(params.pop("file", ""), workdir, SOURCE_DIR, ".blend")
