@@ -717,6 +717,17 @@ from the hub yet), then L3-L6.
     planner recipe, and Sculta's own guide in the brief of an agent that
     writes a `.sculta` script. SC6 (install from the Tools panel) waits
     for Dan
+  - [ ] Next (Dan, 2026-12-16): Sculta 0.4.7, plus Hullyeah (mesh
+    conditioning, collision hulls) and BoneDry (rigging, animation),
+    trialled against Blender on quality, speed and tokens with Dan as a
+    judge, then only the winners integrated: steps MT1-MT7 in
+    `.ai/plans/mesh-tools.md`
+- **Later, re-evaluate (Dan, 2026-12-16): Jolteon and RootCause**
+  (github.com/wrong-nebula). Jolteon is a headless renderer (overlaps the
+  previews Sculta and Blender already make; no release yet); RootCause
+  makes procedural trees, terrain and biomes for game worlds (a week old,
+  no release). Neither shows a licence on GitHub. The npm package `jolteon` is someone
+  else's: never install it
 - **Last, before going public:** Grok adapter (xAI API, paid per token).
   Only once Dan decides to spend on it; the browser fallback in the spec
   stays out (official APIs and CLIs only, rule 7).

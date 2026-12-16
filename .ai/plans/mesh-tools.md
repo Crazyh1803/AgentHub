@@ -1,0 +1,121 @@
+# Sculta update, Hullyeah and BoneDry, judged against Blender (steps MT1-MT7)
+
+Dan, 2026-12-16: "write the plan to update Sculta, add Hullyeah and BoneDry.
+Then test how they perform against Blender (quality, speed, tokens spent).
+Let me be an additional judge on all three."
+
+All three are headless Rust programs from github.com/wrong-nebula (CLI with
+JSON output and an MCP server), so each is one more Tool, like `sculta` and
+`openscad`. Still five concepts, no stack change: the hub runs them as
+programs and never imports them.
+
+| Tool | Version | Job in the hub | Blender job it competes with |
+|---|---|---|---|
+| Sculta | 0.4.6 -> 0.4.7 (npm `sculta-3d`) | exact-size hard-surface parts | `blender_make` / a hand-written bpy script |
+| Hullyeah | v0.4.0 (GitHub release, `windows-x86_64.zip`) | raw mesh -> game-ready: clean, decimate, UV, LODs, collision hulls | `mesh_finish` (+ bpy for hulls and LODs) |
+| BoneDry | v0.2.0 (GitHub release, `windows-x86_64.zip`) | rigging and procedural animation clips | Blender rigging and keyframes in bpy |
+
+## Facts to keep in mind
+
+- **Licences.** Sculta's npm package is GPL-3.0. Hullyeah's release zip
+  carries a LICENSE (MIT or Apache-2.0), though the repo shows none.
+  BoneDry has no licence anywhere, so all rights are reserved: fine to run
+  on Dan's laptop, but nothing of BoneDry's (binary, SKILL.md, examples)
+  goes into this public repo. Guides are read in place from the install,
+  as SC4 did for Sculta (Hullyeah ships no SKILL.md; its guide is the
+  output of `hullyeah spec`).
+- **Downloads** need Dan's OK each time (name, source, size), and the
+  SHA256 is checked against the release's `SHA256SUMS` file.
+- **Install folder:** `<tool_install.tools_root>/<name>/<version>/` (from
+  `config/settings.yaml`, `C:/AI/hub-tools` on Dan's laptop); the
+  capability entry's `executable` is the full path, like openscad's.
+- One heavy local job at a time still holds: Blender runs in the trial take
+  the GPU lock; Sculta/Hullyeah/BoneDry are CPU and milliseconds, no lock.
+
+## Steps
+
+- [x] MT1. **Update Sculta to 0.4.7.** Done 2026-12-16 (Dan OK'd the
+      npm install). An additive release (list iteration, tuple unpacking,
+      floor division, MCP `--root`); no CLI flag the hub uses changed.
+      Version bumped in `capabilities.yaml`, `app/tools/sculta.py`'s
+      not-installed message and `ARCHITECTURE.md`; `tests/test_sculta.py`
+      49 passed on 0.4.7 (real-Sculta tests included).
+- [x] MT2. **Install Hullyeah and BoneDry, trial-only.** Done 2026-12-16
+      (Dan: "Start MT2"). `hullyeah-v0.4.0-windows-x86_64.zip` (1.1 MB) and
+      `bonedry-windows-x86_64.zip` v0.2.0 (0.99 MB) from the GitHub
+      releases, both SHA256s match the release's sums file, unpacked to
+      `C:/AI/hub-tools/hullyeah/0.4.0/` and `C:/AI/hub-tools/bonedry/0.2.0/`
+      (by hand, so not in `installs.jsonl`). `hullyeah` and `bonedry`
+      entries in `capabilities.yaml` (`can_drive: [hub]`, no Tool class,
+      no project type offers them); the hub's `check_command` passes for
+      both. Tool, recipe, inventory and Sculta tests: 176 passed.
+- [ ] MT3. **Trial harness** `.ai/trials/mesh-tools/` (script + briefs;
+      outputs in `.ai/trials/mesh-tools/runs/`, git-ignored). For each task
+      and arm it runs `claude -p --output-format stream-json` with
+      **Haiku 5.5** (same model as the Sculta trial, so the numbers compare),
+      5 runs per arm, the same brief per task, only the tool differs. The
+      agent gets the tool's own guide plus a way to look at its result
+      (Sculta/Hullyeah/BoneDry `inspect` or `--render`; Blender
+      `scene_info` + `preview`).
+      It records per run, from the stream:
+      - **Speed:** wall time, model time (`duration_api_ms`), and total
+        tool run time (sum of the tool's own process times).
+      - **Tokens, split in two:** *create* = every turn up to the first
+        output file written; *verify* = every turn after (inspecting,
+        fixing, re-exporting). Input, output and cache tokens, plus cost.
+      - **Pass/fail** from one shared check, the same for both arms: a
+        headless Blender import of the output that reports size, tri count,
+        watertight, and for each task the extra checks below.
+      - The output files and one contact sheet per run (4 views, rendered
+        by the same Blender script for both arms so the pictures are fair).
+- [ ] MT4. **Run the three trials**: 50 runs in all (Sculta 2 parts x 2
+      arms x 5, Hullyeah 2 meshes x 2 x 5, BoneDry 1 x 2 x 5), roughly
+      2-3 hours of laptop time, Blender arms one at a time.
+
+      | Trial | Task (same brief for both arms) | Extra checks |
+      |---|---|---|
+      | Sculta 0.4.7 vs Blender | (a) the 2026-12-10 crate again, (b) a new part: an L-bracket 60x40x30 mm, 4 mm wall, two 5 mm bolt holes, filleted inside edge | size within 0.5 mm, watertight, holes present (section check) |
+      | Hullyeah vs Blender | two raw meshes from the `model3d` tool (one organic, one hard-surface; made first if none exist): reduce to 5000 tris, UV + bake, 3 LODs, convex collision hulls | tri budget per LOD, UVs in 0-1 with no overlap, hulls convex and covering the mesh, silhouette difference vs raw |
+      | BoneDry vs Blender | the organic mesh above as a simple humanoid: rig it, make an idle and a walk cycle, export GLB | skeleton present, skinned, two clips with looping first/last frames, no vertex explodes past 2x bounds |
+
+      Two automatic judges first: the shared check (pass/fail) and an AI
+      judge (Sonnet, blind, scores each contact sheet 1-5 against the
+      brief). Neither knows which arm made what.
+- [ ] MT5. **Dan judges.** A static page `.ai/trials/mesh-tools/judge.html`
+      (made by the harness, opened in the hub's browser pane): for each
+      task, every run's contact sheet (and, for BoneDry, the two clips as
+      frame strips) labelled only A/B, with 1-5 score boxes and a note
+      field. **Copy scores** puts JSON on the clipboard; Dan pastes it in
+      chat. Only then the page shows **Reveal**, and the report:
+      - Quality: shared-check pass rate, AI judge score, Dan's score,
+        per arm.
+      - Speed: median wall, model and tool time per arm.
+      - Tokens: median create tokens, verify tokens, total and cost per
+        arm.
+      Results and verdict go into `BUILD_PLAN.md` beside the Sculta trial.
+      **Stop here: Dan decides** which tools get integrated (MT6) and which
+      are removed (delete the capability entry and the tools folder).
+- [ ] MT6. **Integrate the winners** (only those Dan picks), like SC2-SC4:
+      `app/tools/hullyeah.py` / `app/tools/bonedry.py` (Tool subclass, one
+      `name=value` per parameter, output folders by project type:
+      `assets/models/`, `assets/previews/`, collision hulls beside the
+      model), `guide()` reading the installed SKILL.md in place, offered
+      in `types/game.yaml`, a planner recipe (e.g. `model3d` -> `hullyeah`
+      -> `bonedry` -> `sprites`), `can_drive` widened, a test file each
+      (fakes, plus one real-binary test that skips without it).
+- [ ] MT7. `ARCHITECTURE.md`, `BUILD_PLAN.md` and the `CLAUDE.md` scope line
+      updated, `ak-test`, `ak-review`.
+
+## Not in this plan
+
+- **Later, re-evaluate (Dan, 2026-12-16):** Jolteon (headless renderer)
+  and RootCause (procedural trees, terrain, biomes), same org. Not now:
+  Jolteon overlaps the previews Sculta and Blender already make and has no
+  release yet; RootCause is a week old with no release. Neither shows a
+  licence on GitHub. Note: the npm package `jolteon` belongs to someone else, never
+  install it. Noted in `BUILD_PLAN.md` "To try".
+- Sculta's, Hullyeah's and BoneDry's own MCP servers: agents use the hub's
+  tools instead.
+- Tools-panel install (SC6 and the same for these two): still waits for Dan.
+- The wrong-nebula `planner` gateway that chains all their tools: the hub's
+  own planner recipe does that job.

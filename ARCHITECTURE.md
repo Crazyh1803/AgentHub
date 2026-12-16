@@ -1112,7 +1112,7 @@ taking the one-heavy-job lock. Their Blender halves live in
 
 ### Exact-size parts with Sculta *(2026-12-10, SC2; plan `.ai/plans/sculta-tool.md`)*
 
-`app/tools/sculta.py` runs Sculta (npm `sculta-3d`, pinned 0.4.6; Node and
+`app/tools/sculta.py` runs Sculta (npm `sculta-3d`, pinned 0.4.7; Node and
 a WASM engine with no imports, no GPU) on each `sculta/<name>.sculta`, or
 the one named by `file=`: `sculta eval --strict --out ... --render ...`.
 
