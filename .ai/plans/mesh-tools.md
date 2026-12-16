@@ -49,7 +49,7 @@ programs and never imports them.
       entries in `capabilities.yaml` (`can_drive: [hub]`, no Tool class,
       no project type offers them); the hub's `check_command` passes for
       both. Tool, recipe, inventory and Sculta tests: 176 passed.
-- [ ] MT3. **Trial harness** `.ai/trials/mesh-tools/` (script + briefs;
+- [x] MT3. **Trial harness** `.ai/trials/mesh-tools/` (script + briefs;
       outputs in `.ai/trials/mesh-tools/runs/`, git-ignored). For each task
       and arm it runs `claude -p --output-format stream-json` with
       **Haiku 5.5** (same model as the Sculta trial, so the numbers compare),
@@ -68,9 +68,38 @@ programs and never imports them.
         watertight, and for each task the extra checks below.
       - The output files and one contact sheet per run (4 views, rendered
         by the same Blender script for both arms so the pictures are fair).
+
+      Done 2026-12-16 (see `.ai/trials/mesh-tools/README.md`). As built:
+      - Agent: `claude -p --restricted --setting-sources ""` (no CLAUDE.md,
+        settings or MCP; checked), in a temp folder outside the repo; Bash
+        allowed only for the arm's tool plus `ls mkdir cat head tail echo`.
+        Blender's guide is `guides/blender.md` (with the hub's
+        `mesh_finish.py`); the others are read from the installs.
+      - A timing shim stands in for the tool on PATH. Any one call is
+        stopped after 10 min (Blender's longest smoke call: ~2 min), tool
+        processes left behind are stopped at the end of every run, Claude
+        can't move calls to the background, and a run has a time limit
+        (20 min; condition 30/40 min).
+      - Inputs (Dan, 2026-12-16: "Shrink to 200k"): `fighter_raw` 203k and
+        `walker_raw` 1.3M tris, a plain decimate of the raw meshes that keeps
+        holes, loose bits and vertex colours (the walker's 75k loose pieces
+        stop a plain decimate at 1.3M). Full size made one Hullyeah step take
+        minutes and runs time out. The rig task starts from `fighter_20k`
+        (remeshed). The 2026-12-10 crate brief wasn't kept, so `crate.md` is
+        rebuilt from its description in `BUILD_PLAN.md`.
+      - Smoke runs (number 99, left out of results): bracket Sculta and
+        Blender PASS; condition_fighter Blender PASS (19 min, $0.39) and
+        Hullyeah PASS (25 min, $0.04; two calls hit the 10-min limit:
+        `uv_pack` hangs silently on a mesh that isn't remeshed first);
+        rig BoneDry FAIL (it adds a stray 2 m icosphere to the GLB).
+      - Check fixes from the smoke runs: GLB vertices welded before the
+        watertight count; rig stray objects are a check of their own;
+        `UCX_*` hulls beside a render mesh count as the hulls.
+      - `test_trial.py` (7 tests): token split, cost split, blind codes.
 - [ ] MT4. **Run the three trials**: 50 runs in all (Sculta 2 parts x 2
-      arms x 5, Hullyeah 2 meshes x 2 x 5, BoneDry 1 x 2 x 5), roughly
-      2-3 hours of laptop time, Blender arms one at a time.
+      arms x 5, Hullyeah 2 meshes x 2 x 5, BoneDry 1 x 2 x 5). The
+      condition runs take up to 30-40 min each, so expect most of a day of
+      laptop time, Blender arms one at a time.
 
       | Trial | Task (same brief for both arms) | Extra checks |
       |---|---|---|

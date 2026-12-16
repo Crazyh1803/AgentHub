@@ -50,7 +50,7 @@ def sample(name: str) -> None:
     print(f"TRIAL: {name}: {out['tris']} tris, size {np.round(v.max(0) - v.min(0), 4).tolist()} m")
 
 
-def derive(name: str, source: str, target: int) -> None:
+def derive(name: str, source: str, target: int, remesh: bool) -> None:
     objs = load(INPUTS / f"{source}.glb")
     bpy.ops.object.select_all(action="DESELECT")
     for o in objs:
@@ -59,22 +59,28 @@ def derive(name: str, source: str, target: int) -> None:
     if len(objs) > 1:
         bpy.ops.object.join()
     obj = bpy.context.view_layer.objects.active
-    # Raw image-to-3D topology (open, non-manifold, thousands of loose bits)
-    # stops a plain decimate, so remesh to one clean surface first, like the
-    # hub's mesh_finish does.
-    size = max(obj.dimensions)
-    remesh = obj.modifiers.new("remesh", "REMESH")
-    remesh.mode, remesh.voxel_size = "VOXEL", size / 250
-    bpy.ops.object.modifier_apply(modifier=remesh.name)
-    mod = obj.modifiers.new("decimate", "DECIMATE")
-    mod.ratio = min(1.0, target / max(1, tris([obj])))
-    bpy.ops.object.modifier_apply(modifier=mod.name)
-    bpy.ops.export_scene.gltf(filepath=str(INPUTS / f"{name}.glb"), export_format="GLB", use_selection=True)
+    # remesh: one clean surface first, like the hub's mesh_finish (a plain
+    # decimate of raw topology stalls far above a small target).
+    if remesh:
+        mod = obj.modifiers.new("remesh", "REMESH")
+        mod.mode, mod.voxel_size = "VOXEL", max(obj.dimensions) / 250
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    for _ in range(6):              # a collapse stalls on raw topology; passes go further
+        now = tris([obj])
+        if now <= target * 1.1:
+            break
+        mod = obj.modifiers.new("decimate", "DECIMATE")
+        mod.ratio = target / now
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+        if tris([obj]) > now * 0.95:  # no real progress
+            break
+    bpy.ops.export_scene.gltf(filepath=str(INPUTS / f"{name}.glb"), export_format="GLB", use_selection=True,
+                              export_vertex_color="ACTIVE")       # keep the raw colours
     print(f"TRIAL: {name}: {tris([obj])} tris from {source}")
 
 
 for j in job["jobs"]:
     if j.get("from"):
-        derive(j["name"], j["from"], j["tris"])
+        derive(j["name"], j["from"], j["tris"], bool(j.get("remesh")))
 for j in job["jobs"]:
     sample(j["name"])

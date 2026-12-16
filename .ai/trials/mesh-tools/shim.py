@@ -8,7 +8,8 @@ Git Bash) and `<tool>.cmd` that both call
 The shim runs the real program with the same stdin, stdout, stderr and exit
 code, and appends one JSON line to $TRIAL_TOOL_LOG: how long the program ran
 and, for Blender, how long it waited for the machine-wide heavy-job lock
-(the wait is not counted as tool time).
+(the wait is not counted as tool time). A call running past
+$TRIAL_TOOL_TIMEOUT_S is stopped with exit code 124.
 """
 
 import json
@@ -31,6 +32,13 @@ def lock_for(tool: str):
     return HeavyLock(tool, load_config())
 
 
+def kill(proc: subprocess.Popen) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        proc.kill()
+
+
 def main() -> int:
     tool, executable, args = sys.argv[1], sys.argv[2], sys.argv[3:]
     lock = lock_for(tool)
@@ -45,8 +53,20 @@ def main() -> int:
         if mark:
             mark.parent.mkdir(exist_ok=True)
             mark.touch()
+        limit = float(os.environ.get("TRIAL_TOOL_TIMEOUT_S") or 0) or None
+        timed_out = False
         try:
-            code = proc.wait()
+            code = proc.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            # A hung tool would otherwise use up the whole run: stop it, say so.
+            timed_out, code = True, 124
+            kill(proc)
+            print(f"trial: {tool} stopped after {limit:.0f} s (the per-command limit)", file=sys.stderr)
+        except BaseException:
+            # The shim itself is being stopped (Claude's Bash time-out): don't
+            # leave the tool running behind it.
+            kill(proc)
+            raise
         finally:
             if mark:
                 mark.unlink(missing_ok=True)
@@ -54,7 +74,7 @@ def main() -> int:
     if log:
         line = {"tool": tool, "args": args, "at": datetime.now().isoformat(timespec="seconds"),
                 "seconds": round(seconds, 3), "waited_s": round(getattr(lock, "waited_s", 0.0), 3),
-                "rc": code}
+                "rc": code, "timed_out": timed_out}
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps(line) + "\n")
     return code

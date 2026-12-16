@@ -253,7 +253,12 @@ def check_condition() -> None:
         return
     *lod_paths, hull_path = paths
     lods = [import_glb(p) for p in lod_paths]
-    hulls = meshes(import_glb(hull_path))
+    in_hull_file = meshes(import_glb(hull_path))
+    # Unreal's convention puts UCX_* hulls beside the render mesh; if the file
+    # uses it, the UCX_ objects are the hulls and the rest is only noted.
+    ucx = [o for o in in_hull_file if o.name.upper().startswith("UCX_")]
+    hulls = ucx or in_hull_file
+    num("other objects in collision.glb", [o.name for o in in_hull_file if o not in hulls])
     for i, (objs, budget) in enumerate(zip(lods, SPEC["budgets"])):
         t = tri_count(objs)
         add(f"lod{i} tris", SPEC["min_fraction"] * budget <= t <= budget, t, f"{int(SPEC['min_fraction'] * budget)}-{budget}")

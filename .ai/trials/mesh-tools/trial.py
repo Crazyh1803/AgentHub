@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -41,8 +42,12 @@ SHELL_OK = ("ls", "mkdir", "cat", "head", "tail", "echo")
 # Long tool runs (minutes on a 2.4M-triangle mesh) must stay in the foreground:
 # Claude's 2-minute Bash default would move them to the background, and a
 # print-mode agent then ends its turn while the tool is still running.
-AGENT_ENV = {"BASH_DEFAULT_TIMEOUT_MS": str(40 * 60_000), "BASH_MAX_TIMEOUT_MS": str(40 * 60_000),
-             "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+# One call may run 10 minutes (Blender's longest in the smoke runs: ~2 min);
+# the shim stops it then, so a hung tool costs 10 minutes, not the whole run.
+TOOL_CALL_LIMIT_S = 600
+AGENT_ENV = {"BASH_DEFAULT_TIMEOUT_MS": str((TOOL_CALL_LIMIT_S + 60) * 1000),
+             "BASH_MAX_TIMEOUT_MS": str((TOOL_CALL_LIMIT_S + 60) * 1000),
+             "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "TRIAL_TOOL_TIMEOUT_S": str(TOOL_CALL_LIMIT_S)}
 
 RULES = """
 ## How to work
@@ -54,7 +59,8 @@ RULES = """
 - Before you finish, check your result with `{cmd}` (inspect it, print its
   sizes and triangle counts, render a preview and look at it) and fix what
   is wrong.
-- A tool run can take minutes on a big mesh: run it and wait for it.
+- A tool run can take minutes on a big mesh: run it and wait for it. Any
+  one command is stopped after 10 minutes.
 - When the outputs are right, reply DONE and stop.
 """
 
@@ -142,6 +148,31 @@ def kill_tree(proc: subprocess.Popen, killed: list, running: Path | None = None)
                 pass
 
 
+SWEEP_PS = r"""
+$since = [datetime]::Parse($env:TRIAL_SINCE)
+Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -ge $since -and $_.ExecutablePath -and
+  $_.ExecutablePath.Replace('\','/') -ieq $env:TRIAL_EXE -and
+  ($env:TRIAL_NEED -eq '' -or $_.CommandLine -like "*$($env:TRIAL_NEED)*") } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }
+"""
+
+
+def sweep(arm: str, since: datetime) -> list[int]:
+    """Stop any run of the arm's tool started since `since` that is still going
+    (a Bash time-out can leave one behind). Blender: only headless ones, so a
+    Blender window Dan has open is never touched. Windows only."""
+    if os.name != "nt":
+        return []
+    real = Path(executable(arm))
+    if real.suffix.lower() == ".cmd":          # sculta: node runs the WASM engine
+        return []
+    env = {**os.environ, "TRIAL_SINCE": since.isoformat(), "TRIAL_EXE": real.as_posix(),
+           "TRIAL_NEED": "--background" if arm == "blender" else ""}
+    done = subprocess.run(["powershell", "-NoProfile", "-Command", SWEEP_PS], env=env,
+                          capture_output=True, text=True)
+    return [int(x) for x in done.stdout.split() if x.isdigit()]
+
+
 def stream_run(command: list[str], prompt: str, cwd: Path, env: dict, outputs: list[Path],
                timeout_s: float, stream_file: Path) -> tuple[list, float | None, float, bool]:
     """Run Claude, timestamping each stream line; note when the first output appears.
@@ -211,12 +242,14 @@ def run_one(cfg: dict, task: str, arm: str, n: int) -> dict:
     (run_dir / "prompt.md").write_text(prompt, encoding="utf-8")
     outputs = [work / o for o in spec["outputs"]]
     print(f"[{run_id}] running {cfg['model']} ...", flush=True)
+    started = datetime.now()
     limit = spec.get("run_timeout_minutes", cfg["run_timeout_minutes"])
     events, split_at, wall, timed_out = stream_run(claude_command(cfg, cmd), prompt, work, env, outputs,
                                                    limit * 60, run_dir / "stream.jsonl")
+    leftovers = sweep(arm, started)
     result = {"run": run_id, "task": task, "arm": arm, "model": cfg["model"],
               **metrics.summarize(events, split_at, wall, tool_log.read_text(encoding="utf-8").splitlines()),
-              "timed_out": timed_out, "time_limit_min": limit,
+              "timed_out": timed_out, "time_limit_min": limit, "leftover_tool_processes": leftovers,
               "outputs_present": [o for o, p in zip(spec["outputs"], outputs) if p.exists()],
               "skipped_files": keep_files(work, run_dir / "work")}
     (run_dir / "metrics.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -263,7 +296,7 @@ def prep(cfg: dict) -> None:
         link_or_copy(root / rel, INPUTS / f"{name}.glb")
         jobs.append({"name": name, "sample": True})
     for name, d in (cfg.get("derived") or {}).items():
-        jobs.append({"name": name, "from": d["from"], "tris": d["tris"]})
+        jobs.append({"name": name, "from": d["from"], "tris": d["tris"], "remesh": bool(d.get("remesh"))})
     job_file = INPUTS / "prep_job.json"
     job_file.write_text(json.dumps({"inputs": INPUTS.as_posix(), "jobs": jobs}, indent=2), encoding="utf-8")
     done = run_blender("prep_blender.py", [str(job_file)])

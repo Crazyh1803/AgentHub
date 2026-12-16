@@ -14,9 +14,14 @@ run_timeout_minutes: 20
 inputs:
   fighter: Gagaball/Assets/models/raw/fighter_ref_apose.glb             # 2.4M tris, humanoid, A-pose
   walker: Super Sammy - Sloth Game/assets/models/raw/bamboo_walker.glb  # 8.8M tris, hard-surface
-# Made by `prep` (Blender decimate of fighter, the same start for both rig arms).
+# Made by `prep` in Blender, the same start for both arms.
+# *_raw: a plain decimate to ~200k tris (Dan, 2026-12-16: "Shrink to 200k"), so
+# holes, loose bits and vertex colours stay: still a raw mesh, just smaller.
+# fighter_20k: voxel-remeshed first, a clean character to rig.
 derived:
-  fighter_20k: {from: fighter, tris: 20000}
+  fighter_raw: {from: fighter, tris: 200000}
+  walker_raw: {from: walker, tris: 200000}   # stalls at ~1.3M (75k loose pieces); kept
+  fighter_20k: {from: fighter, tris: 20000, remesh: true}
 
 arms:
   sculta: {command: sculta}
@@ -62,9 +67,9 @@ tasks:
   condition_fighter:
     kind: condition
     brief: condition.md
-    input: fighter
+    input: fighter_raw
     arms: [hullyeah, blender]
-    run_timeout_minutes: 45     # 2.4M tris: single tool runs take minutes
+    run_timeout_minutes: 30
     outputs: [out/lod0.glb, out/lod1.glb, out/lod2.glb, out/collision.glb]
     check: &condition
       budgets: [5000, 2500, 1000]   # max tris per LOD
@@ -78,9 +83,9 @@ tasks:
   condition_walker:
     kind: condition
     brief: condition.md
-    input: walker
+    input: walker_raw
     arms: [hullyeah, blender]
-    run_timeout_minutes: 60     # 8.8M tris
+    run_timeout_minutes: 40     # 1.3M tris: a plain decimate stalls there
     outputs: [out/lod0.glb, out/lod1.glb, out/lod2.glb, out/collision.glb]
     check: *condition
 
