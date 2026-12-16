@@ -37,7 +37,7 @@ tasks:
     check:
       size_mm: [400, 300, 250]
       size_tol_mm: 0.5
-      volume_mm3: 4.39e6
+      volume_mm3: 4390000
       volume_tol: 0.04
       rays:             # from the part's min corner; expect a hit at that distance (mm) or a miss
         - {name: open top, origin: [200, 150, 300], dir: [0, 0, -1], hit: 290}

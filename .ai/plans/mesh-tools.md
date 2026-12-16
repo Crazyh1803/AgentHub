@@ -106,7 +106,7 @@ programs and never imports them.
         `claude -p` has no turn limit, so `max_turns` was dropped.
       - `test_trial.py` (22 tests) and live checks: a real Hullyeah hang
         stopped at the per-call limit; a live bracket run end to end.
-- [ ] MT4. **Run the three trials**: 50 runs in all (Sculta 2 parts x 2
+- [x] MT4. **Run the three trials**: 50 runs in all (Sculta 2 parts x 2
       arms x 5, Hullyeah 2 meshes x 2 x 5, BoneDry 1 x 2 x 5). The
       condition runs take up to 30-40 min each, so expect most of a day of
       laptop time, Blender arms one at a time.
@@ -120,6 +120,38 @@ programs and never imports them.
       Two automatic judges first: the shared check (pass/fail) and an AI
       judge (Sonnet, blind, scores each contact sheet 1-5 against the
       brief). Neither knows which arm made what.
+
+      **Done 2026-12-16/17** (`run_all.sh`, arms alternated run by run,
+      Haiku 5.5, 15:48 to about 00:30). Shared check, 5 runs per arm:
+
+      | Task | Arm | Pass | Median s | Median tokens (create / total) | Cost, finished runs |
+      |---|---|---|---|---|---|
+      | bracket | Sculta | 5/5 | 35 | 76k / 128k | $0.032 |
+      | bracket | Blender | 5/5 | 51 | 23k / 93k | $0.035 |
+      | crate | Sculta | 5/5 | 37 | 117k / 217k | $0.036 |
+      | crate | Blender | 5/5 | 51 | 26k / 83k | $0.038 |
+      | rig | BoneDry | 5/5 | 247 | 2.4M / 3.1M | $0.675 |
+      | rig | Blender | 1/5 | 284 | 171k / 823k | $0.289 |
+      | condition fighter | Hullyeah | 3/5 | 1554 | 483k / 1.3M | $0.188 |
+      | condition fighter | Blender | 4/5 | 1430 | 441k / 3.9M | $1.624 (4 runs) |
+      | condition walker | Hullyeah | 3/5 | 2400 (limit) | 315k / 0.7M | $0.108 (2 runs) |
+      | condition walker | Blender | 5/5 | 989 | 256k / 4.1M | $1.140 |
+
+      - Failures: rig Blender, walk stretches past 2x (2.10-2.47);
+        Hullyeah fighter, hulls not convex (2) and too many hulls (1);
+        Hullyeah walker, 3 runs hit the 40-min limit, 2 of them with no
+        output (calls on the 1.3M-tri walker run past the 10-min limit);
+        Blender fighter run 5 timed out with lod0 the wrong size.
+      - A run that times out has no cost line from Claude; MT5 estimates it
+        from its tokens.
+      - Two check bugs found and fixed, then only the checks were re-run:
+        PyYAML read the crate volume `4.39e6` as a string (all 10 crate
+        checks crashed); Blender's glTF import adds a hidden Icosphere as
+        the bone display shape, which the rig check called a stray object
+        (all 10 rigs, and the BoneDry smoke "failure", were this).
+      - AI judge: all 48 sheets scored (the 2 runs with no output have
+        none), kept in `blind/<task>/ai_scores.json` and not shown until
+        Dan has judged.
 - [ ] MT5. **Dan judges.** A static page `.ai/trials/mesh-tools/judge.html`
       (made by the harness, opened in the hub's browser pane): for each
       task, every run's contact sheet (and, for BoneDry, the two clips as

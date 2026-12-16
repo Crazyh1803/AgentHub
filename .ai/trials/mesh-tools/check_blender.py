@@ -410,6 +410,10 @@ def check_rig() -> None:
             weighted += any(g.weight > 0 and names.get(g.group) in bones for g in v.groups)
     share = weighted / total if total else 0.0
     add("mesh skinned to the skeleton", share >= SPEC["weighted_min"], round(share, 3), SPEC["weighted_min"])
+    # The glTF importer adds a hidden mesh (an Icosphere) as the bone display
+    # shape: that is Blender's, not the tool's, so it is not a stray object.
+    shapes = {pb.custom_shape for a in arms for pb in a.pose.bones if pb.custom_shape}
+    body = [m for m in body if m not in shapes]
     stray = [m.name for m in body if m not in skinned]
     add("no stray objects", not stray, stray, "only the skinned character")
     body = skinned or body          # size, motion and pictures: the character itself
