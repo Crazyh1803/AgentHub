@@ -145,7 +145,7 @@ def plan_page(client, plan_id):
 def test_a_draft_plan_shows_your_goal_and_its_answer_without_a_bar(plan_hub):
     plan_id = make_plan(plan_hub)
     page = plan_page(plan_hub, plan_id)
-    assert '<div class="said">Add an enemy\nthat chases you</div>' in page
+    assert '<div class="said copyable">Add an enemy\nthat chases you</div>' in page
     assert "Here is the plan:" in page and 'class="chat-bar"' not in page
     assert "You can reply here once the plan has finished." in page
 
