@@ -21,7 +21,7 @@
 {% set kept = plan.steps|rejectattr("status", "equalto", "dropped")|list %}
 <section class="panel chat plan-chat">
   <ol class="chat-thread">
-    <li class="bubble you"><div class="said">{{ goal or plan|plan_summary }}</div></li>
+    <li class="bubble you"><div class="said copyable">{{ goal or plan|plan_summary }}</div></li>
     <li class="bubble agent{% if plan.status == 'attention' %} failed-turn{% endif %}">
       {% if summary %}
       <span class="who">{{ reply_to.agent if reply_to else "summary" }} · <a href="/runs/{{ plan.summary_run }}">summary run #{{ plan.summary_run }}</a></span>
