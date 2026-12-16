@@ -1,0 +1,99 @@
+# Mesh-tools trial (MT3-MT5, .ai/plans/mesh-tools.md).
+# Every brief is the same for both arms; only the tool guide and the one
+# command the agent may run differ. Sizes in mm; models are Z-up.
+
+model: claude-haiku-5-5        # same model as the 2026-12-10 Sculta trial
+judge_model: claude-sonnet-5-5 # the blind AI judge (MT4)
+runs_per_arm: 5
+max_turns: 40
+max_budget_usd: 2.0            # per run; a runaway run stops here
+run_timeout_minutes: 20
+
+# Raw meshes, relative to the hub's projects_root. `trial.py prep` links them
+# into inputs/ and records Blender's samples of each for the fidelity check.
+inputs:
+  fighter: Gagaball/Assets/models/raw/fighter_ref_apose.glb             # 2.4M tris, humanoid, A-pose
+  walker: Super Sammy - Sloth Game/assets/models/raw/bamboo_walker.glb  # 8.8M tris, hard-surface
+# Made by `prep` (Blender decimate of fighter, the same start for both rig arms).
+derived:
+  fighter_20k: {from: fighter, tris: 20000}
+
+arms:
+  sculta: {command: sculta}
+  blender: {command: blender}
+  hullyeah: {command: hullyeah}
+  bonedry: {command: bonedry}
+
+tasks:
+  crate:
+    kind: part
+    brief: crate.md
+    arms: [sculta, blender]
+    outputs: [out/part.glb]
+    check:
+      size_mm: [400, 300, 250]
+      size_tol_mm: 0.5
+      volume_mm3: 4.39e6
+      volume_tol: 0.04
+      rays:             # from the part's min corner; expect a hit at that distance (mm) or a miss
+        - {name: open top, origin: [200, 150, 300], dir: [0, 0, -1], hit: 290}
+        - {name: handle slots, origin: [-50, 150, 200], dir: [1, 0, 0], miss: true}
+        - {name: solid wall, origin: [-50, 150, 100], dir: [1, 0, 0], hit: 50}
+      ray_tol_mm: 0.5
+
+  bracket:
+    kind: part
+    brief: bracket.md
+    arms: [sculta, blender]
+    outputs: [out/part.glb]
+    check:
+      size_mm: [60, 40, 30]
+      size_tol_mm: 0.5
+      volume_mm3: 15799
+      volume_tol: 0.03
+      rays:
+        - {name: hole 1, origin: [15, 18, 50], dir: [0, 0, -1], miss: true}
+        - {name: hole 2, origin: [45, 18, 50], dir: [0, 0, -1], miss: true}
+        - {name: base plate, origin: [30, 18, 50], dir: [0, 0, -1], hit: 46}
+        - {name: upright, origin: [30, 60, 20], dir: [0, -1, 0], hit: 20}
+        - {name: fillet, origin: [30, 35.5, 50], dir: [0, 0, -1], hit: 44.66}
+      ray_tol_mm: 0.3
+
+  condition_fighter:
+    kind: condition
+    brief: condition.md
+    input: fighter
+    arms: [hullyeah, blender]
+    run_timeout_minutes: 45     # 2.4M tris: single tool runs take minutes
+    outputs: [out/lod0.glb, out/lod1.glb, out/lod2.glb, out/collision.glb]
+    check: &condition
+      budgets: [5000, 2500, 1000]   # max tris per LOD
+      min_fraction: 0.3             # and at least this share of the budget
+      max_hulls: 32
+      coverage_min: 0.9             # share of LOD0 points inside the hulls
+      size_tol: 0.05                # LOD0 bounding box vs the raw mesh
+      fidelity_max: 0.02            # median raw-point distance to LOD0 / bbox diagonal
+      uv_overlap_max: 0.05
+
+  condition_walker:
+    kind: condition
+    brief: condition.md
+    input: walker
+    arms: [hullyeah, blender]
+    run_timeout_minutes: 60     # 8.8M tris
+    outputs: [out/lod0.glb, out/lod1.glb, out/lod2.glb, out/collision.glb]
+    check: *condition
+
+  rig:
+    kind: rig
+    brief: rig.md
+    input: fighter_20k
+    arms: [bonedry, blender]
+    outputs: [out/rigged.glb]
+    check:
+      actions: [idle, walk]
+      min_bones: 10
+      weighted_min: 0.95        # share of vertices with some bone weight
+      loop_tol: 0.02            # first vs last frame, share of the model's height
+      explode_factor: 2.0       # no frame's bounding box past this times the rest pose
+      walk_motion_min: 0.05     # the walk must move points by this share of the height
