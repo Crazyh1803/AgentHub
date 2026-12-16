@@ -114,6 +114,30 @@ def make_shims(arm: str, cmd: str, folder: Path) -> None:
     (folder / f"{cmd}.cmd").write_text(f'@"{py}" "{shim}" {arm} "{real}" %*\r\n', encoding="utf-8")
 
 
+def write_json(path: Path, data: dict) -> None:
+    """Write JSON so a reader never sees half a file (write, then rename)."""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_json(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def state(run_dir: Path) -> str:
+    """'done' (checked), 'unchecked' (the agent finished, its check didn't), or 'new'."""
+    done = read_json(run_dir / "metrics.json")
+    if done and isinstance(done.get("check"), dict):
+        return "done"
+    if read_json(run_dir / "metrics.partial.json") and (run_dir / "work").is_dir():
+        return "unchecked"
+    return "new"
+
+
 def give_input(src: Path, work: Path) -> Path:
     """The run's own copy of its input (never a link): an agent writing to it
     can't change the shared input or any other run."""
@@ -132,12 +156,15 @@ def claude_command(cfg: dict, cmd: str, model: str | None = None) -> list[str]:
             "--max-budget-usd", str(cfg["max_budget_usd"])]
 
 
-def kill_tree(proc: subprocess.Popen, killed: list, running: Path) -> None:
-    """At the time limit: stop Claude's own process tree and every tool process
-    this run marked (Git Bash starts those outside Claude's tree)."""
+def kill_tree(proc: subprocess.Popen, killed: list) -> None:
+    """At the time limit: stop Claude and its own process tree (this Popen still
+    holds it, so the pid is safe). Tool processes outside that tree are swept
+    once, by run_one, after Claude has ended."""
     killed.append(True)
-    procs.stop(proc.pid)
-    procs.stop_marked(running)
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        proc.kill()
 
 
 def stream_run(command: list[str], prompt: str, cwd: Path, env: dict, outputs: list[Path],
@@ -160,7 +187,7 @@ def stream_run(command: list[str], prompt: str, cwd: Path, env: dict, outputs: l
     proc = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     killed: list = []
-    timer = threading.Timer(timeout_s, kill_tree, (proc, killed, stream_file.with_name("running")))
+    timer = threading.Timer(timeout_s, kill_tree, (proc, killed))
     timer.start()
     try:
         proc.stdin.write(prompt)
@@ -176,6 +203,8 @@ def stream_run(command: list[str], prompt: str, cwd: Path, env: dict, outputs: l
         proc.wait()
     finally:
         timer.cancel()
+        if timer.is_alive():        # the time-out callback already started: let it finish
+            timer.join()
         stop_watch.set()
         watcher.join()
     if not seen and any(p.exists() for p in outputs):
@@ -231,7 +260,7 @@ def run_one(cfg: dict, task: str, arm: str, n: int) -> dict:
               "outputs_present": [o for o, p in zip(spec["outputs"], outputs) if p.exists()],
               "skipped_files": keep_files(work, run_dir / "work")}
     # metrics.json is written only with its check, so an interrupted check is redone
-    (run_dir / "metrics.partial.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    write_json(run_dir / "metrics.partial.json", result)
     result["check"] = check(cfg, run_id)
     shutil.rmtree(work, ignore_errors=True)
     print(f"[{run_id}] wall {result['wall_s']} s, tokens {result['tokens_total']}, "
@@ -281,10 +310,10 @@ def check(cfg: dict, run_id: str) -> dict:
     # keep the run's metrics in step with its latest check
     partial = run_dir / "metrics.partial.json"
     source = run_dir / "metrics.json" if (run_dir / "metrics.json").exists() else partial
-    if source.exists():
-        data = json.loads(source.read_text(encoding="utf-8"))
+    data = read_json(source)
+    if data is not None:
         data["check"] = result
-        (run_dir / "metrics.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+        write_json(run_dir / "metrics.json", data)
         partial.unlink(missing_ok=True)
     return result
 
@@ -337,10 +366,15 @@ def main() -> None:
         if a.arm not in cfg["tasks"][a.task]["arms"]:
             sys.exit(f"{a.arm} is not an arm of {a.task}")
         for n in range(a.first, a.first + (a.runs or cfg["runs_per_arm"])):
-            if (RUNS / f"{a.task}-{a.arm}-{n:02d}" / "metrics.json").exists() and not a.redo:   # checked runs only
-                print(f"skip {a.task}-{a.arm}-{n:02d} (done; --redo to run again)")
-                continue
-            run_one(cfg, a.task, a.arm, n)
+            run_id = f"{a.task}-{a.arm}-{n:02d}"
+            now = "new" if a.redo else state(RUNS / run_id)
+            if now == "done":
+                print(f"skip {run_id} (done; --redo to run again)")
+            elif now == "unchecked":           # the agent's work is saved: only the check is redone
+                print(f"[{run_id}] resuming its check")
+                check(cfg, run_id)
+            else:
+                run_one(cfg, a.task, a.arm, n)
 
 
 if __name__ == "__main__":

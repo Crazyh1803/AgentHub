@@ -38,6 +38,20 @@ def lock_for(tool: str):
     return HeavyLock(tool, load_config())
 
 
+def stop_tree(proc: subprocess.Popen) -> bool:
+    """Stop the tool and anything it started (sculta.cmd runs node). Safe by
+    pid: this Popen still holds the process, so its pid can't be reused yet."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        proc.kill()
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
 def main() -> int:
     tool, executable, args = sys.argv[1], sys.argv[2], sys.argv[3:]
     log = os.environ.get("TRIAL_TOOL_LOG")
@@ -58,12 +72,12 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 # A hung tool would otherwise use up the whole run: stop it, say so.
                 timed_out, code = True, 124
-                ended = procs.stop(proc.pid)
+                ended = stop_tree(proc)
                 print(f"trial: {tool} stopped after {limit:.0f} s (the per-command limit)"
                       + ("" if ended else "; it could not be stopped"), file=sys.stderr)
             except BaseException:
                 # The shim itself is being stopped: don't leave the tool behind.
-                ended = procs.stop(proc.pid)
+                ended = stop_tree(proc)
                 raise
             finally:
                 if mark and ended:        # a marker stays while its process may live

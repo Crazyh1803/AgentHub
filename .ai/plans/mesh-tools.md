@@ -95,7 +95,17 @@ programs and never imports them.
       - Check fixes from the smoke runs: GLB vertices welded before the
         watertight count; rig stray objects are a check of their own;
         `UCX_*` hulls beside a render mesh count as the hulls.
-      - `test_trial.py` (7 tests): token split, cost split, blind codes.
+      - Review (Codex, 2 rounds, `.ai/reviews/mt-part*.md`): every HIGH and MED
+        fixed. The blind AI judge sees only its own sheet; each run gets its own
+        input copy; only processes a run marked (pid, image and start time,
+        stopped through a verified handle) are ever stopped; first output timed
+        by the file; results written atomically and an unchecked run resumes its
+        check; checks for one solid (shared edges), LOD1/LOD2 size and shape,
+        hull overreach over the hull surface, clip length, and limb motion as
+        changed distances (so moving or turning the whole body doesn't count).
+        `claude -p` has no turn limit, so `max_turns` was dropped.
+      - `test_trial.py` (22 tests) and live checks: a real Hullyeah hang
+        stopped at the per-call limit; a live bracket run end to end.
 - [ ] MT4. **Run the three trials**: 50 runs in all (Sculta 2 parts x 2
       arms x 5, Hullyeah 2 meshes x 2 x 5, BoneDry 1 x 2 x 5). The
       condition runs take up to 30-40 min each, so expect most of a day of

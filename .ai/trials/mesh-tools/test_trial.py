@@ -87,6 +87,7 @@ def test_parse_score():
 
 # --- review fixes (2026-12-16) ---------------------------------------------
 
+import math  # noqa: E402
 import os  # noqa: E402
 import random  # noqa: E402
 import subprocess  # noqa: E402
@@ -172,9 +173,21 @@ def test_cleanup_stops_marked_and_spares_unmarked(tmp_path):
 def test_reused_pid_is_not_stopped(tmp_path):
     other = sleeper()
     try:
-        (tmp_path / f"{other.pid}@hullyeah.exe").touch()            # pid now belongs to python
+        (tmp_path / f"{other.pid}@hullyeah.exe@1").touch()          # pid now belongs to python
         assert procs.stop_marked(tmp_path) == {"stopped": [], "failed": []}
         assert other.poll() is None and not list(tmp_path.iterdir())
+    finally:
+        other.kill()
+
+
+def test_reused_pid_of_the_same_program_is_not_stopped(tmp_path):
+    other = sleeper()
+    try:
+        real = procs.mark(tmp_path, other.pid, sys.executable)
+        pid, image, started = real.name.split("@")
+        real.rename(tmp_path / f"{pid}@{image}@{int(started) - 1}")  # an earlier process with that pid
+        assert procs.stop_marked(tmp_path) == {"stopped": [], "failed": []}
+        assert other.poll() is None
     finally:
         other.kill()
 
@@ -183,7 +196,7 @@ def test_failed_stop_keeps_the_marker(tmp_path, monkeypatch):
     p = sleeper()
     try:
         procs.mark(tmp_path, p.pid, sys.executable)
-        monkeypatch.setattr(procs, "stop", lambda pid, wait_s=10.0: False)
+        monkeypatch.setattr(procs._Proc, "terminate", lambda self, wait_s: False)
         assert procs.stop_marked(tmp_path)["failed"] == [p.pid]
         assert len(list(tmp_path.iterdir())) == 1
     finally:
@@ -200,3 +213,42 @@ def test_first_output_is_timed_by_the_file_not_the_stream(tmp_path):
     events, split_at, wall, timed_out = trial.stream_run(
         [sys.executable, "-c", fake], "", tmp_path, dict(os.environ), [out], 60, tmp_path / "s.jsonl")
     assert split_at is not None and split_at < 2.5 and wall >= 4 and not timed_out
+
+
+def test_two_solids_touching_at_a_corner_are_two():
+    cube = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]
+    shared_corner = [[v + 7 if v else 6 for v in f] for f in cube]   # vertex 6 is in both cubes
+    assert measures.shells(cube + shared_corner) == 2
+
+
+def test_turning_the_whole_character_is_not_limb_motion():
+    rng = random.Random(2)
+    rest = [[rng.random(), rng.random(), rng.random()] for _ in range(60)]
+
+    def turned(deg):
+        c, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+        return [[c * x - s_ * y, s_ * x + c * y, z] for x, y, z in rest]
+
+    frames = [turned(d) for d in (0, 30, 60, 30, 0)]                 # turns out and back
+    got = measures.clip_motion(frames, 1.0)
+    assert got["limb_motion"] < 1e-9 and got["loop"] < 1e-9
+
+
+def test_hull_samples_follow_area():
+    big = ((0, 0, 0), (10, 0, 0), (0, 10, 0))
+    small = ((0, 0, 5), (0.1, 0, 5), (0, 0.1, 5))
+    pts = measures.sample_triangles([big, small], 1000)
+    assert len(pts) == 1000 and sum(1 for p in pts if p[2] == 0) > 990
+    assert all(p[0] >= 0 and p[1] >= 0 and p[0] + p[1] <= 10 + 1e-9 for p in pts if p[2] == 0)
+
+
+def test_an_unchecked_run_is_resumed_not_rerun(tmp_path):
+    run = tmp_path / "bracket-sculta-01"
+    (run / "work").mkdir(parents=True)
+    assert trial.state(run) == "new"
+    trial.write_json(run / "metrics.partial.json", {"run": "x"})
+    assert trial.state(run) == "unchecked"
+    (run / "metrics.json").write_text('{"run": "x", "check": {"pa')   # a write cut short
+    assert trial.state(run) == "unchecked"
+    trial.write_json(run / "metrics.json", {"run": "x", "check": {"pass": True}})
+    assert trial.state(run) == "done" and not list(run.glob("*.tmp"))

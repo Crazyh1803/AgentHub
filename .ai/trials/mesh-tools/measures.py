@@ -6,20 +6,25 @@ import math
 
 
 def shells(faces: list[list[int]]) -> int:
-    """Connected pieces of a mesh, from each face's vertex indices."""
-    parent: dict[int, int] = {}
+    """Solid pieces of a mesh, from each face's vertex indices. Faces join only
+    through a shared edge, so two solids touching at one corner stay two."""
+    parent = list(range(len(faces)))
 
     def find(a: int) -> int:
-        while parent.setdefault(a, a) != a:
+        while parent[a] != a:
             parent[a] = parent[parent[a]]
             a = parent[a]
         return a
 
-    for face in faces:
-        root = find(face[0])
-        for v in face[1:]:
-            parent[find(v)] = root
-    return len({find(v) for face in faces for v in face})
+    first_face: dict[tuple[int, int], int] = {}
+    for i, face in enumerate(faces):
+        for a, b in zip(face, face[1:] + face[:1]):
+            edge = (min(a, b), max(a, b))
+            if edge in first_face:
+                parent[find(i)] = find(first_face[edge])
+            else:
+                first_face[edge] = i
+    return len({find(i) for i in range(len(faces))})
 
 
 def split_collision(objects: list[tuple[str, list[float]]], model_size: list[float],
@@ -38,27 +43,52 @@ def split_collision(objects: list[tuple[str, list[float]]], model_size: list[flo
     return [n for n, _ in objects if n not in companions], companions
 
 
-def _centre(points: list) -> list[float]:
-    n = len(points)
-    return [sum(p[i] for p in points) / n for i in range(3)]
+def clip_motion(frames: list[list], height: float, pairs: int = 3000, seed: int = 7) -> dict:
+    """Motion of a clip's sampled points, as shares of the character's height.
+    `frames[0]` and `frames[-1]` are the clip's exact first and last frames.
+      loop        largest point move between the first and last frame
+      limb_motion largest change of a distance between two points: moving,
+                  turning or sliding the whole character in one piece changes
+                  no distance, so only real deformation (limbs) counts
+      travel      how far the points' centre moves"""
+    import random
+    n = len(frames[0])
+    rng = random.Random(seed)
+    pick = [(rng.randrange(n), rng.randrange(n)) for _ in range(pairs)] if n > 1 else []
+    base = [math.dist(frames[0][i], frames[0][j]) for i, j in pick]
+    limb = max((abs(math.dist(f[i], f[j]) - d) for f in frames for (i, j), d in zip(pick, base)), default=0.0)
+    centres = [[sum(p[k] for p in f) / n for k in range(3)] for f in frames]
+    return {"loop": max(math.dist(a, b) for a, b in zip(frames[0], frames[-1])) / height,
+            "limb_motion": limb / height,
+            "travel": max(math.dist(centres[0], c) for c in centres) / height}
 
 
-def clip_motion(frames: list[list], height: float) -> dict:
-    """Motion of a clip's sampled points, each frame relative to its own centre,
-    so sliding or turning the whole character in place does not count as limb
-    motion. `frames[0]` and `frames[-1]` are the clip's exact first and last
-    frames. Values are shares of the character's height."""
-    centres = [_centre(f) for f in frames]
-    rel = [[[p[i] - c[i] for i in range(3)] for p in f] for f, c in zip(frames, centres)]
-    loop = max(math.dist(a, b) for a, b in zip(frames[0], frames[-1]))
-    limb = max(max(math.dist(a, b) for a, b in zip(rel[0], r)) for r in rel)
-    travel = max(math.dist(centres[0], c) for c in centres)
-    return {"loop": loop / height, "limb_motion": limb / height, "travel": travel / height}
+def sample_triangles(tris: list[tuple], count: int, seed: int = 3) -> list[list[float]]:
+    """`count` points spread over triangles ((a, b, c) corner points) by area,
+    so a big face bridging a gap gets its share of samples."""
+    import random
+    areas = []
+    for a, b, c in tris:
+        u = [b[k] - a[k] for k in range(3)]
+        v = [c[k] - a[k] for k in range(3)]
+        cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        areas.append(math.hypot(*cross) / 2)
+    if not tris or sum(areas) <= 0:
+        return []
+    rng = random.Random(seed)
+    out = []
+    for a, b, c in rng.choices(tris, weights=areas, k=count):
+        r1, r2 = rng.random(), rng.random()
+        if r1 + r2 > 1:
+            r1, r2 = 1 - r1, 1 - r2
+        out.append([a[k] + r1 * (b[k] - a[k]) + r2 * (c[k] - a[k]) for k in range(3)])
+    return out
 
 
 def overreach(distances: list[float], diag: float) -> float:
-    """Share of hull points farther than 5% of the model's diagonal from its
-    surface: a hull much bigger than the model scores high."""
+    """Share of hull surface points (sample_triangles) farther than 5% of the
+    model's diagonal from its surface: a hull much bigger than the model, or
+    one bridging a deep gap, scores high."""
     if not len(distances):
         return 1.0
     return sum(1 for d in distances if d > 0.05 * diag) / len(distances)

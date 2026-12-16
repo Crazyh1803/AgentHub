@@ -321,8 +321,13 @@ def check_condition() -> None:
         hb.free()
         cb.free()
     add("hulls convex", hulls and convex == len(hulls), f"{convex}/{len(hulls)}", "all")
-    hull_pts = coords(world_bmesh(hulls)) if hulls else np.zeros((0, 3))
-    far = measures.overreach([tree.find_nearest(Vector(p))[3] for p in hull_pts[::max(1, len(hull_pts) // 3000)]], diag)
+    hull_tris = []
+    for h in hulls:
+        hb = world_bmesh([h])
+        hull_tris += [tuple(tuple(l.vert.co) for l in tri) for tri in hb.calc_loop_triangles()]
+        hb.free()
+    surface = measures.sample_triangles(hull_tris, 3000)
+    far = measures.overreach([tree.find_nearest(Vector(p))[3] for p in surface], diag)
     add("hulls stay close to lod0 (share of hull points > 5% away)", far <= SPEC["hull_overreach_max"],
         round(far, 3), SPEC["hull_overreach_max"])
     eps = 0.005 * diag
