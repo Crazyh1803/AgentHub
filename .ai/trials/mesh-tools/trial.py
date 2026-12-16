@@ -21,7 +21,6 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -32,6 +31,7 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(HERE))
 
 import metrics  # noqa: E402
+import procs  # noqa: E402
 
 RUNS, INPUTS = HERE / "runs", HERE / "inputs"
 WORK_ROOT = Path(tempfile.gettempdir()) / "mesh-trials"
@@ -114,14 +114,13 @@ def make_shims(arm: str, cmd: str, folder: Path) -> None:
     (folder / f"{cmd}.cmd").write_text(f'@"{py}" "{shim}" {arm} "{real}" %*\r\n', encoding="utf-8")
 
 
-def link_or_copy(src: Path, dst: Path) -> None:
+def give_input(src: Path, work: Path) -> Path:
+    """The run's own copy of its input (never a link): an agent writing to it
+    can't change the shared input or any other run."""
+    dst = work / "in" / "raw.glb"
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.exists():
-        dst.unlink()
-    try:
-        os.link(src, dst)
-    except OSError:
-        shutil.copy2(src, dst)
+    shutil.copyfile(src, dst)
+    return dst
 
 
 def claude_command(cfg: dict, cmd: str, model: str | None = None) -> list[str]:
@@ -133,44 +132,12 @@ def claude_command(cfg: dict, cmd: str, model: str | None = None) -> list[str]:
             "--max-budget-usd", str(cfg["max_budget_usd"])]
 
 
-def kill_tree(proc: subprocess.Popen, killed: list, running: Path | None = None) -> None:
-    """Stop Claude and every program it started: its own process tree, and the
-    tool runs the shim marked in `running/` (Git Bash starts them outside it)."""
+def kill_tree(proc: subprocess.Popen, killed: list, running: Path) -> None:
+    """At the time limit: stop Claude's own process tree and every tool process
+    this run marked (Git Bash starts those outside Claude's tree)."""
     killed.append(True)
-    pids = [proc.pid] + ([int(p.name) for p in running.iterdir()] if running and running.is_dir() else [])
-    for pid in pids:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
-        else:
-            try:
-                os.kill(pid, 9)
-            except OSError:
-                pass
-
-
-SWEEP_PS = r"""
-$since = [datetime]::Parse($env:TRIAL_SINCE)
-Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -ge $since -and $_.ExecutablePath -and
-  $_.ExecutablePath.Replace('\','/') -ieq $env:TRIAL_EXE -and
-  ($env:TRIAL_NEED -eq '' -or $_.CommandLine -like "*$($env:TRIAL_NEED)*") } |
-  ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }
-"""
-
-
-def sweep(arm: str, since: datetime) -> list[int]:
-    """Stop any run of the arm's tool started since `since` that is still going
-    (a Bash time-out can leave one behind). Blender: only headless ones, so a
-    Blender window Dan has open is never touched. Windows only."""
-    if os.name != "nt":
-        return []
-    real = Path(executable(arm))
-    if real.suffix.lower() == ".cmd":          # sculta: node runs the WASM engine
-        return []
-    env = {**os.environ, "TRIAL_SINCE": since.isoformat(), "TRIAL_EXE": real.as_posix(),
-           "TRIAL_NEED": "--background" if arm == "blender" else ""}
-    done = subprocess.run(["powershell", "-NoProfile", "-Command", SWEEP_PS], env=env,
-                          capture_output=True, text=True)
-    return [int(x) for x in done.stdout.split() if x.isdigit()]
+    procs.stop(proc.pid)
+    procs.stop_marked(running)
 
 
 def stream_run(command: list[str], prompt: str, cwd: Path, env: dict, outputs: list[Path],
@@ -178,8 +145,18 @@ def stream_run(command: list[str], prompt: str, cwd: Path, env: dict, outputs: l
     """Run Claude, timestamping each stream line; note when the first output appears.
     The last value is True when the run was stopped at the time limit."""
     events: list[tuple[float, dict]] = []
-    split_at = None
     t0 = time.monotonic()
+    seen: list[float] = []
+    stop_watch = threading.Event()
+
+    def watch() -> None:            # first output, timed by the file, not by the stream
+        while not stop_watch.is_set() and not seen:
+            if any(p.exists() for p in outputs):
+                seen.append(time.monotonic() - t0)
+            stop_watch.wait(0.5)
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
     proc = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     killed: list = []
@@ -196,12 +173,14 @@ def stream_run(command: list[str], prompt: str, cwd: Path, env: dict, outputs: l
                     events.append((t, json.loads(line)))
                 except json.JSONDecodeError:
                     continue
-                if split_at is None and any(p.exists() for p in outputs):
-                    split_at = t
         proc.wait()
     finally:
         timer.cancel()
-    return events, split_at, time.monotonic() - t0, bool(killed)
+        stop_watch.set()
+        watcher.join()
+    if not seen and any(p.exists() for p in outputs):
+        seen.append(time.monotonic() - t0)
+    return events, (seen[0] if seen else None), time.monotonic() - t0, bool(killed)
 
 
 def keep_files(work: Path, dest: Path) -> list[str]:
@@ -230,7 +209,7 @@ def run_one(cfg: dict, task: str, arm: str, n: int) -> dict:
     (work / "out").mkdir(parents=True)
     run_dir.mkdir(parents=True)
     if spec.get("input"):
-        link_or_copy(INPUTS / f"{spec['input']}.glb", work / "in" / "raw.glb")
+        give_input(INPUTS / f"{spec['input']}.glb", work)
     shims = WORK_ROOT / "_shims" / arm
     make_shims(arm, cmd, shims)
     tool_log = run_dir / "tools.jsonl"
@@ -242,30 +221,40 @@ def run_one(cfg: dict, task: str, arm: str, n: int) -> dict:
     (run_dir / "prompt.md").write_text(prompt, encoding="utf-8")
     outputs = [work / o for o in spec["outputs"]]
     print(f"[{run_id}] running {cfg['model']} ...", flush=True)
-    started = datetime.now()
     limit = spec.get("run_timeout_minutes", cfg["run_timeout_minutes"])
     events, split_at, wall, timed_out = stream_run(claude_command(cfg, cmd), prompt, work, env, outputs,
                                                    limit * 60, run_dir / "stream.jsonl")
-    leftovers = sweep(arm, started)
-    result = {"run": run_id, "task": task, "arm": arm, "model": cfg["model"],
+    leftovers = procs.stop_marked(run_dir / "running")     # anything the run left going
+    result = {"run": run_id, "task": task, "arm": arm, "model": cfg["model"], "tool_version": tool_version(arm),
               **metrics.summarize(events, split_at, wall, tool_log.read_text(encoding="utf-8").splitlines()),
               "timed_out": timed_out, "time_limit_min": limit, "leftover_tool_processes": leftovers,
               "outputs_present": [o for o, p in zip(spec["outputs"], outputs) if p.exists()],
               "skipped_files": keep_files(work, run_dir / "work")}
-    (run_dir / "metrics.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    # metrics.json is written only with its check, so an interrupted check is redone
+    (run_dir / "metrics.partial.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     result["check"] = check(cfg, run_id)
-    (run_dir / "metrics.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     shutil.rmtree(work, ignore_errors=True)
     print(f"[{run_id}] wall {result['wall_s']} s, tokens {result['tokens_total']}, "
           f"check {'PASS' if result['check'].get('pass') else 'FAIL'}", flush=True)
     return result
 
 
+def tool_version(arm: str) -> str:
+    """The installed tool's own version line, recorded with every run."""
+    try:
+        out = subprocess.run([executable(arm), "--version"], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=60)
+        return (out.stdout or out.stderr).strip().splitlines()[0]
+    except (OSError, IndexError, subprocess.SubprocessError):
+        return "unknown"
+
+
 def run_blender(script: str, args: list[str], timeout_s: float = 1800) -> subprocess.CompletedProcess:
+    """A harness script in headless Blender; a Python error exits non-zero."""
     from app.heavy_lock import HeavyLock, load_config
     with HeavyLock("blender", load_config()):
-        return subprocess.run([blender(), "--background", "--factory-startup", "--python",
-                               str(HERE / script), "--", *args],
+        return subprocess.run([blender(), "--background", "--factory-startup", "--python-exit-code", "1",
+                               "--python", str(HERE / script), "--", *args],
                               capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=timeout_s)
 
@@ -281,28 +270,49 @@ def check(cfg: dict, run_id: str) -> dict:
            "samples": (INPUTS / f"{spec.get('input')}.samples.json").as_posix()}
     job_file = run_dir / "check_job.json"
     job_file.write_text(json.dumps(job, indent=2), encoding="utf-8")
+    (run_dir / "check.json").unlink(missing_ok=True)
     done = run_blender("check_blender.py", [str(job_file)])
-    (run_dir / "check.log").write_text(done.stdout[-20000:], encoding="utf-8")
+    (run_dir / "check.log").write_text(done.stdout[-20000:] + "\n--- stderr ---\n" + done.stderr[-5000:],
+                                       encoding="utf-8")
     try:
-        return json.loads((run_dir / "check.json").read_text(encoding="utf-8"))
+        result = json.loads((run_dir / "check.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {"pass": False, "error": "check did not finish; see check.log"}
+        result = {"pass": False, "error": f"check did not finish (exit {done.returncode}); see check.log"}
+    # keep the run's metrics in step with its latest check
+    partial = run_dir / "metrics.partial.json"
+    source = run_dir / "metrics.json" if (run_dir / "metrics.json").exists() else partial
+    if source.exists():
+        data = json.loads(source.read_text(encoding="utf-8"))
+        data["check"] = result
+        (run_dir / "metrics.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+        partial.unlink(missing_ok=True)
+    return result
 
 
 def prep(cfg: dict) -> None:
     root = Path(str(hub_yaml("settings.yaml")["projects_root"])).expanduser()
     jobs = []
     for name, rel in cfg["inputs"].items():
-        link_or_copy(root / rel, INPUTS / f"{name}.glb")
+        INPUTS.mkdir(parents=True, exist_ok=True)
+        dst = INPUTS / f"{name}.glb"
+        dst.unlink(missing_ok=True)      # an older prep hard-linked it to the project's asset
+        shutil.copyfile(root / rel, dst)                       # a copy: the asset is never linked
         jobs.append({"name": name, "sample": True})
     for name, d in (cfg.get("derived") or {}).items():
         jobs.append({"name": name, "from": d["from"], "tris": d["tris"], "remesh": bool(d.get("remesh"))})
+    made = [INPUTS / f"{n}.glb" for n in (cfg.get("derived") or {})] + \
+           [INPUTS / f"{j['name']}.samples.json" for j in jobs]
+    for path in made:                # nothing stale survives a failed prep
+        path.unlink(missing_ok=True)
+    expected = [INPUTS / f"{n}.glb" for n in cfg["inputs"]] + made
     job_file = INPUTS / "prep_job.json"
     job_file.write_text(json.dumps({"inputs": INPUTS.as_posix(), "jobs": jobs}, indent=2), encoding="utf-8")
     done = run_blender("prep_blender.py", [str(job_file)])
     print("\n".join(line for line in done.stdout.splitlines() if line.startswith("TRIAL:")))
-    if done.returncode:
-        sys.exit(done.stdout[-3000:])
+    missing = [p.name for p in expected if not p.exists()]
+    if done.returncode or missing:
+        sys.exit(f"prep failed (exit {done.returncode}, missing {missing})\n"
+                 f"{done.stdout[-3000:]}\n{done.stderr[-2000:]}")
 
 
 def main() -> None:
@@ -327,7 +337,7 @@ def main() -> None:
         if a.arm not in cfg["tasks"][a.task]["arms"]:
             sys.exit(f"{a.arm} is not an arm of {a.task}")
         for n in range(a.first, a.first + (a.runs or cfg["runs_per_arm"])):
-            if (RUNS / f"{a.task}-{a.arm}-{n:02d}" / "metrics.json").exists() and not a.redo:
+            if (RUNS / f"{a.task}-{a.arm}-{n:02d}" / "metrics.json").exists() and not a.redo:   # checked runs only
                 print(f"skip {a.task}-{a.arm}-{n:02d} (done; --redo to run again)")
                 continue
             run_one(cfg, a.task, a.arm, n)

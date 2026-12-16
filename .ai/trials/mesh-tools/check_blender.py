@@ -17,6 +17,9 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import measures  # noqa: E402
+
 job = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text(encoding="utf-8"))
 SPEC, ROOT = job["check"], Path(job["out_root"])
 report = {"pass": False, "checks": [], "numbers": {}, "error": None}
@@ -184,6 +187,9 @@ def check_part() -> None:
     add("size (mm, X Y Z)", all(abs(a - b) <= tol for a, b in zip(size, SPEC["size_mm"])), size, SPEC["size_mm"])
     closed, bad = watertight(bm)
     add("watertight", closed, f"{bad} open or non-manifold edges", 0)
+    bm.verts.index_update()
+    pieces = measures.shells([[v.index for v in f.verts] for f in bm.faces])
+    add("one solid", pieces == 1, pieces, 1)
     vol = abs(bm.calc_volume()) * 1e9
     want = SPEC["volume_mm3"]
     add("volume (mm3)", closed and abs(vol - want) <= want * SPEC["volume_tol"], round(vol), want)
@@ -254,11 +260,6 @@ def check_condition() -> None:
     *lod_paths, hull_path = paths
     lods = [import_glb(p) for p in lod_paths]
     in_hull_file = meshes(import_glb(hull_path))
-    # Unreal's convention puts UCX_* hulls beside the render mesh; if the file
-    # uses it, the UCX_ objects are the hulls and the rest is only noted.
-    ucx = [o for o in in_hull_file if o.name.upper().startswith("UCX_")]
-    hulls = ucx or in_hull_file
-    num("other objects in collision.glb", [o.name for o in in_hull_file if o not in hulls])
     for i, (objs, budget) in enumerate(zip(lods, SPEC["budgets"])):
         t = tri_count(objs)
         add(f"lod{i} tris", SPEC["min_fraction"] * budget <= t <= budget, t, f"{int(SPEC['min_fraction'] * budget)}-{budget}")
@@ -281,11 +282,31 @@ def check_condition() -> None:
     add("lod0 size vs raw", size_err <= SPEC["size_tol"] and shift <= SPEC["size_tol"],
         {"size_err": round(size_err, 4), "centre_shift": round(shift, 4)}, SPEC["size_tol"])
     tree = BVHTree.FromBMesh(bm)
-    dists = [tree.find_nearest(Vector(p))[3] for p in raw["points"]]
-    dists = np.array([d for d in dists if d is not None]) / diag
-    med = float(np.median(dists)) if len(dists) else 1.0
-    add("lod0 shape vs raw (median distance / diagonal)", med <= SPEC["fidelity_max"], round(med, 5), SPEC["fidelity_max"])
-    num("lod0 p90 distance / diagonal", round(float(np.percentile(dists, 90)), 5) if len(dists) else None)
+    for i, objs in enumerate(lods):
+        # each LOD against the raw mesh; lower LODs may be coarser (x2, x4)
+        lod_bm = bm if i == 0 else world_bmesh(meshes(objs))
+        lod_pts = coords(lod_bm)
+        if not len(lod_pts):
+            add(f"lod{i} shape vs raw", False, "no mesh")
+            continue
+        llo, lhi = lod_pts.min(0), lod_pts.max(0)
+        if i:
+            err = float(np.max(np.abs((lhi - llo) - (rhi - rlo)) / (rhi - rlo)))
+            size_limit = SPEC["size_tol"] * (1, 2, 4)[i]   # coarser LODs lose thin edges
+            add(f"lod{i} size vs raw", err <= size_limit, round(err, 4), size_limit)
+        lod_tree = tree if i == 0 else BVHTree.FromBMesh(lod_bm)
+        dists = [lod_tree.find_nearest(Vector(p))[3] for p in raw["points"]]
+        dists = np.array([d for d in dists if d is not None]) / diag
+        med = float(np.median(dists)) if len(dists) else 1.0
+        limit = SPEC["fidelity_max"] * (1, 2, 4)[i]
+        add(f"lod{i} shape vs raw (median distance / diagonal)", med <= limit, round(med, 5), limit)
+        num(f"lod{i} p90 distance / diagonal", round(float(np.percentile(dists, 90)), 5) if len(dists) else None)
+    # Unreal's convention puts UCX_* hulls beside the render mesh: only an
+    # object the model's size is excused as that mesh; all others are hulls.
+    sizes = [(o.name, list(o.dimensions)) for o in in_hull_file]
+    hull_names, companions = measures.split_collision(sizes, (hi - lo).tolist(), SPEC["size_tol"])
+    hulls = [o for o in in_hull_file if o.name in hull_names]
+    num("render mesh beside the hulls", companions)
     add("hull count", 1 <= len(hulls) <= SPEC["max_hulls"], len(hulls), f"1-{SPEC['max_hulls']}")
     convex, planes = 0, []
     for h in hulls:
@@ -300,6 +321,10 @@ def check_condition() -> None:
         hb.free()
         cb.free()
     add("hulls convex", hulls and convex == len(hulls), f"{convex}/{len(hulls)}", "all")
+    hull_pts = coords(world_bmesh(hulls)) if hulls else np.zeros((0, 3))
+    far = measures.overreach([tree.find_nearest(Vector(p))[3] for p in hull_pts[::max(1, len(hull_pts) // 3000)]], diag)
+    add("hulls stay close to lod0 (share of hull points > 5% away)", far <= SPEC["hull_overreach_max"],
+        round(far, 3), SPEC["hull_overreach_max"])
     eps = 0.005 * diag
     step = max(1, len(pts) // 3000)
     probe = [Vector(p) for p in pts[::step]]
@@ -328,13 +353,35 @@ def find_action(arm, want: str):
     return None
 
 
+def quiet_animation() -> None:
+    """No clip plays unless set_action picks it: imported NLA tracks muted,
+    every object's own action cleared."""
+    for o in bpy.context.scene.objects:
+        ad = o.animation_data
+        if ad:
+            for track in ad.nla_tracks:
+                track.mute = True
+            ad.action = None
+
+
 def set_action(arm, act) -> None:
     if arm.animation_data is None:
         arm.animation_data_create()
-    arm.animation_data.action = act
+    ad = arm.animation_data
+    ad.action = act
+    if act is not None and getattr(act, "slots", None):
+        # Blender 4.4+ slotted actions: play the slot made for this armature
+        slot = next((sl for sl in act.slots if sl.target_id_type == "OBJECT" and arm.name in sl.name_display),
+                    next((sl for sl in act.slots if sl.target_id_type == "OBJECT"), None))
+        if slot is not None:
+            ad.action_slot = slot
     if act is None:
         for pb in arm.pose.bones:
             pb.matrix_basis = Matrix.Identity(4)
+
+
+def goto(frame: float) -> None:
+    bpy.context.scene.frame_set(int(math.floor(frame)), subframe=frame - math.floor(frame))
 
 
 def check_rig() -> None:
@@ -361,6 +408,7 @@ def check_rig() -> None:
     stray = [m.name for m in body if m not in skinned]
     add("no stray objects", not stray, stray, "only the skinned character")
     body = skinned or body          # size, motion and pictures: the character itself
+    quiet_animation()
     for in_set in arms:
         set_action(in_set, None)
     bpy.context.scene.frame_set(0)
@@ -377,31 +425,35 @@ def check_rig() -> None:
     centre = Vector(((rlo + rhi) / 2).tolist())
     frame = (centre, float(np.linalg.norm(rhi - rlo)) / 2 * 1.3)
     rows = []
+    fps = bpy.context.scene.render.fps / bpy.context.scene.render.fps_base
     for want in SPEC["actions"]:
         act = find_action(arm, want)
         if not add(f"clip '{want}'", act is not None, [a.name for a in bpy.data.actions] if act is None else act.name):
             rows.append([None] * 6)
             continue
+        quiet_animation()
         set_action(arm, act)
-        f0, f1 = (int(round(f)) for f in act.frame_range)
-        num(f"{want} frames", [f0, f1])
-        frames = [round(f0 + (f1 - f0) * k / 7) for k in range(8)]
-        positions = {}
+        f0, f1 = (float(f) for f in act.frame_range)
+        seconds = (f1 - f0) / fps
+        lo_s, hi_s = SPEC["seconds"][want]
+        add(f"'{want}' length (s)", lo_s - 0.25 <= seconds <= hi_s + 0.25, round(seconds, 2), [lo_s, hi_s])
+        frames = [f0 + (f1 - f0) * k / 7 for k in range(8)]      # exact first and last frames
+        positions = []
         for f in frames:
-            bpy.context.scene.frame_set(f)
-            positions[f] = coords(world_bmesh(body, weld=False))
-        loop = float(np.max(np.linalg.norm(positions[f0] - positions[f1], axis=1))) / height
-        add(f"'{want}' loops", loop <= SPEC["loop_tol"], round(loop, 4), SPEC["loop_tol"])
-        worst = max(float(np.max((p.max(0) - p.min(0)) / np.maximum(rhi - rlo, 1e-6))) for p in positions.values())
+            goto(f)
+            positions.append(coords(world_bmesh(body, weld=False)))
+        step = max(1, len(positions[0]) // 2000)       # sample the same points in every frame
+        motion = measures.clip_motion([p[::step].tolist() for p in positions], height)
+        add(f"'{want}' loops", motion["loop"] <= SPEC["loop_tol"], round(motion["loop"], 4), SPEC["loop_tol"])
+        worst = max(float(np.max((p.max(0) - p.min(0)) / np.maximum(rhi - rlo, 1e-6))) for p in positions)
         add(f"'{want}' stays together", worst <= SPEC["explode_factor"], round(worst, 3), SPEC["explode_factor"])
-        motion = max(float(np.max(np.linalg.norm(p - positions[f0], axis=1))) for p in positions.values()) / height
-        if want == "walk":
-            add("'walk' moves", motion >= SPEC["walk_motion_min"], round(motion, 4), SPEC["walk_motion_min"])
-        else:
-            num(f"{want} motion / height", round(motion, 4))
+        need = SPEC["motion_min"][want]
+        add(f"'{want}' limbs move (relative to the body's centre)", motion["limb_motion"] >= need,
+            round(motion["limb_motion"], 4), need)
+        num(f"{want} travel / height", round(motion["travel"], 4))
         row = []
         for k, f in enumerate(frames[:6]):
-            bpy.context.scene.frame_set(f)
+            goto(f)
             row.append(tile_path(f"{want}_{k}"))
             render(body, "three_quarter", "MATERIAL", row[-1], frame)
         rows.append(row)

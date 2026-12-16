@@ -15,6 +15,8 @@ import random
 import shutil
 import subprocess
 import sys
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -23,6 +25,7 @@ sys.path.insert(0, str(HERE))
 from trial import RUNS, claude_command, config  # noqa: E402
 
 BLIND = HERE / "blind"
+SMOKE_FROM = 99           # run numbers from here up are smoke tests
 
 PROMPT = """You are judging a 3D model made for this brief:
 
@@ -47,9 +50,9 @@ LAYOUT = {"part": "front, side, top and three-quarter views.",
 
 
 def task_runs(task: str) -> list[Path]:
-    """The task's runs, without smoke runs (number 99)."""
+    """The task's trial runs; smoke runs (number 99 and up) are left out."""
     return sorted(p for p in RUNS.glob(f"{task}-*")
-                  if p.name.rsplit("-", 2)[0] == task and not p.name.endswith("-99"))
+                  if p.name.rsplit("-", 2)[0] == task and int(p.name.rsplit("-", 1)[1]) < SMOKE_FROM)
 
 
 def blind(task: str) -> dict:
@@ -85,6 +88,19 @@ def parse_score(text: str) -> dict:
         return {"score": None, "why": f"unreadable reply: {text[:200]}"}
 
 
+@contextmanager
+def judge_folder(sheet: Path):
+    """A fresh folder outside the repo holding only this sheet, as `sheet.png`:
+    the judge (whose file tools are confined to its folder) can't see the key,
+    the code or any other run's sheet."""
+    folder = Path(tempfile.mkdtemp(prefix="mesh-judge-"))
+    try:
+        shutil.copy2(sheet, folder / "sheet.png")
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def score(task: str) -> None:
     cfg = config()
     spec = cfg["tasks"][task]
@@ -98,9 +114,10 @@ def score(task: str) -> None:
     del command[i:i + 2]
     scores = {}
     for sheet in sorted(out.glob("*-*.png")):
-        prompt = PROMPT.format(brief=brief, image=sheet.name, layout=LAYOUT[spec["kind"]])
-        done = subprocess.run(command, input=prompt, cwd=out, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=600)
+        prompt = PROMPT.format(brief=brief, image="sheet.png", layout=LAYOUT[spec["kind"]])
+        with judge_folder(sheet) as folder:
+            done = subprocess.run(command, input=prompt, cwd=folder, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=600)
         try:
             reply = json.loads(done.stdout).get("result", "")
         except json.JSONDecodeError:

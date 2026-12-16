@@ -5,7 +5,6 @@
 model: claude-haiku-5-5        # same model as the 2026-12-10 Sculta trial
 judge_model: claude-sonnet-5-5 # the blind AI judge (MT4)
 runs_per_arm: 5
-max_turns: 40
 max_budget_usd: 2.0            # per run; a runaway run stops here
 run_timeout_minutes: 20
 
@@ -79,6 +78,7 @@ tasks:
       size_tol: 0.05                # LOD0 bounding box vs the raw mesh
       fidelity_max: 0.02            # median raw-point distance to LOD0 / bbox diagonal
       uv_overlap_max: 0.05
+      hull_overreach_max: 0.2       # share of hull points more than 5% of the diagonal off LOD0
 
   condition_walker:
     kind: condition
@@ -101,4 +101,5 @@ tasks:
       weighted_min: 0.95        # share of vertices with some bone weight
       loop_tol: 0.02            # first vs last frame, share of the model's height
       explode_factor: 2.0       # no frame's bounding box past this times the rest pose
-      walk_motion_min: 0.05     # the walk must move points by this share of the height
+      seconds: {idle: [1, 3], walk: [1, 2]}   # clip length, +-0.25 s
+      motion_min: {idle: 0.003, walk: 0.05}   # limb motion relative to the body's centre, share of height

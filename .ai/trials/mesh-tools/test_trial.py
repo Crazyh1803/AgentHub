@@ -83,3 +83,120 @@ def test_parse_score():
     assert judge_ai.parse_score('ok {"score": 4, "why": "clean"}') == {"score": 4, "why": "clean"}
     assert judge_ai.parse_score('{"score": 9}')["score"] is None
     assert judge_ai.parse_score("no json")["score"] is None
+
+
+# --- review fixes (2026-12-16) ---------------------------------------------
+
+import os  # noqa: E402
+import random  # noqa: E402
+import subprocess  # noqa: E402
+
+import measures  # noqa: E402
+import procs  # noqa: E402
+import trial  # noqa: E402
+
+
+def test_two_closed_pieces_are_two_solids():
+    cube = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]
+    other = [[v + 8 for v in f] for f in cube]
+    assert measures.shells(cube) == 1
+    assert measures.shells(cube + other) == 2
+
+
+def test_collision_split_excuses_only_the_render_mesh():
+    model = [1.0, 0.2, 1.0]
+    objs = [("UCX_a", [0.3, 0.2, 0.3]), ("hi", [0.99, 0.2, 1.0]), ("junk", [0.1, 0.1, 0.1])]
+    hulls, companions = measures.split_collision(objs, model, 0.05)
+    assert companions == ["hi"] and hulls == ["UCX_a", "junk"]      # junk is judged as a hull
+    plain = [("box", [2.0, 2.0, 2.0])]
+    assert measures.split_collision(plain, model, 0.05) == (["box"], [])
+
+
+def test_sliding_the_whole_character_is_not_limb_motion():
+    rng = random.Random(1)
+    rest = [[rng.random(), rng.random(), rng.random()] for _ in range(50)]
+    slide = [[[x + 0.3 * k, y, z] for x, y, z in rest] for k in range(4)]
+    got = measures.clip_motion(slide, height=1.0)
+    assert got["limb_motion"] < 1e-9 and got["travel"] > 0.8
+    swing = [[list(p) for p in rest] for _ in range(4)]
+    for p in swing[2][:10]:                                          # some limbs move mid-clip
+        p[1] += 0.2
+    assert measures.clip_motion(swing, 1.0)["limb_motion"] > 0.1
+
+
+def test_an_oversized_box_overreaches():
+    near = [0.01] * 100
+    far = [0.5] * 100
+    assert measures.overreach(near, diag=1.0) == 0.0
+    assert measures.overreach(far, diag=1.0) == 1.0
+
+
+def test_run_input_is_a_copy(tmp_path):
+    src = tmp_path / "shared.glb"
+    src.write_bytes(b"original")
+    dst = trial.give_input(src, tmp_path / "work")
+    dst.write_bytes(b"changed by an agent")
+    assert src.read_bytes() == b"original"
+
+
+def test_judge_sees_only_its_sheet(tmp_path):
+    blind = tmp_path / "blind"
+    blind.mkdir()
+    (blind / "key.json").write_text("{}")
+    (blind / "B-1.png").write_bytes(b"other")
+    (blind / "A-1.png").write_bytes(b"mine")
+    with judge_ai.judge_folder(blind / "A-1.png") as folder:
+        assert sorted(p.name for p in folder.iterdir()) == ["sheet.png"]
+        assert (folder / "sheet.png").read_bytes() == b"mine"
+        assert blind not in folder.parents and folder != blind
+    assert not folder.exists()
+
+
+def sleeper() -> subprocess.Popen:
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+
+
+def test_cleanup_stops_marked_and_spares_unmarked(tmp_path):
+    marked, unrelated = sleeper(), sleeper()
+    try:
+        procs.mark(tmp_path, marked.pid, sys.executable)
+        got = procs.stop_marked(tmp_path)
+        assert got["stopped"] == [marked.pid] and not got["failed"]
+        assert marked.wait(10) is not None
+        assert unrelated.poll() is None                              # never marked: still running
+        assert not list(tmp_path.iterdir())
+    finally:
+        unrelated.kill()
+
+
+def test_reused_pid_is_not_stopped(tmp_path):
+    other = sleeper()
+    try:
+        (tmp_path / f"{other.pid}@hullyeah.exe").touch()            # pid now belongs to python
+        assert procs.stop_marked(tmp_path) == {"stopped": [], "failed": []}
+        assert other.poll() is None and not list(tmp_path.iterdir())
+    finally:
+        other.kill()
+
+
+def test_failed_stop_keeps_the_marker(tmp_path, monkeypatch):
+    p = sleeper()
+    try:
+        procs.mark(tmp_path, p.pid, sys.executable)
+        monkeypatch.setattr(procs, "stop", lambda pid, wait_s=10.0: False)
+        assert procs.stop_marked(tmp_path)["failed"] == [p.pid]
+        assert len(list(tmp_path.iterdir())) == 1
+    finally:
+        p.kill()
+
+
+def test_first_output_is_timed_by_the_file_not_the_stream(tmp_path):
+    out = tmp_path / "out.glb"
+    fake = ("import sys, time, pathlib, json\n"
+            "print(json.dumps({'type': 'system'}), flush=True)\n"
+            f"pathlib.Path(r'{out}').write_bytes(b'x')\n"
+            "time.sleep(4)\n"
+            "print(json.dumps({'type': 'result', 'subtype': 'success'}), flush=True)\n")
+    events, split_at, wall, timed_out = trial.stream_run(
+        [sys.executable, "-c", fake], "", tmp_path, dict(os.environ), [out], 60, tmp_path / "s.jsonl")
+    assert split_at is not None and split_at < 2.5 and wall >= 4 and not timed_out

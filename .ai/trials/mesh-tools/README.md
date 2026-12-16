@@ -14,7 +14,9 @@ the hub's venv:
 | File | Job |
 |---|---|
 | `trial.py` | runs one agent per run in `<temp>/mesh-trials/<run>`, outside the repo; copies its files to `runs/<run>/` |
-| `shim.py` | stands in for the arm's one allowed command on PATH; times it (and Blender's wait for the heavy-job lock) into `tools.jsonl` |
+| `shim.py` | stands in for the arm's one allowed command on PATH; times it (and Blender's wait for the heavy-job lock) into `tools.jsonl`; stops a call after 10 min |
+| `procs.py` | marks the shim and tool processes of a run; stops only those at a time-out or when the run ends |
+| `measures.py` | plain-Python measures the check uses (pieces, hull split, clip motion, hull overreach) |
 | `metrics.py` | wall, model and tool time; create vs verify tokens; cost split (estimate) |
 | `prep_blender.py` | input samples for the shape checks; `fighter_20k.glb` for the rig task |
 | `check_blender.py` | the shared pass/fail check and the contact sheet, the same for both arms |
@@ -22,12 +24,14 @@ the hub's venv:
 | `briefs/`, `guides/blender.md` | the task text; Blender's guide (the other tools' guides are read from their installs) |
 
 Per run (`runs/<run>/`): `prompt.md`, `stream.jsonl`, `tools.jsonl`,
-`metrics.json` (with the check), `check.json`, `sheet.png`, `work/` (what
+`metrics.json` (written with its check; `metrics.partial.json` until then), `check.json`, `sheet.png`, `work/` (what
 the agent made). `runs/`, `inputs/` and `blind/` are git-ignored; BoneDry's
 SKILL.md reaches only `runs/*/prompt.md`, never the repo.
 
 The agent: `claude -p` with `--restricted --setting-sources "" --strict-mcp-config`
 (no CLAUDE.md, settings or MCP servers; checked 2026-12-16), tools
-Bash/Read/Write/Edit/Glob/Grep, and Bash allowed only for the arm's command.
+Bash/Read/Write/Edit/Glob/Grep, and Bash allowed only for the arm's command plus
+`ls mkdir cat head tail echo`.
 
-Smoke runs use number 99 (`--first 99`) and are left out of the results.
+Smoke runs: `trial.py run <task> <arm> --runs 1 --first 99`. Run numbers 99 and up are
+left out of judging and results.
