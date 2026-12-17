@@ -18,6 +18,7 @@ reads the newest brief.
     TRENDS-END
 """
 
+import json
 import re
 from dataclasses import dataclass, fields
 from datetime import date, timedelta
@@ -53,16 +54,20 @@ class Config:
     def tool_names(self) -> list[str]:
         return [f"mcp__{self.server}__{name}" for name in METRICOOL_TOOLS] + list(WEB_TOOLS)
 
-    def run_args(self) -> list[str]:
+    def run_args(self, granted: list[str] = ()) -> list[str]:
         """The `claude` command line after the executable: of the built-in tools
         only WebSearch and WebFetch exist (`--tools`; no file reading, so a web
         page can't steer the agent to local files), and only the read-only
-        Metricool tools are allowed."""
+        Metricool tools are allowed. `granted`: MCP tools Claude Code's own
+        settings already allow (inherited_grants); a deny beats an allow, so
+        they are refused here unless they are ours."""
+        ours = set(self.tool_names())
         writes = [f"mcp__{self.server}__{name}" for name in METRICOOL_WRITES]
+        extra = [g for g in granted if g not in ours]
         return ["-p", "--permission-mode", "default",
                 "--tools", ",".join(WEB_TOOLS),
                 "--allowedTools", ",".join(self.tool_names()),
-                "--disallowedTools", ",".join([*REFUSED, *writes])]
+                "--disallowedTools", ",".join(dict.fromkeys([*REFUSED, *writes, *extra]))]
 
 
 def load_config(path: Path = CONFIG_FILE) -> Config:
@@ -75,6 +80,29 @@ def load_config(path: Path = CONFIG_FILE) -> Config:
         data = {}
     defaults = Config()
     return Config(**{f.name: str(data.get(f.name) or getattr(defaults, f.name)) for f in fields(Config)})
+
+
+def settings_files(project_folder: Path) -> list[Path]:
+    """Claude Code's settings that a run in this project loads: the user's, then the project's."""
+    home = Path.home() / ".claude"
+    project = project_folder / ".claude"
+    return [home / "settings.json", home / "settings.local.json",
+            project / "settings.json", project / "settings.local.json"]
+
+
+def inherited_grants(paths: list[Path]) -> list[str]:
+    """MCP tools (or whole servers) those settings allow without asking.
+    An unreadable file grants nothing."""
+    found: list[str] = []
+    for path in paths:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        allow = (data.get("permissions") or {}).get("allow") if isinstance(data, dict) else None
+        if isinstance(allow, list):
+            found += [str(rule).split("(")[0] for rule in allow if str(rule).startswith("mcp__")]
+    return list(dict.fromkeys(found))
 
 
 def week(day: date) -> str:

@@ -84,3 +84,19 @@ def test_save_never_overwrites_and_briefs_are_newest_first(tmp_path):
     assert names[:3] == ["2026-W51-10.md", "2026-W51-9.md", "2026-W51-8.md"]
     assert names[-1] == "2026-W50.md" and "notes.md" not in names
     assert next_path(tmp_path, TODAY).name == "2026-W51-11.md"
+
+
+def test_inherited_mcp_grants_are_refused_unless_ours(tmp_path):
+    user, project, broken = tmp_path / "u.json", tmp_path / "p.json", tmp_path / "b.json"
+    user.write_text('{"permissions": {"allow": ["Bash(git status)", "mcp__zip__submit_application",'
+                    ' "mcp__S__getBrandSettings"]}}', encoding="utf-8")
+    project.write_text('{"permissions": {"allow": ["mcp__S__createScheduledPost", "mcp__mail"]}}', encoding="utf-8")
+    broken.write_text("{nope", encoding="utf-8")
+    granted = social_trends.inherited_grants([user, project, broken, tmp_path / "missing.json"])
+    assert granted == ["mcp__zip__submit_application", "mcp__S__getBrandSettings",
+                       "mcp__S__createScheduledPost", "mcp__mail"]
+    args = Config(server="S").run_args(granted)
+    refused = args[args.index("--disallowedTools") + 1].split(",")
+    assert {"mcp__zip__submit_application", "mcp__mail", "mcp__S__createScheduledPost"} <= set(refused)
+    assert "mcp__S__getBrandSettings" not in refused          # ours stays allowed
+    assert len(refused) == len(set(refused))

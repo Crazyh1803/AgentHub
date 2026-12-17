@@ -42,6 +42,7 @@
     <div class="limit-retry">
       <p class="error" role="alert">{{ run.agent }} hit its usage limit, so this task did not run.
         {% if retried %}It was sent again as <a href="/runs/{{ retried.id }}">run #{{ retried.id }}</a> ({{ retried.agent }}).
+        {% elif hub_only %}Start it again from the project's Content board when {{ run.agent }} is back.
         {% elif not retry_agents %}No other agent is available right now.{% endif %}</p>
       {% if retry_agents %}
       <form hx-post="/projects/{{ run.project_uid }}/tasks" hx-target="#retry-result" hx-swap="innerHTML">

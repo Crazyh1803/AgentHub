@@ -1114,30 +1114,34 @@ def start_trend_brief(request: Request, background: BackgroundTasks, project_id:
 
 
 def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, config) -> None:
-    """The background job: the read-only agent run, then the brief from its answer."""
-    adapter = copy.copy(adapters[config.agent])
-    adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
-    adapter.model = config.trends_model
-    adapter.run_args = config.run_args()
-    note = f"trend brief: {config.agent} with only {', '.join(config.tool_names())}"
-    text = social_trends.brief(name, social_trends.niche(folder), today, config)
-    execute_run(settings.db_path, run_id, adapter, text, folder, note)
-    with closing(connect(settings.db_path)) as conn:
-        run = get_run(conn, run_id)
-    found = social_trends.extract(run["stdout"] or "") if run["exit_code"] == 0 else ""
-    if found:
-        # Under admission, so no other run starts while the brief is written and
-        # committed; if one already has, its own run commit takes the file.
-        with _admission, closing(connect(settings.db_path)) as conn:
-            try:
-                path = social_trends.save(folder, found, today)
-                if not _busy(conn, project_id):
-                    commit_file(folder, path, f"hub: trend brief {path.stem} (run {run_id})")
-            except (OSError, RunError) as exc:
-                add_note(conn, run_id, f"hub: the trend brief was not saved or committed: {exc}")
-    elif run["exit_code"] == 0:
+    """The background job: the read-only agent run, then the brief from its answer.
+    The project stays claimed from the start until the brief is committed, so no
+    other run, Git action or removal can start in between (the run itself is
+    marked finished before the brief is saved)."""
+    with _admission:
+        _claimed.add(project_id)        # the run is in progress, so nothing else holds it
+    try:
+        adapter = copy.copy(adapters[config.agent])
+        adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
+        adapter.model = config.trends_model
+        adapter.run_args = config.run_args(social_trends.inherited_grants(social_trends.settings_files(folder)))
+        note = f"trend brief: {config.agent} with only {', '.join(config.tool_names())}"
+        text = social_trends.brief(name, social_trends.niche(folder), today, config)
+        execute_run(settings.db_path, run_id, adapter, text, folder, note)
         with closing(connect(settings.db_path)) as conn:
-            add_note(conn, run_id, "hub: no brief between TRENDS-START and TRENDS-END, so nothing was saved")
+            run = get_run(conn, run_id)
+            found = social_trends.extract(run["stdout"] or "") if run["exit_code"] == 0 else ""
+            if found and folder.is_dir():
+                try:
+                    path = social_trends.save(folder, found, today)
+                    commit_file(folder, path, f"hub: trend brief {path.stem} (run {run_id})")
+                except (OSError, RunError) as exc:
+                    add_note(conn, run_id, f"hub: the trend brief was not saved or committed: {exc}")
+            elif run["exit_code"] == 0:
+                add_note(conn, run_id, "hub: no brief between TRENDS-START and TRENDS-END, so nothing was saved")
+    finally:
+        with _admission:
+            _claimed.discard(project_id)
     _rescan(project_id, folder)
 
 
@@ -3368,7 +3372,8 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
         # Out of usage: send the same task to another agent (Dan, 2026-12-01).
         "limited": limited,
         "retried": retried,
-        "retry_agents": _retry_agents(run["agent"]) if limited and retried is None else [],
+        "retry_agents": _retry_agents(run["agent"]) if limited and retried is None and not _hub_only(run) else [],
+        "hub_only": _hub_only(run),
         "plan_id": run_id if plans.plan_path(Path(run["project_path"]), run_id).is_file() else None,
         # Keep polling after this run ends while its pipeline starts the next step.
         "pipeline_running": pipeline.is_active(run["project_id"]),
@@ -3933,6 +3938,13 @@ def _limited(run) -> bool:
     """True if this finished agent run failed because its agent is out of usage."""
     return (run["finished_at"] is not None and run["agent"] in adapters
             and limits.hit_limit(run["exit_code"], run["stdout"], run["stderr"]))
+
+
+def _hub_only(run) -> bool:
+    """A run only the hub can redo with its tool limits (trend brief, schedule
+    run): never offered to another agent as an ordinary task."""
+    title = run["title"] or ""
+    return title.startswith("Trend brief ") or (title.startswith("Schedule ") and title.endswith(" in Metricool"))
 
 
 def _retry_agents(spent: str) -> list[str]:

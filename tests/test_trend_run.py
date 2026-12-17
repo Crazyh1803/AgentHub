@@ -118,3 +118,29 @@ def test_only_social_projects_have_trend_briefs(client, social):
     client.post("/projects", data={"name": "Farm", "type": "game"})
     project_id, _ = social
     assert client.post(f"/projects/{project_id + 1}/trends").status_code == 404
+
+
+def test_the_project_stays_held_until_the_brief_is_saved(client, social, monkeypatch):
+    project_id, _ = social
+    held = []
+    real_save = social_trends.save
+    def save(folder, text, today):
+        with closing(connect(main.settings.db_path)) as conn:
+            held.append(main._busy(conn, project_id))
+        return real_save(folder, text, today)
+    monkeypatch.setattr(social_trends, "save", save)
+    client.post(f"/projects/{project_id}/trends")
+    assert held == [True]
+    with closing(connect(main.settings.db_path)) as conn:
+        assert not main._busy(conn, project_id)
+
+
+def test_a_limited_trend_run_is_not_offered_to_another_agent(client, social, monkeypatch):
+    project_id, _ = social
+    run_id = int(client.post(f"/projects/{project_id}/trends").headers["HX-Redirect"].rsplit("/", 1)[1])
+    with closing(connect(main.settings.db_path)) as conn:
+        run = conn.execute("SELECT r.*, t.title FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.id = ?",
+                           (run_id,)).fetchone()
+    assert main._hub_only(run)
+    assert not main._hub_only({"title": "Schedule a meeting"})
+    assert main._hub_only({"title": "Schedule 2026-12-03-x in Metricool"})
