@@ -109,15 +109,16 @@ them, so the scripts learn what worked for Dan.
   would need each platform's own API).
 
 ## Build steps (each: tests, show, stop for review)
-- SP1 `app/social_content.py` (pure): `content.yaml` load/save, stages and
+- [x] SP1 `app/social_content.py` (pure): `content.yaml` load/save, stages and
   allowed moves, history lines. Board view on social projects with the
   stage columns and Drop. Tests.
-- SP2 Trend brief run: brief text, read-only Metricool tool list, web search,
+- [x] SP2 Trend brief run: brief text, read-only Metricool tool list, web search,
   writes `notes/trends/`. Started by hand from the board for now. Tests with
   a fake run.
-- SP3 Script run, both formats (`script.yaml`, `slides.yaml`), and the script
+- [x] SP3 Script run, both formats (`script.yaml`, `slides.yaml`), and the script
   stage's Approve / Ask for changes / Drop. Tests.
-- SP4 The timeline: `calendar` in `project.yaml`, the board's editor, the
+- [x] SP4 The timeline (*changed when built:* its own `calendar.yaml`, not
+  `project.yaml`, which the hub never rewrites; off by default), the board's editor, the
   timer, catch-up once per week. Tests with a fake clock.
 - SP5 Create (both formats) and the preview with Approve / Ask for changes,
   hash-locked approval shared with M3. Tests; browser check of the preview.
@@ -131,12 +132,11 @@ them, so the scripts learn what worked for Dan.
 ## Open questions for Dan
 - The niche and voice for the trend search: one line in `project.yaml`
   written by Dan, or drafted from the past posts for Dan to edit?
-- Carousel text on images: Pillow is not in `requirements.txt`, so laying
-  text on in the hub would be a new dependency. Alternatives: a ComfyUI
-  workflow that adds the text, or a script in the project's own venv (as
-  Digital Dan does). Decide before SP5.
-- Should a dropped script's reason feed the next script run? (Proposed: yes,
-  as one line in the brief.)
+- ~~Carousel text on images~~ Decided (Dan, 2026-12-17): add Pillow to the
+  hub (`requirements.txt`, `pillow>=11.0,<13.0`); SP5 lays the slide text on
+  the ComfyUI pictures with it.
+- ~~Should a dropped script's reason feed the next script run?~~ Built that
+  way in SP3 (the last 10 reasons go in the brief); Dan can say otherwise.
 
 ## Delegation
 - SP1 and SP4 tests: `ak-delegate codex` (independent author).
