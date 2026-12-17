@@ -98,4 +98,14 @@ def test_parse_slots_and_state(tmp_path):
     social_calendar.mark_started(path, "def", "2026-W51")
     assert social_calendar.read_state(path) == {"abc": "2026-W52", "def": "2026-W51"}
     path.write_text("[broken", encoding="utf-8")
-    assert social_calendar.read_state(path) == {}
+    with pytest.raises(social_calendar.StateError):
+        social_calendar.read_state(path)
+    path.write_text("[]", encoding="utf-8")
+    with pytest.raises(social_calendar.StateError):
+        social_calendar.read_state(path)
+
+
+def test_a_hand_written_on_true_is_on(tmp_path):
+    (tmp_path / "calendar.yaml").write_text("on: true\nday: tue\n", encoding="utf-8")
+    calendar = load(tmp_path)
+    assert calendar.on and calendar.day == "tue" and not calendar.problems

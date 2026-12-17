@@ -70,7 +70,7 @@ def check(data) -> Calendar:
     if not isinstance(data, dict):
         raise CalendarError("must be a mapping (name: value lines)")
     defaults = Calendar()
-    on = data.get("on", False)
+    on = data["on"] if "on" in data else data.get(True, False)    # YAML 1.1 reads a bare `on:` key as True
     if not isinstance(on, bool):
         raise CalendarError("on: true or false")
     day = str(data.get("day") or defaults.day).strip().lower()[:3]
@@ -148,12 +148,22 @@ def next_moment(calendar: Calendar, now: datetime, last_week: str) -> datetime |
 
 # --- The hub's record of which week each project last started ----------------------
 
+class StateError(OSError):
+    """The record of started weeks exists but can't be read: the timer holds
+    every start until it can, so no week runs twice."""
+
+
 def read_state(path: Path) -> dict[str, str]:
+    """project uid -> last week started. Only a missing file is an empty record."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
-    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except (OSError, ValueError) as exc:
+        raise StateError(f"{path.name} can't be read ({exc}); fix or delete it") from exc
+    if not isinstance(data, dict):
+        raise StateError(f"{path.name} must be a JSON object; fix or delete it")
+    return {str(k): str(v) for k, v in data.items()}
 
 
 def mark_started(path: Path, project_uid: str, week_name: str) -> None:

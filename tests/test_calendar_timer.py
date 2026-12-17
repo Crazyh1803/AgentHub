@@ -124,3 +124,49 @@ def test_a_manual_script_run_uses_the_calendar_too(social, client):
     client.post(f"/projects/{project_id}/scripts")
     assert "Write 2 new pieces" in Answers.seen[-1]["brief"]
     assert [c.format for c in find(folder)] == ["dan_video"]
+
+
+def test_a_corrupt_week_record_holds_every_start(social, client):
+    project_id, uid, folder = social
+    _turn_on(folder)
+    main._calendar_state_file().write_text("{broken", encoding="utf-8")
+    assert main._calendar_tick(MONDAY, in_place) == []
+    assert Answers.seen == [] and "fix or delete it" in main._calendar_errors[uid]
+    assert "fix or delete it" in client.get(f"/projects/{project_id}").text
+
+
+def test_a_failed_week_record_closes_the_run_and_tries_again(social, settings, monkeypatch):
+    project_id, uid, folder = social
+    _turn_on(folder)
+    real = social_calendar.mark_started
+    def broken(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(social_calendar, "mark_started", broken)
+    assert main._calendar_tick(MONDAY, in_place) == []
+    with closing(connect(settings.db_path)) as conn:
+        run = conn.execute("SELECT finished_at, stderr FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+        assert run["finished_at"] and "disk full" in run["stderr"]
+        assert not main._busy(conn, project_id)
+    monkeypatch.setattr(social_calendar, "mark_started", real)
+    assert len(main._calendar_tick(MONDAY, in_place)) == 1
+
+
+def test_the_chain_uses_the_saved_brief_and_the_same_project(social):
+    project_id, uid, folder = social
+    _turn_on(folder)
+    (folder / "notes" / "trends").mkdir(parents=True)
+    (folder / "notes" / "trends" / "2026-W53.md").write_text("# Newer by name\n", encoding="utf-8")
+    main._calendar_tick(MONDAY, in_place)
+    assert "notes/trends/2026-W52.md" in Answers.seen[-1]["brief"] or "Faceless demos" in Answers.seen[-1]["brief"]
+    assert "Newer by name" not in Answers.seen[-1]["brief"]
+    count = len(Answers.seen)
+    main._chain_scripts(project_id, "some-other-uid", folder, 1, folder / "notes" / "trends" / "2026-W53.md")
+    assert len(Answers.seen) == count                          # not the same project: nothing starts
+
+
+def test_an_odd_count_is_refused_not_a_crash(social, client):
+    project_id, _, folder = social
+    _turn_on(folder, count=4)
+    page = client.post(f"/projects/{project_id}/calendar", data={
+        "on": "on", "day": "mon", "time": "07:00", "count": "\u00b2", "formats": ["carousel"], "slots": ""}).text
+    assert "Timeline not saved: count" in page and social_calendar.load(folder).count == 4

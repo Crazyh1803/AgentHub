@@ -1107,7 +1107,7 @@ def _trends_start(config, today) -> tuple:
 
 
 def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, config,
-                then_scripts: bool = False) -> None:
+                then_scripts_for: str = "") -> None:
     """The background job: the read-only agent run, then the brief from its answer.
     The project stays claimed from the start until the brief is committed, so no
     other run, Git action or removal can start in between (the run itself is
@@ -1123,19 +1123,19 @@ def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, co
         with closing(connect(settings.db_path)) as conn:
             run = get_run(conn, run_id)
             found = social_trends.extract(run["stdout"] or "") if run["exit_code"] == 0 else ""
-            saved = False
+            saved = None
             if found and folder.is_dir():
                 try:
                     path = social_trends.save(folder, found, today)
-                    saved = True
+                    saved = path
                     commit_paths(folder, [path], f"hub: trend brief {path.stem} (run {run_id})")
                 except (OSError, RunError) as exc:
                     add_note(conn, run_id, f"hub: the trend brief was not saved or committed: {exc}")
             elif run["exit_code"] == 0:
                 add_note(conn, run_id, "hub: no brief between TRENDS-START and TRENDS-END, so nothing was saved")
     _rescan(project_id, folder)
-    if then_scripts and saved:
-        _chain_scripts(project_id, run_id)
+    if then_scripts_for and saved:
+        _chain_scripts(project_id, then_scripts_for, folder, run_id, saved)
 
 
 # --- Scripts (social pipeline SP3, Dan 2026-12-17) ----------------------------------
@@ -1225,11 +1225,12 @@ def _scripts_config(folder: Path):
     return config
 
 
-def _scripts_start(project) -> tuple[tuple, tuple]:
-    """(agent, model, title, description, check) and the job's arguments for a script run."""
+def _scripts_start(project, brief: Path | None = None) -> tuple[tuple, tuple]:
+    """(agent, model, title, description, check) and the job's arguments for a
+    script run: from `brief`, or else the newest trend brief."""
     folder = Path(project["path"])
     config = _scripts_config(folder)
-    found = social_trends.briefs(folder)
+    found = [brief] if brief is not None and brief.is_file() else social_trends.briefs(folder)
 
     def check() -> str:
         return "" if found else "Make a trend brief first: the scripts are written from it."
@@ -1238,14 +1239,16 @@ def _scripts_start(project) -> tuple[tuple, tuple]:
     return start, (project["name"], found[0] if found else None, config)
 
 
-def _chain_scripts(project_id: int, trend_run_id: int) -> None:
-    """After a timed trend brief: the week's script run, in this thread. If it
-    can't start (another run got there first...), the trend run's page says why."""
+def _chain_scripts(project_id: int, uid: str, folder: Path, trend_run_id: int, brief: Path) -> None:
+    """After a timed trend brief: the week's script run from that brief, in this
+    thread. Only for the same project (its uid and folder, not just its id: an
+    id can be reused after a removal) with its timeline still on. If it can't
+    start (another run got there first...), the trend run's page says why."""
     with closing(connect(settings.db_path)) as conn:
-        project = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
-    if project is None:
+        project = conn.execute("SELECT * FROM projects WHERE id = ? AND uid = ?", (project_id, uid)).fetchone()
+    if project is None or Path(project["path"]) != folder or not social_calendar.load(folder).on:
         return
-    start, args = _scripts_start(project)
+    start, args = _scripts_start(project, brief)
     run_id, error = _admit_social(project, *start)
     if error:
         with closing(connect(settings.db_path)) as conn:
@@ -1308,7 +1311,13 @@ def _calendar_tick(now: datetime, start=None) -> list[int]:
     start = start or (lambda job, *args: threading.Thread(target=job, args=args, daemon=True).start())
     with closing(connect(settings.db_path)) as conn:
         projects = conn.execute("SELECT * FROM projects WHERE type = ?", (SOCIAL_TYPE,)).fetchall()
-    state, started = social_calendar.read_state(_calendar_state_file()), []
+    started = []
+    try:
+        state = social_calendar.read_state(_calendar_state_file())
+    except social_calendar.StateError as exc:
+        for project in projects:
+            _calendar_errors[project["uid"]] = str(exc)
+        return started
     for project in projects:
         folder = Path(project["path"])
         if not folder.is_dir():
@@ -1321,9 +1330,16 @@ def _calendar_tick(now: datetime, start=None) -> list[int]:
         if error:
             _calendar_errors[project["uid"]] = error        # tried again next minute
             continue
+        try:
+            social_calendar.mark_started(_calendar_state_file(), project["uid"], social_calendar.week(now))
+            start(_trends_run, run_id, project["id"], folder, project["name"], now.date(), config,
+                  project["uid"])
+        except Exception as exc:           # nothing ran: close the run, leave the week to try again
+            with closing(connect(settings.db_path)) as conn:
+                fail_run(conn, run_id, f"the timer could not start it: {exc}")
+            _calendar_errors[project["uid"]] = f"the timer could not start it: {exc}"
+            continue
         _calendar_errors.pop(project["uid"], None)
-        social_calendar.mark_started(_calendar_state_file(), project["uid"], social_calendar.week(now))
-        start(_trends_run, run_id, project["id"], folder, project["name"], now.date(), config, True)
         started.append(run_id)
     return started
 
@@ -1340,7 +1356,11 @@ def _calendar_loop(stop: threading.Event) -> None:
 def _calendar_context(project) -> dict:
     folder = Path(project["path"])
     calendar = social_calendar.load(folder)
-    last = social_calendar.read_state(_calendar_state_file()).get(project["uid"], "")
+    try:
+        last = social_calendar.read_state(_calendar_state_file()).get(project["uid"], "")
+    except social_calendar.StateError as exc:
+        last = ""
+        _calendar_errors[project["uid"]] = str(exc)
     now = datetime.now()
     upcoming = social_calendar.next_moment(calendar, now, last)
     if social_calendar.due(calendar, now, last):
@@ -1359,8 +1379,12 @@ async def save_calendar(request: Request, project_id: int) -> HTMLResponse:
         project = _social_project(conn, project_id)
     form = await request.form()
     count = str(form.get("count") or "").strip()
+    try:
+        count = int(count) if count.isascii() and count.isdigit() else count
+    except ValueError:
+        pass                                    # check() names it
     data = {"on": form.get("on") == "on", "day": str(form.get("day") or ""), "time": str(form.get("time") or ""),
-            "count": int(count) if count.isdigit() else count,
+            "count": count,
             "formats": [str(f) for f in form.getlist("formats")],
             "slots": social_calendar.parse_slots(str(form.get("slots") or ""))}
     error = ""

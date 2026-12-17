@@ -2728,7 +2728,8 @@ the hub never rewrites): `on` (default **off**: the runs use tokens),
 `day` and `time` (the laptop's local time), `count` and `formats` (they
 override `config/social.yaml` for that project's script runs, by hand or
 timed), and `slots` (posting times, `tue 18:00`; SP6 uses them). A file
-that can't be used is off, with its problem shown.
+that can't be used is off, with its problem shown. (YAML 1.1 reads a bare
+`on:` key as the boolean `True`; `check()` accepts both.)
 
 - `due(calendar, now, last_week)`: on, this ISO week's moment has passed,
   and this week hasn't started. So if the laptop was off at the moment, the
@@ -2736,15 +2737,21 @@ that can't be used is off, with its problem shown.
   skipped, never made up.
 - The hub's record of the week each project last started is
   `data/social_calendar.json` (project uid -> `2026-W52`), outside the
-  project so nothing is committed for it.
+  project so nothing is committed for it. Only a missing file is an empty
+  record: one that can't be read holds every start (`StateError`, shown on
+  the board) so no paid week runs twice.
 - `_calendar_loop` (a thread from the lifespan, stopped with it) calls
   `_calendar_tick(datetime.now())` once a minute. For each due project it
   admits a trend brief run as the button does (`_admit_social`); if that is
   refused (agent out, project busy...) nothing is recorded, the reason shows
-  on the board, and the next minute tries again. Once started, the week is
-  recorded and the trend run's job runs with `then_scripts`: when it saves
-  a brief, `_chain_scripts` admits and runs the week's script run in the
-  same thread; if that is refused, the trend run's page says why.
+  on the board, and the next minute tries again. Once admitted, the week is
+  recorded and the job started; if either fails, the run is closed
+  (`fail_run`) and the week left to try again. The trend run's job carries
+  the project's uid: when it saves a brief, `_chain_scripts` checks the
+  project is the same one (uid and folder: ids can be reused) with its
+  timeline still on, then admits and runs the week's script run from that
+  exact brief in the same thread; if that is refused, the trend run's page
+  says why.
 - The board's **Timeline** (folded; open when there is a problem) shows the
   state, the next start and the last week started, with a form
   (`POST /projects/{id}/calendar`) checked by `social_calendar.check()`.
