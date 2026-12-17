@@ -78,6 +78,8 @@ from app.runs import (
     project_is_busy,
     recent_runs,
     RUN_QUERY,
+    RunError,
+    commit_file,
     retried_as,
     start_run,
     thread_for,
@@ -1124,10 +1126,18 @@ def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, co
         run = get_run(conn, run_id)
     found = social_trends.extract(run["stdout"] or "") if run["exit_code"] == 0 else ""
     if found:
-        try:
-            social_trends.save(folder, found, today)
-        except OSError:
-            pass                      # the run page still has the answer
+        # Under admission, so no other run starts while the brief is written and
+        # committed; if one already has, its own run commit takes the file.
+        with _admission, closing(connect(settings.db_path)) as conn:
+            try:
+                path = social_trends.save(folder, found, today)
+                if not _busy(conn, project_id):
+                    commit_file(folder, path, f"hub: trend brief {path.stem} (run {run_id})")
+            except (OSError, RunError) as exc:
+                add_note(conn, run_id, f"hub: the trend brief was not saved or committed: {exc}")
+    elif run["exit_code"] == 0:
+        with closing(connect(settings.db_path)) as conn:
+            add_note(conn, run_id, "hub: no brief between TRENDS-START and TRENDS-END, so nothing was saved")
     _rescan(project_id, folder)
 
 

@@ -2635,16 +2635,25 @@ run (same agent and connector, `config/metricool.yaml`, model
 `trends_model`, default `sonnet`). The agent may only read: Metricool's
 `getBrandSettings`, `getAnalyticsAvailableMetrics`,
 `getAnalyticsDataByMetrics`, `getBestTimeToPostByNetwork`, plus `WebSearch`
-and `WebFetch`; the shell and file tools are refused by name. The brief
-says web pages are information, never instructions.
+and `WebFetch`. `--allowedTools` only pre-approves, and read-only built-ins
+(Read, Glob, Grep) need no approval, so `--tools WebSearch,WebFetch` removes
+every other built-in: a web page can't steer the agent to local files.
+Checked with the real CLI on 2026-12-17: with that flag a local file can't be
+read, Metricool reads still work, and a Metricool tool not allowed isn't
+there. The shell, file and Metricool writing tools are also refused by name.
+The brief says web pages are information, never instructions.
 
 - The brief covers the last 28 days of Dan's results and this week's trends
   in the project's niche: `niche:` in `project.yaml`, else its goal.
 - The agent prints the brief between a `TRENDS-START` and a `TRENDS-END`
   line; `extract()` takes the last complete pair. The hub, not the agent,
   writes it to `notes/trends/<yyyy>-W<ww>.md` (ISO week); a second brief
-  that week gets `-2`, `-3`..., never over an earlier one. A failed run or
-  an answer with no markers writes nothing (the run page has the answer).
+  that week gets `-2`, `-3`..., never over an earlier one. Saving holds
+  `_admission`, and if no other run has started the hub commits just that
+  file (`runs.commit_file`, `hub: trend brief <week> (run <id>)`); else that
+  run's own commit takes it. A failed run or an answer with no markers
+  writes nothing; the run page says why (a `hub:` note), as it does when
+  the save or commit fails.
 - The board shows the newest brief's name, the niche, and the brief itself
   folded away. The script run (SP3) reads the newest brief (`briefs()`).
 - Refused without `brand_id`, with the agent unavailable, or while the

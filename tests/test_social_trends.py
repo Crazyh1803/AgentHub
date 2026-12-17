@@ -42,8 +42,10 @@ def test_run_args_allow_only_reading():
                        "mcp__S__getAnalyticsDataByMetrics", "mcp__S__getBestTimeToPostByNetwork",
                        "WebSearch", "WebFetch"]
     assert not any("create" in a.lower() or "update" in a.lower() for a in allowed)
+    assert args[args.index("--tools") + 1] == "WebSearch,WebFetch"     # no Read, Glob, Grep, Bash...
     refused = args[args.index("--disallowedTools") + 1].split(",")
-    assert {"Bash", "PowerShell", "Write", "Edit"} <= set(refused)
+    assert {"Bash", "PowerShell", "Read", "Glob", "Grep", "Write", "Edit"} <= set(refused)
+    assert "mcp__S__createScheduledPost" in refused and "mcp__S__updateScheduledPost" in refused
 
 
 def test_brief_names_brand_period_niche_and_markers():

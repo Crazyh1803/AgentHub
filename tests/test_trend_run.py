@@ -1,5 +1,6 @@
 """The trend brief run from the Content board (social pipeline SP2)."""
 
+import subprocess
 from contextlib import closing
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -64,6 +65,9 @@ def test_trend_brief_runs_read_only_and_saves_the_brief(client, social):
     assert saved.read_text(encoding="utf-8") == "# Trends, week W\n\n## Trending now\n### 1. Faceless demos\n"
     page = client.get(f"/projects/{project_id}").text
     assert f"notes/trends/{_week()}.md" in page and "Faceless demos" in page
+    log = subprocess.run(["git", "log", "-1", "--name-only", "--format=%s"], cwd=folder,
+                         capture_output=True, text=True).stdout
+    assert log.startswith(f"hub: trend brief {_week()} (run ") and f"notes/trends/{_week()}.md" in log
 
 
 def test_a_second_brief_in_a_week_keeps_the_first(client, social):
@@ -76,11 +80,25 @@ def test_a_second_brief_in_a_week_keeps_the_first(client, social):
 
 
 @pytest.mark.parametrize("answer, code", [("I could not finish.", 0), (BRIEF, 1)])
-def test_no_brief_without_markers_or_after_a_failure(client, social, answer, code):
+def test_no_brief_without_markers_or_after_a_failure(client, social, settings, answer, code):
     project_id, folder = social
     FakeClaude.answer, FakeClaude.exit_code = answer, code
-    client.post(f"/projects/{project_id}/trends")
+    run_id = int(client.post(f"/projects/{project_id}/trends").headers["HX-Redirect"].rsplit("/", 1)[1])
     assert not list((folder / "notes").glob("trends/*.md"))
+    with closing(connect(settings.db_path)) as conn:
+        stderr = conn.execute("SELECT stderr FROM runs WHERE id = ?", (run_id,)).fetchone()["stderr"] or ""
+    assert ("no brief between" in stderr) == (code == 0)
+
+
+def test_a_brief_that_cant_be_saved_is_noted_on_the_run(client, social, settings, monkeypatch):
+    project_id, folder = social
+    def refuse(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(social_trends, "save", refuse)
+    run_id = int(client.post(f"/projects/{project_id}/trends").headers["HX-Redirect"].rsplit("/", 1)[1])
+    with closing(connect(settings.db_path)) as conn:
+        stderr = conn.execute("SELECT stderr FROM runs WHERE id = ?", (run_id,)).fetchone()["stderr"]
+    assert "not saved or committed: disk full" in stderr
 
 
 def test_trend_brief_refuses_without_brand_agent_or_while_busy(client, social, monkeypatch):

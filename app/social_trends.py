@@ -33,7 +33,12 @@ START, END = "TRENDS-START", "TRENDS-END"
 METRICOOL_TOOLS = ("getBrandSettings", "getAnalyticsAvailableMetrics", "getAnalyticsDataByMetrics",
                    "getBestTimeToPostByNetwork")
 WEB_TOOLS = ("WebSearch", "WebFetch")
-REFUSED = ("Bash", "PowerShell", "Write", "Edit", "NotebookEdit", "Agent")
+# Belt and braces: --tools already leaves only the two web tools among the
+# built-ins, and headless any MCP tool not allowed is unavailable (checked
+# with the real CLI, 2026-12-17); Metricool's writing tools are refused by name too.
+REFUSED = ("Bash", "PowerShell", "Read", "Glob", "Grep", "Write", "Edit", "NotebookEdit", "Agent")
+METRICOOL_WRITES = ("createScheduledPost", "createScheduledPostForReview", "updateScheduledPost",
+                    "sendScheduledPostForReview", "createBrandTags")
 DAYS = 28            # how far back Dan's own results go
 NETWORKS = ("instagram", "facebook", "tiktok")
 
@@ -49,11 +54,15 @@ class Config:
         return [f"mcp__{self.server}__{name}" for name in METRICOOL_TOOLS] + list(WEB_TOOLS)
 
     def run_args(self) -> list[str]:
-        """The `claude` command line after the executable: only the read-only
-        Metricool tools and the web tools allowed; headless, the rest are refused."""
+        """The `claude` command line after the executable: of the built-in tools
+        only WebSearch and WebFetch exist (`--tools`; no file reading, so a web
+        page can't steer the agent to local files), and only the read-only
+        Metricool tools are allowed."""
+        writes = [f"mcp__{self.server}__{name}" for name in METRICOOL_WRITES]
         return ["-p", "--permission-mode", "default",
+                "--tools", ",".join(WEB_TOOLS),
                 "--allowedTools", ",".join(self.tool_names()),
-                "--disallowedTools", ",".join(REFUSED)]
+                "--disallowedTools", ",".join([*REFUSED, *writes])]
 
 
 def load_config(path: Path = CONFIG_FILE) -> Config:
