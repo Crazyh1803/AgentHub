@@ -407,8 +407,10 @@ def test_gemini_runs_agy_headless_with_edits_and_a_sandbox():
     assert args[args.index("--input-format") + 1] == "stream-json"
     assert args[args.index("--mode") + 1] == "accept-edits"
     assert "--sandbox" in args
-    # Terminal commands are allowed, for this run only, inside the sandbox.
-    assert json.loads(args[args.index("--settings") + 1]) == {"permissions": {"allow": ["command(*)"]}}
+    # Terminal commands are allowed, for this run only, inside the sandbox, and
+    # so is reading files outside the project (headless agy can't ask).
+    assert json.loads(args[args.index("--settings") + 1]) == {
+        "permissions": {"allow": ["command(*)", "read_file(*)"]}}
     assert args[-2:] == ["--model", "gemini-4-neon-low"]
 
 
@@ -420,7 +422,7 @@ def test_gemini_joins_its_settings_into_one():
     args = agent.command_args()
     assert args.count("--settings") == 1
     settings = json.loads(args[args.index("--settings") + 1])
-    assert settings == {"permissions": {"allow": ["command(*)", "mcp(agent-hub_agent-hub/*)"]}}
+    assert settings == {"permissions": {"allow": ["command(*)", "read_file(*)", "mcp(agent-hub_agent-hub/*)"]}}
     assert args[:args.index("--settings")] == agent.run_args[:args.index("--settings")]
     assert gemini.merge_settings(["-p", "x"]) == ["-p", "x"]
 
