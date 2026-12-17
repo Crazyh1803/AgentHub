@@ -17,6 +17,7 @@ RunResult), so `runs.execute_run` records it like any tool run. The tools it
 drives are passed in, so the tests use fakes.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -112,7 +113,11 @@ class Create:
                 out = self._video(card, workdir, params.get("remake", ""))
             else:
                 out = self._carousel(card, workdir)
-            write_post(card, out["media"], out.get("cover", ""), self.config)
+            if "install" in out:
+                with out["install"]():          # the old carousel comes back if post.yaml fails
+                    write_post(card, out["media"], out.get("cover", ""), self.config)
+            else:
+                write_post(card, out["media"], out.get("cover", ""), self.config)
         except (ParamError, CreateError, OSError, ValueError) as exc:
             failed = getattr(exc, "result", None)       # a tool's own failure: its exit code and output
             result = make_result(self.name, started, failed.exit_code if failed else EXIT_BAD_INPUT,
@@ -171,12 +176,7 @@ class Create:
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
-        _clear(card.folder, pictures)
-        staging.rename(pictures)
-        _save_picks(pictures, {})
-        for number in range(1, len(slides) + 1):
-            _copy_pick(card.folder, number, 1)
-        return {"media": media, "log": log}
+        return {"media": media, "log": log, "install": lambda: _install(card.folder, staging, len(slides))}
 
     def _slides(self, slides: list[dict], out: Path, workdir: Path) -> tuple[list[str], list[str]]:
         log, media = [], []
@@ -236,13 +236,41 @@ def _yaml(path: Path) -> dict:
     return data
 
 
-def _clear(folder: Path, pictures: Path) -> None:
-    """The old versions and slides go, once the new ones are ready."""
-    if pictures.exists():
-        shutil.rmtree(pictures)
-    for old in folder.glob("slide-*.jpg"):
-        if SLIDE_FILE.fullmatch(old.name) and not old.is_symlink():
-            old.unlink()
+@contextlib.contextmanager
+def _install(folder: Path, staging: Path, count: int):
+    """Put the new carousel in place, the old one kept in pictures.old/ until
+    the block finishes; on any failure the old one is put back."""
+    pictures, old = folder / PICTURES, folder / f"{PICTURES}.old"
+    if old.is_symlink():
+        raise CreateError(f"{old.name} is a link")
+    if old.exists():
+        shutil.rmtree(old)
+    old.mkdir()
+    slides = [p for p in folder.glob("slide-*.jpg") if SLIDE_FILE.fullmatch(p.name) and not p.is_symlink()]
+    try:
+        for slide in slides:
+            slide.rename(old / slide.name)
+        if pictures.exists():
+            pictures.rename(old / PICTURES)
+        staging.rename(pictures)
+        _save_picks(pictures, {})
+        for number in range(1, count + 1):
+            _copy_pick(folder, number, 1)
+        yield
+    except BaseException:
+        for new in folder.glob("slide-*.jpg"):
+            if SLIDE_FILE.fullmatch(new.name) and not new.is_symlink():
+                new.unlink()
+        if pictures.exists() and (old / PICTURES).exists():
+            shutil.rmtree(pictures)
+        if (old / PICTURES).exists():
+            (old / PICTURES).rename(pictures)
+        for slide in old.glob("slide-*.jpg"):
+            slide.rename(folder / slide.name)
+        shutil.rmtree(old, ignore_errors=True)
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
 
 
 # --- Pictures ---------------------------------------------------------------------
@@ -423,8 +451,17 @@ def content_hashes(folder: Path) -> dict[str, str]:
     found = {name: value for name, value in social_post.fingerprint(package).items() if name != social_post.FILE}
     settings = {key: value for key, value in package.data.items() if key != "time"}
     found[POST_SETTINGS] = hashlib.sha256(
-        json.dumps(settings, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+        json.dumps(_plain(settings), sort_keys=True, default=str).encode("utf-8")).hexdigest()
     return found
+
+
+def _plain(value):
+    """Mapping keys as text (YAML allows numbers and other keys), so the hash never fails."""
+    if isinstance(value, dict):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    return value
 
 
 def needs_making(card: social_content.Card) -> bool:

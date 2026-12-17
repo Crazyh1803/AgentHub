@@ -2777,7 +2777,9 @@ and drives the hub's own tools, passed in (`_tool_for_run`), each through
   line ids when made again after a change), then `dan_video`. Media
   `<name>.mp4`, cover `<name>-cover.jpg` (the `name` in script.yaml).
 - `carousel`: made in `pictures.new/` (the old slides and picks stay
-  until every new slide is ready, then it replaces `pictures/`); per slide `comfyui` makes
+  until every new slide is ready; then the old slides and versions move to
+  `pictures.old/` until `post.yaml` is written, and come back if anything
+  fails); per slide `comfyui` makes
   `versions` pictures (its `Saved` lines name them) and Pillow (a
   dependency since SP5) crops each to `size` and lays the slide text (the
   largest size from 72 to 20 px that fits; an overlong word is broken; text
@@ -2806,10 +2808,11 @@ shows each slide's versions to pick from (`POST .../content/{name}/pick`).
   media's order, the networks, types and TikTok's title. Refused if either
   changed, the project is busy, the script was rewritten since it was last
   made (`needs_making()`; the preview says Make again), or the checker has
-  problems; else `publish_record.approve_content`
+  problems; the hashes compared are the ones recorded. Else `publish_record.approve_content`
   writes `content_approvals` in `metricool.json` (kept apart from
   Schedule's `approvals`) and a section in `publish-record.md`, and the card
-  moves to *Content approved*. Picks are refused after that.
+  moves to *Content approved*. If its files change after that, the board
+  says so and offers Approve again (`content_ok` -> `content_ok`). Picks are refused after that.
 - **Ask for changes** on made content runs the script rewrite (SP3); the
   card stays *Created* and `_chain_create` then makes it again in the same
   thread, remaking only the takes whose lines changed

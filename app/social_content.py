@@ -42,7 +42,7 @@ MOVES = {
     "script": {"script", "script_ok", DROPPED},
     "script_ok": {"created", DROPPED},
     "created": {"created", "content_ok", DROPPED},
-    "content_ok": {"scheduled", DROPPED},
+    "content_ok": {"content_ok", "scheduled", DROPPED},     # approved again after a change (SP5)
     "scheduled": {"published"},
     "published": set(),
 }

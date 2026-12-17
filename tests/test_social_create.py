@@ -234,3 +234,27 @@ def test_a_malformed_network_does_not_break_the_preview(project):
                                            encoding="utf-8")
     shown = preview(card.folder)
     assert shown["caption"] == "Save this for your next weekend build." and shown["problems"]
+
+
+def test_a_failure_while_installing_puts_the_old_carousel_back(project, monkeypatch):
+    card = _card(project, "carousel")
+    Create(fakes()[1], Config()).run(f"post={card.name}", project)
+    pick(card.folder, 2, 2)
+    slides = {p.name: p.read_bytes() for p in card.folder.glob("slide-*.jpg")}
+    def broken(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(social_create, "write_post", broken)
+    result = Create(fakes()[1], Config(versions=1)).run(f"post={card.name}", project)
+    assert result.exit_code != 0 and "disk full" in result.stderr
+    assert {p.name: p.read_bytes() for p in card.folder.glob("slide-*.jpg")} == slides
+    assert social_create.read_picks(card.folder) == {"2": 2} and len(versions(card.folder)[0]["versions"]) == 2
+    assert not (card.folder / "pictures.old").exists() and not (card.folder / "pictures.new").exists()
+
+
+def test_odd_yaml_keys_do_not_break_the_hash(project):
+    card = _card(project, "carousel")
+    Create(fakes()[1], Config()).run(f"post={card.name}", project)
+    (card.folder / "post.yaml").write_text("media: [slide-01.jpg]\nnetworks:\n  instagram: {caption: caption.txt}\n  123: {}\n",
+                                           encoding="utf-8")
+    shown = preview(card.folder)
+    assert any("123" in p for p in shown["problems"])

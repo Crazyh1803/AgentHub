@@ -30,7 +30,7 @@
   {% if shown.ready %}
   {% set base = "/projects/" ~ project.uid ~ "/play/posts/" ~ card.name ~ "/" %}
   {% set v = "?v=" ~ (shown.digest|urlencode) %}
-  <details class="board-preview"{% if card.stage == "created" or open_preview == card.name %} open{% endif %}>
+  <details class="board-preview"{% if card.stage == "created" or open_preview == card.name or approval_changed(card) %} open{% endif %}>
     <summary class="muted">Preview</summary>
     <div class="phone" aria-label="Phone preview of {{ card.title or card.name }}">
       <div class="phone-media">
@@ -70,7 +70,10 @@
     </fieldset>
     {% endfor %}
     {% endif %}
-    {% if card.stage == "created" %}
+    {% if card.stage == "content_ok" and approval_changed(card) %}
+    <p class="error" role="alert">Changed since you approved it: look it over and approve it again before Schedule.</p>
+    {% endif %}
+    {% if card.stage == "created" or (card.stage == "content_ok" and approval_changed(card)) %}
     <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/approve-content"
           hx-target="#board" hx-swap="outerHTML">
       <input type="hidden" name="seen" value="{{ card.revision }}">

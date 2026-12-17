@@ -1040,7 +1040,8 @@ def _board_context(project, error: str = "") -> dict:
             "format_labels": social_content.FORMAT_LABELS, "restore_to": social_content.restore_to,
             "can_drop": lambda card: card.can(social_content.DROPPED) and not _in_metricool(card, busy),
             "script_lines": social_scripts.summary, "script_caption": social_scripts.caption,
-            "preview": social_create.preview}
+            "preview": social_create.preview,
+            "approval_changed": lambda card: card.stage == "content_ok" and bool(_content_refusal(card.folder))}
 
 
 def _content_refusal(folder: Path) -> str:
@@ -1642,20 +1643,22 @@ def approve_content(request: Request, project_id: int, name: str, seen: str = Fo
     """Approve made content: exactly the media and captions Dan saw (their
     hashes went into the form) are recorded; Schedule refuses them changed."""
     def to_of(card) -> str:            # called under _admission and _board_lock
-        if card.stage != "created":
+        if card.stage == "content_ok" and not _content_refusal(card.folder):
+            return "(already approved)"
+        if card.stage not in ("created", "content_ok"):
             return "(not made)"
         with closing(connect(settings.db_path)) as conn:
             if _busy(conn, project_id):
                 raise _Refuse(BUSY_ERROR)
         shown = social_create.preview(card.folder)
-        if not shown["ready"] or shown["digest"] != media:
+        hashes = social_create.content_hashes(card.folder)     # recorded as they are compared
+        if not shown["ready"] or social_create.digest(hashes) != media:
             raise _Refuse(f"{name}'s files changed since this page was opened. Look them over again.")
         if shown["stale"]:
             raise _Refuse(f"{name}'s script changed since it was made. Make it again first.")
         if shown["problems"]:
             raise _Refuse(f"{name} has problems to fix first: {'; '.join(shown['problems'])}")
-        publish_record.approve_content(card.folder, social_create.content_hashes(card.folder),
-                                       datetime.now(timezone.utc))
+        publish_record.approve_content(card.folder, hashes, datetime.now(timezone.utc))
         return "content_ok"
     return _board_move(request, project_id, name, seen, to_of, "content approved")
 
@@ -1766,7 +1769,11 @@ def _schedule_run(run_id: int, project_id: int, folder: Path, package, done: lis
     after the click."""
     approval = publish_record.last_approval(package.folder) or {}
     package = social_post.load(package.folder)
-    if approval.get("hashes") != social_post.fingerprint(package) or _content_refusal(package.folder):
+    try:
+        changed = approval.get("hashes") != social_post.fingerprint(package) or bool(_content_refusal(package.folder))
+    except (OSError, ValueError):            # gone or unreadable: not what was approved
+        changed = True
+    if changed:
         execute_run(settings.db_path, run_id, _Refused(config.agent, "the files changed after Schedule was clicked; "
                     "nothing was sent. Look them over and schedule again."), SCHEDULE_CHANGED, folder)
         return

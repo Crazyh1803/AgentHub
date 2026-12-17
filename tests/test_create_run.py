@@ -212,3 +212,46 @@ def test_the_schedule_run_refuses_files_changed_after_the_click(client, social, 
     run = _run(settings, int(answer.headers["HX-Redirect"].rsplit("/", 1)[1]))
     assert run["exit_code"] == 1 and "changed after Schedule was clicked" in run["stderr"]
     assert FakeClaude.seen == [] and not publish_record.scheduled(card.folder)
+
+
+def test_changed_approved_content_can_be_approved_again(client, social):
+    project_id, folder, _ = social
+    _create(client, project_id, _card(folder, "carousel"))
+    _approve(client, project_id, folder, "carousel")
+    card = _card(folder, "carousel")
+    assert "approve it again" not in client.get(f"/projects/{project_id}").text
+    page = _approve(client, project_id, folder, "carousel").text                 # nothing changed: refused
+    assert len(publish_record.state(card.folder)["content_approvals"]) == 1
+    (card.folder / "caption.txt").write_bytes(b"A better caption.\n")
+    assert "approve it again" in client.get(f"/projects/{project_id}").text
+    _approve(client, project_id, folder, "carousel")
+    assert len(publish_record.state(card.folder)["content_approvals"]) == 2
+    assert main._content_refusal(card.folder) == ""
+
+
+def test_an_unreadable_file_at_the_schedule_check_fails_the_run_not_the_project(client, social, settings, monkeypatch):
+    project_id, folder, _ = social
+    monkeypatch.setattr(main, "drive", lambda: FakeDrive())
+    _create(client, project_id, _card(folder, "dan_video"))
+    card = _card(folder, "dan_video")
+    post = card.folder / "post.yaml"
+    post.write_text(post.read_text(encoding="utf-8").replace("timezone:", "time: 2099-12-03T18:00:00+00:00\ntimezone:"),
+                    encoding="utf-8")
+    _approve(client, project_id, folder, "dan_video")
+    real, approve, clicked = main.social_post.fingerprint, publish_record.approve, []
+    def unreadable_in_the_job(package):
+        if clicked:
+            raise PermissionError("locked")
+        return real(package)
+    def approve_then_lock(*args):
+        found = approve(*args)
+        clicked.append(1)                       # from here on: the job's own check
+        return found
+    monkeypatch.setattr(main.social_post, "fingerprint", unreadable_in_the_job)
+    monkeypatch.setattr(publish_record, "approve", approve_then_lock)
+    row = publish_record.row(main.social_post.load(card.folder))
+    answer = client.post(f"/projects/{project_id}/posts/{card.name}/schedule", data={"digest": row["digest"]})
+    run = _run(settings, int(answer.headers["HX-Redirect"].rsplit("/", 1)[1]))
+    assert run["exit_code"] == 1 and "changed after Schedule was clicked" in run["stderr"]
+    with closing(connect(settings.db_path)) as conn:
+        assert not main._busy(conn, project_id)
