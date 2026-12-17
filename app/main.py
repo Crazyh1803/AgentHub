@@ -31,7 +31,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_content, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
+from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_content, social_post, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
@@ -1027,6 +1027,7 @@ def _board_context(project, error: str = "") -> dict:
         busy = _busy(conn, project["id"])
     cards = social_content.find(Path(project["path"]))
     return {"board": social_content.columns(cards), "board_count": len(cards), "board_error": error,
+            **_trends_context(project),
             "stages": social_content.STAGES, "labels": social_content.LABELS,
             "format_labels": social_content.FORMAT_LABELS, "restore_to": social_content.restore_to,
             "can_drop": lambda card: card.can(social_content.DROPPED) and not _in_metricool(card, busy)}
@@ -1065,6 +1066,69 @@ def _board_move(request: Request, project_id: int, name: str, seen: str, to_of, 
                 error = str(exc)
     context = {"project": project, **_board_context(project, error)}
     return templates.TemplateResponse(request, "_board.html", context)
+
+
+def _trends_context(project) -> dict:
+    """The newest trend brief (shown on the board) and what the project posts about."""
+    folder = Path(project["path"])
+    found = social_trends.briefs(folder)
+    try:
+        text = found[0].read_text(encoding="utf-8") if found else ""
+    except (OSError, ValueError):
+        text = "(this brief can't be read)"
+    return {"trend_brief": found[0].relative_to(folder).as_posix() if found else "",
+            "trend_text": text, "trend_count": len(found), "niche": social_trends.niche(folder)}
+
+
+@app.post("/projects/{project_id}/trends", response_class=HTMLResponse)
+def start_trend_brief(request: Request, background: BackgroundTasks, project_id: int) -> Response:
+    """Trend brief: an agent reads Dan's Metricool results and the web (read
+    only) and the hub writes its answer to notes/trends/ (SP2)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if project["type"] != SOCIAL_TYPE:
+        raise HTTPException(status_code=404, detail="Not a social project")
+    config = social_trends.load_config()
+    if not config.brand_id:
+        error = "Set brand_id in config/metricool.yaml first."
+    elif config.agent not in adapters or not health.get(config.agent, False):
+        error = f"{config.agent} isn't available right now, and only it has the Metricool connector."
+    else:
+        error = ""
+    with _admission, closing(connect(settings.db_path)) as conn:
+        if not error and _busy(conn, project_id):
+            error = BUSY_ERROR
+        if error:
+            context = {"project": project, **_board_context(project, error)}
+            return templates.TemplateResponse(request, "_board.html", context)
+        _still_there(conn, project)
+        today = datetime.now().date()
+        task_id = create_task(conn, project_id, f"Trend brief {social_trends.week(today)}",
+                              "Read Metricool results and this week's trends; write the trend brief.",
+                              "docs", config.agent)
+        run_id = start_run(conn, task_id, config.agent, config.trends_model)
+    background.add_task(_trends_run, run_id, project_id, Path(project["path"]), project["name"], today, config)
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, config) -> None:
+    """The background job: the read-only agent run, then the brief from its answer."""
+    adapter = copy.copy(adapters[config.agent])
+    adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
+    adapter.model = config.trends_model
+    adapter.run_args = config.run_args()
+    note = f"trend brief: {config.agent} with only {', '.join(config.tool_names())}"
+    text = social_trends.brief(name, social_trends.niche(folder), today, config)
+    execute_run(settings.db_path, run_id, adapter, text, folder, note)
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    found = social_trends.extract(run["stdout"] or "") if run["exit_code"] == 0 else ""
+    if found:
+        try:
+            social_trends.save(folder, found, today)
+        except OSError:
+            pass                      # the run page still has the answer
+    _rescan(project_id, folder)
 
 
 @app.post("/projects/{project_id}/content/{name}/drop", response_class=HTMLResponse)

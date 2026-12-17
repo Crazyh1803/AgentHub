@@ -2,6 +2,24 @@
 <section id="board" class="panel">
   <h2>Content <span class="muted">{{ board_count }}</span></h2>
   {% if board_error %}<p class="error" role="alert">{{ board_error }}</p>{% endif %}
+  <div class="board-trends">
+    <p>
+      <strong>Trends</strong>
+      {% if trend_brief %}<span class="muted">newest: <code>{{ trend_brief }}</code> ({{ trend_count }} in all)</span>
+      {% else %}<span class="muted">no brief yet</span>{% endif %}
+    </p>
+    <p class="muted">Niche: {{ niche or "not set: add a niche: line to project.yaml" }}</p>
+    <form class="actions" hx-post="/projects/{{ project.uid }}/trends" hx-target="#board" hx-swap="outerHTML"
+          hx-confirm="Start a trend brief? An agent reads your Metricool results and searches the web (read only, uses tokens).">
+      <button type="submit" hx-disabled-elt="this">Trend brief</button>
+    </form>
+    {% if trend_text %}
+    <details>
+      <summary class="muted">Read the newest brief</summary>
+      <pre class="board-brief">{{ trend_text }}</pre>
+    </details>
+    {% endif %}
+  </div>
   {% if not board_count %}
   <p class="muted">No content yet. A piece of content is a folder <code>posts/&lt;date&gt;-&lt;slug&gt;/</code> with a <code>content.yaml</code>; the weekly script run will make them.</p>
   {% else %}

@@ -7,3 +7,6 @@ brand_id: "7607067"         # the Metricool brand (blogId), from getBrandSetting
 server: claude_ai_Metricool_Social_Media_Management
 agent: claude_code          # only Claude Code has the connector
 model: haiku                # a cheap model: the brief spells out every call
+# The trend brief run (social pipeline SP2): same agent and connector, read
+# only (analytics and the web). It reads and weighs more, so a mid model.
+trends_model: sonnet

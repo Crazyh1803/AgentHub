@@ -1,0 +1,102 @@
+"""The trend brief run from the Content board (social pipeline SP2)."""
+
+from contextlib import closing
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from app import main, social_trends
+from app.adapters.base import RunResult
+from app.db import connect
+
+BRIEF = "Thinking...\nTRENDS-START\n# Trends, week W\n\n## Trending now\n### 1. Faceless demos\nTRENDS-END\n"
+
+
+class FakeClaude:
+    """Stands in for `claude -p` with the Metricool connector and the web tools."""
+    name = "claude_code"
+    run_timeout_s = 60
+    model = None
+    run_args = ["-p"]
+    answer, exit_code = BRIEF, 0
+    seen: list = []
+
+    def run(self, brief, workdir):
+        type(self).seen.append({"brief": brief, "args": self.run_args, "model": self.model})
+        now = datetime.now(timezone.utc)
+        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1,
+                         exit_code=self.exit_code, stdout=self.answer, stderr="")
+
+
+@pytest.fixture
+def social(client, settings, monkeypatch):
+    monkeypatch.setattr(main, "adapters", {"claude_code": FakeClaude()})
+    monkeypatch.setattr(main, "health", {"claude_code": True})
+    monkeypatch.setattr(social_trends, "load_config", lambda: social_trends.Config(brand_id="42"))
+    FakeClaude.seen, FakeClaude.answer, FakeClaude.exit_code = [], BRIEF, 0
+    client.post("/projects", data={"name": "Social", "type": "social", "goal": "Indie app videos"})
+    with closing(connect(settings.db_path)) as conn:
+        row = conn.execute("SELECT id, path FROM projects WHERE type = 'social'").fetchone()
+    return row["id"], Path(row["path"])
+
+
+def _week():
+    return social_trends.week(datetime.now().date())
+
+
+def test_the_board_offers_a_trend_brief(client, social):
+    project_id, _ = social
+    page = client.get(f"/projects/{project_id}").text
+    assert ">Trend brief</button>" in page and "no brief yet" in page
+    assert "Niche: Indie app videos" in page
+
+
+def test_trend_brief_runs_read_only_and_saves_the_brief(client, social):
+    project_id, folder = social
+    answer = client.post(f"/projects/{project_id}/trends")
+    assert answer.headers["HX-Redirect"].startswith("/runs/")
+    seen = FakeClaude.seen[-1]
+    assert seen["model"] == "sonnet" and "blogId) 42" in seen["brief"] and "Indie app videos" in seen["brief"]
+    allowed = seen["args"][seen["args"].index("--allowedTools") + 1]
+    assert "getAnalyticsDataByMetrics" in allowed and "createScheduledPost" not in allowed
+    saved = folder / "notes" / "trends" / f"{_week()}.md"
+    assert saved.read_text(encoding="utf-8") == "# Trends, week W\n\n## Trending now\n### 1. Faceless demos\n"
+    page = client.get(f"/projects/{project_id}").text
+    assert f"notes/trends/{_week()}.md" in page and "Faceless demos" in page
+
+
+def test_a_second_brief_in_a_week_keeps_the_first(client, social):
+    project_id, folder = social
+    client.post(f"/projects/{project_id}/trends")
+    FakeClaude.answer = BRIEF.replace("Faceless", "Second")
+    client.post(f"/projects/{project_id}/trends")
+    assert "Faceless" in (folder / "notes" / "trends" / f"{_week()}.md").read_text(encoding="utf-8")
+    assert "Second" in (folder / "notes" / "trends" / f"{_week()}-2.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("answer, code", [("I could not finish.", 0), (BRIEF, 1)])
+def test_no_brief_without_markers_or_after_a_failure(client, social, answer, code):
+    project_id, folder = social
+    FakeClaude.answer, FakeClaude.exit_code = answer, code
+    client.post(f"/projects/{project_id}/trends")
+    assert not list((folder / "notes").glob("trends/*.md"))
+
+
+def test_trend_brief_refuses_without_brand_agent_or_while_busy(client, social, monkeypatch):
+    project_id, _ = social
+    monkeypatch.setattr(social_trends, "load_config", lambda: social_trends.Config())
+    assert "Set brand_id" in client.post(f"/projects/{project_id}/trends").text
+    monkeypatch.setattr(social_trends, "load_config", lambda: social_trends.Config(brand_id="42"))
+    monkeypatch.setattr(main, "health", {"claude_code": False})
+    assert "isn&#39;t available" in client.post(f"/projects/{project_id}/trends").text
+    monkeypatch.setattr(main, "health", {"claude_code": True})
+    monkeypatch.setattr(main, "_busy", lambda conn, pid: True)
+    assert "already has a run in progress" in client.post(f"/projects/{project_id}/trends").text
+    assert FakeClaude.seen == []
+
+
+def test_only_social_projects_have_trend_briefs(client, social):
+    client.post("/projects", data={"name": "Farm", "type": "game"})
+    project_id, _ = social
+    assert client.post(f"/projects/{project_id + 1}/trends").status_code == 404

@@ -1978,3 +1978,6 @@ form.git-new {
 .board-card .actions input[type="text"] { flex: 1 1 8rem; min-width: 0; }
 .board-dropped { margin-top: 0.75rem; }
 .board-dropped .board-card { max-width: 24rem; }
+.board-trends { margin-bottom: 1rem; }
+.board-trends p { margin: 0.2rem 0; }
+.board-brief { white-space: pre-wrap; font-family: inherit; max-height: 28rem; overflow-y: auto; }
