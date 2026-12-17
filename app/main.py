@@ -33,7 +33,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_post, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
+from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
@@ -1038,7 +1038,26 @@ def _board_context(project, error: str = "") -> dict:
             "stages": social_content.STAGES, "labels": social_content.LABELS,
             "format_labels": social_content.FORMAT_LABELS, "restore_to": social_content.restore_to,
             "can_drop": lambda card: card.can(social_content.DROPPED) and not _in_metricool(card, busy),
-            "script_lines": social_scripts.summary, "script_caption": social_scripts.caption}
+            "script_lines": social_scripts.summary, "script_caption": social_scripts.caption,
+            "preview": social_create.preview}
+
+
+def _content_refusal(folder: Path) -> str:
+    """Why Schedule must refuse a post made on the Content board (SP5): not
+    approved in the preview, or its media or captions changed since. A post
+    package without a card (made by hand, M2) is not the board's to refuse."""
+    if not (folder / social_content.FILE).is_file():
+        return ""
+    card = social_content.load(folder)
+    if card.stage == social_content.DROPPED:
+        return ""                       # Schedule's own dropped check says so
+    if card.stage not in ("content_ok", "scheduled"):
+        return "Approve it in the preview on the Content board first."
+    approval = publish_record.last_content_approval(folder)
+    if approval is None or approval.get("hashes") != social_create.content_hashes(folder):
+        return ("Its media or captions changed since you approved them on the Content board. "
+                "Put the approved files back, or drop it and make it again.")
+    return ""
 
 
 def _dropped(folder: Path) -> bool:
@@ -1062,9 +1081,17 @@ def _board_move(request: Request, project_id: int, name: str, seen: str, to_of, 
         card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
         if card is None:
             raise HTTPException(status_code=404, detail="No such content")
-        to, error = to_of(card), ""
+        error = ""
         if card.revision != seen:
+            to = ""
             error = f"{name} changed since this page was opened; here is the board as it is now."
+        else:
+            try:
+                to = to_of(card)
+            except _Refuse as exc:
+                to, error = "", str(exc)
+        if error:
+            pass
         elif to == social_content.DROPPED and _in_metricool(card, busy):
             error = f"{name} is in Metricool or being sent there; delete it there first."
         else:
@@ -1437,7 +1464,7 @@ async def save_calendar(request: Request, project_id: int) -> HTMLResponse:
 
 @app.post("/projects/{project_id}/content/{name}/approve", response_class=HTMLResponse)
 def approve_script(request: Request, project_id: int, name: str, seen: str = Form("")) -> HTMLResponse:
-    """Approve a script: it moves on to Script approved (SP5 makes it)."""
+    """Approve a script: it moves on to Script approved, where Create makes it."""
     return _board_move(request, project_id, name, seen,
                        lambda c: "script_ok" if c.stage == "script" else "(not a script)", "approved")
 
@@ -1445,7 +1472,8 @@ def approve_script(request: Request, project_id: int, name: str, seen: str = For
 @app.post("/projects/{project_id}/content/{name}/changes", response_class=HTMLResponse)
 def ask_for_changes(request: Request, background: BackgroundTasks, project_id: int, name: str,
                     seen: str = Form(""), note: str = Form("")) -> Response:
-    """Ask for changes: the script is written again with Dan's note (SP3)."""
+    """Ask for changes: the script is written again with Dan's note (SP3). For
+    made content (SP5) it is then made again from the new script."""
     with closing(connect(settings.db_path)) as conn:
         project = _social_project(conn, project_id)
     config = social_scripts.load_config()
@@ -1457,8 +1485,8 @@ def ask_for_changes(request: Request, background: BackgroundTasks, project_id: i
             return f"{name} is gone."
         if card.revision != seen:
             return f"{name} changed since this page was opened; here is the board as it is now."
-        if not card.can("script") or card.stage != "script":
-            return f"{name} is not a script waiting for your OK."
+        if card.stage not in ("script", "created"):
+            return f"{name} is not waiting for your OK."
         return "" if note else "Say what to change."
     return _start_social_run(request, background, project, config.agent, config.model,
                              f"Rewrite script {name}", f"Write script {name} again: {note}", check,
@@ -1467,7 +1495,9 @@ def ask_for_changes(request: Request, background: BackgroundTasks, project_id: i
 
 def _rewrite_run(run_id: int, project_id: int, folder: Path, name: str, seen: str, note: str, config) -> None:
     """The background job: the no-tools run, then the card's files replaced, if
-    the card is still as it was when Dan asked."""
+    the card is still as it was when Dan asked. Made content is then made
+    again (_chain_create): a video only remakes the takes of changed lines."""
+    remake = None
     with _holding(project_id):
         try:
             card = social_content.load(folder / "posts" / name)
@@ -1486,17 +1516,177 @@ def _rewrite_run(run_id: int, project_id: int, folder: Path, name: str, seen: st
             problems += refused
             with _board_lock:          # no Approve or Drop between the check and the write
                 card = next((c for c in social_content.find(folder) if c.name == name), None)
-                if card is None or card.revision != seen or card.stage != "script":
+                if card is None or card.revision != seen or card.stage not in ("script", "created"):
                     problems = [f"{name} changed while this ran, so it was left as it is"]
                 elif drafts:
                     try:
+                        before = (card.folder / "script.yaml").read_text(encoding="utf-8") \
+                            if card.format == "dan_video" else ""
                         written = social_scripts.rewrite(card, drafts[0], note, run_id)
                         commit_paths(folder, written, f"hub: rewrote script {name} (run {run_id})")
+                        if card.stage == "created":
+                            after = (card.folder / "script.yaml").read_text(encoding="utf-8") \
+                                if card.format == "dan_video" else ""
+                            remake = ",".join(social_create.changed_lines(before, after))
                     except (OSError, RunError, ValueError, social_content.ContentError) as exc:
                         problems.append(f"the script was not rewritten or committed: {exc}")
             for problem in problems:
                 add_note(conn, run_id, f"hub: {problem}")
     _rescan(project_id, folder)
+    if remake is not None:
+        _chain_create(project_id, folder, name, run_id, remake)
+
+
+# --- Create and preview (SP5) ----------------------------------------------------
+
+CREATE_AGENT = "social_create"
+CREATE_TOOLS = {"dan_video": ("dan_voice", "dan_video"), "carousel": ("comfyui",)}
+
+
+def _create_check(project, name: str, seen: str, stages: tuple[str, ...]):
+    """check() for a Create run: the card is still as seen, at one of these
+    stages, and the tools its format needs are up."""
+    def check() -> str:
+        card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
+        if card is None:
+            return f"{name} is gone."
+        if card.revision != seen:
+            return f"{name} changed since this page was opened; here is the board as it is now."
+        if card.problems or card.stage not in stages:
+            return f"{name} can't be made now (it is {social_content.LABELS.get(card.stage, card.stage)})."
+        down = [t for t in CREATE_TOOLS[card.format] if t not in tools or not tool_health.get(t, False)]
+        return f"{', '.join(down)} isn't available right now." if down else ""
+    return check
+
+
+def _admit_create(project, name: str, check) -> tuple[int | None, str]:
+    """A Create run (the hub's tools, no agent), or why not."""
+    with _admission, closing(connect(settings.db_path)) as conn:
+        error = BUSY_ERROR if _busy(conn, project["id"]) else check()
+        if error:
+            return None, error
+        _still_there(conn, project)
+        task_id = create_task(conn, project["id"], f"Make content {name}",
+                              f"Make the post for {name} from its approved script.", "other", CREATE_AGENT)
+        return start_run(conn, task_id, CREATE_AGENT, ""), ""
+
+
+@app.post("/projects/{project_id}/content/{name}/create", response_class=HTMLResponse)
+def create_content(request: Request, background: BackgroundTasks, project_id: int, name: str,
+                   seen: str = Form("")) -> Response:
+    """Create: make the post from an approved script (or make it again)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _social_project(conn, project_id)
+    run_id, error = _admit_create(project, name, _create_check(project, name, seen, ("script_ok", "created")))
+    if error:
+        context = {"project": project, **_board_context(project, error)}
+        return templates.TemplateResponse(request, "_board.html", context)
+    background.add_task(_create_run, run_id, project_id, Path(project["path"]), name, "")
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+def _chain_create(project_id: int, folder: Path, name: str, rewrite_run_id: int, remake: str) -> None:
+    """After a change to made content: make it again, in this thread. If it
+    can't start, the rewrite run's page says why."""
+    with closing(connect(settings.db_path)) as conn:
+        project = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    if project is None or Path(project["path"]) != folder:
+        return
+    card = next((c for c in social_content.find(folder) if c.name == name), None)
+    if card is None:
+        return
+    run_id, error = _admit_create(project, name, _create_check(project, name, card.revision, ("created",)))
+    if error:
+        with closing(connect(settings.db_path)) as conn:
+            add_note(conn, rewrite_run_id, f"hub: the content was not made again: {error}")
+        return
+    _create_run(run_id, project_id, folder, name, remake)
+
+
+def _create_run(run_id: int, project_id: int, folder: Path, name: str, remake: str) -> None:
+    """The background job: the Create tool run (recorded like any tool run),
+    then the card moves to Created, if it is still where it was."""
+    with _holding(project_id):
+        try:
+            card = social_content.load(folder / "posts" / name)
+            creator = social_create.Create(lambda tool: _tool_for_run(tool) if tool in tools else None,
+                                           social_create.load_config())
+            params = f"post={name}" + (f"\nremake={remake}" if remake else "")
+        except Exception as exc:                # never leave the run open
+            _fail_unstarted(run_id, project_id, folder, f"Create could not start: {exc}")
+            return
+        execute_run(settings.db_path, run_id, creator, params, folder, f"create: {card.format}")
+        with closing(connect(settings.db_path)) as conn:
+            run = get_run(conn, run_id)
+            if run["exit_code"] != 0 or not folder.is_dir():
+                return
+            with _board_lock:
+                card = next((c for c in social_content.find(folder) if c.name == name), None)
+                if card is None or card.stage not in ("script_ok", "created"):
+                    add_note(conn, run_id, f"hub: {name} moved while this ran, so it stays where it is")
+                else:
+                    try:
+                        event = "created" if card.stage == "script_ok" else "made again"
+                        social_content.save(social_content.move(card, "created", event, note=f"run {run_id}"))
+                        commit_paths(folder, [card.folder / social_content.FILE],
+                                     f"hub: {name} made (run {run_id})")
+                    except (OSError, RunError, social_content.ContentError) as exc:
+                        add_note(conn, run_id, f"hub: the card was not moved to Created: {exc}")
+    _rescan(project_id, folder)
+
+
+@app.post("/projects/{project_id}/content/{name}/approve-content", response_class=HTMLResponse)
+def approve_content(request: Request, project_id: int, name: str, seen: str = Form(""),
+                    media: str = Form("")) -> HTMLResponse:
+    """Approve made content: exactly the media and captions Dan saw (their
+    hashes went into the form) are recorded; Schedule refuses them changed."""
+    def to_of(card) -> str:            # called under _admission and _board_lock
+        if card.stage != "created":
+            return "(not made)"
+        with closing(connect(settings.db_path)) as conn:
+            if _busy(conn, project_id):
+                raise _Refuse(BUSY_ERROR)
+        shown = social_create.preview(card.folder)
+        if not shown["ready"] or shown["digest"] != media:
+            raise _Refuse(f"{name}'s files changed since this page was opened. Look them over again.")
+        if shown["problems"]:
+            raise _Refuse(f"{name} has problems to fix first: {'; '.join(shown['problems'])}")
+        publish_record.approve_content(card.folder, social_create.content_hashes(card.folder),
+                                       datetime.now(timezone.utc))
+        return "content_ok"
+    return _board_move(request, project_id, name, seen, to_of, "content approved")
+
+
+class _Refuse(Exception):
+    """A board move refused, with the reason to show."""
+
+
+@app.post("/projects/{project_id}/content/{name}/pick", response_class=HTMLResponse)
+def pick_slide(request: Request, project_id: int, name: str, media: str = Form(""),
+               slide: int = Form(0), version: int = Form(0)) -> HTMLResponse:
+    """Pick which version is a carousel slide, until the content is approved."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _social_project(conn, project_id)
+    error = ""
+    with _admission, _board_lock:
+        with closing(connect(settings.db_path)) as conn:
+            busy = _busy(conn, project_id)
+        card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
+        if card is None:
+            raise HTTPException(status_code=404, detail="No such content")
+        if busy:
+            error = BUSY_ERROR
+        elif card.stage != "created" or card.format != "carousel":
+            error = f"{name} isn't a made carousel waiting for your OK."
+        elif social_create.preview(card.folder).get("digest") != media:
+            error = f"{name}'s files changed since this page was opened; here is the board as it is now."
+        else:
+            try:
+                social_create.pick(card.folder, slide, version)
+            except (social_create.CreateError, OSError) as exc:
+                error = str(exc)
+    context = {"project": project, **_board_context(project, error), "open_preview": name}
+    return templates.TemplateResponse(request, "_board.html", context)
 
 
 @app.post("/projects/{project_id}/content/{name}/drop", response_class=HTMLResponse)
@@ -1533,6 +1723,8 @@ def schedule_post(request: Request, background: BackgroundTasks, project_id: int
         error = "It is already in Metricool." if row["scheduled"] else "Fix the problems first."
     elif digest != row["digest"]:
         error = "The files changed since this page was opened. Look them over again."
+    elif _content_refusal(package.folder):
+        error = _content_refusal(package.folder)
     elif drive().status() != "connected":
         error = "Connect Google Drive in Settings > Agents and tools first: Metricool takes media as links."
     elif not config.brand_id:
@@ -1550,8 +1742,9 @@ def schedule_post(request: Request, background: BackgroundTasks, project_id: int
         social_post.metricool_posts(package, {f: f for f in social_post.files(package)}), row["scheduled"])
     with _admission, _board_lock, closing(connect(settings.db_path)) as conn:
         _still_there(conn, project)
-        if _busy(conn, project_id) or _dropped(package.folder):
-            error = BUSY_ERROR if _busy(conn, project_id) else "It was dropped on the Content board. Restore it first."
+        if _busy(conn, project_id) or _dropped(package.folder) or _content_refusal(package.folder):
+            error = (BUSY_ERROR if _busy(conn, project_id) else _content_refusal(package.folder)
+                     or "It was dropped on the Content board. Restore it first.")
             context = {"project": project, "post": row, "post_error": error}
             return templates.TemplateResponse(request, "_publish_row.html", context)
         publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
@@ -4294,7 +4487,7 @@ def _limited(run) -> bool:
             and limits.hit_limit(run["exit_code"], run["stdout"], run["stderr"]))
 
 
-HUB_ONLY_TITLES = ("Trend brief ", "Scripts from ", "Rewrite script ")
+HUB_ONLY_TITLES = ("Trend brief ", "Scripts from ", "Rewrite script ", "Make content ")
 
 
 def _hub_only(run) -> bool:

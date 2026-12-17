@@ -5,7 +5,10 @@ Two files in the post folder:
   metricool.json      the hub's own state, read back by the Publish panel:
                       {"approvals": [{"at", "hashes"}], "posts": [{"networks",
                       "id", "uuid", "plannerUrl", "run"}]}. The schedule
-                      run (app/social_schedule.py) fills "posts".
+                      run (app/social_schedule.py) fills "posts". A post
+                      made on the Content board also has
+                      "content_approvals" (SP5): the media and captions
+                      Dan approved in the preview.
   publish-record.md   the human record the social conventions already ask
                       for. The hub only appends to it, never rewrites it.
 
@@ -31,10 +34,11 @@ def state(folder: Path) -> dict:
         data = {}
     if not isinstance(data, dict):
         data = {}
-    approvals = data.get("approvals") if isinstance(data.get("approvals"), list) else []
-    posts = data.get("posts") if isinstance(data.get("posts"), list) else []
-    return {"approvals": [a for a in approvals if isinstance(a, dict)],
-            "posts": [p for p in posts if isinstance(p, dict)]}
+    def entries(key: str) -> list[dict]:
+        found = data.get(key) if isinstance(data.get(key), list) else []
+        return [entry for entry in found if isinstance(entry, dict)]
+    return {"approvals": entries("approvals"), "posts": entries("posts"),
+            "content_approvals": entries("content_approvals")}
 
 
 def scheduled(folder: Path) -> list[dict]:
@@ -61,6 +65,23 @@ def approve(folder: Path, hashes: dict[str, str], posts: list[dict], at: datetim
     _save_state(folder, data)
     _append_record(folder, _record_lines(approval, posts))
     return approval
+
+
+def approve_content(folder: Path, hashes: dict[str, str], at: datetime) -> dict:
+    """Dan's OK in the preview (SP5) for exactly these media and captions.
+    Schedule refuses the post if any of them changed since."""
+    approval = {"at": at.isoformat(timespec="seconds"), "hashes": dict(sorted(hashes.items()))}
+    data = state(folder)
+    data["content_approvals"].append(approval)
+    _save_state(folder, data)
+    _append_record(folder, ["", f"## Content approved in the preview, {approval['at']}", "",
+                            *[f"- {name}: sha256 {value}" for name, value in approval["hashes"].items()]])
+    return approval
+
+
+def last_content_approval(folder: Path) -> dict | None:
+    approvals = state(folder)["content_approvals"]
+    return approvals[-1] if approvals else None
 
 
 def _save_state(folder: Path, data: dict) -> None:

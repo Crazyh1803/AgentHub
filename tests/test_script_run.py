@@ -120,7 +120,7 @@ def test_ask_for_changes_refuses_stale_empty_or_wrong_stage(client, social):
     assert "changed since this page" in client.post(url, data={"seen": "old", "note": "x"}).text
     client.post(f"/projects/{project_id}/content/{card.name}/approve", data={"seen": card.revision})
     card = load(card.folder)
-    assert "not a script waiting" in client.post(url, data={"seen": card.revision, "note": "x"}).text
+    assert "is not waiting for your OK" in client.post(url, data={"seen": card.revision, "note": "x"}).text
     assert len(FakeClaude.seen) == count
 
 

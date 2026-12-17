@@ -18,12 +18,74 @@
   {% if card.problems %}
   <ul class="error" role="alert">{% for p in card.problems %}<li>{{ p }}</li>{% endfor %}</ul>
   {% endif %}
-  {% if card.stage == "script" and not card.problems %}
+  {% if card.stage in ("script_ok", "created") and not card.problems %}
+  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/create"
+        hx-target="#board" hx-swap="outerHTML">
+    <input type="hidden" name="seen" value="{{ card.revision }}">
+    <button type="submit" hx-disabled-elt="this">{% if card.stage == "created" %}Make again{% else %}Create{% endif %}</button>
+  </form>
+  {% endif %}
+  {% if card.stage in ("created", "content_ok", "scheduled") and not card.problems %}
+  {% set shown = preview(card.folder) %}
+  {% if shown.ready %}
+  {% set base = "/projects/" ~ project.uid ~ "/play/posts/" ~ card.name ~ "/" %}
+  {% set v = "?v=" ~ (shown.digest|urlencode) %}
+  <details class="board-preview"{% if card.stage == "created" or open_preview == card.name %} open{% endif %}>
+    <summary class="muted">Preview</summary>
+    <div class="phone" aria-label="Phone preview of {{ card.title or card.name }}">
+      <div class="phone-media">
+        {% for m in shown.media %}
+        {% if m.video %}
+        <video src="{{ base }}{{ m.file }}{{ v }}" controls preload="metadata"{% if shown.cover %} poster="{{ base }}{{ shown.cover }}{{ v }}"{% endif %}></video>
+        {% else %}
+        <img src="{{ base }}{{ m.file }}{{ v }}" alt="Slide {{ loop.index }}" loading="lazy">
+        {% endif %}
+        {% endfor %}
+      </div>
+      <p class="phone-caption">{{ shown.caption_short }}{% if shown.caption_more %}<span class="muted">… more</span>{% endif %}</p>
+    </div>
+    {% if shown.tiktok_title %}<p class="muted">TikTok title: {{ shown.tiktok_title }}</p>{% endif %}
+    <p class="muted">To: {{ shown.networks|join(", ") }}{% if shown.no_time %} · no time yet (set from the slots before Schedule){% endif %}</p>
+    {% if shown.problems %}
+    <ul class="error" role="alert">{% for p in shown.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if card.stage == "created" and card.format == "carousel" %}
+    {% for slide in shown.versions if slide.versions|length > 1 %}
+    <fieldset class="board-picks">
+      <legend>Slide {{ slide.number }}</legend>
+      {% for ver in slide.versions %}
+      <form hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/pick" hx-target="#board" hx-swap="outerHTML">
+        <input type="hidden" name="media" value="{{ shown.digest }}">
+        <input type="hidden" name="slide" value="{{ slide.number }}">
+        <input type="hidden" name="version" value="{{ ver.version }}">
+        <button type="submit" class="pick{% if ver.version == slide.picked %} picked{% endif %}" hx-disabled-elt="this"
+                aria-pressed="{{ 'true' if ver.version == slide.picked else 'false' }}" aria-label="Use version {{ ver.version }} for slide {{ slide.number }}">
+          <img src="{{ base }}{{ ver.file }}" alt="" loading="lazy">
+        </button>
+      </form>
+      {% endfor %}
+    </fieldset>
+    {% endfor %}
+    {% endif %}
+    {% if card.stage == "created" %}
+    <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/approve-content"
+          hx-target="#board" hx-swap="outerHTML">
+      <input type="hidden" name="seen" value="{{ card.revision }}">
+      <input type="hidden" name="media" value="{{ shown.digest }}">
+      <button type="submit" hx-disabled-elt="this"{% if shown.problems %} disabled{% endif %}>Approve</button>
+    </form>
+    {% endif %}
+  </details>
+  {% endif %}
+  {% endif %}
+  {% if card.stage in ("script", "created") and not card.problems %}
+  {% if card.stage == "script" %}
   <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/approve"
         hx-target="#board" hx-swap="outerHTML">
     <input type="hidden" name="seen" value="{{ card.revision }}">
     <button type="submit" hx-disabled-elt="this">Approve</button>
   </form>
+  {% endif %}
   <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/changes"
         hx-target="#board" hx-swap="outerHTML">
     <input type="hidden" name="seen" value="{{ card.revision }}">

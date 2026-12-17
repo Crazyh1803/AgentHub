@@ -180,7 +180,7 @@ def test_only_social_projects_have_the_panel(client, social):
 
 def test_state_survives_a_broken_file(tmp_path):
     (tmp_path / "metricool.json").write_text("{not json", encoding="utf-8")
-    assert publish_record.state(tmp_path) == {"approvals": [], "posts": []}
+    assert publish_record.state(tmp_path) == {"approvals": [], "posts": [], "content_approvals": []}
     assert publish_record.scheduled(tmp_path) == []
 
 

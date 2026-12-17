@@ -1987,3 +1987,13 @@ form.git-new {
 .board-timeline { margin-bottom: 1rem; }
 .timeline-form { display: grid; gap: 0.5rem; max-width: 32rem; margin-top: 0.5rem; }
 .timeline-form fieldset { border: 1px solid var(--muted); border-radius: var(--radius); }
+.board-preview .phone { aspect-ratio: 9 / 16; max-width: 14rem; display: flex; flex-direction: column; border: 2px solid var(--muted); border-radius: calc(var(--radius) * 3); overflow: hidden; background: var(--panel); margin: 0.4rem 0; }
+.board-preview .phone-media { flex: 1 1 auto; min-height: 0; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; }
+.board-preview .phone-media img, .board-preview .phone-media video { flex: 0 0 100%; width: 100%; height: 100%; object-fit: contain; scroll-snap-align: start; background: var(--bg); }
+.board-preview .phone-caption { padding: 0.35rem 0.5rem; font-size: 0.8rem; overflow-wrap: anywhere; }
+.board-picks { display: flex; flex-wrap: wrap; gap: 0.3rem; border: 1px solid var(--muted); border-radius: var(--radius); padding: 0.3rem; margin: 0.3rem 0; }
+.board-picks legend { font-size: 0.8rem; }
+.board-picks form { display: contents; }
+.board-picks .pick { padding: 0.15rem; background: var(--bg); border: 2px solid var(--muted); }
+.board-picks .pick.picked { border-color: var(--accent); }
+.board-picks .pick img { display: block; width: 3.5rem; aspect-ratio: 4 / 5; object-fit: cover; }

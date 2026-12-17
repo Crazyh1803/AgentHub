@@ -4,3 +4,14 @@ agent: claude_code
 model: sonnet
 count: 3                         # new scripts per run (1-10)
 formats: [dan_video, carousel]   # mixed across the run
+
+# Create (SP5, app/social_create.py): an approved script made into a post
+# with the hub's own tools, no agent tokens.
+create:
+  networks: [instagram, facebook, tiktok]
+  timezone: ""              # IANA name for post.yaml, e.g. Europe/London (empty: the checker asks for it)
+  versions: 2               # ComfyUI pictures per carousel slide (1-4); pick one in the preview
+  workflow: ""              # ComfyUI workflow; empty: comfyui's default in config/capabilities.yaml
+  size: [1080, 1350]        # carousel slides, width x height (4:5)
+  font: ""                  # a .ttf or .otf for slide text; empty: Pillow's own font
+  voice_device: cpu         # dan_voice: cpu or cuda

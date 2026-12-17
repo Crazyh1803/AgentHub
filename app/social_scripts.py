@@ -259,16 +259,18 @@ def write_new(project_folder: Path, draft: Draft, today: date, brief_rel: str, r
 
 
 def rewrite(card: social_content.Card, draft: Draft, note: str, run_id: int) -> list[Path]:
-    """Replace a script card's files with the new draft (git keeps the old ones).
-    Each file is replaced whole (never half written, never through a link).
-    Returns the files written, for the commit."""
+    """Replace a card's script and caption with the new draft (git keeps the
+    old ones). A script card stays a script; made content stays made (SP5
+    makes it again). Each file is replaced whole (never half written, never
+    through a link). Returns the files written, for the commit."""
     if draft.format != card.format:
         raise ValueError(f"the new version is a {draft.format}, the card is a {card.format}")
     if card.problems:
         raise social_content.ContentError(card.problems[0])
     names = (SCRIPT_FILE if draft.format == "dan_video" else SLIDES_FILE, CAPTION_FILE, social_content.FILE)
     before = {name: _read(card.folder, name) for name in names}
-    social_content.move(card, "script", "rewritten", note=note, run=run_id)
+    social_content.move(card, card.stage if card.stage == "created" else "script", "rewritten",
+                        note=note, run=run_id)
     card.title = draft.title
     try:
         written = _write_files(card.folder, draft)

@@ -103,6 +103,7 @@ agent-hub/
     social_trends.py # (added, SP2) the trend brief run: read-only brief, markers, notes/trends/
     social_scripts.py # (added, SP3) the script run: no-tools brief, checked YAML, script.yaml/slides.yaml
     social_calendar.py # (added, SP4) the weekly timeline: calendar.yaml, due(), the week each project last started
+    social_create.py # (added, SP5) Create (dan_voice+dan_video or ComfyUI+Pillow), post.yaml, picks, the preview
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     access.py        # (added, 2026-12-03) per-project extra folders and commands for agent runs
@@ -2762,6 +2763,54 @@ that can't be used is off, with its problem shown. (YAML 1.1 reads a bare
 - The board's **Timeline** (folded; open when there is a problem) shows the
   state, the next start and the last week started, with a form
   (`POST /projects/{id}/calendar`) checked by `social_calendar.check()`.
+
+## Create and preview *(added, social pipeline SP5, Dan 2026-12-17)*
+
+`app/social_create.py`. **Create** on a *Script approved* card (and **Make
+again** on a *Created* one) starts a hub run, agent `social_create`, task
+`Make content <name>`: no agent and no tokens, recorded by `execute_run`
+like any tool run (snapshot, report, commit). `Create` has a tool's shape
+and drives the hub's own tools, passed in (`_tool_for_run`), each through
+`run_with_lock` so the GPU lock is taken per step:
+
+- `dan_video`: `dan_voice` (`device` from config; `lines=` the changed
+  line ids when made again after a change), then `dan_video`. Media
+  `<name>.mp4`, cover `<name>-cover.jpg` (the `name` in script.yaml).
+- `carousel`: `pictures/` is emptied, then per slide `comfyui` makes
+  `versions` pictures (its `Saved` lines name them) and Pillow (a
+  dependency since SP5) crops each to `size` and lays the slide text on a
+  dark band at the bottom: `pictures/slide-NN-vK.jpg`. Version 1 is copied
+  to `slide-NN.jpg`; `pictures/picks.json` records later picks.
+
+Then `post.yaml` (M2's format): the media, cover, and per configured network
+`caption.txt`, REEL or POST, TikTok's title, and `ai_generated: true` (both
+formats are AI-made). A `time` already there is kept; SP6 sets it from the
+slots. Settings: `create:` in `config/social.yaml` (networks, timezone,
+versions, workflow, size, font, voice_device). After a run that exits 0 the
+card moves to *Created* (`created`, or `made again`) under `_board_lock`, if it
+is still where it was. Retry is not offered (`HUB_ONLY_TITLES`).
+
+The card's **Preview** (folded on other stages): a 9:16 phone frame with the
+video or the slides (scroll sideways), the caption cut at 125 characters
+where Instagram shows "more", TikTok's title, the networks, and the
+checker's problems (a missing time is only noted: SP6 sets it). A carousel
+shows each slide's versions to pick from (`POST .../content/{name}/pick`).
+
+- **Approve** (`POST .../content/{name}/approve-content`) carries the card
+  revision and a digest of the content hashes Dan saw:
+  `content_hashes()` is `social_post.fingerprint()` without `post.yaml`
+  (whose time is set later). Refused if either changed, the project is
+  busy, or the checker has problems; else `publish_record.approve_content`
+  writes `content_approvals` in `metricool.json` (kept apart from
+  Schedule's `approvals`) and a section in `publish-record.md`, and the card
+  moves to *Content approved*. Picks are refused after that.
+- **Ask for changes** on made content runs the script rewrite (SP3); the
+  card stays *Created* and `_chain_create` then makes it again in the same
+  thread, remaking only the takes whose lines changed
+  (`changed_lines()`). If it can't start, the rewrite run's page says why.
+- **Schedule** (M3) of a post folder with a card (`_content_refusal`) needs
+  the card at *Content approved* (or *Scheduled*) and its media and
+  captions as approved; a package without a card is unchanged.
 
 ## Git panel *(added, GH1, Dan 2026-12-04)*
 
