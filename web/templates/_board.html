@@ -26,6 +26,34 @@
     </details>
     {% endif %}
   </div>
+  <details class="board-timeline"{% if calendar.problems or calendar_error %} open{% endif %}>
+    <summary>
+      <strong>Timeline</strong>
+      {% if calendar.on %}<span class="muted">weekly, {{ calendar.day|title }} {{ calendar.time }}{% if calendar_next %} · next {{ calendar_next }}{% endif %}{% if calendar_last %} · last started {{ calendar_last }}{% endif %}</span>
+      {% else %}<span class="muted">off: no runs start by themselves</span>{% endif %}
+    </summary>
+    {% if calendar.problems %}<p class="error" role="alert">{{ calendar.problems[0] }} (the timer is off until it is fixed)</p>{% endif %}
+    {% if calendar_error %}<p class="error" role="alert">This week's runs couldn't start: {{ calendar_error }} The hub tries again every minute.</p>{% endif %}
+    <form class="timeline-form" hx-post="/projects/{{ project.uid }}/calendar" hx-target="#board" hx-swap="outerHTML">
+      <label class="check"><input type="checkbox" name="on"{% if calendar.on %} checked{% endif %}> On: each week, write a trend brief, then the scripts (uses tokens)</label>
+      <label>Day
+        <select name="day">{% for d in calendar_days %}<option value="{{ d }}"{% if d == calendar.day %} selected{% endif %}>{{ d|title }}</option>{% endfor %}</select>
+      </label>
+      <label>Time <input type="time" name="time" value="{{ calendar.time }}" required></label>
+      <label>Scripts per week <input type="number" name="count" min="1" max="10" value="{{ calendar.count }}" required></label>
+      <fieldset>
+        <legend>Formats</legend>
+        {% for f, label in format_labels.items() %}
+        <label class="check"><input type="checkbox" name="formats" value="{{ f }}"{% if f in calendar.formats %} checked{% endif %}> {{ label }}</label>
+        {% endfor %}
+      </fieldset>
+      <label>Posting slots <span class="muted">(day and time, one per line or comma-separated)</span>
+        <textarea name="slots" rows="3">{{ calendar.slots|join("\n") }}</textarea>
+      </label>
+      <button type="submit" hx-disabled-elt="this">Save timeline</button>
+    </form>
+    <p class="muted">Times are this laptop's. The hub must be running: if it was off at the time, it starts once when it next runs that week.</p>
+  </details>
   {% if not board_count %}
   <p class="muted">No content yet. A piece of content is a folder <code>posts/&lt;date&gt;-&lt;slug&gt;/</code> with a <code>content.yaml</code>; the weekly script run will make them.</p>
   {% else %}

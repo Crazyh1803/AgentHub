@@ -32,7 +32,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_content, social_post, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
+from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_post, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
@@ -230,11 +230,14 @@ async def lifespan(app: FastAPI):
         quota_listener = claude_quota.listener(CAPABILITIES_FILE, _reread_usage)
         events.subscribe(quota_listener)
         hub_tests.start()           # M4a: the hub's tests may run (button only)
+        stop_calendar = threading.Event()   # SP4: the social projects' weekly runs
+        threading.Thread(target=_calendar_loop, args=(stop_calendar,), daemon=True).start()
         claude_quota.in_background(CAPABILITIES_FILE, _reread_usage)
         try:
             yield
         finally:
             events.unsubscribe(quota_listener)
+            stop_calendar.set()
             hub_tests.stop()        # ends a running suite with everything it started
             stop_crumbs()
             if stop_phone:
@@ -1030,7 +1033,7 @@ def _board_context(project, error: str = "") -> dict:
         busy = _busy(conn, project["id"])
     cards = social_content.find(Path(project["path"]))
     return {"board": social_content.columns(cards), "board_count": len(cards), "board_error": error,
-            **_trends_context(project),
+            **_trends_context(project), **_calendar_context(project),
             "stages": social_content.STAGES, "labels": social_content.LABELS,
             "format_labels": social_content.FORMAT_LABELS, "restore_to": social_content.restore_to,
             "can_drop": lambda card: card.can(social_content.DROPPED) and not _in_metricool(card, busy),
@@ -1089,35 +1092,22 @@ def start_trend_brief(request: Request, background: BackgroundTasks, project_id:
     """Trend brief: an agent reads Dan's Metricool results and the web (read
     only) and the hub writes its answer to notes/trends/ (SP2)."""
     with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
-    if project["type"] != SOCIAL_TYPE:
-        raise HTTPException(status_code=404, detail="Not a social project")
-    config = social_trends.load_config()
-    if config.agent != "claude_code":
-        error = f"Only claude_code can run this (its tool limits are Claude Code flags); {config.agent} is set in config."
-    elif not config.brand_id:
-        error = "Set brand_id in config/metricool.yaml first."
-    elif config.agent not in adapters or not health.get(config.agent, False):
-        error = f"{config.agent} isn't available right now, and only it has the Metricool connector."
-    else:
-        error = ""
-    with _admission, closing(connect(settings.db_path)) as conn:
-        if not error and _busy(conn, project_id):
-            error = BUSY_ERROR
-        if error:
-            context = {"project": project, **_board_context(project, error)}
-            return templates.TemplateResponse(request, "_board.html", context)
-        _still_there(conn, project)
-        today = datetime.now().date()
-        task_id = create_task(conn, project_id, f"Trend brief {social_trends.week(today)}",
-                              "Read Metricool results and this week's trends; write the trend brief.",
-                              "docs", config.agent)
-        run_id = start_run(conn, task_id, config.agent, config.trends_model)
-    background.add_task(_trends_run, run_id, project_id, Path(project["path"]), project["name"], today, config)
-    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+        project = _social_project(conn, project_id)
+    config, today = social_trends.load_config(), datetime.now().date()
+    return _start_social_run(request, background, project, *_trends_start(config, today),
+                             _trends_run, project["name"], today, config)
 
 
-def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, config) -> None:
+def _trends_start(config, today) -> tuple:
+    """agent, model, title, description and check for a trend brief run."""
+    def check() -> str:
+        return "" if config.brand_id else "Set brand_id in config/metricool.yaml first."
+    return (config.agent, config.trends_model, f"Trend brief {social_trends.week(today)}",
+            "Read Metricool results and this week's trends; write the trend brief.", check)
+
+
+def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, config,
+                then_scripts: bool = False) -> None:
     """The background job: the read-only agent run, then the brief from its answer.
     The project stays claimed from the start until the brief is committed, so no
     other run, Git action or removal can start in between (the run itself is
@@ -1133,15 +1123,19 @@ def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, co
         with closing(connect(settings.db_path)) as conn:
             run = get_run(conn, run_id)
             found = social_trends.extract(run["stdout"] or "") if run["exit_code"] == 0 else ""
+            saved = False
             if found and folder.is_dir():
                 try:
                     path = social_trends.save(folder, found, today)
+                    saved = True
                     commit_paths(folder, [path], f"hub: trend brief {path.stem} (run {run_id})")
                 except (OSError, RunError) as exc:
                     add_note(conn, run_id, f"hub: the trend brief was not saved or committed: {exc}")
             elif run["exit_code"] == 0:
                 add_note(conn, run_id, "hub: no brief between TRENDS-START and TRENDS-END, so nothing was saved")
     _rescan(project_id, folder)
+    if then_scripts and saved:
+        _chain_scripts(project_id, run_id)
 
 
 # --- Scripts (social pipeline SP3, Dan 2026-12-17) ----------------------------------
@@ -1168,27 +1162,33 @@ def _social_project(conn, project_id: int):
     return project
 
 
-def _start_social_run(request: Request, background: BackgroundTasks, project, agent: str, model: str,
-                      title: str, description: str, check, job, *args) -> Response:
-    """Start a hub-only social run: refuse (board redrawn with the reason) if the
-    agent is out, the project is busy or check() names a problem, all under
-    admission; else create the task and run and go to the run page."""
-    project_id = project["id"]
+def _admit_social(project, agent: str, model: str, title: str, description: str, check) -> tuple[int | None, str]:
+    """Create a hub-only social run, or say why not: the agent isn't Claude Code
+    or is out, the project is busy, or check() names a problem; all under
+    admission. Returns (run id, "") or (None, the reason)."""
     if agent != "claude_code":
         error = f"Only claude_code can run this (its tool limits are Claude Code flags); {agent} is set in config."
     else:
         error = "" if agent in adapters and health.get(agent, False) else f"{agent} isn't available right now."
     with _admission, closing(connect(settings.db_path)) as conn:
-        if not error and _busy(conn, project_id):
+        if not error and _busy(conn, project["id"]):
             error = BUSY_ERROR
         error = error or check()
         if error:
-            context = {"project": project, **_board_context(project, error)}
-            return templates.TemplateResponse(request, "_board.html", context)
+            return None, error
         _still_there(conn, project)
-        task_id = create_task(conn, project_id, title, description, "docs", agent)
-        run_id = start_run(conn, task_id, agent, model)
-    background.add_task(job, run_id, project_id, Path(project["path"]), *args)
+        task_id = create_task(conn, project["id"], title, description, "docs", agent)
+        return start_run(conn, task_id, agent, model), ""
+
+
+def _start_social_run(request: Request, background: BackgroundTasks, project, agent: str, model: str,
+                      title: str, description: str, check, job, *args) -> Response:
+    """A social run from a button: the board redrawn with the reason, or the run page."""
+    run_id, error = _admit_social(project, agent, model, title, description, check)
+    if error:
+        context = {"project": project, **_board_context(project, error)}
+        return templates.TemplateResponse(request, "_board.html", context)
+    background.add_task(job, run_id, project["id"], Path(project["path"]), *args)
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
 
@@ -1212,16 +1212,46 @@ def start_scripts(request: Request, background: BackgroundTasks, project_id: int
     """Write scripts: new script cards from the newest trend brief (SP3)."""
     with closing(connect(settings.db_path)) as conn:
         project = _social_project(conn, project_id)
+    start, args = _scripts_start(project)
+    return _start_social_run(request, background, project, *start, _scripts_run, *args)
+
+
+def _scripts_config(folder: Path):
+    """config/social.yaml, with the project's calendar count and formats if it has one (SP4)."""
     config = social_scripts.load_config()
+    calendar = social_calendar.load(folder)
+    if (folder / social_calendar.FILE).exists() and not calendar.problems:
+        config.count, config.formats = calendar.count, list(calendar.formats)
+    return config
+
+
+def _scripts_start(project) -> tuple[tuple, tuple]:
+    """(agent, model, title, description, check) and the job's arguments for a script run."""
     folder = Path(project["path"])
+    config = _scripts_config(folder)
     found = social_trends.briefs(folder)
 
     def check() -> str:
         return "" if found else "Make a trend brief first: the scripts are written from it."
     title = f"Scripts from {found[0].stem}" if found else "Scripts"
-    return _start_social_run(request, background, project, config.agent, config.model, title,
-                             f"Write {config.count} new scripts from the newest trend brief.", check,
-                             _scripts_run, project["name"], found[0] if found else None, config)
+    start = (config.agent, config.model, title, f"Write {config.count} new scripts from the newest trend brief.", check)
+    return start, (project["name"], found[0] if found else None, config)
+
+
+def _chain_scripts(project_id: int, trend_run_id: int) -> None:
+    """After a timed trend brief: the week's script run, in this thread. If it
+    can't start (another run got there first...), the trend run's page says why."""
+    with closing(connect(settings.db_path)) as conn:
+        project = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    if project is None:
+        return
+    start, args = _scripts_start(project)
+    run_id, error = _admit_social(project, *start)
+    if error:
+        with closing(connect(settings.db_path)) as conn:
+            add_note(conn, trend_run_id, f"hub: the week's scripts did not start: {error}")
+        return
+    _scripts_run(run_id, project_id, Path(project["path"]), *args)
 
 
 def _scripts_run(run_id: int, project_id: int, folder: Path, name: str, brief_path: Path, config) -> None:
@@ -1260,6 +1290,88 @@ def _scripts_run(run_id: int, project_id: int, folder: Path, name: str, brief_pa
             for problem in problems:
                 add_note(conn, run_id, f"hub: {problem}")
     _rescan(project_id, folder)
+
+
+# --- The weekly timeline (social pipeline SP4, Dan 2026-12-17) ----------------------
+
+_calendar_errors: dict[str, str] = {}      # project uid -> why the timer couldn't start this week's runs
+
+
+def _calendar_state_file() -> Path:
+    return settings.db_path.parent / "social_calendar.json"
+
+
+def _calendar_tick(now: datetime, start=None) -> list[int]:
+    """Start this week's trend brief (then scripts) for each social project
+    whose calendar is due. `start(job, *args)` runs the job (a thread by
+    default; tests run it in place). Returns the trend run ids started."""
+    start = start or (lambda job, *args: threading.Thread(target=job, args=args, daemon=True).start())
+    with closing(connect(settings.db_path)) as conn:
+        projects = conn.execute("SELECT * FROM projects WHERE type = ?", (SOCIAL_TYPE,)).fetchall()
+    state, started = social_calendar.read_state(_calendar_state_file()), []
+    for project in projects:
+        folder = Path(project["path"])
+        if not folder.is_dir():
+            continue
+        calendar = social_calendar.load(folder)
+        if not social_calendar.due(calendar, now, state.get(project["uid"], "")):
+            continue
+        config = social_trends.load_config()
+        run_id, error = _admit_social(project, *_trends_start(config, now.date()))
+        if error:
+            _calendar_errors[project["uid"]] = error        # tried again next minute
+            continue
+        _calendar_errors.pop(project["uid"], None)
+        social_calendar.mark_started(_calendar_state_file(), project["uid"], social_calendar.week(now))
+        start(_trends_run, run_id, project["id"], folder, project["name"], now.date(), config, True)
+        started.append(run_id)
+    return started
+
+
+def _calendar_loop(stop: threading.Event) -> None:
+    """Once a minute, in the laptop's local time, while the hub runs."""
+    while not stop.wait(60):
+        try:
+            _calendar_tick(datetime.now())
+        except Exception:                       # never let the timer die
+            continue
+
+
+def _calendar_context(project) -> dict:
+    folder = Path(project["path"])
+    calendar = social_calendar.load(folder)
+    last = social_calendar.read_state(_calendar_state_file()).get(project["uid"], "")
+    now = datetime.now()
+    upcoming = social_calendar.next_moment(calendar, now, last)
+    if social_calendar.due(calendar, now, last):
+        upcoming_text = "within a minute (this week hasn't started yet)"
+    else:
+        upcoming_text = upcoming.strftime("%a %d %b %H:%M") if upcoming else ""
+    return {"calendar": calendar, "calendar_days": social_calendar.DAYS, "calendar_last": last,
+            "calendar_next": upcoming_text,
+            "calendar_error": _calendar_errors.get(project["uid"], "")}
+
+
+@app.post("/projects/{project_id}/calendar", response_class=HTMLResponse)
+async def save_calendar(request: Request, project_id: int) -> HTMLResponse:
+    """The board's timeline form: save calendar.yaml, answer with the board."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _social_project(conn, project_id)
+    form = await request.form()
+    count = str(form.get("count") or "").strip()
+    data = {"on": form.get("on") == "on", "day": str(form.get("day") or ""), "time": str(form.get("time") or ""),
+            "count": int(count) if count.isdigit() else count,
+            "formats": [str(f) for f in form.getlist("formats")],
+            "slots": social_calendar.parse_slots(str(form.get("slots") or ""))}
+    error = ""
+    try:
+        social_calendar.save(Path(project["path"]), social_calendar.check(data))
+    except social_calendar.CalendarError as exc:
+        error = f"Timeline not saved: {exc}"
+    except OSError as exc:
+        error = f"Timeline not saved: {exc}"
+    context = {"project": project, **_board_context(project, error)}
+    return templates.TemplateResponse(request, "_board.html", context)
 
 
 @app.post("/projects/{project_id}/content/{name}/approve", response_class=HTMLResponse)

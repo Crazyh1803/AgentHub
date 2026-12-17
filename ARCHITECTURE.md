@@ -102,6 +102,7 @@ agent-hub/
     social_content.py # (added, SP1) content stages: content.yaml, allowed moves, board columns
     social_trends.py # (added, SP2) the trend brief run: read-only brief, markers, notes/trends/
     social_scripts.py # (added, SP3) the script run: no-tools brief, checked YAML, script.yaml/slides.yaml
+    social_calendar.py # (added, SP4) the weekly timeline: calendar.yaml, due(), the week each project last started
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     access.py        # (added, 2026-12-03) per-project extra folders and commands for agent runs
@@ -2718,6 +2719,35 @@ are refused by name as well, as in the trend run.
   usage-limited one offers no Retry with another agent. Both (and the trend
   run) refuse any agent but `claude_code`: their tool limits are Claude Code
   flags.
+
+## The weekly timeline *(added, social pipeline SP4, Dan 2026-12-17)*
+
+`app/social_calendar.py`, pure (the clock is an argument). A social
+project's timeline is its own `calendar.yaml` (not `project.yaml`, which
+the hub never rewrites): `on` (default **off**: the runs use tokens),
+`day` and `time` (the laptop's local time), `count` and `formats` (they
+override `config/social.yaml` for that project's script runs, by hand or
+timed), and `slots` (posting times, `tue 18:00`; SP6 uses them). A file
+that can't be used is off, with its problem shown.
+
+- `due(calendar, now, last_week)`: on, this ISO week's moment has passed,
+  and this week hasn't started. So if the laptop was off at the moment, the
+  week starts on the next tick that week (catch-up); a whole week missed is
+  skipped, never made up.
+- The hub's record of the week each project last started is
+  `data/social_calendar.json` (project uid -> `2026-W52`), outside the
+  project so nothing is committed for it.
+- `_calendar_loop` (a thread from the lifespan, stopped with it) calls
+  `_calendar_tick(datetime.now())` once a minute. For each due project it
+  admits a trend brief run as the button does (`_admit_social`); if that is
+  refused (agent out, project busy...) nothing is recorded, the reason shows
+  on the board, and the next minute tries again. Once started, the week is
+  recorded and the trend run's job runs with `then_scripts`: when it saves
+  a brief, `_chain_scripts` admits and runs the week's script run in the
+  same thread; if that is refused, the trend run's page says why.
+- The board's **Timeline** (folded; open when there is a problem) shows the
+  state, the next start and the last week started, with a form
+  (`POST /projects/{id}/calendar`) checked by `social_calendar.check()`.
 
 ## Git panel *(added, GH1, Dan 2026-12-04)*
 

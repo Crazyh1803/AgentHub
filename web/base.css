@@ -1984,3 +1984,6 @@ form.git-new {
 .board-script ol { margin: 0.25rem 0; padding-left: 1.2rem; font-size: 0.85rem; }
 .board-card textarea { width: 100%; }
 .board-trends .actions { display: inline-block; margin-right: 0.5rem; }
+.board-timeline { margin-bottom: 1rem; }
+.timeline-form { display: grid; gap: 0.5rem; max-width: 32rem; margin-top: 0.5rem; }
+.timeline-form fieldset { border: 1px solid var(--muted); border-radius: var(--radius); }
