@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import threading
+import traceback
 import time
 import urllib.parse
 import contextlib
@@ -1230,7 +1231,7 @@ def _scripts_start(project, brief: Path | None = None) -> tuple[tuple, tuple]:
     script run: from `brief`, or else the newest trend brief."""
     folder = Path(project["path"])
     config = _scripts_config(folder)
-    found = [brief] if brief is not None and brief.is_file() else social_trends.briefs(folder)
+    found = [brief] if brief is not None else social_trends.briefs(folder)
 
     def check() -> str:
         return "" if found else "Make a trend brief first: the scripts are written from it."
@@ -1246,10 +1247,17 @@ def _chain_scripts(project_id: int, uid: str, folder: Path, trend_run_id: int, b
     start (another run got there first...), the trend run's page says why."""
     with closing(connect(settings.db_path)) as conn:
         project = conn.execute("SELECT * FROM projects WHERE id = ? AND uid = ?", (project_id, uid)).fetchone()
-    if project is None or Path(project["path"]) != folder or not social_calendar.load(folder).on:
+    if project is None or Path(project["path"]) != folder:
         return
-    start, args = _scripts_start(project, brief)
-    run_id, error = _admit_social(project, *start)
+    if not brief.is_file():
+        with closing(connect(settings.db_path)) as conn:
+            add_note(conn, trend_run_id, f"hub: the week's scripts did not start: {brief.name} is gone")
+        return
+    with _calendar_lock:                        # a timeline saved as off meanwhile is respected
+        if not social_calendar.load(folder).on:
+            return
+        start, args = _scripts_start(project, brief)
+        run_id, error = _admit_social(project, *start)
     if error:
         with closing(connect(settings.db_path)) as conn:
             add_note(conn, trend_run_id, f"hub: the week's scripts did not start: {error}")
@@ -1298,6 +1306,7 @@ def _scripts_run(run_id: int, project_id: int, folder: Path, name: str, brief_pa
 # --- The weekly timeline (social pipeline SP4, Dan 2026-12-17) ----------------------
 
 _calendar_errors: dict[str, str] = {}      # project uid -> why the timer couldn't start this week's runs
+_calendar_lock = threading.Lock()          # a timed start and a timeline save, never both at once
 
 
 def _calendar_state_file() -> Path:
@@ -1307,41 +1316,68 @@ def _calendar_state_file() -> Path:
 def _calendar_tick(now: datetime, start=None) -> list[int]:
     """Start this week's trend brief (then scripts) for each social project
     whose calendar is due. `start(job, *args)` runs the job (a thread by
-    default; tests run it in place). Returns the trend run ids started."""
+    default; tests run it in place). Returns the trend run ids started.
+    One project's failure is shown on its board and never stops the others."""
     start = start or (lambda job, *args: threading.Thread(target=job, args=args, daemon=True).start())
     with closing(connect(settings.db_path)) as conn:
         projects = conn.execute("SELECT * FROM projects WHERE type = ?", (SOCIAL_TYPE,)).fetchall()
     started = []
-    try:
-        state = social_calendar.read_state(_calendar_state_file())
-    except social_calendar.StateError as exc:
-        for project in projects:
-            _calendar_errors[project["uid"]] = str(exc)
-        return started
     for project in projects:
-        folder = Path(project["path"])
-        if not folder.is_dir():
+        try:
+            run_id = _calendar_start(project, now, start)
+        except Exception as exc:
+            _calendar_errors[project["uid"]] = f"the timer failed: {exc}"
             continue
-        calendar = social_calendar.load(folder)
-        if not social_calendar.due(calendar, now, state.get(project["uid"], "")):
-            continue
+        if run_id is not None:
+            started.append(run_id)
+    return started
+
+
+def _calendar_start(project, now: datetime, start) -> int | None:
+    """One project's turn of the tick. Under _calendar_lock (a timeline saved
+    as off can't slip in between) the state and calendar are read again, the
+    run admitted and the week recorded; if the job then can't start, the run
+    is closed and the week's record put back, so the next minute tries again."""
+    folder, uid, path = Path(project["path"]), project["uid"], _calendar_state_file()
+    if not folder.is_dir():
+        return None
+    with _calendar_lock:
+        try:
+            state = social_calendar.read_state(path)
+        except social_calendar.StateError as exc:
+            _calendar_errors[uid] = str(exc)
+            return None
+        before = state.get(uid, "")
+        if not social_calendar.due(social_calendar.load(folder), now, before):
+            return None
         config = social_trends.load_config()
         run_id, error = _admit_social(project, *_trends_start(config, now.date()))
         if error:
-            _calendar_errors[project["uid"]] = error        # tried again next minute
-            continue
+            _calendar_errors[uid] = error        # tried again next minute
+            return None
         try:
-            social_calendar.mark_started(_calendar_state_file(), project["uid"], social_calendar.week(now))
-            start(_trends_run, run_id, project["id"], folder, project["name"], now.date(), config,
-                  project["uid"])
-        except Exception as exc:           # nothing ran: close the run, leave the week to try again
-            with closing(connect(settings.db_path)) as conn:
-                fail_run(conn, run_id, f"the timer could not start it: {exc}")
-            _calendar_errors[project["uid"]] = f"the timer could not start it: {exc}"
-            continue
-        _calendar_errors.pop(project["uid"], None)
-        started.append(run_id)
-    return started
+            social_calendar.mark_started(path, uid, social_calendar.week(now))
+        except Exception as exc:           # nothing ran: close the run, the week stays open
+            return _calendar_not_started(run_id, uid, exc)
+    # Outside the lock: the job takes it again before the week's scripts.
+    try:
+        start(_trends_run, run_id, project["id"], folder, project["name"], now.date(), config, uid)
+    except Exception as exc:               # nothing ran: close the run, put the week back
+        with _calendar_lock:
+            try:
+                social_calendar.mark_started(path, uid, before)
+            except OSError:
+                pass
+        return _calendar_not_started(run_id, uid, exc)
+    _calendar_errors.pop(uid, None)
+    return run_id
+
+
+def _calendar_not_started(run_id: int, uid: str, exc: Exception) -> None:
+    with closing(connect(settings.db_path)) as conn:
+        fail_run(conn, run_id, f"the timer could not start it: {exc}")
+    _calendar_errors[uid] = f"the timer could not start it: {exc}"
+    return None
 
 
 def _calendar_loop(stop: threading.Event) -> None:
@@ -1349,8 +1385,8 @@ def _calendar_loop(stop: threading.Event) -> None:
     while not stop.wait(60):
         try:
             _calendar_tick(datetime.now())
-        except Exception:                       # never let the timer die
-            continue
+        except Exception:                       # never let the timer die; say why in the console
+            traceback.print_exc()
 
 
 def _calendar_context(project) -> dict:
@@ -1389,7 +1425,8 @@ async def save_calendar(request: Request, project_id: int) -> HTMLResponse:
             "slots": social_calendar.parse_slots(str(form.get("slots") or ""))}
     error = ""
     try:
-        social_calendar.save(Path(project["path"]), social_calendar.check(data))
+        with _calendar_lock:
+            social_calendar.save(Path(project["path"]), social_calendar.check(data))
     except social_calendar.CalendarError as exc:
         error = f"Timeline not saved: {exc}"
     except OSError as exc:

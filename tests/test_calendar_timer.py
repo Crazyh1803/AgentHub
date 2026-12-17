@@ -111,8 +111,8 @@ def test_the_timeline_form_saves_and_shows(social, client):
 def test_the_timeline_form_refuses_bad_input(social, client):
     project_id, _, folder = social
     page = client.post(f"/projects/{project_id}/calendar", data={
-        "day": "mon", "time": "07:00", "count": "3", "slots": "someday"}).text
-    assert "Timeline not saved: formats" in page or "Timeline not saved: slot" in page
+        "day": "mon", "time": "07:00", "count": "3", "formats": ["carousel"], "slots": "someday"}).text
+    assert "Timeline not saved: slot &#39;someday&#39;" in page
     assert not (folder / "calendar.yaml").exists()
 
 
@@ -170,3 +170,56 @@ def test_an_odd_count_is_refused_not_a_crash(social, client):
     page = client.post(f"/projects/{project_id}/calendar", data={
         "on": "on", "day": "mon", "time": "07:00", "count": "\u00b2", "formats": ["carousel"], "slots": ""}).text
     assert "Timeline not saved: count" in page and social_calendar.load(folder).count == 4
+
+
+def test_a_failed_start_puts_the_week_back(social, settings):
+    project_id, uid, folder = social
+    _turn_on(folder)
+    social_calendar.mark_started(main._calendar_state_file(), uid, "2026-W51")
+    def no_thread(job, *args):
+        raise RuntimeError("can't start new thread")
+    assert main._calendar_tick(MONDAY, no_thread) == []
+    assert social_calendar.read_state(main._calendar_state_file()) == {uid: "2026-W51"}
+    with closing(connect(settings.db_path)) as conn:
+        assert not main._busy(conn, project_id)
+    assert len(main._calendar_tick(MONDAY, in_place)) == 1
+
+
+def test_one_projects_failure_does_not_stop_the_others(social, client, settings, monkeypatch):
+    _, uid, folder = social
+    _turn_on(folder)
+    client.post("/projects", data={"name": "Social Two", "type": "social", "goal": "x"})
+    with closing(connect(settings.db_path)) as conn:
+        other = conn.execute("SELECT uid, path FROM projects WHERE name = 'Social Two'").fetchone()
+    _turn_on(Path(other["path"]))
+    real = social_calendar.load
+    def broken_for_first(project_folder):
+        if project_folder == folder:
+            raise RuntimeError("boom")
+        return real(project_folder)
+    monkeypatch.setattr(social_calendar, "load", broken_for_first)
+    assert len(main._calendar_tick(MONDAY, in_place)) == 1
+    assert "boom" in main._calendar_errors[uid]
+
+
+def test_a_bad_week_value_holds_every_start(social):
+    _, uid, folder = social
+    _turn_on(folder)
+    main._calendar_state_file().write_text('{"%s": null}' % uid, encoding="utf-8")
+    assert main._calendar_tick(MONDAY, in_place) == []
+    assert "is not a week" in main._calendar_errors[uid]
+
+
+def test_the_chain_refuses_a_missing_brief_and_a_timeline_turned_off(social, settings):
+    project_id, uid, folder = social
+    _turn_on(folder)
+    run_id = main._calendar_tick(MONDAY, lambda job, *args: None)[0]     # admitted, job not run
+    main._chain_scripts(project_id, uid, folder, run_id, folder / "notes" / "trends" / "gone.md")
+    with closing(connect(settings.db_path)) as conn:
+        assert "gone.md is gone" in conn.execute("SELECT stderr FROM runs WHERE id = ?", (run_id,)).fetchone()["stderr"]
+    (folder / "notes" / "trends").mkdir(parents=True)
+    brief = folder / "notes" / "trends" / "2026-W52.md"
+    brief.write_text("# T\n", encoding="utf-8")
+    social_calendar.save(folder, social_calendar.Calendar(on=False))
+    main._chain_scripts(project_id, uid, folder, run_id, brief)
+    assert Answers.seen == []

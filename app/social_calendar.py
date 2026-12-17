@@ -21,7 +21,9 @@ never made up twice.
 """
 
 import json
+import os
 import re
+import tempfile
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -33,6 +35,7 @@ from app import social_content
 FILE = "calendar.yaml"
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 TIME = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
+WEEK = re.compile(r"\d{4}-W\d{2}")
 SLOT = re.compile(r"(mon|tue|wed|thu|fri|sat|sun) ([01]\d|2[0-3]):([0-5]\d)")
 MAX_SLOTS = 14
 
@@ -111,10 +114,20 @@ def save(project_folder: Path, calendar: Calendar) -> None:
     data.pop("problems")
     text = ("# The weekly timeline (social pipeline SP4): edited on the Content board.\n"
             + yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
-    path = project_folder / FILE
-    tmp = path.with_name(f".{FILE}.tmp")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    tmp.replace(path)
+    _replace(project_folder / FILE, text)
+
+
+def _replace(path: Path, text: str) -> None:
+    """Write through a new temporary file beside it, then replace (never
+    through an existing file or link at a predictable name)."""
+    handle, tmp = tempfile.mkstemp(prefix=f".{path.name}-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as out:
+            out.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def week(moment: datetime) -> str:
@@ -163,13 +176,18 @@ def read_state(path: Path) -> dict[str, str]:
         raise StateError(f"{path.name} can't be read ({exc}); fix or delete it") from exc
     if not isinstance(data, dict):
         raise StateError(f"{path.name} must be a JSON object; fix or delete it")
-    return {str(k): str(v) for k, v in data.items()}
+    bad = next((k for k, v in data.items() if not (isinstance(v, str) and (v == "" or WEEK.fullmatch(v)))), None)
+    if bad is not None:
+        raise StateError(f"{path.name}: {bad} is not a week like 2026-W52; fix or delete it")
+    return {str(k): v for k, v in data.items()}
 
 
 def mark_started(path: Path, project_uid: str, week_name: str) -> None:
+    """Record the week a project started ("" puts back "never")."""
     state = read_state(path)
-    state[project_uid] = week_name
+    if week_name:
+        state[project_uid] = week_name
+    else:
+        state.pop(project_uid, None)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    _replace(path, json.dumps(state, indent=2, sort_keys=True) + "\n")
