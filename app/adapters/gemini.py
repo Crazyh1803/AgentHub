@@ -21,13 +21,16 @@ class Gemini(Adapter):
     # mode can't ask about terminal commands, so it denies them all unless a
     # rule allows them: command(*) allows them, and --sandbox keeps them from
     # writing outside the project (temp folders excepted), like Codex's
-    # workspace-write (Dan, 2026-11-26). --settings applies to this run only.
+    # workspace-write (Dan, 2026-11-26). It also denies reading files outside
+    # the project, which left plans and hub fixes with no reply at all:
+    # read_file(*) lets it read anywhere, as Claude and Codex can; writes stay
+    # in the project (Dan, 2026-12-17). --settings applies to this run only.
     run_args = [
         "--input-format", "stream-json",
         "--output-format", "stream-json",
         "--mode", "accept-edits",
         "--sandbox",
-        "--settings", json.dumps({"permissions": {"allow": ["command(*)"]}}),
+        "--settings", json.dumps({"permissions": {"allow": ["command(*)", "read_file(*)"]}}),
     ]
     # Lists the models the signed-in account can use; fails when signed out.
     check_args = ["models"]

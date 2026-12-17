@@ -3756,9 +3756,12 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   headless mode denies a permission it can't ask for).
 - `--mode accept-edits --sandbox`: edits files without asking. Headless
   mode denies any terminal command no rule allows, so the run also passes
-  `--settings {"permissions": {"allow": ["command(*)"]}}` (this run only,
-  never saved); the sandbox keeps commands from writing outside the
-  project, temp folders excepted, like Codex's `workspace-write`.
+  `--settings {"permissions": {"allow": ["command(*)", "read_file(*)"]}}`
+  (this run only, never saved); the sandbox keeps commands from writing
+  outside the project, temp folders excepted, like Codex's `workspace-write`.
+  Headless mode also denies reading a file outside the project, which ended
+  runs with no reply (plans failed as "not valid JSON"), so `read_file(*)`
+  lets it read anywhere, as Claude Code and Codex can (2026-12-17).
 - Health check: `agy models`, which lists the account's models.
 - Routing: last in `routing.yaml`'s `fallback`, after Claude Code and Codex.
   No task type defaults to it; you can also pick it on the task.
