@@ -193,13 +193,14 @@ def snapshot(package: Package, into: Path) -> Package:
     """Copy every file the post uses into `into` (an empty folder outside the
     project) and load the copy. Schedule checks the copy's hashes against the
     approval and sends only from it, so an edit to the real folder after the
-    check can't reach Drive or Metricool. Raises OSError if a file is missing
-    or can't be read."""
+    check can't reach Drive or Metricool. A file that isn't there is left
+    out, as fingerprint() leaves it out (a STORY's caption is optional): the
+    hash check and the checker decide. Raises OSError if one can't be read."""
     for rel in files(package):
         source = _inside(package.folder, rel)
         target = (into / rel).resolve()
         if source is None or not source.is_file() or not target.is_relative_to(into.resolve()):
-            raise OSError(f"{rel} is not a file in {package.name}")
+            continue
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
     return load(into)

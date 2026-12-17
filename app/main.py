@@ -1755,22 +1755,23 @@ def schedule_post(request: Request, background: BackgroundTasks, project_id: int
                      or "It was dropped on the Content board. Restore it first.")
             context = {"project": project, "post": row, "post_error": error}
             return templates.TemplateResponse(request, "_publish_row.html", context)
-        publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
+        approval = publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
         task_id = create_task(conn, project_id, f"Schedule {name} in Metricool",
                               f"Schedule post {name}: {', '.join(row['to_send'])}.", "other", config.agent)
         run_id = start_run(conn, task_id, config.agent, config.model)
     background.add_task(_schedule_run, run_id, project_id, Path(project["path"]), package,
-                        row["scheduled"], config)
+                        row["scheduled"], config, approval)
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
 
-def _schedule_run(run_id: int, project_id: int, folder: Path, package, done: list[dict], config) -> None:
+def _schedule_run(run_id: int, project_id: int, folder: Path, package, done: list[dict], config,
+                  approval: dict) -> None:
     """The background job: copy the post's files once (social_post.snapshot),
     check the copy against the click's approval, share the media on Drive and
     build the Metricool posts from that copy only, run the agent with only
     the Metricool tools, then record its result lines. Never retries. An edit
-    to the real folder at any point after the click can't be sent."""
-    approval = publish_record.last_approval(package.folder) or {}
+    to the real folder at any point after the click can't be sent. `approval`
+    is this click's own, never re-read from the folder."""
     try:
         with tempfile.TemporaryDirectory(prefix="hub-schedule-", ignore_cleanup_errors=True) as scratch:
             posts = _schedule_copy(run_id, folder, package, Path(scratch), approval, done, config)

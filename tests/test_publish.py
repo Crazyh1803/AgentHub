@@ -239,10 +239,26 @@ def test_an_edit_during_the_upload_is_never_sent(client, social, monkeypatch):
     assert "Four wishes #apps" in brief and "Edited after the click" not in brief
 
 
-def test_a_snapshot_refuses_a_missing_file(tmp_path):
-    (tmp_path / "post.yaml").write_text("media: [gone.mp4]\nnetworks: {}\n", encoding="utf-8")
-    with pytest.raises(OSError, match="gone.mp4"):
-        social_post.snapshot(social_post.load(tmp_path), tmp_path / "copy")
+def test_a_snapshot_leaves_out_what_fingerprint_leaves_out(tmp_path):
+    (tmp_path / "post.yaml").write_text("media: [a.jpg]\nnetworks: {instagram: {type: STORY, caption: gone.txt}}\n",
+                                        encoding="utf-8")
+    (tmp_path / "a.jpg").write_bytes(b"jpg")
+    copy_of = social_post.snapshot(social_post.load(tmp_path), tmp_path / "copy")
+    assert social_post.fingerprint(copy_of) == social_post.fingerprint(social_post.load(tmp_path))
+
+
+def test_the_job_uses_this_clicks_approval(client, social, monkeypatch):
+    """A later approval record can't stand in for the one this click made."""
+    project_id, folder = social
+    real = publish_record.approve
+    def approve_then_replace(*args):
+        found = real(*args)
+        (folder / "final.mp4").write_bytes(b"swapped")
+        real(folder, social_post.fingerprint(social_post.load(folder)), [], datetime.now(timezone.utc))
+        return found
+    monkeypatch.setattr(publish_record, "approve", approve_then_replace)
+    _schedule(client, project_id, folder)
+    assert FakeClaude.seen == [] and not publish_record.scheduled(folder)
 
 
 def test_no_temporary_folder_fails_the_run_not_the_project(client, social, settings, monkeypatch):

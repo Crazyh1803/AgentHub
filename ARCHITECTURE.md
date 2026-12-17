@@ -2580,8 +2580,10 @@ commits, run page):
 
 1. Every file the post uses is copied once into a temporary folder outside
    the project (`social_post.snapshot`), and the copy's hashes are checked
-   against the click's approval (and, for a board post, the Content board's
-   approval). The media and cover are shared on Google Drive from that copy,
+   against the click's own approval (passed to the job, never re-read) and,
+   for a board post, the Content board's approval. A file the post names but
+   that isn't there (a STORY's optional caption) is left out of the copy, as
+   `fingerprint()` leaves it out. The media and cover are shared on Google Drive from that copy,
    and the Metricool posts (captions included) are built from it, so an
    edit to the project folder after the click is never sent. Both
    approvals are checked against that one copy. A missing, unreadable or
