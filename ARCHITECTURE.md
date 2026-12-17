@@ -2839,7 +2839,8 @@ shows each slide's versions to pick from (`POST .../content/{name}/pick`).
 `app/social_slots.py`, pure (the clock is an argument). The timeline's
 `slots` (`tue 18:00`) are the laptop's local time; `upcoming()` dates them
 over the next 4 weeks (each at least 30 minutes ahead, with the laptop's
-UTC offset for that date) and `free()` leaves out times other posts
+UTC offset for that date; a time a clock change skips is left out, and a
+typed one is refused) and `free()` leaves out times other posts
 already have (`taken()`: every post.yaml time but dropped cards').
 
 - **On Create** (`_first_slot`, in `_create_run` under `_board_lock`): a
@@ -2849,9 +2850,12 @@ already have (`taken()`: every post.yaml time but dropped cards').
 - **Goes out** on *Created* and *Content approved* cards: a choice of the
   card's time and the free slots, or another typed time
   (`POST .../content/{name}/time`, with the card revision). Refused for a
-  stale page, a busy project, a time too soon or another post's, or a post
-  already in Metricool or on its way (change it there). The content
-  approval (SP5) leaves `time` out, so it stays valid.
+  stale page, a busy project (a send in progress), a time too soon or
+  another post's, or a post already in Metricool (change it there); after a
+  send that stopped before Metricool it can change, as Schedule can run
+  again. `apply()` writes `post.yaml` then the card, putting `post.yaml`
+  back if the card can't be saved. The content approval (SP5) leaves `time`
+  out, so it stays valid.
 - **Best times**: the trend brief (SP2) now asks for a `## Best times`
   section from `getBestTimeToPostByNetwork`, in the hub's local UTC offset.
   `best_times()` reads its `day HH:MM` times; the Timeline shows them with
@@ -2859,7 +2863,8 @@ already have (`taken()`: every post.yaml time but dropped cards').
   `_calendar_lock`).
 - **The month's count**, at the top of the board: posts in Metricool this
   month (each Metricool post in `metricool.json` counts once, by its post's
-  time) plus posts with a time this month not sent yet (not dropped),
+  time) plus the Metricool posts Schedule would still make for posts with a
+  time this month (one per distinct caption, less those made; not dropped),
   against `monthly_limit` in `config/metricool.yaml` (Free: 20). Over the
   limit, the line turns into a warning; nothing is blocked, since Metricool
   itself refuses.

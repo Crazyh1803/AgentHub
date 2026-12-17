@@ -45,10 +45,15 @@ def test_set_time_refuses_a_taken_time_a_stale_page_and_a_sent_post(client, soci
     page = client.post(url, data={"seen": card.revision, "when": other.isoformat()}).text
     assert "another post already goes out" in page
     assert "changed since this page was opened" in client.post(url, data={"seen": "old", "when": other.isoformat()}).text
+    later = (datetime.now() + timedelta(days=9)).strftime("%Y-%m-%dT%H:%M")
     data = publish_record.state(card.folder)
+    data["approvals"] = [{"at": "x", "hashes": {}}]                     # a send that stopped before Metricool
+    publish_record._save_state(card.folder, data)
+    client.post(url, data={"seen": card.revision, "when": later})
+    assert f"{publish_time(load_post(card.folder)):%Y-%m-%dT%H:%M}" == later
+    card = _card(folder, "carousel")
     data["posts"] = [{"networks": ["instagram"], "uuid": "-1"}]
     publish_record._save_state(card.folder, data)
-    later = (datetime.now() + timedelta(days=9)).strftime("%Y-%m-%dT%H:%M")
     assert "change its time there" in client.post(url, data={"seen": card.revision, "when": later}).text
 
 

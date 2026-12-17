@@ -15,12 +15,12 @@ the clock is an argument.
 """
 
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
 
-from app import publish_record, social_calendar, social_content, social_post
+from app import publish_record, social_calendar, social_content, social_post, social_schedule
 from app.settings import ROOT
 
 CONFIG_FILE = ROOT / "config" / "metricool.yaml"
@@ -35,6 +35,13 @@ def local(when: datetime) -> datetime:
     return when.astimezone() if when.tzinfo is None else when
 
 
+def exists(naive: datetime) -> bool:
+    """False for a local time the clock skips (spring forward): going to UTC
+    and back doesn't give the same wall time."""
+    aware = naive.astimezone()
+    return aware.astimezone(timezone.utc).astimezone().replace(tzinfo=None) == naive.replace(tzinfo=None)
+
+
 def upcoming(slots: list[str], now: datetime, weeks: int = WEEKS) -> list[datetime]:
     """Each slot's dates from now on, soonest first, at least LEAD away."""
     now = local(now)
@@ -47,6 +54,8 @@ def upcoming(slots: list[str], now: datetime, weeks: int = WEEKS) -> list[dateti
         day, hour, minute = social_calendar.DAYS.index(match.group(1)), int(match.group(2)), int(match.group(3))
         for week in range(weeks + 1):
             naive = (monday + timedelta(days=7 * week + day)).replace(hour=hour, minute=minute, tzinfo=None)
+            if not exists(naive):               # skipped by a clock change that night
+                continue
             when = local(naive)
             if when >= now + LEAD:
                 found.add(when)
@@ -81,12 +90,29 @@ def parse(value: str, now: datetime) -> datetime:
     """A time from the board's form: ISO with an offset (a slot) or a local
     `YYYY-MM-DDTHH:MM` (typed). Raises SlotError."""
     try:
-        when = local(datetime.fromisoformat(value.strip()))
+        typed = datetime.fromisoformat(value.strip())
     except ValueError as exc:
         raise SlotError(f"{value!r} is not a date and time") from exc
+    if typed.tzinfo is None and not exists(typed):
+        raise SlotError(f"{typed:%a %d %b %H:%M} doesn't happen here: the clocks skip it")
+    when = local(typed)
     if when < local(now) + LEAD:
         raise SlotError(f"{when:%a %d %b %H:%M} is too soon: at least {int(LEAD.total_seconds() // 60)} minutes ahead")
     return when.replace(second=0, microsecond=0)
+
+
+def apply(card: social_content.Card, when: datetime) -> None:
+    """set_time() and save the card; if the card can't be saved, post.yaml is
+    put back, so the two never disagree."""
+    path = card.folder / social_post.FILE
+    before = path.read_text(encoding="utf-8") if path.is_file() and not path.is_symlink() else None
+    card = set_time(card, when)
+    try:
+        social_content.save(card)
+    except BaseException:
+        if before is not None:
+            social_content.write_file(card.folder, social_post.FILE, before)
+        raise
 
 
 def set_time(card: social_content.Card, when: datetime) -> social_content.Card:
@@ -122,6 +148,16 @@ def best_times(brief: str) -> list[str]:
     return found[:social_calendar.MAX_SLOTS]
 
 
+def _to_send(package, made: list[dict]) -> int:
+    """The Metricool posts Schedule would still make: one per distinct
+    caption, less those already made (social_schedule.pending)."""
+    groups: dict[str, list[str]] = {}
+    for name in package.networks:
+        groups.setdefault(package.caption(name), []).append(name)
+    posts = [{"networks": names} for names in groups.values()]
+    return len(social_schedule.pending(posts, made))
+
+
 def load_limit(path: Path = CONFIG_FILE) -> int:
     """`monthly_limit` in config/metricool.yaml: posts a month on the plan (Free: 20)."""
     try:
@@ -141,8 +177,7 @@ def month(project_folder: Path, now: datetime, limit: int) -> dict:
         if when is None or (when.astimezone(now.tzinfo).year, when.astimezone(now.tzinfo).month) != (now.year, now.month):
             continue
         made = publish_record.scheduled(package.folder)
-        if made:
-            sent += len(made)
-        elif not _dropped(package.folder):
-            planned += 1
+        sent += len(made)
+        if not _dropped(package.folder):
+            planned += _to_send(package, made)
     return {"sent": sent, "planned": planned, "limit": limit, "over": sent + planned > limit}

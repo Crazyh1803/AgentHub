@@ -50,7 +50,9 @@ def test_best_times_read_only_their_section():
 def _made(project, fmt="carousel"):
     draft = next(d for d in parse(ANSWER)[0] if d.format == fmt)
     card = social_content.load(write_new(project, draft, date(2026, 12, 21), "notes/trends/x.md", 1))
-    (card.folder / "post.yaml").write_text("timezone: Europe/London\nmedia: [a.jpg]\nnetworks: {}\n", encoding="utf-8")
+    (card.folder / "post.yaml").write_text("timezone: Europe/London\nmedia: [a.jpg]\nnetworks:\n"
+                                           "  instagram: {caption: caption.txt}\n  tiktok: {caption: caption.txt}\n",
+                                           encoding="utf-8")
     return card
 
 
@@ -93,3 +95,36 @@ def test_load_limit_defaults_to_twenty(tmp_path):
     path.write_text("monthly_limit: lots\n", encoding="utf-8")
     assert social_slots.load_limit(path) == 20
     assert social_slots.load_limit(tmp_path / "missing.yaml") == 20
+
+
+def test_month_counts_one_post_per_caption_and_only_what_is_left(tmp_path):
+    card = _made(tmp_path)
+    (card.folder / "tiktok.txt").write_text("Different words\n", encoding="utf-8")
+    post = card.folder / "post.yaml"
+    post.write_text(post.read_text(encoding="utf-8").replace("tiktok: {caption: caption.txt}", "tiktok: {caption: tiktok.txt}"),
+                    encoding="utf-8")
+    social_content.save(social_slots.set_time(social_content.load(card.folder), local(datetime(2026, 12, 22, 18, 0))))
+    assert month(tmp_path, MONDAY, 20)["planned"] == 2                  # two captions: two Metricool posts
+    data = publish_record.state(card.folder)
+    data["posts"] = [{"networks": ["instagram"], "uuid": "-1"}]           # half sent
+    publish_record._save_state(card.folder, data)
+    assert month(tmp_path, MONDAY, 20) == {"sent": 1, "planned": 1, "limit": 20, "over": False}
+
+
+def test_a_skipped_hour_is_never_offered_or_taken(monkeypatch):
+    real = social_slots.exists
+    monkeypatch.setattr(social_slots, "exists", lambda naive: not (naive.day == 22 and naive.hour == 18) and real(naive))
+    assert [f"{t:%d}" for t in upcoming(["tue 18:00"], MONDAY, weeks=1)] == ["29"]
+    with pytest.raises(SlotError, match="clocks skip it"):
+        social_slots.parse("2026-12-22T18:00", MONDAY)
+
+
+def test_apply_puts_post_yaml_back_if_the_card_cannot_be_saved(tmp_path, monkeypatch):
+    card = _made(tmp_path)
+    before = (card.folder / "post.yaml").read_text(encoding="utf-8")
+    def broken(card):
+        raise OSError("disk full")
+    monkeypatch.setattr(social_content, "save", broken)
+    with pytest.raises(OSError):
+        social_slots.apply(card, local(datetime(2026, 12, 22, 18, 0)))
+    assert (card.folder / "post.yaml").read_text(encoding="utf-8") == before

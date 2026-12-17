@@ -1676,14 +1676,14 @@ def set_post_time(request: Request, project_id: int, name: str, seen: str = Form
             error = BUSY_ERROR
         elif card.problems or card.stage not in ("created", "content_ok"):
             error = f"{name}'s time can't be set now (it is {social_content.LABELS.get(card.stage, card.stage)})."
-        elif publish_record.state(card.folder)["posts"] or publish_record.state(card.folder)["approvals"]:
-            error = f"{name} is in Metricool or on its way; change its time there."
+        elif publish_record.scheduled(card.folder):
+            error = f"{name} is in Metricool; change its time there."
         else:
             try:
                 when_at = social_slots.parse(when, datetime.now())
                 if when_at in social_slots.taken(Path(project["path"]), name):
                     raise social_slots.SlotError(f"another post already goes out at {when_at:%a %d %b %H:%M}")
-                social_content.save(social_slots.set_time(card, when_at))
+                social_slots.apply(card, when_at)
             except (social_slots.SlotError, social_content.ContentError, OSError) as exc:
                 error = f"Time not set: {exc}"
     context = {"project": project, **_board_context(project, error)}
