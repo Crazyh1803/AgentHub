@@ -34,6 +34,7 @@ named on the run page.
 """
 
 import re
+import shutil
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -62,9 +63,14 @@ class Config:
     count: int = 3
     formats: list[str] = field(default_factory=lambda: list(social_content.FORMATS))
 
-    def run_args(self) -> list[str]:
-        """No tools at all (built-in or MCP): the agent only writes text."""
-        return ["-p", "--permission-mode", "default", "--tools", ""]
+    def run_args(self, granted: list[str] = ()) -> list[str]:
+        """No tools at all: `--tools ""` leaves no built-in or MCP tool (checked
+        with the real CLI, 2026-12-17). Any MCP tools Claude Code's own settings
+        allow (social_trends.inherited_grants) are refused by name as well."""
+        args = ["-p", "--permission-mode", "default"]
+        if granted:
+            args += ["--disallowedTools", ",".join(dict.fromkeys(granted))]
+        return args + ["--tools", ""]
 
 
 def load_config(path: Path = CONFIG_FILE) -> Config:
@@ -207,6 +213,19 @@ def _slides(raw) -> list[dict]:
     return slides
 
 
+def accept(drafts: list[Draft], count: int, formats: list[str]) -> tuple[list[Draft], list[str]]:
+    """Keep at most `count` drafts in the configured formats; name the rest."""
+    kept, problems = [], []
+    for number, draft in enumerate(drafts, 1):
+        if draft.format not in formats:
+            problems.append(f"{draft.title}: {draft.format} is not one of this project's formats ({', '.join(formats)})")
+        elif len(kept) >= count:
+            problems.append(f"{draft.title}: more than the {count} asked for")
+        else:
+            kept.append(draft)
+    return kept, problems
+
+
 def slugify(title: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:50].strip("-")
     return slug or "post"
@@ -227,38 +246,43 @@ def write_new(project_folder: Path, draft: Draft, today: date, brief_rel: str, r
         except FileExistsError:
             count += 1
             folder = posts / f"{base}-{count}"
-    _write_files(folder, draft)
-    trend = f"{brief_rel} · {draft.trend}" if draft.trend else brief_rel
-    card = social_content.Card(folder, stage="script", format=draft.format, title=draft.title, trend=trend)
-    card.history.append({"at": _now(), "event": "made", "from": "", "to": "script", "run": run_id})
-    social_content.save(card)
+    try:
+        _write_files(folder, draft)
+        trend = f"{brief_rel} · {draft.trend}" if draft.trend else brief_rel
+        card = social_content.Card(folder, stage="script", format=draft.format, title=draft.title, trend=trend)
+        card.history.append({"at": _now(), "event": "made", "from": "", "to": "script", "run": run_id})
+        social_content.save(card)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)     # no half-made card left behind
+        raise
     return folder
 
 
-def rewrite(card: social_content.Card, draft: Draft, note: str, run_id: int) -> None:
-    """Replace a script card's files with the new draft (git keeps the old ones)."""
+def rewrite(card: social_content.Card, draft: Draft, note: str, run_id: int) -> list[Path]:
+    """Replace a script card's files with the new draft (git keeps the old ones).
+    Each file is replaced whole (never half written, never through a link).
+    Returns the files written, for the commit."""
     if draft.format != card.format:
         raise ValueError(f"the new version is a {draft.format}, the card is a {card.format}")
-    for name in (SCRIPT_FILE, SLIDES_FILE):
-        (card.folder / name).unlink(missing_ok=True)
-    _write_files(card.folder, draft)
-    card.title = draft.title
+    if card.problems:
+        raise social_content.ContentError(card.problems[0])
     social_content.move(card, "script", "rewritten", note=note, run=run_id)
+    card.title = draft.title
+    written = _write_files(card.folder, draft)
     social_content.save(card)
+    return [*written, card.folder / social_content.FILE]
 
 
-def _write_files(folder: Path, draft: Draft) -> None:
+def _write_files(folder: Path, draft: Draft) -> list[Path]:
+    """The script or slides and the caption, each made in full before it replaces the old one."""
     if draft.format == "dan_video":
-        script = {"name": f"{folder.name}"[:81], "size": VIDEO_SIZE, "tail": VIDEO_TAIL, "lines": draft.lines}
-        _dump(folder / SCRIPT_FILE, script)
+        name, data = SCRIPT_FILE, {"name": f"{folder.name}"[:81], "size": VIDEO_SIZE, "tail": VIDEO_TAIL,
+                                   "lines": draft.lines}
     else:
-        _dump(folder / SLIDES_FILE, {"title": draft.title, "slides": draft.slides})
-    (folder / CAPTION_FILE).write_text(draft.caption + "\n", encoding="utf-8", newline="\n")
-
-
-def _dump(path: Path, data: dict) -> None:
-    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100),
-                    encoding="utf-8", newline="\n")
+        name, data = SLIDES_FILE, {"title": draft.title, "slides": draft.slides}
+    texts = {name: yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100),
+             CAPTION_FILE: draft.caption + "\n"}
+    return [social_content.write_file(folder, file, text) for file, text in texts.items()]
 
 
 def _now() -> str:
@@ -269,15 +293,18 @@ def _now() -> str:
 
 def summary(folder: Path, fmt: str) -> list[str]:
     """The script as lines to read on a card: what Dan says, or each slide."""
+    name, key = (SCRIPT_FILE, "lines") if fmt == "dan_video" else (SLIDES_FILE, "slides")
     try:
-        if fmt == "dan_video":
-            data = yaml.safe_load((folder / SCRIPT_FILE).read_text(encoding="utf-8")) or {}
-            return [str(line.get("text") or "") for line in data.get("lines") or [] if isinstance(line, dict)]
-        data = yaml.safe_load((folder / SLIDES_FILE).read_text(encoding="utf-8")) or {}
-        return [f"{s.get('text', '')}  [picture: {s.get('image', '')}]"
-                for s in data.get("slides") or [] if isinstance(s, dict)]
-    except (OSError, ValueError, AttributeError, yaml.YAMLError):
+        data = yaml.safe_load((folder / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
         return []
+    items = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return []
+    items = [item for item in items if isinstance(item, dict)]
+    if fmt == "dan_video":
+        return [str(item.get("text") or "") for item in items]
+    return [f"{item.get('text', '')}  [picture: {item.get('image', '')}]" for item in items]
 
 
 def caption(folder: Path) -> str:

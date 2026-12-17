@@ -29,6 +29,9 @@ FILE = "content.yaml"
 STAGES = ("script", "script_ok", "created", "content_ok", "scheduled", "published")
 DROPPED = "dropped"
 FORMATS = ("dan_video", "carousel")
+# Files a card's revision also covers (SP3): an edit to the script, slides or
+# caption makes an old form fail, as an edit to content.yaml does.
+TRACKED = ("script.yaml", "slides.yaml", "caption.txt")
 LABELS = {"script": "Script", "script_ok": "Script approved", "created": "Created",
           "content_ok": "Content approved", "scheduled": "Scheduled", "published": "Published",
           DROPPED: "Dropped"}
@@ -119,7 +122,7 @@ def load(folder: Path) -> Card:
         data = yaml.safe_load(raw.decode("utf-8"))
     except (OSError, ValueError, yaml.YAMLError) as exc:     # ValueError: not UTF-8
         return Card(folder, problems=[f"{FILE} can't be read: {exc}"])
-    digest = hashlib.sha256(raw).hexdigest()
+    digest = _digest(folder, raw)
     if not isinstance(data, dict):
         return Card(folder, problems=[f"{FILE} must be a mapping (name: value lines)"], digest=digest)
     history = data["history"] if data.get("history") is not None else []    # only a missing one is empty
@@ -136,9 +139,37 @@ def load(folder: Path) -> Card:
     return card
 
 
+def _digest(folder: Path, raw: bytes) -> str:
+    """content.yaml and the tracked files, as one hash (a missing file counts as missing)."""
+    hasher = hashlib.sha256(raw)
+    for name in TRACKED:
+        try:
+            data = (folder / name).read_bytes()
+            hasher.update(f"\0{name}\0{len(data)}\0".encode() + data)
+        except OSError:
+            hasher.update(f"\0{name}\0-".encode())
+    return hasher.hexdigest()
+
+
+def write_file(card_folder: Path, name: str, text: str) -> Path:
+    """Write one file in a card's folder through a new temporary file, then
+    replace: never follows an existing file or link at that name."""
+    if card_folder.parent.name != "posts" or not _inside(card_folder.parent, card_folder):
+        raise ContentError(f"{card_folder.name} is not a folder of its own under posts/")
+    handle, tmp = tempfile.mkstemp(prefix=".hub-", suffix=".tmp", dir=card_folder)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as out:
+            out.write(text)
+        os.replace(tmp, card_folder / name)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return card_folder / name
+
+
 def save(card: Card) -> None:
-    """Write content.yaml through a new temporary file in the same folder, so a
-    reader never sees half a file and an existing file or link is never followed."""
+    """Write content.yaml (write_file: a reader never sees half a file, and an
+    existing file or link at that name is replaced, never followed)."""
     data = {"stage": card.stage, "format": card.format}
     if card.title:
         data["title"] = card.title
@@ -147,16 +178,7 @@ def save(card: Card) -> None:
     if card.slot:
         data["slot"] = card.slot
     data["history"] = card.history
-    if not _inside(card.folder.parent, card.folder):
-        raise ContentError(f"{card.name} is not a folder of its own under posts/")
-    handle, tmp = tempfile.mkstemp(prefix=".content-", suffix=".tmp", dir=card.folder)
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as out:
-            out.write(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
-        os.replace(tmp, card.folder / FILE)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    write_file(card.folder, FILE, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
 
 
 def move(card: Card, to: str, event: str, note: str = "", run: int | None = None,

@@ -1187,12 +1187,19 @@ def _start_social_run(request: Request, background: BackgroundTasks, project, ag
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
 
-def _script_adapter(config):
+def _script_adapter(config, folder: Path):
     adapter = copy.copy(adapters[config.agent])
     adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
     adapter.model = config.model
-    adapter.run_args = config.run_args()
+    adapter.run_args = config.run_args(social_trends.inherited_grants(social_trends.settings_files(folder)))
     return adapter
+
+
+def _fail_unstarted(run_id: int, project_id: int, folder: Path, reason: str) -> None:
+    """End a social run whose brief could not be made, so the project isn't left busy."""
+    with closing(connect(settings.db_path)) as conn:
+        fail_run(conn, run_id, reason)
+    _rescan(project_id, folder)
 
 
 @app.post("/projects/{project_id}/scripts", response_class=HTMLResponse)
@@ -1215,19 +1222,25 @@ def start_scripts(request: Request, background: BackgroundTasks, project_id: int
 def _scripts_run(run_id: int, project_id: int, folder: Path, name: str, brief_path: Path, config) -> None:
     """The background job: the no-tools run, then one script card per good item."""
     with _holding(project_id):
-        cards = social_content.find(folder)
-        brief_rel = brief_path.relative_to(folder).as_posix()
-        text = social_scripts.brief(name, social_trends.niche(folder), brief_rel,
-                                    brief_path.read_text(encoding="utf-8", errors="replace"),
-                                    config.count, config.formats,
-                                    [c.title or c.name for c in cards][:20], social_scripts.dropped_notes(cards))
-        execute_run(settings.db_path, run_id, _script_adapter(config), text, folder,
-                    f"scripts: {config.agent} with no tools")
+        try:
+            cards = social_content.find(folder)
+            brief_rel = brief_path.relative_to(folder).as_posix()
+            text = social_scripts.brief(name, social_trends.niche(folder), brief_rel,
+                                        brief_path.read_text(encoding="utf-8", errors="replace"),
+                                        config.count, config.formats,
+                                        [c.title or c.name for c in cards][:20], social_scripts.dropped_notes(cards))
+            adapter = _script_adapter(config, folder)
+        except (OSError, ValueError, KeyError) as exc:
+            _fail_unstarted(run_id, project_id, folder, f"the trend brief could not be read: {exc}")
+            return
+        execute_run(settings.db_path, run_id, adapter, text, folder, f"scripts: {config.agent} with no tools")
         with closing(connect(settings.db_path)) as conn:
             run = get_run(conn, run_id)
             if run["exit_code"] != 0 or not folder.is_dir():
                 return
             drafts, problems = social_scripts.parse(run["stdout"] or "")
+            drafts, refused = social_scripts.accept(drafts, config.count, config.formats)
+            problems += refused
             made = []
             try:
                 for draft in drafts:
@@ -1275,23 +1288,31 @@ def _rewrite_run(run_id: int, project_id: int, folder: Path, name: str, seen: st
     """The background job: the no-tools run, then the card's files replaced, if
     the card is still as it was when Dan asked."""
     with _holding(project_id):
-        card = social_content.load(folder / "posts" / name)
-        execute_run(settings.db_path, run_id, _script_adapter(config),
-                    social_scripts.change_brief(card, note), folder, f"rewrite: {config.agent} with no tools")
+        try:
+            card = social_content.load(folder / "posts" / name)
+            text = social_scripts.change_brief(card, note)
+            adapter = _script_adapter(config, folder)
+        except (OSError, ValueError, KeyError) as exc:
+            _fail_unstarted(run_id, project_id, folder, f"the script could not be read: {exc}")
+            return
+        execute_run(settings.db_path, run_id, adapter, text, folder, f"rewrite: {config.agent} with no tools")
         with closing(connect(settings.db_path)) as conn:
             run = get_run(conn, run_id)
             if run["exit_code"] != 0 or not folder.is_dir():
                 return
             drafts, problems = social_scripts.parse(run["stdout"] or "")
-            card = social_content.load(folder / "posts" / name)
-            if card.revision != seen or card.stage != "script":
-                problems = [f"{name} changed while this ran, so it was left as it is"]
-            elif drafts:
-                try:
-                    social_scripts.rewrite(card, drafts[0], note, run_id)
-                    commit_paths(folder, [card.folder], f"hub: rewrote script {name} (run {run_id})")
-                except (OSError, RunError, ValueError, social_content.ContentError) as exc:
-                    problems.append(f"the script was not rewritten or committed: {exc}")
+            drafts, refused = social_scripts.accept(drafts, 1, [card.format])
+            problems += refused
+            with _board_lock:          # no Approve or Drop between the check and the write
+                card = next((c for c in social_content.find(folder) if c.name == name), None)
+                if card is None or card.revision != seen or card.stage != "script":
+                    problems = [f"{name} changed while this ran, so it was left as it is"]
+                elif drafts:
+                    try:
+                        written = social_scripts.rewrite(card, drafts[0], note, run_id)
+                        commit_paths(folder, written, f"hub: rewrote script {name} (run {run_id})")
+                    except (OSError, RunError, ValueError, social_content.ContentError) as exc:
+                        problems.append(f"the script was not rewritten or committed: {exc}")
             for problem in problems:
                 add_note(conn, run_id, f"hub: {problem}")
     _rescan(project_id, folder)

@@ -145,3 +145,37 @@ def test_a_card_changed_during_the_rewrite_is_left_alone(client, social, setting
 def test_script_runs_are_hub_only():
     assert main._hub_only({"title": "Scripts from 2026-W51"})
     assert main._hub_only({"title": "Rewrite script 2026-12-17-x"})
+
+
+def test_an_unreadable_brief_fails_the_run_and_frees_the_project(client, social, settings, monkeypatch):
+    project_id, folder = social
+    def gone(*args, **kwargs):
+        raise OSError("the brief vanished")
+    monkeypatch.setattr(social_scripts, "brief", gone)
+    run_id = _run_id(client.post(f"/projects/{project_id}/scripts"))
+    with closing(connect(settings.db_path)) as conn:
+        run = conn.execute("SELECT exit_code, finished_at, stderr FROM runs WHERE id = ?", (run_id,)).fetchone()
+        assert run["finished_at"] and run["exit_code"] != 0 and "the brief vanished" in run["stderr"]
+        assert not main._busy(conn, project_id)
+    assert FakeClaude.seen == []
+
+
+def test_the_rewrite_commits_only_its_own_files(client, social):
+    project_id, folder = social
+    client.post(f"/projects/{project_id}/scripts")
+    card = next(c for c in find(folder) if c.format == "dan_video")
+    (card.folder / "notes.txt").write_text("Dan's own notes", encoding="utf-8")
+    FakeClaude.answer = REWRITE
+    client.post(f"/projects/{project_id}/content/{card.name}/changes",
+                data={"seen": load(card.folder).revision, "note": "shorter"})
+    files = subprocess.run(["git", "show", "--name-only", "--format=", "HEAD"], cwd=folder,
+                           capture_output=True, text=True).stdout.split()
+    assert sorted(Path(f).name for f in files) == ["caption.txt", "content.yaml", "script.yaml"]
+
+
+def test_only_the_configured_formats_and_count_are_kept(client, social, settings, monkeypatch):
+    project_id, folder = social
+    monkeypatch.setattr(social_scripts, "load_config", lambda: social_scripts.Config(count=1, formats=["carousel"]))
+    run_id = _run_id(client.post(f"/projects/{project_id}/scripts"))
+    assert [c.format for c in find(folder)] == ["carousel"]
+    assert "not one of this project" in _stderr(settings, run_id)

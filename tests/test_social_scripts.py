@@ -142,3 +142,60 @@ def test_dropped_notes_and_config(tmp_path):
 
 def test_extract_takes_the_last_pair():
     assert extract("SCRIPTS-START\n- a\nSCRIPTS-END\nSCRIPTS-START\n- b\nSCRIPTS-END") == "- b"
+
+
+def test_accept_enforces_count_and_formats():
+    drafts = parse(ANSWER)[0] * 3                       # 3 videos, 3 carousels
+    kept, problems = social_scripts.accept(drafts, 2, ["carousel"])
+    assert [d.format for d in kept] == ["carousel", "carousel"]
+    assert sum("not one of this project's formats" in p for p in problems) == 3
+    assert sum("more than the 2 asked for" in p for p in problems) == 1
+
+
+def test_summary_survives_odd_files(tmp_path):
+    folder = tmp_path / "posts" / "x"
+    folder.mkdir(parents=True)
+    for text in ("slides: 5\n", "- a list\n", "slides: [oops, {text: a, image: b}]\n"):
+        (folder / "slides.yaml").write_text(text, encoding="utf-8")
+        assert social_scripts.summary(folder, "carousel") in ([], ["a  [picture: b]"])
+    (folder / "script.yaml").write_text("lines: hello\n", encoding="utf-8")
+    assert social_scripts.summary(folder, "dan_video") == []
+
+
+def test_a_failed_write_leaves_no_half_made_folder(tmp_path, monkeypatch):
+    def broken(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(social_content, "save", broken)
+    with pytest.raises(OSError):
+        write_new(tmp_path, parse(ANSWER)[0][0], TODAY, "b.md", 7)
+    assert list((tmp_path / "posts").iterdir()) == []
+
+
+def test_rewrite_replaces_a_linked_caption_instead_of_following_it(tmp_path, tmp_path_factory):
+    folder = write_new(tmp_path, parse(ANSWER)[0][0], TODAY, "b.md", 7)
+    outside = tmp_path_factory.mktemp("outside") / "keep.txt"
+    outside.write_text("do not touch", encoding="utf-8")
+    (folder / "caption.txt").unlink()
+    try:
+        (folder / "caption.txt").symlink_to(outside)
+    except OSError:
+        pytest.skip("this Windows account can't make links")
+    written = social_scripts.rewrite(social_content.load(folder), check(_video()), "x", 9)
+    assert outside.read_text(encoding="utf-8") == "do not touch"
+    assert not (folder / "caption.txt").is_symlink()
+    assert sorted(p.name for p in written) == ["caption.txt", "content.yaml", "script.yaml"]
+
+
+def test_the_revision_covers_the_script_and_caption(tmp_path):
+    folder = write_new(tmp_path, parse(ANSWER)[0][0], TODAY, "b.md", 7)
+    first = social_content.load(folder).revision
+    (folder / "caption.txt").write_text("edited by hand\n", encoding="utf-8")
+    second = social_content.load(folder).revision
+    (folder / "script.yaml").unlink()
+    assert len({first, second, social_content.load(folder).revision}) == 3
+
+
+def test_run_args_refuse_inherited_grants_and_keep_no_tools():
+    args = social_scripts.Config().run_args(["mcp__zip__submit_application"])
+    assert args[args.index("--disallowedTools") + 1] == "mcp__zip__submit_application"
+    assert args[-2:] == ["--tools", ""]
