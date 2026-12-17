@@ -717,6 +717,51 @@ from the hub yet), then L3-L6.
     planner recipe, and Sculta's own guide in the brief of an agent that
     writes a `.sculta` script. SC6 (install from the Tools panel) waits
     for Dan
+  - [x] Next (Dan, 2026-12-16): Sculta 0.4.7, plus Hullyeah (mesh
+    conditioning, collision hulls) and BoneDry (rigging, animation),
+    trialled against Blender on quality, speed and tokens with Dan as a
+    judge, then only the winners integrated: steps MT1-MT7 in
+    `.ai/plans/mesh-tools.md`
+  - Trial 2026-12-16/17 (MT4-MT5; Haiku 5.5, 5 runs per arm, same brief
+    per arm; shared check, Sonnet AI judge and Dan, both blind; medians,
+    cost is the 5 runs together, timed-out runs estimated from tokens):
+
+    | Task | Arm | Check | Dan | AI | Wall s | Tokens | Cost |
+    |---|---|---|---|---|---|---|---|
+    | bracket | Sculta | 5/5 | 5.0 | 5.0 | 35 | 128k | $0.03 |
+    | bracket | Blender | 5/5 | 5.0 | 5.0 | 51 | 93k | $0.04 |
+    | crate | Sculta | 5/5 | 5.0 | 4.2 | 37 | 217k | $0.04 |
+    | crate | Blender | 5/5 | 5.0 | 4.2 | 51 | 83k | $0.04 |
+    | conditioning, fighter | Hullyeah | 3/5 | 2.8 | 3.8 | 1554 | 1.3M | $0.19 |
+    | conditioning, fighter | Blender | 4/5 | 1.8 | 4.0 | 1430 | 3.9M | $1.78 |
+    | conditioning, walker | Hullyeah | 3/5, 3 timed out | 1.7 (3 sheets) | 4.0 | 2400 | 0.7M | $0.19 |
+    | conditioning, walker | Blender | 5/5 | 2.8 | 3.8 | 989 | 4.1M | $1.14 |
+    | rig | BoneDry | 5/5 | 1.0 | 2.0 | 247 | 3.1M | $0.68 |
+    | rig | Blender | 1/5 | 2.6 | 3.0 | 284 | 0.8M | $0.29 |
+
+    - Sculta: as good as Blender on both parts (all perfect to Dan),
+      about 30% faster, similar cost, more tokens.
+    - Hullyeah: about a tenth of Blender's cost; on the fighter Dan
+      scored it above Blender, on the walker (1.3M tris) it timed out
+      3 of 5 times and scored below. Neither arm made conditioning Dan
+      liked: best 4-5 only on two Blender walker runs.
+    - BoneDry: passes every structural check but Dan scored every rig 1
+      (the AI judge 2): stiff T-pose arms, legs barely stepping. The
+      shared check measures structure, not whether the motion is good.
+    - The AI judge was much kinder than Dan on conditioning (about 4 vs
+      2) and missed the gap on rigs; it can't replace Dan's eye here.
+    - Verdict (Dan, 2026-12-17): keep Sculta and Hullyeah, drop BoneDry.
+  - [x] Integrated 2026-12-17 (MT6-MT7): `app/tools/hullyeah.py`, full mode
+    for raw meshes up to 200k triangles (bigger ones go to mesh_finish),
+    collision mode for any finished model; offered in game projects, after
+    mesh_finish in the planner's 3D recipe. BoneDry's entry and folder
+    removed. Sculta on 0.4.7
+- **Later, re-evaluate (Dan, 2026-12-16): Jolteon and RootCause**
+  (github.com/wrong-nebula). Jolteon is a headless renderer (overlaps the
+  previews Sculta and Blender already make; no release yet); RootCause
+  makes procedural trees, terrain and biomes for game worlds (a week old,
+  no release). Neither shows a licence on GitHub. The npm package `jolteon` is someone
+  else's: never install it
 - **Last, before going public:** Grok adapter (xAI API, paid per token).
   Only once Dan decides to spend on it; the browser fallback in the spec
   stays out (official APIs and CLIs only, rule 7).

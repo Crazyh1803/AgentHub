@@ -52,7 +52,7 @@ FORMATS = {"glb": "assets/models", "obj": "assets/models",
            "stl": "stl", "3mf": "stl", "step": "stl"}
 PREVIEWS = {"assets/models": "assets/previews", "stl": "stl"}
 UNITS = {"m", "cm", "mm", "um", "in", "ft"}
-NOT_INSTALLED = "Sculta was not found: npm install -g sculta-3d@0.4.6 (needs Node)"
+NOT_INSTALLED = "Sculta was not found: npm install -g sculta-3d@0.4.7 (needs Node)"
 NOT_MM = ("STL has no unit and slicers read millimetres, but a script here is not in mm. "
           'Add units("mm") (and sizes in mm), or use format=3mf, which carries its unit. '
           "Nothing from this run was saved; the project's earlier files are as they were.")
