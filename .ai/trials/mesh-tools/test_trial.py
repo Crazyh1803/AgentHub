@@ -252,3 +252,48 @@ def test_an_unchecked_run_is_resumed_not_rerun(tmp_path):
     assert trial.state(run) == "unchecked"
     trial.write_json(run / "metrics.json", {"run": "x", "check": {"pass": True}})
     assert trial.state(run) == "done" and not list(run.glob("*.tmp"))
+
+
+# ---- judging page (MT5)
+
+def test_cost_estimate_for_timed_out_run():
+    import judge_page
+    from metrics import weighted
+    tok = {"create": {"input": 100, "output": 10, "cache_write": 0, "cache_read": 1000},
+           "verify": {"input": 0, "output": 0, "cache_write": 0, "cache_read": 0}}
+    w = weighted(tok["create"])
+    finished = {"cost_usd": 2 * w, "tokens": tok}
+    rate = judge_page.cost_rate([finished, {"cost_usd": None, "tokens": tok}])
+    assert rate == 2
+    assert judge_page.run_cost({"cost_usd": None, "tokens": tok}, rate) == (2 * w, True)
+    assert judge_page.run_cost(finished, rate) == (2 * w, False)
+
+
+def test_arm_report_scores_only_judged_runs():
+    import judge_page
+    tok = {"create": {"input": 1, "output": 0, "cache_write": 0, "cache_read": 0},
+           "verify": {"input": 0, "output": 0, "cache_write": 0, "cache_read": 0}}
+    runs = [{"code": "A-1", "check": {"pass": True}, "wall_s": 10, "finished": True, "model_s": 8, "cost_usd": 1.0, "tokens": tok,
+             "tokens_total": {"create": 100, "verify": 50}},
+            {"code": None, "check": {"pass": False}, "wall_s": 30, "timed_out": True, "cost_usd": None,
+             "tokens": tok, "tokens_total": {"create": 300, "verify": 0}}]
+    r = judge_page.arm_report(runs, {"A-1": {"score": 4}}, {"A-1": {"score": 2}}, rate=0.5)
+    assert (r["passed"], r["runs"], r["timed_out"]) == (1, 2, 1)
+    assert (r["ai_score"], r["dan_score"]) == (4, 2)
+    assert r["wall_s"] == 20 and r["model_s"] == 8 and r["total_tokens"] == 225
+    assert r["cost_usd"] == 1.5 and r["cost_estimated"] == 1
+
+
+def test_blind_page_names_no_arm(tmp_path, monkeypatch):
+    import judge_page
+    for task in judge_page.TASK_ORDER:
+        folder = tmp_path / task
+        folder.mkdir()
+        (folder / "A-1.png").write_bytes(b"")
+        (folder / "key.json").write_text('{"arms": {"sculta": "A"}, "codes": {"A-1": "x-sculta-01"}}')
+    monkeypatch.setattr(judge_page, "BLIND", tmp_path)
+    page = judge_page.build(None).lower()
+    for word in ("sculta", "hullyeah", "bonedry", "blender", "key.json"):
+        assert word not in page
+    assert judge_page.check_scores({"bracket": {"A-1": {"score": 4}, "Z-9": {"score": 9}}}) == \
+        ["bracket: unknown sheet Z-9"]

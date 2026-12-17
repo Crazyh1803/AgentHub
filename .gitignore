@@ -17,3 +17,4 @@ config/palettes/wada.yaml
 .ai/trials/mesh-tools/runs/
 .ai/trials/mesh-tools/inputs/
 .ai/trials/mesh-tools/blind/
+.ai/trials/mesh-tools/judge.html

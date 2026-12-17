@@ -21,6 +21,7 @@ the hub's venv:
 | `prep_blender.py` | input samples for the shape checks; `fighter_20k.glb` for the rig task |
 | `check_blender.py` | the shared pass/fail check and the contact sheet, the same for both arms |
 | `judge_ai.py` | blind A/B codes per task and the AI judge |
+| `judge_page.py` | Dan's page: `blind` builds `judge.html` with no key; `reveal dan_scores.json` rebuilds it with the arms and the report |
 | `briefs/`, `guides/blender.md` | the task text; Blender's guide (the other tools' guides are read from their installs) |
 
 Per run (`runs/<run>/`): `prompt.md`, `stream.jsonl`, `tools.jsonl`,
