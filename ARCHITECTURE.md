@@ -2600,20 +2600,28 @@ folder with a hub-owned `content.yaml`: `stage` (`script`, `script_ok`,
 entry per event (`at`, `event`, `from`, `to`, optional `note` and `run`).
 `post.yaml` stays the Metricool format; the two live side by side.
 
-- `find()` and `load()` as in `social_post`: an unreadable file is a card
-  with a problem, never an exception; such a card can't move.
+- `find()` and `load()` as in `social_post`: an unreadable file (bad YAML,
+  not UTF-8, a history that isn't a list of entries) is a card with a
+  problem, never an exception; such a card can't move, so a save never
+  rewrites what it couldn't read. A folder that is a link or resolves
+  outside `posts/` is left out.
 - `move()` is the only way a stage changes. `MOVES` lists what each stage
   may go to; scheduled and published content can't be dropped (it is in
   Metricool). A dropped card can only go back to the stage it was dropped
-  from (`restore_to()`). `save()` writes through a temporary file.
+  from (`restore_to()`). `save()` writes a new temporary file in the card's
+  own folder (`mkstemp`), then replaces `content.yaml`.
 - `columns()` groups cards by stage, in pipeline order, then dropped.
 
 Social projects show a **Content** panel (`_board.html`, `_board_card.html`)
 above Publish: one column per stage, dropped cards folded away. SP1's
 actions are **Drop** (with an optional note, kept in the history) and
 **Restore** (`POST /projects/{id}/content/{name}/drop|restore`, htmx, answer
-with the redrawn board). Each form posts the stage Dan saw; if the card has
-moved since, nothing changes and the board says so.
+with the redrawn board). Each form posts the card's `revision` (stage and
+history length) as Dan saw it; if it changed since, even by a drop and a
+restore, nothing changes and the board says so. One lock in `main.py`
+covers the read, the check and the write. Drop is refused once the post
+folder's `metricool.json` has an approval or a Metricool post (it may be
+queued there already).
 
 ## Git panel *(added, GH1, Dan 2026-12-04)*
 

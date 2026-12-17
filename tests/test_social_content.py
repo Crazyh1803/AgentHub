@@ -70,7 +70,7 @@ def test_drop_saves_and_restore_goes_back(project):
     save(move(card, "created", "restored", now=NOW))
     card = load(folder)
     assert card.stage == "created" and [h["event"] for h in card.history] == ["dropped", "restored"]
-    assert not (folder / "content.yaml.tmp").exists()
+    assert not list(folder.glob("*.tmp"))
 
 
 def test_save_keeps_fields(project):
@@ -90,3 +90,38 @@ def test_columns_in_pipeline_order(project, tmp_path):
     assert list(board) == [*social_content.STAGES, "dropped"]
     assert [c.name for c in board["script"]] == ["z-broken", "2026-12-22-hook"]
     assert [c.name for c in board["created"]] == ["2026-12-24-slides"]
+
+
+def test_invalid_utf8_and_broken_history_are_problems(project):
+    folder = project / "posts" / "2026-12-22-hook"
+    (folder / "content.yaml").write_bytes(b"stage: script\nformat: dan_video\ntrend: \xff\xfe\n")
+    assert "can't be read" in load(folder).problems[0]
+    assert len(find(project)) == 2                          # the rest of the board still loads
+    (folder / "content.yaml").write_text("stage: script\nformat: dan_video\nhistory: [oops, {to: script}]\n",
+                                         encoding="utf-8")
+    card = load(folder)
+    assert any("history" in p for p in card.problems)
+    with pytest.raises(ContentError):
+        move(card, "dropped", "dropped")
+    assert "oops" in (folder / "content.yaml").read_text(encoding="utf-8")   # left as it was
+
+
+def test_revision_changes_with_every_move(project):
+    card = load(project / "posts" / "2026-12-24-slides")
+    first = card.revision
+    move(card, "dropped", "dropped")
+    move(card, "created", "restored")
+    assert card.stage == "created" and card.revision != first
+
+
+def test_linked_folders_are_left_out(project, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "content.yaml").write_text("stage: script\nformat: carousel\n", encoding="utf-8")
+    try:
+        (project / "posts" / "linked").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("this Windows account can't make links")
+    assert "linked" not in [c.name for c in find(project)]
+    card = load(project / "posts" / "linked")
+    with pytest.raises(ContentError):
+        save(card)

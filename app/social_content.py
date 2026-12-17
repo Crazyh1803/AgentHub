@@ -15,6 +15,8 @@ The board shows one column per stage. `move()` is the only way a stage
 changes; it refuses a move the pipeline doesn't allow.
 """
 
+import os
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,6 +62,12 @@ class Card:
         return self.folder.name
 
     @property
+    def revision(self) -> str:
+        """Stage and history length: a form carries it, so an old form fails
+        even after a drop and restore brings the card back to the same stage."""
+        return f"{self.stage}:{len(self.history)}"
+
+    @property
     def last(self) -> dict:
         return self.history[-1] if self.history else {}
 
@@ -82,24 +90,39 @@ def restore_to(card: Card) -> str:
 
 
 def find(project_folder: Path) -> list[Card]:
-    """The project's content (posts/*/content.yaml), newest folder first."""
-    folders = sorted((p.parent for p in (project_folder / "posts").glob(f"*/{FILE}")),
+    """The project's content (posts/*/content.yaml), newest folder first.
+    A folder that resolves outside posts/ (a link) is left out."""
+    posts = project_folder / "posts"
+    folders = sorted((p.parent for p in posts.glob(f"*/{FILE}") if _inside(posts, p.parent)),
                      key=lambda f: f.name, reverse=True)
     return [load(folder) for folder in folders]
+
+
+def _inside(posts: Path, folder: Path) -> bool:
+    """True if folder is a real directory directly under posts/ (not a link
+    and not resolving elsewhere), with content.yaml not a link either."""
+    try:
+        return (not folder.is_symlink() and not (folder / FILE).is_symlink()
+                and folder.resolve().parent == posts.resolve())
+    except OSError:
+        return False
 
 
 def load(folder: Path) -> Card:
     """Read content.yaml; a file that can't be read is a card with a problem."""
     try:
         data = yaml.safe_load((folder / FILE).read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:     # ValueError: not UTF-8
         return Card(folder, problems=[f"{FILE} can't be read: {exc}"])
     if not isinstance(data, dict):
         return Card(folder, problems=[f"{FILE} must be a mapping (name: value lines)"])
     history = data.get("history") or []
     card = Card(folder, stage=str(data.get("stage") or ""), format=str(data.get("format") or ""),
                 trend=str(data.get("trend") or ""), slot=str(data.get("slot") or ""),
-                history=[h for h in history if isinstance(h, dict)] if isinstance(history, list) else [])
+                history=history if isinstance(history, list) else [])
+    # A broken history blocks moves (a save would rewrite it), never silently dropped.
+    if not isinstance(history, list) or not all(isinstance(h, dict) for h in history):
+        card.problems.append("history must be a list of entries (at, event, from, to)")
     if card.stage not in STAGES and card.stage != DROPPED:
         card.problems.append(f"stage {card.stage or '(missing)'} is not one of {', '.join(STAGES)}, {DROPPED}")
     if card.format not in FORMATS:
@@ -108,17 +131,24 @@ def load(folder: Path) -> Card:
 
 
 def save(card: Card) -> None:
-    """Write content.yaml (through a temporary file, so a reader never sees half)."""
+    """Write content.yaml through a new temporary file in the same folder, so a
+    reader never sees half a file and an existing file or link is never followed."""
     data = {"stage": card.stage, "format": card.format}
     if card.trend:
         data["trend"] = card.trend
     if card.slot:
         data["slot"] = card.slot
     data["history"] = card.history
-    path = card.folder / FILE
-    tmp = path.with_suffix(".yaml.tmp")
-    tmp.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    tmp.replace(path)
+    if not _inside(card.folder.parent, card.folder):
+        raise ContentError(f"{card.name} is not a folder of its own under posts/")
+    handle, tmp = tempfile.mkstemp(prefix=".content-", suffix=".tmp", dir=card.folder)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as out:
+            out.write(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+        os.replace(tmp, card.folder / FILE)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def move(card: Card, to: str, event: str, note: str = "", run: int | None = None,

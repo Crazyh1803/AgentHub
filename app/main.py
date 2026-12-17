@@ -1010,32 +1010,51 @@ SCHEDULE_STOPPED = "# Schedule run\n\nStopped before Metricool: the media could 
 # --- Content board (social projects, social pipeline SP1, Dan 2026-12-17) -------
 
 
+_board_lock = threading.Lock()     # one board move at a time: read, check, write
+
+
+def _in_metricool(card) -> bool:
+    """Approved for Metricool (a schedule run made or may be making posts):
+    dropping it here would leave it queued there, so the board won't."""
+    state = publish_record.state(card.folder)
+    return bool(state["approvals"] or state["posts"])
+
+
+def _can_drop(card) -> bool:
+    return card.can(social_content.DROPPED) and not _in_metricool(card)
+
+
 def _board_context(project, error: str = "") -> dict:
     """The content board: cards (posts/*/content.yaml) by stage."""
     cards = social_content.find(Path(project["path"]))
     return {"board": social_content.columns(cards), "board_count": len(cards), "board_error": error,
             "stages": social_content.STAGES, "labels": social_content.LABELS,
-            "format_labels": social_content.FORMAT_LABELS, "restore_to": social_content.restore_to}
+            "format_labels": social_content.FORMAT_LABELS, "restore_to": social_content.restore_to,
+            "can_drop": _can_drop}
 
 
 def _board_move(request: Request, project_id: int, name: str, seen: str, to_of, event: str,
                 note: str = "") -> HTMLResponse:
-    """Move one card (to_of(card) gives the stage) if it is still where Dan saw it; answer with the board."""
+    """Move one card (to_of(card) gives the stage) if it is still as Dan saw it
+    (`seen` is its revision); answer with the board."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
     if project["type"] != SOCIAL_TYPE:
         raise HTTPException(status_code=404, detail="Not a social project")
-    card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
-    if card is None:
-        raise HTTPException(status_code=404, detail="No such content")
-    error = ""
-    if card.stage != seen:
-        error = f"{name} moved since this page was opened; here is the board as it is now."
-    else:
-        try:
-            social_content.save(social_content.move(card, to_of(card), event, note=note))
-        except (social_content.ContentError, OSError) as exc:
-            error = str(exc)
+    with _board_lock:
+        card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
+        if card is None:
+            raise HTTPException(status_code=404, detail="No such content")
+        to, error = to_of(card), ""
+        if card.revision != seen:
+            error = f"{name} changed since this page was opened; here is the board as it is now."
+        elif to == social_content.DROPPED and _in_metricool(card):
+            error = f"{name} is approved for Metricool; delete it there first."
+        else:
+            try:
+                social_content.save(social_content.move(card, to, event, note=note))
+            except (social_content.ContentError, OSError) as exc:
+                error = str(exc)
     context = {"project": project, **_board_context(project, error)}
     return templates.TemplateResponse(request, "_board.html", context)
 
