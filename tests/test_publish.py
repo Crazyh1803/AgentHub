@@ -243,3 +243,17 @@ def test_a_snapshot_refuses_a_missing_file(tmp_path):
     (tmp_path / "post.yaml").write_text("media: [gone.mp4]\nnetworks: {}\n", encoding="utf-8")
     with pytest.raises(OSError, match="gone.mp4"):
         social_post.snapshot(social_post.load(tmp_path), tmp_path / "copy")
+
+
+def test_no_temporary_folder_fails_the_run_not_the_project(client, social, settings, monkeypatch):
+    project_id, folder = social
+    def no_temp(*args, **kwargs):
+        raise OSError("no space for a temporary folder")
+    monkeypatch.setattr(main.tempfile, "TemporaryDirectory", no_temp)
+    answer = _schedule(client, project_id, folder)
+    run_id = int(answer.headers["HX-Redirect"].rsplit("/", 1)[1])
+    with closing(connect(settings.db_path)) as conn:
+        run = main.get_run(conn, run_id)
+        assert run["finished_at"] and "no space for a temporary folder" in run["stderr"]
+        assert not main._busy(conn, project_id)
+    assert FakeClaude.seen == []

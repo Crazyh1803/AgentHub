@@ -210,8 +210,7 @@ def test_the_schedule_run_refuses_files_changed_after_the_click(client, social, 
     row = publish_record.row(main.social_post.load(card.folder))
     answer = client.post(f"/projects/{project_id}/posts/{card.name}/schedule", data={"digest": row["digest"]})
     run = _run(settings, int(answer.headers["HX-Redirect"].rsplit("/", 1)[1]))
-    assert run["exit_code"] == 1 and "changed since you approved them" in run["stderr"]
-    assert "nothing was sent" in run["stderr"]
+    assert run["exit_code"] == 1 and "nothing was sent" in run["stderr"]
     assert FakeClaude.seen == [] and not publish_record.scheduled(card.folder)
 
 
@@ -256,3 +255,23 @@ def test_an_unreadable_file_at_the_schedule_check_fails_the_run_not_the_project(
     assert run["exit_code"] == 1 and "locked; nothing was sent" in run["stderr"]
     with closing(connect(settings.db_path)) as conn:
         assert not main._busy(conn, project_id)
+
+
+def test_the_board_approval_is_checked_on_the_same_copy(client, social, settings, monkeypatch):
+    """Both approvals are checked against the job's copy, not the live folder."""
+    project_id, folder, _ = social
+    monkeypatch.setattr(main, "drive", lambda: FakeDrive())
+    FakeClaude.answer = OK
+    _create(client, project_id, _card(folder, "dan_video"))
+    card = _card(folder, "dan_video")
+    post = card.folder / "post.yaml"
+    post.write_text(post.read_text(encoding="utf-8").replace("timezone:", "time: 2099-12-03T18:00:00+00:00\ntimezone:"),
+                    encoding="utf-8")
+    _approve(client, project_id, folder, "dan_video")
+    seen = []
+    real = social_create.content_hashes
+    monkeypatch.setattr(social_create, "content_hashes", lambda where: seen.append(Path(where)) or real(where))
+    row = publish_record.row(main.social_post.load(card.folder))
+    client.post(f"/projects/{project_id}/posts/{card.name}/schedule", data={"digest": row["digest"]})
+    assert seen and not str(seen[-1]).startswith(str(folder))           # the job's check read the copy
+    assert publish_record.scheduled(card.folder)

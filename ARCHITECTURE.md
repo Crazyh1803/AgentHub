@@ -2583,9 +2583,11 @@ commits, run page):
    against the click's approval (and, for a board post, the Content board's
    approval). The media and cover are shared on Google Drive from that copy,
    and the Metricool posts (captions included) are built from it, so an
-   edit to the project folder after the click is never sent. A missing,
-   unreadable or changed file stops the run before Drive; a Drive failure
-   stops it before Metricool is touched.
+   edit to the project folder after the click is never sent. Both
+   approvals are checked against that one copy. A missing, unreadable or
+   changed file stops the run before Drive, as does a temporary folder that
+   can't be made; a Drive failure stops it before Metricool is touched.
+   Every stop finishes the run, so the project is never left busy.
 2. The brief gives the exact `getScheduledPosts` call for that day and one
    exact `createScheduledPost` call per post (`info` as a JSON string).
    Only networks not yet in `metricool.json` are sent, so after a partial
