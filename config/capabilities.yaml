@@ -84,27 +84,17 @@ sculta:                         # 2026-12-10: exact-size parts from a script (ap
   can_drive: [hub, claude_code, codex, gemini]   # safe for agents: the engine can't run other code
   good_for: [exact_size_model, render_glb, render_stl, render_png, set_parameters]
 
-hullyeah:                       # 2026-12-16, trial only (MT2, .ai/plans/mesh-tools.md): no Tool class yet
+hullyeah:                       # 2026-12-17 (MT6): game meshes and collision hulls (app/tools/hullyeah.py)
   route: cli
   command: hullyeah             # GitHub release v0.4.0 windows-x86_64.zip, sha256 checked; MIT or Apache-2.0
   executable: C:/AI/hub-tools/hullyeah/0.4.0/hullyeah.exe   # empty: `hullyeah` on PATH
   check: hullyeah --version
   auth: none
   cost: free
-  run_timeout_minutes: 2        # per mesh: a run takes milliseconds (CPU, no GPU)
-  can_drive: [hub]              # widened in MT6 if Dan keeps it
+  run_timeout_minutes: 10       # per mesh: about 10 s for 200k triangles (CPU, no GPU)
+  max_input_tris: 200000        # bigger meshes go to mesh_finish (Blender): see the trial
+  can_drive: [hub, claude_code, codex, gemini]
   good_for: [mesh_cleanup, decimate, uv_unwrap, lods, collision_hulls]
-
-bonedry:                        # 2026-12-16, trial only (MT2, .ai/plans/mesh-tools.md): no Tool class yet
-  route: cli
-  command: bonedry              # GitHub release v0.2.0 windows-x86_64.zip, sha256 checked; no licence
-  executable: C:/AI/hub-tools/bonedry/0.2.0/bonedry.exe     # empty: `bonedry` on PATH
-  check: bonedry --version
-  auth: none
-  cost: free
-  run_timeout_minutes: 2        # per script: a run takes milliseconds (CPU, no GPU)
-  can_drive: [hub]              # widened in MT6 if Dan keeps it
-  good_for: [rigging, animation_clips]
 
 creality_print:                 # v0.3: the slicer the hub runs itself (app/tools/creality_print.py)
   route: cli

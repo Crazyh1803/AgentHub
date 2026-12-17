@@ -169,7 +169,27 @@ programs and never imports them.
       Results and verdict go into `BUILD_PLAN.md` beside the Sculta trial.
       **Stop here: Dan decides** which tools get integrated (MT6) and which
       are removed (delete the capability entry and the tools folder).
-- [ ] MT6. **Integrate the winners** (only those Dan picks), like SC2-SC4:
+- [x] MT6. **Integrate the winners.** Done 2026-12-17. Dan picked Sculta
+      and Hullyeah ("both modes"); BoneDry removed (capability entry and
+      `C:/AI/hub-tools/bonedry`). Sculta was already integrated (SC1-SC5) and
+      is on 0.4.7. Hullyeah, as built (`app/tools/hullyeah.py`): the hub runs
+      a fixed recipe, no agent writes its scripts, so no `guide()`.
+      - `mode=full` (raw mesh -> game model, about 10 s for 200k tris):
+        weld, repair, prune, fix normals, voxel remesh, decimate, UV pack,
+        bake, LODs 1/2 and 1/4, convex hulls (UCX_), one GLB + preview.
+        No keep_largest: it would drop a model's separate parts.
+      - `mode=collision`: hulls only, in `<name>_collision.glb` beside a
+        finished model. Hullyeah can't read a texture embedded in another
+        program's GLB (UVs kept, image dropped), so this mode makes no LODs.
+      - Size cap `max_input_tris: 200000` in capabilities.yaml, read with
+        `hullyeah inspect` before anything runs; bigger meshes are refused
+        and mesh_finish named. model3d's raw meshes (about 2.4M) are over it,
+        so the planner recipe adds `hullyeah mode=collision` after
+        mesh_finish for 3D games.
+      - Offered in `types/game.yaml`; `can_drive` widened; tests in
+        `tests/test_hullyeah.py` (fakes, plus two real-binary tests that skip
+        without it).
+      Original step:
       `app/tools/hullyeah.py` / `app/tools/bonedry.py` (Tool subclass, one
       `name=value` per parameter, output folders by project type:
       `assets/models/`, `assets/previews/`, collision hulls beside the

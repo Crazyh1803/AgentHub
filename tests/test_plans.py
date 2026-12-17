@@ -125,10 +125,11 @@ def test_the_hub_marks_steps_of_its_picture_tools(hub, monkeypatch, settings):
 
 
 def test_every_picture_and_model_tool_is_looked_at():
-    from app.tools import blender, blender_make, blender_script, comfyui, mesh_finish, model3d, openscad, sculta, sprites
+    from app.tools import (blender, blender_make, blender_script, comfyui, hullyeah, mesh_finish, model3d, openscad,
+                           sculta, sprites)
     from app.tools.base import Tool
     looked = [comfyui.ComfyUI, model3d.Model3D, blender.Blender, blender_make.BlenderMake, blender_script.BlenderScript,
-              sprites.Sprites, sculta.Sculta, openscad.OpenSCAD, mesh_finish.MeshFinish]
+              sprites.Sprites, sculta.Sculta, openscad.OpenSCAD, mesh_finish.MeshFinish, hullyeah.Hullyeah]
     assert all(tool.looked_at for tool in looked) and not Tool.looked_at
 
 
