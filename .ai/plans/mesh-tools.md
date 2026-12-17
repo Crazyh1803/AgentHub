@@ -199,7 +199,7 @@ programs and never imports them.
       (fakes, plus one real-binary test that skips without it).
 - [x] MT7. `ARCHITECTURE.md`, `BUILD_PLAN.md` and the `CLAUDE.md` scope line
       updated, `ak-test`, `ak-review`.
-      Done 2026-12-17: docs updated; `ak-test` 2017+ passed on the final
+      Done 2026-12-17: docs updated; `ak-test` 2023 passed on the final
       state; `ak-review` (Codex, 2 rounds, `.ai/reviews/mt7-round*.md`):
       round 1 1 HIGH 6 MED, round 2 1 HIGH 2 MED, all fixed and tested, not
       re-reviewed (2-round rule). Skipped LOW (both rounds): the trial's own
