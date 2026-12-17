@@ -1967,3 +1967,14 @@ form.git-new {
 }
 .copy-button:hover { opacity: 1; }
 .copy-button[hidden] { display: none; }
+
+/* Content board (social projects, social pipeline SP1): stage columns that scroll sideways when narrow. */
+.board { display: grid; grid-template-columns: repeat(6, minmax(11rem, 1fr)); gap: 0.75rem; overflow-x: auto; }
+.board-column h3 { margin: 0 0 0.5rem; font-size: 0.95rem; }
+.board-card { background: var(--bg); border-radius: var(--radius); padding: 0.6rem; margin-bottom: 0.5rem; }
+.board-card h4 { margin: 0 0 0.25rem; font-size: 0.9rem; overflow-wrap: anywhere; }
+.board-card p { margin: 0.2rem 0; font-size: 0.85rem; }
+.board-card .actions { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.4rem; }
+.board-card .actions input[type="text"] { flex: 1 1 8rem; min-width: 0; }
+.board-dropped { margin-top: 0.75rem; }
+.board-dropped .board-card { max-width: 24rem; }

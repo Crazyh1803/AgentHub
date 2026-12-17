@@ -31,7 +31,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
+from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_content, social_post, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
@@ -793,6 +793,7 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             context |= _sketchbook_context(conn, project)
         elif project["type"] == SOCIAL_TYPE:
             context["posts"] = [publish_record.row(p) for p in social_post.find(Path(project["path"]))]
+            context |= _board_context(project)
     if from_idea:
         context["plan_description"] = ideas.plan_text(_project_goal(project))
     return _page(request, "project.html", context)
@@ -1004,6 +1005,53 @@ def _sketch_or_404(project, image: str) -> dict:
 
 SOCIAL_TYPE = "social"
 SCHEDULE_STOPPED = "# Schedule run\n\nStopped before Metricool: the media could not be shared.\n"
+
+
+# --- Content board (social projects, social pipeline SP1, Dan 2026-12-17) -------
+
+
+def _board_context(project, error: str = "") -> dict:
+    """The content board: cards (posts/*/content.yaml) by stage."""
+    cards = social_content.find(Path(project["path"]))
+    return {"board": social_content.columns(cards), "board_count": len(cards), "board_error": error,
+            "stages": social_content.STAGES, "labels": social_content.LABELS,
+            "format_labels": social_content.FORMAT_LABELS, "restore_to": social_content.restore_to}
+
+
+def _board_move(request: Request, project_id: int, name: str, seen: str, to_of, event: str,
+                note: str = "") -> HTMLResponse:
+    """Move one card (to_of(card) gives the stage) if it is still where Dan saw it; answer with the board."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    if project["type"] != SOCIAL_TYPE:
+        raise HTTPException(status_code=404, detail="Not a social project")
+    card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
+    if card is None:
+        raise HTTPException(status_code=404, detail="No such content")
+    error = ""
+    if card.stage != seen:
+        error = f"{name} moved since this page was opened; here is the board as it is now."
+    else:
+        try:
+            social_content.save(social_content.move(card, to_of(card), event, note=note))
+        except (social_content.ContentError, OSError) as exc:
+            error = str(exc)
+    context = {"project": project, **_board_context(project, error)}
+    return templates.TemplateResponse(request, "_board.html", context)
+
+
+@app.post("/projects/{project_id}/content/{name}/drop", response_class=HTMLResponse)
+def drop_content(request: Request, project_id: int, name: str, seen: str = Form(""),
+                 note: str = Form("")) -> HTMLResponse:
+    """Drop a card (not once it is in Metricool). The note is kept in its history."""
+    return _board_move(request, project_id, name, seen, lambda c: social_content.DROPPED, "dropped", note)
+
+
+@app.post("/projects/{project_id}/content/{name}/restore", response_class=HTMLResponse)
+def restore_content(request: Request, project_id: int, name: str, seen: str = Form("")) -> HTMLResponse:
+    """Put a dropped card back in the stage it was dropped from."""
+    return _board_move(request, project_id, name, seen,
+                       lambda c: social_content.restore_to(c) or social_content.DROPPED, "restored")
 
 
 @app.post("/projects/{project_id}/posts/{name}/schedule", response_class=HTMLResponse)

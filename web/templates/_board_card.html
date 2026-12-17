@@ -1,0 +1,26 @@
+{# One card on the content board. Drop and Restore post back the stage Dan saw, so a stale page can't move it twice. #}
+<article class="board-card">
+  <h4>{{ card.name }}</h4>
+  <p class="muted">{{ format_labels.get(card.format, card.format or "no format") }}{% if card.slot %} · {{ card.slot }}{% endif %}</p>
+  {% if card.trend %}<p class="muted">Trend: <code>{{ card.trend }}</code></p>{% endif %}
+  {% if card.last %}
+  <p class="muted">{{ card.last.event }} {{ card.last.at }}{% if card.last.note %}: “{{ card.last.note }}”{% endif %}</p>
+  {% endif %}
+  {% if card.problems %}
+  <ul class="error" role="alert">{% for p in card.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if card.can("dropped") %}
+  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name }}/drop"
+        hx-target="#board" hx-swap="outerHTML">
+    <input type="hidden" name="seen" value="{{ card.stage }}">
+    <input type="text" name="note" placeholder="Why drop it? (optional)" aria-label="Why drop {{ card.name }}">
+    <button type="submit" hx-disabled-elt="this">Drop</button>
+  </form>
+  {% elif card.stage == "dropped" and not card.problems and restore_to(card) %}
+  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name }}/restore"
+        hx-target="#board" hx-swap="outerHTML">
+    <input type="hidden" name="seen" value="{{ card.stage }}">
+    <button type="submit" hx-disabled-elt="this">Restore to {{ labels[restore_to(card)] }}</button>
+  </form>
+  {% endif %}
+</article>

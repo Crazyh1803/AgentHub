@@ -1,0 +1,23 @@
+{# Content board (social projects, social pipeline SP1): one column per stage, a card per post folder with a content.yaml. #}
+<section id="board" class="panel">
+  <h2>Content <span class="muted">{{ board_count }}</span></h2>
+  {% if board_error %}<p class="error" role="alert">{{ board_error }}</p>{% endif %}
+  {% if not board_count %}
+  <p class="muted">No content yet. A piece of content is a folder <code>posts/&lt;date&gt;-&lt;slug&gt;/</code> with a <code>content.yaml</code>; the weekly script run will make them.</p>
+  {% else %}
+  <div class="board">
+    {% for stage in stages %}
+    <div class="board-column">
+      <h3>{{ labels[stage] }} <span class="muted">{{ board[stage]|length }}</span></h3>
+      {% for card in board[stage] %}{% include "_board_card.html" %}{% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  {% if board.dropped %}
+  <details class="board-dropped">
+    <summary class="muted">Dropped ({{ board.dropped|length }})</summary>
+    {% for card in board.dropped %}{% include "_board_card.html" %}{% endfor %}
+  </details>
+  {% endif %}
+  {% endif %}
+</section>

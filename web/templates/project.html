@@ -40,6 +40,7 @@
 </section>
 {% endif %}
 {% if pipeline_steps %}{% include "_pipeline.html" %}{% endif %}
+{% if board is defined %}{% include "_board.html" %}{% endif %}
 {% if posts is defined %}{% include "_publish.html" %}{% endif %}
 {% if has_printer %}{% include "_printer.html" %}{% endif %}
 

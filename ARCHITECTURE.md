@@ -99,6 +99,7 @@ agent-hub/
     social_post.py   # (added, S3 M2) post packages: post.yaml, checks, hashes, Metricool post data
     publish_record.py # (added, S3 M3) a post's approvals and Metricool ids: metricool.json, publish-record.md
     social_schedule.py # (added, S3 M4) the schedule run: Drive links, brief, Metricool result lines
+    social_content.py # (added, SP1) content stages: content.yaml, allowed moves, board columns
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     access.py        # (added, 2026-12-03) per-project extra folders and commands for agent runs
@@ -2588,6 +2589,31 @@ commits, run page):
    already queued: not created again) or `ERROR:` lines, each with a JSON
    object. The hub adds made and found posts to `metricool.json` and every
    line to `publish-record.md`. Nothing is retried.
+
+## Content board *(added, social pipeline SP1, Dan 2026-12-17)*
+
+`app/social_content.py`, pure (no network). The social pipeline
+(`.ai/plans/social-pipeline.md`) tracks each piece of content in its post
+folder with a hub-owned `content.yaml`: `stage` (`script`, `script_ok`,
+`created`, `content_ok`, `scheduled`, `published`, or `dropped`), `format`
+(`dan_video`, `carousel`), optional `trend` and `slot`, and `history`, one
+entry per event (`at`, `event`, `from`, `to`, optional `note` and `run`).
+`post.yaml` stays the Metricool format; the two live side by side.
+
+- `find()` and `load()` as in `social_post`: an unreadable file is a card
+  with a problem, never an exception; such a card can't move.
+- `move()` is the only way a stage changes. `MOVES` lists what each stage
+  may go to; scheduled and published content can't be dropped (it is in
+  Metricool). A dropped card can only go back to the stage it was dropped
+  from (`restore_to()`). `save()` writes through a temporary file.
+- `columns()` groups cards by stage, in pipeline order, then dropped.
+
+Social projects show a **Content** panel (`_board.html`, `_board_card.html`)
+above Publish: one column per stage, dropped cards folded away. SP1's
+actions are **Drop** (with an optional note, kept in the history) and
+**Restore** (`POST /projects/{id}/content/{name}/drop|restore`, htmx, answer
+with the redrawn board). Each form posts the stage Dan saw; if the card has
+moved since, nothing changes and the board says so.
 
 ## Git panel *(added, GH1, Dan 2026-12-04)*
 
