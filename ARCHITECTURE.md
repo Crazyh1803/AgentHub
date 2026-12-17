@@ -101,6 +101,7 @@ agent-hub/
     social_schedule.py # (added, S3 M4) the schedule run: Drive links, brief, Metricool result lines
     social_content.py # (added, SP1) content stages: content.yaml, allowed moves, board columns
     social_trends.py # (added, SP2) the trend brief run: read-only brief, markers, notes/trends/
+    social_scripts.py # (added, SP3) the script run: no-tools brief, checked YAML, script.yaml/slides.yaml
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     access.py        # (added, 2026-12-03) per-project extra folders and commands for agent runs
@@ -2597,7 +2598,7 @@ commits, run page):
 (`.ai/plans/social-pipeline.md`) tracks each piece of content in its post
 folder with a hub-owned `content.yaml`: `stage` (`script`, `script_ok`,
 `created`, `content_ok`, `scheduled`, `published`, or `dropped`), `format`
-(`dan_video`, `carousel`), optional `trend` and `slot`, and `history`, one
+(`dan_video`, `carousel`), optional `title` (SP3), `trend` and `slot`, and `history`, one
 entry per event (`at`, `event`, `from`, `to`, optional `note` and `run`).
 `post.yaml` stays the Metricool format; the two live side by side.
 
@@ -2655,7 +2656,7 @@ instructions.
   writes it to `notes/trends/<yyyy>-W<ww>.md` (ISO week); a second brief
   that week gets `-2`, `-3`..., never over an earlier one. The job holds the
   project in `_claimed` from its start until the brief is saved and
-  committed (just that file: `runs.commit_file`, `hub: trend brief <week>
+  committed (just that file: `runs.commit_paths`, `hub: trend brief <week>
   (run <id>)`), so no run, Git action or removal starts in the gap after
   the run is marked finished. A failed run or an answer with no markers
   writes nothing; the run page says why (a `hub:` note), as it does when
@@ -2667,6 +2668,37 @@ instructions.
 - A trend or schedule run that hit a usage limit offers no **Retry with**
   another agent (`_hub_only()`): that would rerun it as an ordinary task
   without its tool limits. The run page says to start it again from the board.
+
+## Scripts *(added, social pipeline SP3, Dan 2026-12-17)*
+
+`app/social_scripts.py`, settings in `config/social.yaml` (agent, model,
+`count` per run, `formats` to mix). The agent gets **no tools**
+(`--tools ""` hides built-ins and MCP alike): it only writes text.
+
+- **Write scripts** (`POST /projects/{id}/scripts`, shown once there is a
+  trend brief) briefs the agent with the newest brief, the last 20 card
+  titles (not to repeat) and the last 10 reasons Dan gave when dropping a
+  card. It answers with a YAML list between `SCRIPTS-START` and
+  `SCRIPTS-END`. `parse()`/`check()` keep each good item and name each bad
+  one on the run page (a `hub:` note).
+- The hub writes each item to `posts/<date>-<slug>/` (`-2`... if taken):
+  `content.yaml` (stage `script`, `title`, `trend` = brief path · trend name,
+  history `made` with the run id), `caption.txt`, and `script.yaml` (the
+  format Digital Dan's `dan_voice`/`dan_video` read: `name` = the folder
+  name, `1080x1920`, `tail`, `lines` with id, text, pause, label, deadpan,
+  brow; limits as in `dan_script.py`) or `slides.yaml` (`title`, 2-10
+  `slides` of text and a picture prompt). Then it commits just those folders
+  (`runs.commit_paths`).
+- A script card shows its lines or slides and caption, with **Approve**
+  (`.../content/{name}/approve`: to `script_ok`), **Ask for changes**
+  (`.../changes`, a note) and Drop. Ask for changes is a run of its own
+  (`change_brief()`: the card's files and the note; one item back);
+  `rewrite()` replaces the files only if the card's revision is still the
+  one Dan saw and it is still a script, else the run page says it was left
+  alone. History: `rewritten` with the note and run id.
+- Each job holds the project (`_holding`, `_claimed`) from its start until
+  its files are written and committed, as the trend run does. Both runs
+  are hub-only: a usage-limited one offers no Retry with another agent.
 
 ## Git panel *(added, GH1, Dan 2026-12-04)*
 

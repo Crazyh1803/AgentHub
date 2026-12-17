@@ -1,13 +1,35 @@
 {# One card on the content board. Drop and Restore post back the revision Dan saw, so a stale page can't move it twice. #}
 <article class="board-card">
-  <h4>{{ card.name }}</h4>
-  <p class="muted">{{ format_labels.get(card.format, card.format or "no format") }}{% if card.slot %} · {{ card.slot }}{% endif %}</p>
+  <h4>{{ card.title or card.name }}</h4>
+  <p class="muted">{% if card.title %}<code>{{ card.name }}</code> · {% endif %}{{ format_labels.get(card.format, card.format or "no format") }}{% if card.slot %} · {{ card.slot }}{% endif %}</p>
   {% if card.trend %}<p class="muted">Trend: <code>{{ card.trend }}</code></p>{% endif %}
   {% if card.last %}
   <p class="muted">{{ card.last.event }} {{ card.last.at }}{% if card.last.note %}: “{{ card.last.note }}”{% endif %}</p>
   {% endif %}
+  {% set said = script_lines(card.folder, card.format) %}
+  {% if said %}
+  <details class="board-script"{% if card.stage == "script" %} open{% endif %}>
+    <summary class="muted">{% if card.format == "carousel" %}Slides ({{ said|length }}){% else %}Script ({{ said|length }} lines){% endif %}</summary>
+    <ol>{% for line in said %}<li>{{ line }}</li>{% endfor %}</ol>
+    {% set cap = script_caption(card.folder) %}
+    {% if cap %}<p class="muted">Caption:</p><pre class="post-caption">{{ cap }}</pre>{% endif %}
+  </details>
+  {% endif %}
   {% if card.problems %}
   <ul class="error" role="alert">{% for p in card.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if card.stage == "script" and not card.problems %}
+  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/approve"
+        hx-target="#board" hx-swap="outerHTML">
+    <input type="hidden" name="seen" value="{{ card.revision }}">
+    <button type="submit" hx-disabled-elt="this">Approve</button>
+  </form>
+  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/changes"
+        hx-target="#board" hx-swap="outerHTML">
+    <input type="hidden" name="seen" value="{{ card.revision }}">
+    <textarea name="note" rows="2" required placeholder="What to change" aria-label="What to change in {{ card.title or card.name }}"></textarea>
+    <button type="submit" hx-disabled-elt="this">Ask for changes</button>
+  </form>
   {% endif %}
   {% if can_drop(card) %}
   <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/drop"

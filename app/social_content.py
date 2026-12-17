@@ -5,6 +5,7 @@ A piece of content is a post folder `posts/<date>-<slug>/` with a hub-owned
 
     stage: script            # one of STAGES, or dropped
     format: dan_video        # one of FORMATS
+    title: Faceless app demos         # optional (SP3: the script run sets it)
     trend: notes/trends/2026-W51.md   # optional: the brief and trend it came from
     slot: 2026-12-22T18:00:00+01:00   # optional: the planned posting time
     history:                 # one entry per event, newest last
@@ -53,6 +54,7 @@ class Card:
     folder: Path
     stage: str = "script"
     format: str = ""
+    title: str = ""
     trend: str = ""
     slot: str = ""
     history: list[dict] = field(default_factory=list)
@@ -122,7 +124,7 @@ def load(folder: Path) -> Card:
         return Card(folder, problems=[f"{FILE} must be a mapping (name: value lines)"], digest=digest)
     history = data["history"] if data.get("history") is not None else []    # only a missing one is empty
     card = Card(folder, stage=str(data.get("stage") or ""), format=str(data.get("format") or ""),
-                trend=str(data.get("trend") or ""), slot=str(data.get("slot") or ""),
+                title=str(data.get("title") or ""), trend=str(data.get("trend") or ""), slot=str(data.get("slot") or ""),
                 history=history if isinstance(history, list) else [], digest=digest)
     # A broken history blocks moves (a save would rewrite it), never silently dropped.
     if not isinstance(history, list) or not all(isinstance(h, dict) for h in history):
@@ -138,6 +140,8 @@ def save(card: Card) -> None:
     """Write content.yaml through a new temporary file in the same folder, so a
     reader never sees half a file and an existing file or link is never followed."""
     data = {"stage": card.stage, "format": card.format}
+    if card.title:
+        data["title"] = card.title
     if card.trend:
         data["trend"] = card.trend
     if card.slot:

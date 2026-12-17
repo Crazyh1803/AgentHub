@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import contextlib
 from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,7 +32,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_content, social_post, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
+from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_content, social_post, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
@@ -79,7 +80,7 @@ from app.runs import (
     recent_runs,
     RUN_QUERY,
     RunError,
-    commit_file,
+    commit_paths,
     retried_as,
     start_run,
     thread_for,
@@ -1032,7 +1033,8 @@ def _board_context(project, error: str = "") -> dict:
             **_trends_context(project),
             "stages": social_content.STAGES, "labels": social_content.LABELS,
             "format_labels": social_content.FORMAT_LABELS, "restore_to": social_content.restore_to,
-            "can_drop": lambda card: card.can(social_content.DROPPED) and not _in_metricool(card, busy)}
+            "can_drop": lambda card: card.can(social_content.DROPPED) and not _in_metricool(card, busy),
+            "script_lines": social_scripts.summary, "script_caption": social_scripts.caption}
 
 
 def _dropped(folder: Path) -> bool:
@@ -1118,9 +1120,7 @@ def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, co
     The project stays claimed from the start until the brief is committed, so no
     other run, Git action or removal can start in between (the run itself is
     marked finished before the brief is saved)."""
-    with _admission:
-        _claimed.add(project_id)        # the run is in progress, so nothing else holds it
-    try:
+    with _holding(project_id):
         adapter = copy.copy(adapters[config.agent])
         adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
         adapter.model = config.trends_model
@@ -1134,14 +1134,166 @@ def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, co
             if found and folder.is_dir():
                 try:
                     path = social_trends.save(folder, found, today)
-                    commit_file(folder, path, f"hub: trend brief {path.stem} (run {run_id})")
+                    commit_paths(folder, [path], f"hub: trend brief {path.stem} (run {run_id})")
                 except (OSError, RunError) as exc:
                     add_note(conn, run_id, f"hub: the trend brief was not saved or committed: {exc}")
             elif run["exit_code"] == 0:
                 add_note(conn, run_id, "hub: no brief between TRENDS-START and TRENDS-END, so nothing was saved")
+    _rescan(project_id, folder)
+
+
+# --- Scripts (social pipeline SP3, Dan 2026-12-17) ----------------------------------
+
+
+@contextlib.contextmanager
+def _holding(project_id: int):
+    """Hold the project (_claimed) for a social run's job: from its start until
+    the hub has written and committed what the run made, since the run itself
+    is marked finished before that."""
+    with _admission:
+        _claimed.add(project_id)        # the run is in progress, so nothing else holds it
+    try:
+        yield
     finally:
         with _admission:
             _claimed.discard(project_id)
+
+
+def _social_project(conn, project_id: int):
+    project = _project_or_404(conn, project_id)
+    if project["type"] != SOCIAL_TYPE:
+        raise HTTPException(status_code=404, detail="Not a social project")
+    return project
+
+
+def _start_social_run(request: Request, background: BackgroundTasks, project, agent: str, model: str,
+                      title: str, description: str, check, job, *args) -> Response:
+    """Start a hub-only social run: refuse (board redrawn with the reason) if the
+    agent is out, the project is busy or check() names a problem, all under
+    admission; else create the task and run and go to the run page."""
+    project_id = project["id"]
+    error = "" if agent in adapters and health.get(agent, False) else f"{agent} isn't available right now."
+    with _admission, closing(connect(settings.db_path)) as conn:
+        if not error and _busy(conn, project_id):
+            error = BUSY_ERROR
+        error = error or check()
+        if error:
+            context = {"project": project, **_board_context(project, error)}
+            return templates.TemplateResponse(request, "_board.html", context)
+        _still_there(conn, project)
+        task_id = create_task(conn, project_id, title, description, "docs", agent)
+        run_id = start_run(conn, task_id, agent, model)
+    background.add_task(job, run_id, project_id, Path(project["path"]), *args)
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
+
+
+def _script_adapter(config):
+    adapter = copy.copy(adapters[config.agent])
+    adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
+    adapter.model = config.model
+    adapter.run_args = config.run_args()
+    return adapter
+
+
+@app.post("/projects/{project_id}/scripts", response_class=HTMLResponse)
+def start_scripts(request: Request, background: BackgroundTasks, project_id: int) -> Response:
+    """Write scripts: new script cards from the newest trend brief (SP3)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _social_project(conn, project_id)
+    config = social_scripts.load_config()
+    folder = Path(project["path"])
+    found = social_trends.briefs(folder)
+
+    def check() -> str:
+        return "" if found else "Make a trend brief first: the scripts are written from it."
+    title = f"Scripts from {found[0].stem}" if found else "Scripts"
+    return _start_social_run(request, background, project, config.agent, config.model, title,
+                             f"Write {config.count} new scripts from the newest trend brief.", check,
+                             _scripts_run, project["name"], found[0] if found else None, config)
+
+
+def _scripts_run(run_id: int, project_id: int, folder: Path, name: str, brief_path: Path, config) -> None:
+    """The background job: the no-tools run, then one script card per good item."""
+    with _holding(project_id):
+        cards = social_content.find(folder)
+        brief_rel = brief_path.relative_to(folder).as_posix()
+        text = social_scripts.brief(name, social_trends.niche(folder), brief_rel,
+                                    brief_path.read_text(encoding="utf-8", errors="replace"),
+                                    config.count, config.formats,
+                                    [c.title or c.name for c in cards][:20], social_scripts.dropped_notes(cards))
+        execute_run(settings.db_path, run_id, _script_adapter(config), text, folder,
+                    f"scripts: {config.agent} with no tools")
+        with closing(connect(settings.db_path)) as conn:
+            run = get_run(conn, run_id)
+            if run["exit_code"] != 0 or not folder.is_dir():
+                return
+            drafts, problems = social_scripts.parse(run["stdout"] or "")
+            made = []
+            try:
+                for draft in drafts:
+                    made.append(social_scripts.write_new(folder, draft, datetime.now().date(), brief_rel, run_id))
+                if made:
+                    commit_paths(folder, made, f"hub: {len(made)} new scripts (run {run_id})")
+            except (OSError, RunError, ValueError) as exc:
+                problems.append(f"not all scripts were written or committed: {exc}")
+            for problem in problems:
+                add_note(conn, run_id, f"hub: {problem}")
+    _rescan(project_id, folder)
+
+
+@app.post("/projects/{project_id}/content/{name}/approve", response_class=HTMLResponse)
+def approve_script(request: Request, project_id: int, name: str, seen: str = Form("")) -> HTMLResponse:
+    """Approve a script: it moves on to Script approved (SP5 makes it)."""
+    return _board_move(request, project_id, name, seen,
+                       lambda c: "script_ok" if c.stage == "script" else "(not a script)", "approved")
+
+
+@app.post("/projects/{project_id}/content/{name}/changes", response_class=HTMLResponse)
+def ask_for_changes(request: Request, background: BackgroundTasks, project_id: int, name: str,
+                    seen: str = Form(""), note: str = Form("")) -> Response:
+    """Ask for changes: the script is written again with Dan's note (SP3)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _social_project(conn, project_id)
+    config = social_scripts.load_config()
+    note = note.strip()[:2000]
+
+    def check() -> str:
+        card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
+        if card is None:
+            return f"{name} is gone."
+        if card.revision != seen:
+            return f"{name} changed since this page was opened; here is the board as it is now."
+        if not card.can("script") or card.stage != "script":
+            return f"{name} is not a script waiting for your OK."
+        return "" if note else "Say what to change."
+    return _start_social_run(request, background, project, config.agent, config.model,
+                             f"Rewrite script {name}", f"Write script {name} again: {note}", check,
+                             _rewrite_run, name, seen, note, config)
+
+
+def _rewrite_run(run_id: int, project_id: int, folder: Path, name: str, seen: str, note: str, config) -> None:
+    """The background job: the no-tools run, then the card's files replaced, if
+    the card is still as it was when Dan asked."""
+    with _holding(project_id):
+        card = social_content.load(folder / "posts" / name)
+        execute_run(settings.db_path, run_id, _script_adapter(config),
+                    social_scripts.change_brief(card, note), folder, f"rewrite: {config.agent} with no tools")
+        with closing(connect(settings.db_path)) as conn:
+            run = get_run(conn, run_id)
+            if run["exit_code"] != 0 or not folder.is_dir():
+                return
+            drafts, problems = social_scripts.parse(run["stdout"] or "")
+            card = social_content.load(folder / "posts" / name)
+            if card.revision != seen or card.stage != "script":
+                problems = [f"{name} changed while this ran, so it was left as it is"]
+            elif drafts:
+                try:
+                    social_scripts.rewrite(card, drafts[0], note, run_id)
+                    commit_paths(folder, [card.folder], f"hub: rewrote script {name} (run {run_id})")
+                except (OSError, RunError, ValueError, social_content.ContentError) as exc:
+                    problems.append(f"the script was not rewritten or committed: {exc}")
+            for problem in problems:
+                add_note(conn, run_id, f"hub: {problem}")
     _rescan(project_id, folder)
 
 
@@ -3940,11 +4092,15 @@ def _limited(run) -> bool:
             and limits.hit_limit(run["exit_code"], run["stdout"], run["stderr"]))
 
 
+HUB_ONLY_TITLES = ("Trend brief ", "Scripts from ", "Rewrite script ")
+
+
 def _hub_only(run) -> bool:
-    """A run only the hub can redo with its tool limits (trend brief, schedule
-    run): never offered to another agent as an ordinary task."""
+    """A run only the hub can redo with its tool limits and its own follow-up
+    (trend brief, scripts, schedule run): never offered to another agent as an
+    ordinary task."""
     title = run["title"] or ""
-    return title.startswith("Trend brief ") or (title.startswith("Schedule ") and title.endswith(" in Metricool"))
+    return title.startswith(HUB_ONLY_TITLES) or (title.startswith("Schedule ") and title.endswith(" in Metricool"))
 
 
 def _retry_agents(spent: str) -> list[str]:

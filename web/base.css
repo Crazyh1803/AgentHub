@@ -1981,3 +1981,6 @@ form.git-new {
 .board-trends { margin-bottom: 1rem; }
 .board-trends p { margin: 0.2rem 0; }
 .board-brief { white-space: pre-wrap; font-family: inherit; max-height: 28rem; overflow-y: auto; }
+.board-script ol { margin: 0.25rem 0; padding-left: 1.2rem; font-size: 0.85rem; }
+.board-card textarea { width: 100%; }
+.board-trends .actions { display: inline-block; margin-right: 0.5rem; }

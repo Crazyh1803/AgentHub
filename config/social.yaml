@@ -1,0 +1,6 @@
+# The script run (social pipeline SP3, app/social_scripts.py). The agent
+# gets no tools: it only writes text from the newest trend brief.
+agent: claude_code
+model: sonnet
+count: 3                         # new scripts per run (1-10)
+formats: [dan_video, carousel]   # mixed across the run

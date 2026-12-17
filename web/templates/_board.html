@@ -13,6 +13,12 @@
           hx-confirm="Start a trend brief? An agent reads your Metricool results and searches the web (read only, uses tokens).">
       <button type="submit" hx-disabled-elt="this">Trend brief</button>
     </form>
+    {% if trend_brief %}
+    <form class="actions" hx-post="/projects/{{ project.uid }}/scripts" hx-target="#board" hx-swap="outerHTML"
+          hx-confirm="Write new scripts from {{ trend_brief }}? (uses tokens)">
+      <button type="submit" hx-disabled-elt="this">Write scripts</button>
+    </form>
+    {% endif %}
     {% if trend_text %}
     <details>
       <summary class="muted">Read the newest brief</summary>
