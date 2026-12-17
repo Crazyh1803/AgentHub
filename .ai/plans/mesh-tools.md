@@ -197,8 +197,14 @@ programs and never imports them.
       in `types/game.yaml`, a planner recipe (e.g. `model3d` -> `hullyeah`
       -> `bonedry` -> `sprites`), `can_drive` widened, a test file each
       (fakes, plus one real-binary test that skips without it).
-- [ ] MT7. `ARCHITECTURE.md`, `BUILD_PLAN.md` and the `CLAUDE.md` scope line
+- [x] MT7. `ARCHITECTURE.md`, `BUILD_PLAN.md` and the `CLAUDE.md` scope line
       updated, `ak-test`, `ak-review`.
+      Done 2026-12-17: docs updated; `ak-test` 2017+ passed on the final
+      state; `ak-review` (Codex, 2 rounds, `.ai/reviews/mt7-round*.md`):
+      round 1 1 HIGH 6 MED, round 2 1 HIGH 2 MED, all fixed and tested, not
+      re-reviewed (2-round rule). Skipped LOW (both rounds): the trial's own
+      tests sit outside `tests/`, so ak-test doesn't run them; kept apart
+      on purpose (trial-only code), README says how to run them.
 
 ## Not in this plan
 
