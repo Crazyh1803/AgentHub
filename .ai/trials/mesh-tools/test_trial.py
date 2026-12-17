@@ -319,3 +319,11 @@ def test_a_crashed_check_is_told_apart_from_a_failed_one(tmp_path):
     assert trial.check_broke(tmp_path)
     (tmp_path / "metrics.json").write_text(json.dumps({"check": {"pass": False, "error": None}}))
     assert not trial.check_broke(tmp_path)
+
+
+def test_a_crashed_check_is_resumed_not_skipped(tmp_path):
+    import trial
+    (tmp_path / "metrics.json").write_text(json.dumps({"check": {"pass": False, "error": "TypeError"}}))
+    assert trial.state(tmp_path) == "unchecked"
+    (tmp_path / "metrics.json").write_text(json.dumps({"check": {"pass": False, "error": None}}))
+    assert trial.state(tmp_path) == "done"

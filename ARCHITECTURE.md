@@ -1182,8 +1182,11 @@ agent writes Hullyeah scripts, so it has no `guide()`.
 - **mode=collision** (every `.glb` in `assets/models` but `*_collision`, or
   `file=`): hulls only, `<name>_collision.glb` beside the model, which is
   not touched. Hullyeah exports the model too; `keep_only_hulls()` rewrites
-  the GLB's scene to the `UCX_` nodes. No LODs here: Hullyeah drops a
-  texture embedded in another program's GLB.
+  the GLB's scene to its `UCX_<name>_NN` nodes. Exports go to a folder of
+  the run's own (`.hullyeah-run-<random>/`), and the collision files move
+  into place only when every export worked and every one has hulls; the
+  folder is always removed. No LODs here: Hullyeah drops a texture embedded
+  in another program's GLB.
 - **Size cap:** before running, `hullyeah inspect --json` gives each mesh's
   triangle count; over `max_input_tris` (capabilities.yaml, 200,000) the
   step fails with exit 126 and names mesh_finish. The trial showed minutes

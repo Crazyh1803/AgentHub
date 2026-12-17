@@ -132,7 +132,8 @@ def state(run_dir: Path) -> str:
     """'done' (checked), 'unchecked' (the agent finished, its check didn't), or 'new'."""
     done = read_json(run_dir / "metrics.json")
     if done and isinstance(done.get("check"), dict):
-        return "done"
+        # A check that crashed is redone; the agent's work is kept.
+        return "unchecked" if done["check"].get("error") else "done"
     if read_json(run_dir / "metrics.partial.json") and (run_dir / "work").is_dir():
         return "unchecked"
     return "new"

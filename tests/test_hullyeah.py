@@ -40,7 +40,7 @@ def test_collision_mode_writes_hulls_beside_each_finished_model(project):
     assert args[4] == 'crate = load("assets/models/crate.glb") | decompose(max_hulls=12, concavity=0.05, ' \
                       'max_verts=32, per_part=false)'
     assert "decimate" not in args[4] and "lod(" not in args[4]
-    assert args[5:] == ["--glb", "assets/models/.hullyeah-crate_collision.glb",
+    assert args[5:] == ["--glb", ".hullyeah-run-*/crate_collision.glb",
                         "--render", "assets/previews/crate_collision.png"]
 
 
@@ -192,7 +192,29 @@ def test_a_saved_collision_file_holds_only_the_hulls(project, monkeypatch):
     assert result.exit_code == 0, result.stderr
     gltf, _ = _read(project / "assets" / "models" / "crate_collision.glb")
     assert gltf["scenes"][0]["nodes"] == [1]
-    assert not list((project / "assets" / "models").glob(".hullyeah-*"))
+    assert not list(project.glob(".hullyeah-run-*"))
+
+
+def test_a_hull_less_export_saves_no_collision_file_at_all(project, monkeypatch):
+    (project / "assets" / "models" / "crate_collision.glb").unlink()
+    (project / "assets" / "models" / "barrel.glb").write_bytes(b"x")
+    _fake_runs(monkeypatch, [["barrel", "UCX_barrel_01"], ["crate"]])
+
+    result = Hullyeah().run("mode=collision", project)
+
+    assert result.exit_code == 1 and "No collision file was saved" in result.stderr
+    assert not (project / "assets" / "models" / "barrel_collision.glb").exists()
+    assert not list(project.glob(".hullyeah-run-*"))
+
+
+def test_someone_elses_staging_file_is_left_alone(project, monkeypatch):
+    other = project / ".hullyeah-run-other"
+    other.mkdir()
+    (other / "crate_collision.glb").write_bytes(b"theirs")
+    _fake_runs(monkeypatch, [["crate", "UCX_crate_01"]])
+
+    assert Hullyeah().run("mode=collision\nfile=assets/models/crate.glb", project).exit_code == 0
+    assert (other / "crate_collision.glb").read_bytes() == b"theirs"
 
 
 # ---- the real program (skipped when it isn't installed)

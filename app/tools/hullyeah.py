@@ -33,7 +33,9 @@ Parameters (one name=value per line):
 import json
 import os
 import re
+import shutil
 import struct
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -44,7 +46,7 @@ RAW_DIR = "assets/models/raw"
 MODEL_DIR = "assets/models"
 PREVIEW_DIR = "assets/previews"
 COLLISION = "_collision"
-STAGE = ".hullyeah-"             # a collision export before it is cut down to its hulls
+STAGE = ".hullyeah-run-"         # a run's own folder for collision exports, removed after
 DEFAULT_MAX_TRIS = 200_000
 MODES = ("full", "collision")
 INSPECT_TIMEOUT_S = 120
@@ -84,31 +86,42 @@ class Hullyeah(Tool):
             result = make_result(self.name, started, EXIT_BAD_INPUT, "", str(exc))
             result.command = f"{self.executable} (not run: bad input)"
             return result
-        for args, _, _ in planned:          # Hullyeah doesn't make missing folders
-            for flag in ("--glb", "--render"):
-                (workdir / args[args.index(flag) + 1]).parent.mkdir(parents=True, exist_ok=True)
-        staged = [cut for _, _, cut in planned if cut is not None]
+        stage = None
         try:
+            if any(cut is not None for _, _, cut in planned):
+                # Collision exports go to a folder of this run's own first.
+                stage = Path(tempfile.mkdtemp(prefix=STAGE, dir=workdir))
+                planned = self._plan(parse_params(text), workdir, stage.name)
+            for args, _, _ in planned:      # Hullyeah doesn't make missing folders
+                for flag in ("--glb", "--render"):
+                    (workdir / args[args.index(flag) + 1]).parent.mkdir(parents=True, exist_ok=True)
+            staged = [cut for _, _, cut in planned if cut is not None]
             result = self.run_commands([args for args, _, _ in planned], workdir, started)
-            if result.exit_code == 0:
-                # Collision files go into place only when every export worked
-                # and each is cut down to its hulls.
-                for temp, final, asset in staged:
-                    try:
-                        keep_only_hulls(workdir / temp, asset)
-                        os.replace(workdir / temp, workdir / final)
-                    except (OSError, ValueError) as exc:
-                        result.exit_code = 1
-                        result.stderr = f"{result.stderr}\nCould not save the hulls in {final}: {exc}".strip()
-                        break
+            if result.exit_code != 0 or not staged:
+                return result
+            # Every export is cut down to its hulls before any goes into place.
+            for temp, final, asset in staged:
+                try:
+                    keep_only_hulls(workdir / temp, asset)
+                except (OSError, ValueError) as exc:
+                    return _not_saved(result, f"Could not keep the hulls of {final}: {exc}")
+            for temp, final, _ in staged:
+                try:
+                    os.replace(workdir / temp, workdir / final)
+                except OSError as exc:
+                    return _not_saved(result, f"Could not save {final}: {exc}")
             return result
+        except OSError as exc:
+            return make_result(self.name, started, 1, "", f"Could not prepare the run: {exc}")
         finally:
-            for temp, _, _ in staged:
-                (workdir / temp).unlink(missing_ok=True)
+            if stage is not None:
+                shutil.rmtree(stage, ignore_errors=True)
 
-    def _plan(self, params: dict[str, str], workdir: Path) -> list[tuple[list[str], Path, tuple | None]]:
+    def _plan(self, params: dict[str, str], workdir: Path,
+              stage: str = f"{STAGE}*") -> list[tuple[list[str], Path, tuple | None]]:
         """Per mesh: the eval arguments, the source, and (collision mode) the
-        staged export, its final path and the asset name its hulls carry."""
+        export in the run's own folder `stage`, its final path and the asset
+        name its hulls carry."""
         params = dict(params)
         mode = (params.pop("mode", "full").strip().lower() or "full")
         if mode not in MODES:
@@ -123,7 +136,7 @@ class Hullyeah(Tool):
         else:
             chosen = params.pop("file", "")
             sources = [s for s in source_files(chosen, workdir, MODEL_DIR, ".glb")
-                       if chosen or not (s.stem.endswith(COLLISION) or s.name.startswith(STAGE))]
+                       if chosen or not s.stem.endswith(COLLISION)]
             if not sources:
                 raise ParamError(f"There are no models in {MODEL_DIR}/ to make collision hulls for")
         hulls = HULLS.format(hulls=number_param(params, "hulls", 32, 1, 64))
@@ -148,7 +161,7 @@ class Hullyeah(Tool):
                 name = f"{source.stem}{COLLISION}"
                 folder = source.parent.relative_to(workdir).as_posix()
                 final = f"{folder}/{name}.glb"
-                out = f"{folder}/{STAGE}{name}.glb"
+                out = f"{stage}/{name}.glb"
                 preview, cut = f"{PREVIEW_DIR}/{name}.png", (out, final, v)
             planned.append((["eval", "--json", "-q", "-e", script, "--glb", out, "--render", preview],
                             source, cut))
@@ -167,6 +180,12 @@ class Hullyeah(Tool):
             raise ParamError(f"{src} has {tris:,} triangles. Hullyeah is for meshes up to "
                              f"{self.max_tris:,} (it slows or stalls on bigger ones): use mesh_finish "
                              "(Blender) for this one, then hullyeah mode=collision for its hulls.")
+
+
+def _not_saved(result: RunResult, problem: str) -> RunResult:
+    result.exit_code = 1
+    result.stderr = f"{result.stderr}\n{problem}. No collision file was saved.".strip()
+    return result
 
 
 def asset_name(stem: str) -> str:

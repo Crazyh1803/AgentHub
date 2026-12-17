@@ -1,0 +1,6 @@
+VERDICT: CHANGES_REQUESTED
+FINDINGS:
+- [HIGH] app/tools/hullyeah.py:107 — Cleanup deletes every planned staging path, even if the export never reached it. A pre-existing `.hullyeah-crate_collision.glb` can be overwritten or deleted, and overlapping runs can delete each other’s exports — Create a unique staging location per run and clean up only files that run owns.
+- [MED] app/tools/hullyeah.py:99 — The loop publishes each collision GLB immediately after filtering it. If a later export contains no matching hulls, the run returns failure after replacing earlier outputs — Filter and validate every staged GLB before replacing any final file, and test a batch with a valid first export and a hull-less second export.
+- [MED] .ai/trials/mesh-tools/trial.py:378 — A crashed check with saved metrics is classified as `done`, so rerunning `run_all.sh` keeps reporting the same failure without retrying the check — Resume the check from the saved model when the recorded check contains an error, and test that rerunning skips model generation.
+- [LOW] .ai/trials/mesh-tools/test_trial.py:302 — The new regression tests are outside the configured `tests/` discovery path, so `ak-test` skips them — Include the trial suite in the configured test run or move the regressions under `tests/`.
