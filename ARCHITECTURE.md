@@ -2776,9 +2776,12 @@ and drives the hub's own tools, passed in (`_tool_for_run`), each through
 - `dan_video`: `dan_voice` (`device` from config; `lines=` the changed
   line ids when made again after a change), then `dan_video`. Media
   `<name>.mp4`, cover `<name>-cover.jpg` (the `name` in script.yaml).
-- `carousel`: `pictures/` is emptied, then per slide `comfyui` makes
+- `carousel`: made in `pictures.new/` (the old slides and picks stay
+  until every new slide is ready, then it replaces `pictures/`); per slide `comfyui` makes
   `versions` pictures (its `Saved` lines name them) and Pillow (a
-  dependency since SP5) crops each to `size` and lays the slide text on a
+  dependency since SP5) crops each to `size` and lays the slide text (the
+  largest size from 72 to 20 px that fits; an overlong word is broken; text
+  that can't fit fails the run) on a
   dark band at the bottom: `pictures/slide-NN-vK.jpg`. Version 1 is copied
   to `slide-NN.jpg`; `pictures/picks.json` records later picks.
 
@@ -2798,9 +2801,12 @@ shows each slide's versions to pick from (`POST .../content/{name}/pick`).
 
 - **Approve** (`POST .../content/{name}/approve-content`) carries the card
   revision and a digest of the content hashes Dan saw:
-  `content_hashes()` is `social_post.fingerprint()` without `post.yaml`
-  (whose time is set later). Refused if either changed, the project is
-  busy, or the checker has problems; else `publish_record.approve_content`
+  `content_hashes()` is `social_post.fingerprint()` with `post.yaml`
+  replaced by a hash of its settings without `time` (set later): the
+  media's order, the networks, types and TikTok's title. Refused if either
+  changed, the project is busy, the script was rewritten since it was last
+  made (`needs_making()`; the preview says Make again), or the checker has
+  problems; else `publish_record.approve_content`
   writes `content_approvals` in `metricool.json` (kept apart from
   Schedule's `approvals`) and a section in `publish-record.md`, and the card
   moves to *Content approved*. Picks are refused after that.
@@ -2810,7 +2816,9 @@ shows each slide's versions to pick from (`POST .../content/{name}/pick`).
   (`changed_lines()`). If it can't start, the rewrite run's page says why.
 - **Schedule** (M3) of a post folder with a card (`_content_refusal`) needs
   the card at *Content approved* (or *Scheduled*) and its media and
-  captions as approved; a package without a card is unchanged.
+  captions as approved; a package without a card is unchanged. The
+  schedule job checks the files against the click's approval (and this)
+  again before sharing anything, and stops if one changed in between.
 
 ## Git panel *(added, GH1, Dan 2026-12-04)*
 
