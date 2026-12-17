@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
+from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_slots, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
@@ -1042,7 +1042,9 @@ def _board_context(project, error: str = "") -> dict:
             "can_drop": lambda card: card.can(social_content.DROPPED) and not _in_metricool(card, busy),
             "script_lines": social_scripts.summary, "script_caption": social_scripts.caption,
             "preview": social_create.preview,
-            "approval_changed": lambda card: card.stage == "content_ok" and bool(_content_refusal(card.folder))}
+            "approval_changed": lambda card: card.stage == "content_ok" and bool(_content_refusal(card.folder)),
+            "slot_choices": _slot_choices(project), "best_times": _best_times(Path(project["path"])),
+            "month": social_slots.month(Path(project["path"]), datetime.now(), social_slots.load_limit())}
 
 
 def _content_refusal(folder: Path, files: Path | None = None) -> str:
@@ -1631,12 +1633,107 @@ def _create_run(run_id: int, project_id: int, folder: Path, name: str, remake: s
                 else:
                     try:
                         event = "created" if card.stage == "script_ok" else "made again"
-                        social_content.save(social_content.move(card, "created", event, note=f"run {run_id}"))
-                        commit_paths(folder, [card.folder / social_content.FILE],
+                        note = _first_slot(folder, card)
+                        social_content.save(social_content.move(card, "created", event,
+                                                                note=f"run {run_id}{note}"))
+                        commit_paths(folder, [card.folder / social_content.FILE, card.folder / social_post.FILE],
                                      f"hub: {name} made (run {run_id})")
                     except (OSError, RunError, social_content.ContentError) as exc:
                         add_note(conn, run_id, f"hub: the card was not moved to Created: {exc}")
     _rescan(project_id, folder)
+
+
+def _first_slot(folder: Path, card) -> str:
+    """A post made without a time gets the timeline's next free slot (SP6).
+    Returns a note for the card's history ("" if it kept its time or none is free)."""
+    if social_post.publish_time(social_post.load(card.folder)) is not None:
+        return ""
+    now = datetime.now()
+    found = social_slots.free(social_calendar.load(folder).slots, now, social_slots.taken(folder, card.name), 1)
+    if not found:
+        return ", no free slot: set a time"
+    social_slots.set_time(card, found[0])
+    return f", time {found[0]:%a %d %b %H:%M}"
+
+
+@app.post("/projects/{project_id}/content/{name}/time", response_class=HTMLResponse)
+def set_post_time(request: Request, project_id: int, name: str, seen: str = Form(""),
+                  when: str = Form("")) -> HTMLResponse:
+    """Set when a made post goes out: a free slot or a typed time (SP6). Not
+    once it is in Metricool. The content approval stays: it leaves time out."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _social_project(conn, project_id)
+    error = ""
+    with _admission, _board_lock:
+        with closing(connect(settings.db_path)) as conn:
+            busy = _busy(conn, project_id)
+        card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
+        if card is None:
+            raise HTTPException(status_code=404, detail="No such content")
+        if card.revision != seen:
+            error = f"{name} changed since this page was opened; here is the board as it is now."
+        elif busy:
+            error = BUSY_ERROR
+        elif card.problems or card.stage not in ("created", "content_ok"):
+            error = f"{name}'s time can't be set now (it is {social_content.LABELS.get(card.stage, card.stage)})."
+        elif publish_record.state(card.folder)["posts"] or publish_record.state(card.folder)["approvals"]:
+            error = f"{name} is in Metricool or on its way; change its time there."
+        else:
+            try:
+                when_at = social_slots.parse(when, datetime.now())
+                if when_at in social_slots.taken(Path(project["path"]), name):
+                    raise social_slots.SlotError(f"another post already goes out at {when_at:%a %d %b %H:%M}")
+                social_content.save(social_slots.set_time(card, when_at))
+            except (social_slots.SlotError, social_content.ContentError, OSError) as exc:
+                error = f"Time not set: {exc}"
+    context = {"project": project, **_board_context(project, error)}
+    return templates.TemplateResponse(request, "_board.html", context)
+
+
+@app.post("/projects/{project_id}/calendar/best-times", response_class=HTMLResponse)
+def use_best_times(request: Request, project_id: int) -> HTMLResponse:
+    """Make the newest trend brief's best times the timeline's slots (SP6)."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _social_project(conn, project_id)
+    folder, error = Path(project["path"]), ""
+    best = _best_times(folder)
+    try:
+        if not best:
+            raise social_calendar.CalendarError("the newest trend brief has no best times")
+        with _calendar_lock:
+            calendar = social_calendar.load(folder)
+            if calendar.problems:
+                raise social_calendar.CalendarError(calendar.problems[0])
+            data = dataclasses.asdict(calendar)
+            data.pop("problems")
+            data["slots"] = best
+            social_calendar.save(folder, social_calendar.check(data))
+    except (social_calendar.CalendarError, OSError) as exc:
+        error = f"Slots not changed: {exc}"
+    context = {"project": project, **_board_context(project, error)}
+    return templates.TemplateResponse(request, "_board.html", context)
+
+
+def _best_times(folder: Path) -> list[str]:
+    found = social_trends.briefs(folder)
+    try:
+        return social_slots.best_times(found[0].read_text(encoding="utf-8")) if found else []
+    except (OSError, ValueError):
+        return []
+
+
+def _slot_choices(project):
+    """For a card: its time and the timeline's free slots, as (value, label)."""
+    folder = Path(project["path"])
+    slots, now = social_calendar.load(folder).slots, datetime.now()
+
+    def choices(card) -> list[tuple[str, str]]:
+        current = social_post.publish_time(social_post.load(card.folder)) \
+            if (card.folder / social_post.FILE).is_file() else None
+        found = social_slots.free(slots, now, social_slots.taken(folder, card.name))
+        times = ([current] if current else []) + [t for t in found if t != current]
+        return [(t.isoformat(timespec="seconds"), f"{social_slots.local(t):%a %d %b %H:%M}") for t in times]
+    return choices
 
 
 @app.post("/projects/{project_id}/content/{name}/approve-content", response_class=HTMLResponse)

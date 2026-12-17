@@ -21,7 +21,7 @@ reads the newest brief.
 import json
 import re
 from dataclasses import dataclass, fields
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -185,7 +185,11 @@ def brief(project_name: str, topic: str, today: date, config: Config) -> str:
         "",
         f"- `# Trends, week {name}`",
         "- `## What worked for Dan`: the best and worst content of the period with numbers"
-        " and its format, and the best posting times per network.",
+        " and its format.",
+        "- `## Best times`: the best posting times from getBestTimeToPostByNetwork, one"
+        f" line per network, as `- instagram: tue 18:00, thu 19:30`. Give them in the hub's"
+        f" local time, UTC{datetime.now().astimezone().strftime('%z')[:3]}:"
+        f"{datetime.now().astimezone().strftime('%z')[3:]} (convert from the brand's time zone).",
         "- `## Trending now`: 5 to 8 trends, ranked. For each: a `### <number>. <name>`"
         " heading, why it fits Dan, which format suits it (Digital Dan video or"
         " carousel), and the source links.",

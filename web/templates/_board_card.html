@@ -1,7 +1,7 @@
 {# One card on the content board. Drop and Restore post back the revision Dan saw, so a stale page can't move it twice. #}
 <article class="board-card">
   <h4>{{ card.title or card.name }}</h4>
-  <p class="muted">{% if card.title %}<code>{{ card.name }}</code> · {% endif %}{{ format_labels.get(card.format, card.format or "no format") }}{% if card.slot %} · {{ card.slot }}{% endif %}</p>
+  <p class="muted">{% if card.title %}<code>{{ card.name }}</code> · {% endif %}{{ format_labels.get(card.format, card.format or "no format") }}{% if card.slot %} · {{ card.slot[:16]|replace("T", " ") }}{% endif %}</p>
   {% if card.trend %}<p class="muted">Trend: <code>{{ card.trend }}</code></p>{% endif %}
   {% if card.last %}
   <p class="muted">{{ card.last.event }} {{ card.last.at }}{% if card.last.note %}: “{{ card.last.note }}”{% endif %}</p>
@@ -45,7 +45,30 @@
       <p class="phone-caption">{{ shown.caption_short }}{% if shown.caption_more %}<span class="muted">… more</span>{% endif %}</p>
     </div>
     {% if shown.tiktok_title %}<p class="muted">TikTok title: {{ shown.tiktok_title }}</p>{% endif %}
-    <p class="muted">To: {{ shown.networks|join(", ") }}{% if shown.no_time %} · no time yet (set from the slots before Schedule){% endif %}</p>
+    <p class="muted">To: {{ shown.networks|join(", ") }}{% if shown.no_time %} · no time yet{% endif %}</p>
+    {% if card.stage in ("created", "content_ok") %}
+    {% set choices = slot_choices(card) %}
+    <form class="actions board-time" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/time"
+          hx-target="#board" hx-swap="outerHTML">
+      <input type="hidden" name="seen" value="{{ card.revision }}">
+      <label>Goes out
+        <select name="when" aria-label="When {{ card.title or card.name }} goes out">
+          {% if shown.no_time %}<option value="" selected disabled>Pick a time</option>{% endif %}
+          {% for value, label in choices %}<option value="{{ value }}"{% if loop.first and not shown.no_time %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="submit" hx-disabled-elt="this">Set time</button>
+    </form>
+    <details class="board-time-other">
+      <summary class="muted">Another time</summary>
+      <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/time"
+            hx-target="#board" hx-swap="outerHTML">
+        <input type="hidden" name="seen" value="{{ card.revision }}">
+        <input type="datetime-local" name="when" required aria-label="Another time for {{ card.title or card.name }}">
+        <button type="submit" hx-disabled-elt="this">Set time</button>
+      </form>
+    </details>
+    {% endif %}
     {% if shown.stale and card.stage == "created" %}
     <p class="error" role="alert">The script changed since this was made: Make again before approving.</p>
     {% endif %}

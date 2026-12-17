@@ -80,7 +80,7 @@ def test_create_makes_a_carousel_and_moves_it_to_made(client, social, settings):
     assert status == ""                                                     # all committed
     page = client.get(f"/projects/{project_id}").text
     assert "Phone preview of Five tiny app ideas" in page and ">Make again</button>" in page
-    assert "no time yet" in page and "Use version 2 for slide 1" in page
+    assert ">Set time</button>" in page and "Use version 2 for slide 1" in page
 
 
 def test_create_is_refused_when_its_tool_is_down(client, social, monkeypatch):

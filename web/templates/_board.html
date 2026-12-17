@@ -1,6 +1,7 @@
 {# Content board (social projects, social pipeline SP1): one column per stage, a card per post folder with a content.yaml. #}
 <section id="board" class="panel">
   <h2>Content <span class="muted">{{ board_count }}</span></h2>
+  <p class="board-month{% if month.over %} error{% endif %}">This month: {{ month.sent }} in Metricool{% if month.planned %} + {{ month.planned }} planned{% endif %} of {{ month.limit }}{% if month.over %}: over the plan's limit, so Metricool will refuse some{% endif %}</p>
   {% if board_error %}<p class="error" role="alert">{{ board_error }}</p>{% endif %}
   <div class="board-trends">
     <p>
@@ -52,6 +53,12 @@
       </label>
       <button type="submit" hx-disabled-elt="this">Save timeline</button>
     </form>
+    {% if best_times %}
+    <form class="actions" hx-post="/projects/{{ project.uid }}/calendar/best-times" hx-target="#board" hx-swap="outerHTML">
+      <span class="muted">Best times in the newest brief: {{ best_times|join(", ") }}</span>
+      {% if best_times != calendar.slots %}<button type="submit" hx-disabled-elt="this">Use these as slots</button>{% endif %}
+    </form>
+    {% endif %}
     <p class="muted">Times are this laptop's. The hub must be running: if it was off at the time, it starts once when it next runs that week.</p>
   </details>
   {% if not board_count %}
