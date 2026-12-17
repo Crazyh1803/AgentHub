@@ -72,3 +72,17 @@ def test_the_board_counts_the_month(client, social):
     project_id, folder, _ = social
     page = client.get(f"/projects/{project_id}").text
     assert "This month: 0 in Metricool of 20" in page
+
+
+def test_restoring_a_card_whose_time_was_taken_clears_it(client, social):
+    project_id, folder, _ = social
+    _create(client, project_id, _card(folder, "carousel"))
+    card = _card(folder, "carousel")
+    when = publish_time(load_post(card.folder))
+    client.post(f"/projects/{project_id}/content/{card.name}/drop", data={"seen": card.revision})
+    _create(client, project_id, _card(folder, "dan_video"))
+    assert publish_time(load_post(_card(folder, "dan_video").folder)) == when    # the freed slot was taken
+    card = _card(folder, "carousel")
+    page = client.post(f"/projects/{project_id}/content/{card.name}/restore", data={"seen": card.revision}).text
+    assert "another post took its time" in page
+    assert publish_time(load_post(card.folder)) is None and _card(folder, "carousel").slot == ""

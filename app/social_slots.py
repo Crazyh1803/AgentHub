@@ -132,6 +132,22 @@ def set_time(card: social_content.Card, when: datetime) -> social_content.Card:
     return card
 
 
+def clear_time(card: social_content.Card) -> None:
+    """Take the time out of post.yaml and the card (post.yaml put back if the card can't be saved)."""
+    path = card.folder / social_post.FILE
+    before = path.read_text(encoding="utf-8")
+    package = social_post.load(card.folder)
+    data = {k: v for k, v in package.data.items() if k != "time"}
+    social_content.write_file(card.folder, social_post.FILE,
+                              yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100))
+    card.slot = ""
+    try:
+        social_content.save(card)
+    except BaseException:
+        social_content.write_file(card.folder, social_post.FILE, before)
+        raise
+
+
 def best_times(brief: str) -> list[str]:
     """Slots named in a trend brief's `## Best times` section, in order, once each."""
     found, inside = [], False
@@ -174,10 +190,13 @@ def month(project_folder: Path, now: datetime, limit: int) -> dict:
     sent = planned = 0
     for package in social_post.find(project_folder):
         when = social_post.publish_time(package)
-        if when is None or (when.astimezone(now.tzinfo).year, when.astimezone(now.tzinfo).month) != (now.year, now.month):
+        if when is None:
+            continue
+        there = when.astimezone()                   # the laptop's offset at that moment, not today's
+        if (there.year, there.month) != (now.year, now.month):
             continue
         made = publish_record.scheduled(package.folder)
         sent += len(made)
-        if not _dropped(package.folder):
-            planned += _to_send(package, made)
+        if not _dropped(package.folder) and not social_post.check(package, now):
+            planned += _to_send(package, made)      # only what Schedule could still send
     return {"sent": sent, "planned": planned, "limit": limit, "over": sent + planned > limit}

@@ -1074,7 +1074,7 @@ def _dropped(folder: Path) -> bool:
 
 
 def _board_move(request: Request, project_id: int, name: str, seen: str, to_of, event: str,
-                note: str = "") -> HTMLResponse:
+                note: str = "", after=None) -> HTMLResponse:
     """Move one card (to_of(card) gives the stage) if it is still as Dan saw it
     (`seen` is its revision); answer with the board."""
     with closing(connect(settings.db_path)) as conn:
@@ -1103,6 +1103,8 @@ def _board_move(request: Request, project_id: int, name: str, seen: str, to_of, 
         else:
             try:
                 social_content.save(social_content.move(card, to, event, note=note))
+                if after:
+                    error = after(social_content.load(card.folder)) or ""
             except (social_content.ContentError, OSError) as exc:
                 error = str(exc)
     context = {"project": project, **_board_context(project, error)}
@@ -1631,14 +1633,21 @@ def _create_run(run_id: int, project_id: int, folder: Path, name: str, remake: s
                 if card is None or card.stage not in ("script_ok", "created"):
                     add_note(conn, run_id, f"hub: {name} moved while this ran, so it stays where it is")
                 else:
+                    post = card.folder / social_post.FILE
+                    before = post.read_text(encoding="utf-8") if post.is_file() and not post.is_symlink() else None
                     try:
                         event = "created" if card.stage == "script_ok" else "made again"
                         note = _first_slot(folder, card)
-                        social_content.save(social_content.move(card, "created", event,
-                                                                note=f"run {run_id}{note}"))
+                        try:
+                            social_content.save(social_content.move(card, "created", event,
+                                                                    note=f"run {run_id}{note}"))
+                        except BaseException:           # the slot isn't kept for a card that didn't move
+                            if before is not None:
+                                social_content.write_file(card.folder, social_post.FILE, before)
+                            raise
                         commit_paths(folder, [card.folder / social_content.FILE, card.folder / social_post.FILE],
                                      f"hub: {name} made (run {run_id})")
-                    except (OSError, RunError, social_content.ContentError) as exc:
+                    except (OSError, RunError, social_content.ContentError, social_slots.SlotError) as exc:
                         add_note(conn, run_id, f"hub: the card was not moved to Created: {exc}")
     _rescan(project_id, folder)
 
@@ -1805,7 +1814,20 @@ def drop_content(request: Request, project_id: int, name: str, seen: str = Form(
 def restore_content(request: Request, project_id: int, name: str, seen: str = Form("")) -> HTMLResponse:
     """Put a dropped card back in the stage it was dropped from."""
     return _board_move(request, project_id, name, seen,
-                       lambda c: social_content.restore_to(c) or "(not dropped)", "restored")
+                       lambda c: social_content.restore_to(c) or "(not dropped)", "restored",
+                       after=_release_taken_time)
+
+
+def _release_taken_time(card) -> str:
+    """After a restore (under _board_lock): a time another post took while this
+    one was dropped is cleared, so two posts never share one. Says so."""
+    if not (card.folder / social_post.FILE).is_file() or publish_record.scheduled(card.folder):
+        return ""
+    when = social_post.publish_time(social_post.load(card.folder))
+    if when is None or when not in social_slots.taken(card.folder.parent.parent, card.name):
+        return ""
+    social_slots.clear_time(card)
+    return f"{card.name} is back, but another post took its time {when:%a %d %b %H:%M}: pick a new one."
 
 
 @app.post("/projects/{project_id}/posts/{name}/schedule", response_class=HTMLResponse)
@@ -1868,7 +1890,15 @@ def _schedule_run(run_id: int, project_id: int, folder: Path, package, done: lis
     build the Metricool posts from that copy only, run the agent with only
     the Metricool tools, then record its result lines. Never retries. An edit
     to the real folder at any point after the click can't be sent. `approval`
-    is this click's own, never re-read from the folder."""
+    is this click's own, never re-read from the folder. The project is held
+    (_holding) until the results are saved, so nothing can change the post
+    between Metricool's answer and its record."""
+    with _holding(project_id):
+        _schedule_job(run_id, project_id, folder, package, done, config, approval)
+
+
+def _schedule_job(run_id: int, project_id: int, folder: Path, package, done: list[dict], config,
+                  approval: dict) -> None:
     try:
         with tempfile.TemporaryDirectory(prefix="hub-schedule-", ignore_cleanup_errors=True) as scratch:
             posts = _schedule_copy(run_id, folder, package, Path(scratch), approval, done, config)

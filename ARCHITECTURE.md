@@ -2590,7 +2590,9 @@ commits, run page):
    approvals are checked against that one copy. A missing, unreadable or
    changed file stops the run before Drive, as does a temporary folder that
    can't be made; a Drive failure stops it before Metricool is touched.
-   Every stop finishes the run, so the project is never left busy.
+   Every stop finishes the run, so the project is never left busy. The project is held from the click
+   until Metricool's results are saved, so nothing (a new time, say) can
+   change the post in between.
 2. The brief gives the exact `getScheduledPosts` call for that day and one
    exact `createScheduledPost` call per post (`info` as a JSON string).
    Only networks not yet in `metricool.json` are sent, so after a partial
@@ -2845,8 +2847,10 @@ already have (`taken()`: every post.yaml time but dropped cards').
 
 - **On Create** (`_first_slot`, in `_create_run` under `_board_lock`): a
   post with no time gets the next free slot, written into `post.yaml` and the
-  card's `slot`, committed with the card; the history notes it. A post made
-  again keeps its time.
+  card's `slot`, committed with the card; the history notes it (and
+  `post.yaml` is put back if the card can't be saved). A post made again
+  keeps its time. **Restore** of a dropped card clears its time if another
+  post took it meanwhile, and says so.
 - **Goes out** on *Created* and *Content approved* cards: a choice of the
   card's time and the free slots, or another typed time
   (`POST .../content/{name}/time`, with the card revision). Refused for a
@@ -2864,7 +2868,9 @@ already have (`taken()`: every post.yaml time but dropped cards').
 - **The month's count**, at the top of the board: posts in Metricool this
   month (each Metricool post in `metricool.json` counts once, by its post's
   time) plus the Metricool posts Schedule would still make for posts with a
-  time this month (one per distinct caption, less those made; not dropped),
+  time this month that Schedule could send now (no checker problems; one
+  per distinct caption, less those made; not dropped). Each post's month is
+  read in the laptop's offset at that moment,
   against `monthly_limit` in `config/metricool.yaml` (Free: 20). Over the
   limit, the line turns into a warning; nothing is blocked, since Metricool
   itself refuses.

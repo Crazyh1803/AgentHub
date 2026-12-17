@@ -51,8 +51,9 @@ def _made(project, fmt="carousel"):
     draft = next(d for d in parse(ANSWER)[0] if d.format == fmt)
     card = social_content.load(write_new(project, draft, date(2026, 12, 21), "notes/trends/x.md", 1))
     (card.folder / "post.yaml").write_text("timezone: Europe/London\nmedia: [a.jpg]\nnetworks:\n"
-                                           "  instagram: {caption: caption.txt}\n  tiktok: {caption: caption.txt}\n",
+                                           "  instagram: {caption: caption.txt}\n  tiktok: {caption: caption.txt, title: T}\n",
                                            encoding="utf-8")
+    (card.folder / "a.jpg").write_bytes(b"jpg")
     return card
 
 
@@ -101,7 +102,7 @@ def test_month_counts_one_post_per_caption_and_only_what_is_left(tmp_path):
     card = _made(tmp_path)
     (card.folder / "tiktok.txt").write_text("Different words\n", encoding="utf-8")
     post = card.folder / "post.yaml"
-    post.write_text(post.read_text(encoding="utf-8").replace("tiktok: {caption: caption.txt}", "tiktok: {caption: tiktok.txt}"),
+    post.write_text(post.read_text(encoding="utf-8").replace("tiktok: {caption: caption.txt, title: T}", "tiktok: {caption: tiktok.txt, title: T}"),
                     encoding="utf-8")
     social_content.save(social_slots.set_time(social_content.load(card.folder), local(datetime(2026, 12, 22, 18, 0))))
     assert month(tmp_path, MONDAY, 20)["planned"] == 2                  # two captions: two Metricool posts
@@ -128,3 +129,11 @@ def test_apply_puts_post_yaml_back_if_the_card_cannot_be_saved(tmp_path, monkeyp
     with pytest.raises(OSError):
         social_slots.apply(card, local(datetime(2026, 12, 22, 18, 0)))
     assert (card.folder / "post.yaml").read_text(encoding="utf-8") == before
+
+
+def test_month_leaves_out_posts_schedule_would_refuse(tmp_path):
+    card = _made(tmp_path)
+    social_content.save(social_slots.set_time(card, local(datetime(2026, 12, 22, 18, 0))))
+    assert month(tmp_path, MONDAY, 20)["planned"] == 2 - 1               # one caption: one post
+    (card.folder / "a.jpg").unlink()
+    assert month(tmp_path, MONDAY, 20)["planned"] == 0
