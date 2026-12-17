@@ -717,7 +717,7 @@ from the hub yet), then L3-L6.
     planner recipe, and Sculta's own guide in the brief of an agent that
     writes a `.sculta` script. SC6 (install from the Tools panel) waits
     for Dan
-  - [ ] Next (Dan, 2026-12-16): Sculta 0.4.7, plus Hullyeah (mesh
+  - [x] Next (Dan, 2026-12-16): Sculta 0.4.7, plus Hullyeah (mesh
     conditioning, collision hulls) and BoneDry (rigging, animation),
     trialled against Blender on quality, speed and tokens with Dan as a
     judge, then only the winners integrated: steps MT1-MT7 in
@@ -750,7 +750,12 @@ from the hub yet), then L3-L6.
       shared check measures structure, not whether the motion is good.
     - The AI judge was much kinder than Dan on conditioning (about 4 vs
       2) and missed the gap on rigs; it can't replace Dan's eye here.
-    - Verdict: waiting for Dan (MT5 stop).
+    - Verdict (Dan, 2026-12-17): keep Sculta and Hullyeah, drop BoneDry.
+  - [x] Integrated 2026-12-17 (MT6-MT7): `app/tools/hullyeah.py`, full mode
+    for raw meshes up to 200k triangles (bigger ones go to mesh_finish),
+    collision mode for any finished model; offered in game projects, after
+    mesh_finish in the planner's 3D recipe. BoneDry's entry and folder
+    removed. Sculta on 0.4.7
 - **Later, re-evaluate (Dan, 2026-12-16): Jolteon and RootCause**
   (github.com/wrong-nebula). Jolteon is a headless renderer (overlaps the
   previews Sculta and Blender already make; no release yet); RootCause

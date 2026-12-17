@@ -126,6 +126,7 @@ agent-hub/
       printer.py     # (v0.3 step 6) uploads G-code to Moonraker (never prints); live status
       model3d.py     # (v0.4 step 6) image -> raw 3D model, TRELLIS.2 on ComfyUI
       mesh_finish.py # (v0.4 step 6) raw mesh -> game model: remesh, reduce, bake colours (Blender)
+      hullyeah.py    # (2026-12-17, MT6) small raw mesh -> game model + LODs + hulls; hulls for any model
       sprites.py     # (v0.4 step 6) model -> sprites from N angles (Blender)
       installer.py   # (added, 2026-12-03, G3) runs app/install.py; hub only, never a plan worker
       blender_make.py # (v0.4 step 6) crate, rock, tree, terrain generators (Blender)
@@ -1164,6 +1165,33 @@ the one named by `file=`: `sculta eval --strict --out ... --render ...`.
   `sculta` launcher, so it matches the installed version. It is GPL-3.0, so
   the hub reads it in place and the repo never holds a copy. The packer adds
   it to an agent's brief when the task names `sculta` (see Context packer).
+
+### Game meshes and collision hulls with Hullyeah *(2026-12-17, MT6; plan `.ai/plans/mesh-tools.md`)*
+
+`app/tools/hullyeah.py` runs Hullyeah (a Rust binary, MIT or Apache-2.0,
+v0.4.0 in `<tools_root>/hullyeah/`, no GPU) on a fixed recipe the hub writes:
+`hullyeah eval --json -q -e <script> --glb <out> --render <preview>`. No
+agent writes Hullyeah scripts, so it has no `guide()`.
+
+- **mode=full** (default; every `.glb` in `assets/models/raw` or `file=`):
+  weld, repair, prune specks, fix normals, voxel remesh (`voxels=`),
+  decimate (`tris=`), UV pack, bake (`tex=`), LODs at 1/2 and 1/4, convex
+  hulls (`hulls=`). One GLB in `assets/models/` (nodes `<name>`,
+  `<name>_LOD1`, `<name>_LOD2`, `UCX_<name>_NN`) and a preview in
+  `assets/previews/`.
+- **mode=collision** (every `.glb` in `assets/models` but `*_collision`, or
+  `file=`): hulls only, `<name>_collision.glb` beside the model, which is
+  not touched. Hullyeah exports the model too; `keep_only_hulls()` rewrites
+  the GLB's scene to the `UCX_` nodes. No LODs here: Hullyeah drops a
+  texture embedded in another program's GLB.
+- **Size cap:** before running, `hullyeah inspect --json` gives each mesh's
+  triangle count; over `max_input_tris` (capabilities.yaml, 200,000) the
+  step fails with exit 126 and names mesh_finish. The trial showed minutes
+  per step, or stalls, above that.
+- **Planner:** in game projects (`types/game.yaml`). The model3d recipe adds
+  `hullyeah mode=collision` after mesh_finish for 3D games; the brief says
+  full mode is only for small raw meshes, since model3d's are millions.
+- Hullyeah creates no folders, so the tool makes the output folders first.
 
 ### Speed/quality setting *(v0.4 step 6b)*
 
@@ -2211,7 +2239,7 @@ a check that sent two or more pictures numbers them (their captions), and
 *(IP3)* Picture steps stop for a check. A tool sets `looked_at = True` when
 what it makes is for Dan to see before later steps use it: ComfyUI (and
 model3d), Blender, blender_make, blender_script, sprites, sculta, OpenSCAD,
-mesh_finish. When the planner's answer becomes a new plan,
+mesh_finish, hullyeah. When the planner's answer becomes a new plan,
 `plans.save_new_plan()` runs `mark_checks()`: a step with such a tool that a
 later step waits for gets `check`, whatever the planner said, unless its
 input asks for a report only (`Tool.makes_pictures(params)`; Blender's
