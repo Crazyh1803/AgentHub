@@ -152,7 +152,10 @@ programs and never imports them.
       - AI judge: all 48 sheets scored (the 2 runs with no output have
         none), kept in `blind/<task>/ai_scores.json` and not shown until
         Dan has judged.
-- [ ] MT5. **Dan judges.** A static page `.ai/trials/mesh-tools/judge.html`
+- [x] MT5. **Dan judges.** Done 2026-12-17: `judge_page.py` builds the
+      blind page and the reveal; Dan's scores in `dan_scores.json`; results
+      in `BUILD_PLAN.md`. Dan's verdict still to come.
+      Original step: A static page `.ai/trials/mesh-tools/judge.html`
       (made by the harness, opened in the hub's browser pane): for each
       task, every run's contact sheet (and, for BoneDry, the two clips as
       frame strips) labelled only A/B, with 1-5 score boxes and a note
