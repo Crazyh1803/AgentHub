@@ -2692,8 +2692,12 @@ are refused by name as well, as in the trend run.
   brow; limits as in `dan_script.py`) or `slides.yaml` (`title`, 2-10
   `slides` of text and a picture prompt). Every file goes through
   `social_content.write_file()` (a temporary file, then replace: never half
-  written, never through a link); a folder that fails part-way is removed.
-  Then it commits just those folders (`runs.commit_paths`).
+  written, never through a link); a folder that fails part-way is removed,
+  and the others are still written and committed (just those folders,
+  `runs.commit_paths`), with the failure named on the run page.
+- Script files are read only if they are the card's own (`_read()`: not a
+  link, not resolving outside the folder), on the board and in a change
+  brief alike, so a linked file never reaches the page or an agent.
 - A card's `revision` also covers `script.yaml`, `slides.yaml` and
   `caption.txt` (`social_content.TRACKED`), so an edit there makes an old
   form fail too.
@@ -2704,13 +2708,16 @@ are refused by name as well, as in the trend run.
   `rewrite()` replaces the files only if the card's revision is still the
   one Dan saw and it is still a script (checked and written under
   `_board_lock`, so no Approve or Drop slips in), else the run page says it
-  was left alone. Only the files it wrote are committed. History:
+  was left alone. If any file fails to write, every file is put back as it
+  was. Only the files it wrote are committed. History:
   `rewritten` with the note and run id.
 - Each job holds the project (`_holding`, `_claimed`) from its start until
   its files are written and committed, as the trend run does. If the brief
   can't be made (the trend brief or script can't be read) the run is ended
   with `fail_run`, so the project isn't left busy. Both runs are hub-only: a
-  usage-limited one offers no Retry with another agent.
+  usage-limited one offers no Retry with another agent. Both (and the trend
+  run) refuse any agent but `claude_code`: their tool limits are Claude Code
+  flags.
 
 ## Git panel *(added, GH1, Dan 2026-12-04)*
 

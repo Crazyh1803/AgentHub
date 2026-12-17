@@ -199,3 +199,40 @@ def test_run_args_refuse_inherited_grants_and_keep_no_tools():
     args = social_scripts.Config().run_args(["mcp__zip__submit_application"])
     assert args[args.index("--disallowedTools") + 1] == "mcp__zip__submit_application"
     assert args[-2:] == ["--tools", ""]
+
+
+def test_linked_script_files_are_never_read(tmp_path, tmp_path_factory):
+    folder = write_new(tmp_path, parse(ANSWER)[0][0], TODAY, "b.md", 7)
+    secret = tmp_path_factory.mktemp("outside") / "secret.txt"
+    secret.write_text("lines: [{text: SECRET}]\n", encoding="utf-8")
+    for name in ("script.yaml", "caption.txt"):
+        (folder / name).unlink()
+        try:
+            (folder / name).symlink_to(secret)
+        except OSError:
+            pytest.skip("this Windows account can't make links")
+    card = social_content.load(folder)
+    assert social_scripts.summary(folder, "dan_video") == [] and social_scripts.caption(folder) == ""
+    assert "SECRET" not in social_scripts.change_brief(card, "x")
+
+
+def test_a_failed_rewrite_puts_every_file_back(tmp_path, monkeypatch):
+    folder = write_new(tmp_path, parse(ANSWER)[0][0], TODAY, "b.md", 7)
+    before = {n: (folder / n).read_bytes() for n in ("script.yaml", "caption.txt", "content.yaml")}
+    def broken(card):
+        raise OSError("disk full")
+    monkeypatch.setattr(social_content, "save", broken)
+    with pytest.raises(OSError):
+        social_scripts.rewrite(social_content.load(folder), check(_video()), "x", 9)
+    assert {n: (folder / n).read_bytes() for n in before} == before
+
+
+def test_dropped_notes_skip_cards_with_a_broken_history(tmp_path):
+    folder = write_new(tmp_path, parse(ANSWER)[0][0], TODAY, "b.md", 7)
+    (folder / "content.yaml").write_text("stage: dropped\nformat: dan_video\nhistory: [oops]\n", encoding="utf-8")
+    assert social_scripts.dropped_notes(social_content.find(tmp_path)) == []
+
+
+def test_a_bad_date_scalar_is_a_problem_not_a_crash():
+    drafts, problems = parse("SCRIPTS-START\n- format: carousel\n  title: 2026-02-31\nSCRIPTS-END")
+    assert drafts == [] and "not YAML" in problems[0]

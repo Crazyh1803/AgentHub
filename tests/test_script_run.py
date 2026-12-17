@@ -179,3 +179,36 @@ def test_only_the_configured_formats_and_count_are_kept(client, social, settings
     run_id = _run_id(client.post(f"/projects/{project_id}/scripts"))
     assert [c.format for c in find(folder)] == ["carousel"]
     assert "not one of this project" in _stderr(settings, run_id)
+
+
+def test_a_later_draft_that_fails_does_not_lose_the_earlier_ones(client, social, settings, monkeypatch):
+    project_id, folder = social
+    real = social_scripts.write_new
+    def second_fails(project_folder, draft, *args):
+        if draft.format == "carousel":
+            raise OSError("disk full")
+        return real(project_folder, draft, *args)
+    monkeypatch.setattr(social_scripts, "write_new", second_fails)
+    run_id = _run_id(client.post(f"/projects/{project_id}/scripts"))
+    assert [c.format for c in find(folder)] == ["dan_video"]
+    assert "Five tiny app ideas: not written: disk full" in _stderr(settings, run_id)
+    log = subprocess.run(["git", "log", "-1", "--format=%s"], cwd=folder, capture_output=True, text=True).stdout
+    assert log.startswith(f"hub: 1 new scripts (run {run_id})")
+
+
+def test_only_claude_code_runs_social_jobs(client, social, monkeypatch):
+    project_id, _ = social
+    monkeypatch.setattr(social_scripts, "load_config", lambda: social_scripts.Config(agent="codex"))
+    assert "Only claude_code can run this" in client.post(f"/projects/{project_id}/scripts").text
+    assert FakeClaude.seen == []
+
+
+def test_a_broken_card_history_never_leaves_the_project_busy(client, social, settings):
+    project_id, folder = social
+    bad = folder / "posts" / "2026-12-01-bad"
+    bad.mkdir(parents=True)
+    (bad / "content.yaml").write_text("stage: dropped\nformat: dan_video\nhistory: [oops]\n", encoding="utf-8")
+    run_id = _run_id(client.post(f"/projects/{project_id}/scripts"))
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT finished_at FROM runs WHERE id = ?", (run_id,)).fetchone()["finished_at"]
+        assert not main._busy(conn, project_id)

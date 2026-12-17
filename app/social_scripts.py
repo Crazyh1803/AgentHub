@@ -122,7 +122,7 @@ def parse(stdout: str) -> tuple[list[Draft], list[str]]:
         return [], [f"no answer between {START} and {END}"]
     try:
         items = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError, TypeError) as exc:     # ValueError: e.g. a bad date scalar
         return [], [f"the answer is not YAML: {exc}"]
     if not isinstance(items, list):
         return [], ["the answer must be a list of items"]
@@ -266,10 +266,20 @@ def rewrite(card: social_content.Card, draft: Draft, note: str, run_id: int) -> 
         raise ValueError(f"the new version is a {draft.format}, the card is a {card.format}")
     if card.problems:
         raise social_content.ContentError(card.problems[0])
+    names = (SCRIPT_FILE if draft.format == "dan_video" else SLIDES_FILE, CAPTION_FILE, social_content.FILE)
+    before = {name: _read(card.folder, name) for name in names}
     social_content.move(card, "script", "rewritten", note=note, run=run_id)
     card.title = draft.title
-    written = _write_files(card.folder, draft)
-    social_content.save(card)
+    try:
+        written = _write_files(card.folder, draft)
+        social_content.save(card)
+    except BaseException:
+        for name, old in before.items():       # put every file back as it was
+            if old is None:
+                (card.folder / name).unlink(missing_ok=True)
+            else:
+                social_content.write_file(card.folder, name, old)
+        raise
     return [*written, card.folder / social_content.FILE]
 
 
@@ -291,12 +301,23 @@ def _now() -> str:
 
 # --- What the board and the briefs show -------------------------------------------
 
+def _read(folder: Path, name: str) -> str | None:
+    """A file of the card's own (not a link, not resolving outside the folder), or None."""
+    path = folder / name
+    try:
+        if path.is_symlink() or not path.is_file() or path.resolve().parent != folder.resolve():
+            return None
+        return path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+
+
 def summary(folder: Path, fmt: str) -> list[str]:
     """The script as lines to read on a card: what Dan says, or each slide."""
     name, key = (SCRIPT_FILE, "lines") if fmt == "dan_video" else (SLIDES_FILE, "slides")
     try:
-        data = yaml.safe_load((folder / name).read_text(encoding="utf-8"))
-    except (OSError, ValueError, yaml.YAMLError):
+        data = yaml.safe_load(_read(folder, name) or "")
+    except (ValueError, TypeError, yaml.YAMLError):
         return []
     items = data.get(key) if isinstance(data, dict) else None
     if not isinstance(items, list):
@@ -308,20 +329,16 @@ def summary(folder: Path, fmt: str) -> list[str]:
 
 
 def caption(folder: Path) -> str:
-    try:
-        return (folder / CAPTION_FILE).read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):
-        return ""
+    return (_read(folder, CAPTION_FILE) or "").strip()
 
 
 def current_text(card: social_content.Card) -> str:
     """The card's files as the change brief shows them."""
     parts = []
     for name in (SCRIPT_FILE, SLIDES_FILE, CAPTION_FILE):
-        try:
-            parts.append(f"{name}:\n```\n{(card.folder / name).read_text(encoding='utf-8').strip()}\n```")
-        except (OSError, ValueError):
-            continue
+        text = _read(card.folder, name)
+        if text is not None:
+            parts.append(f"{name}:\n```\n{text.strip()}\n```")
     return "\n\n".join(parts)
 
 
@@ -329,8 +346,10 @@ def dropped_notes(cards: list[social_content.Card]) -> list[str]:
     """Why Dan dropped scripts lately (newest first), so new ones avoid it."""
     notes = []
     for card in cards:
+        if card.problems:
+            continue
         for entry in reversed(card.history):
-            if entry.get("to") == social_content.DROPPED and entry.get("note"):
+            if isinstance(entry, dict) and entry.get("to") == social_content.DROPPED and entry.get("note"):
                 notes.append(f"{card.title or card.name}: {entry['note']}")
                 break
     return notes[:REFUSED_NOTES]

@@ -1093,7 +1093,9 @@ def start_trend_brief(request: Request, background: BackgroundTasks, project_id:
     if project["type"] != SOCIAL_TYPE:
         raise HTTPException(status_code=404, detail="Not a social project")
     config = social_trends.load_config()
-    if not config.brand_id:
+    if config.agent != "claude_code":
+        error = f"Only claude_code can run this (its tool limits are Claude Code flags); {config.agent} is set in config."
+    elif not config.brand_id:
         error = "Set brand_id in config/metricool.yaml first."
     elif config.agent not in adapters or not health.get(config.agent, False):
         error = f"{config.agent} isn't available right now, and only it has the Metricool connector."
@@ -1172,7 +1174,10 @@ def _start_social_run(request: Request, background: BackgroundTasks, project, ag
     agent is out, the project is busy or check() names a problem, all under
     admission; else create the task and run and go to the run page."""
     project_id = project["id"]
-    error = "" if agent in adapters and health.get(agent, False) else f"{agent} isn't available right now."
+    if agent != "claude_code":
+        error = f"Only claude_code can run this (its tool limits are Claude Code flags); {agent} is set in config."
+    else:
+        error = "" if agent in adapters and health.get(agent, False) else f"{agent} isn't available right now."
     with _admission, closing(connect(settings.db_path)) as conn:
         if not error and _busy(conn, project_id):
             error = BUSY_ERROR
@@ -1230,8 +1235,8 @@ def _scripts_run(run_id: int, project_id: int, folder: Path, name: str, brief_pa
                                         config.count, config.formats,
                                         [c.title or c.name for c in cards][:20], social_scripts.dropped_notes(cards))
             adapter = _script_adapter(config, folder)
-        except (OSError, ValueError, KeyError) as exc:
-            _fail_unstarted(run_id, project_id, folder, f"the trend brief could not be read: {exc}")
+        except Exception as exc:                # whatever it is, never leave the run open
+            _fail_unstarted(run_id, project_id, folder, f"the scripts brief could not be made: {exc}")
             return
         execute_run(settings.db_path, run_id, adapter, text, folder, f"scripts: {config.agent} with no tools")
         with closing(connect(settings.db_path)) as conn:
@@ -1242,13 +1247,16 @@ def _scripts_run(run_id: int, project_id: int, folder: Path, name: str, brief_pa
             drafts, refused = social_scripts.accept(drafts, config.count, config.formats)
             problems += refused
             made = []
-            try:
-                for draft in drafts:
+            for draft in drafts:
+                try:
                     made.append(social_scripts.write_new(folder, draft, datetime.now().date(), brief_rel, run_id))
+                except (OSError, ValueError, social_content.ContentError) as exc:
+                    problems.append(f"{draft.title}: not written: {exc}")
+            try:
                 if made:
                     commit_paths(folder, made, f"hub: {len(made)} new scripts (run {run_id})")
-            except (OSError, RunError, ValueError) as exc:
-                problems.append(f"not all scripts were written or committed: {exc}")
+            except RunError as exc:
+                problems.append(f"the new scripts were written but not committed: {exc}")
             for problem in problems:
                 add_note(conn, run_id, f"hub: {problem}")
     _rescan(project_id, folder)
@@ -1292,8 +1300,8 @@ def _rewrite_run(run_id: int, project_id: int, folder: Path, name: str, seen: st
             card = social_content.load(folder / "posts" / name)
             text = social_scripts.change_brief(card, note)
             adapter = _script_adapter(config, folder)
-        except (OSError, ValueError, KeyError) as exc:
-            _fail_unstarted(run_id, project_id, folder, f"the script could not be read: {exc}")
+        except Exception as exc:                # whatever it is, never leave the run open
+            _fail_unstarted(run_id, project_id, folder, f"the change brief could not be made: {exc}")
             return
         execute_run(settings.db_path, run_id, adapter, text, folder, f"rewrite: {config.agent} with no tools")
         with closing(connect(settings.db_path)) as conn:
