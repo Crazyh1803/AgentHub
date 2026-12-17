@@ -61,7 +61,8 @@ class Package:
 
     def caption(self, network: str) -> str:
         """The caption text for a network ("" if its file is missing)."""
-        rel = str(self.networks.get(network, {}).get("caption") or "")
+        options = self.networks.get(network)
+        rel = str(options.get("caption") or "") if isinstance(options, dict) else ""
         path = _inside(self.folder, rel) if rel else None
         try:
             return path.read_text(encoding="utf-8").strip() if path else ""

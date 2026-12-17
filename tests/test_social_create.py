@@ -163,7 +163,7 @@ def test_preview_cuts_the_caption_and_sets_time_aside(project):
     shown = preview(card.folder)
     assert shown["caption_short"] == "x" * 125 and shown["caption_more"]
     assert shown["no_time"] and shown["problems"] == []
-    assert "post.yaml" not in shown["digest"] and "slide-01.jpg" in shown["digest"]
+    assert "post.yaml (without time)" in shown["digest"] and "slide-01.jpg" in shown["digest"]
 
 
 def test_changed_lines_names_new_and_changed_ids():
@@ -179,3 +179,58 @@ def test_load_config_keeps_defaults_for_bad_values(tmp_path):
     config = load_config(path)
     assert config.networks == list(social_post.NETWORKS) and config.versions == 2
     assert config.size == (1080, 1350) and config.timezone == "Europe/Paris"
+
+
+def test_approval_covers_order_title_and_networks_but_not_time(project):
+    card = _card(project, "carousel")
+    Create(fakes()[1], Config(timezone="Europe/London")).run(f"post={card.name}", project)
+    post = card.folder / "post.yaml"
+    first = social_create.content_hashes(card.folder)
+    data = yaml.safe_load(post.read_text(encoding="utf-8"))
+    post.write_text(yaml.safe_dump({"time": "2099-01-01T10:00:00+00:00", **data}), encoding="utf-8")
+    assert social_create.content_hashes(card.folder) == first
+    for change in ({"media": data["media"][::-1]}, {"networks": {"instagram": data["networks"]["instagram"]}},
+                   {"networks": {**data["networks"], "tiktok": {**data["networks"]["tiktok"], "title": "Other"}}}):
+        post.write_text(yaml.safe_dump({**data, **change}), encoding="utf-8")
+        assert social_create.content_hashes(card.folder) != first
+
+
+def test_a_failed_make_again_keeps_the_old_carousel(project):
+    card = _card(project, "carousel")
+    Create(fakes()[1], Config()).run(f"post={card.name}", project)
+    pick(card.folder, 1, 2)
+    slide = (card.folder / "slide-01.jpg").read_bytes()
+    result = Create(fakes(comfyui=FakeTool("comfyui", exit_code=1))[1], Config()).run(f"post={card.name}", project)
+    assert result.exit_code == 1
+    assert (card.folder / "slide-01.jpg").read_bytes() == slide and social_create.read_picks(card.folder) == {"1": 2}
+    assert not (card.folder / "pictures.new").exists()
+
+
+def test_text_that_cannot_fit_is_an_error_and_long_words_break(tmp_path):
+    source = tmp_path / "in.png"
+    Image.new("RGB", (200, 200)).save(source)
+    with pytest.raises(social_create.CreateError, match="doesn't fit"):
+        lay_text(source, "word " * 200, tmp_path / "o.jpg", Config(size=(320, 400)))
+    lay_text(source, "W" * 60, tmp_path / "long.jpg", Config(size=(320, 400)))   # one long word: broken, not clipped
+
+
+def test_a_rewrite_after_making_needs_making_again(project):
+    card = _card(project, "dan_video")
+    Create(fakes()[1], Config()).run(f"post={card.name}", project)
+    card = social_content.load(card.folder)
+    social_content.save(social_content.move(card, "script_ok", "approved") if card.stage == "script" else card)
+    card = social_content.load(card.folder)
+    card = social_content.move(card, "created", "created")
+    social_content.save(card)
+    assert not preview(card.folder)["stale"]
+    social_content.save(social_content.move(social_content.load(card.folder), "created", "rewritten"))
+    assert preview(card.folder)["stale"]
+
+
+def test_a_malformed_network_does_not_break_the_preview(project):
+    card = _card(project, "carousel")
+    Create(fakes()[1], Config()).run(f"post={card.name}", project)
+    (card.folder / "post.yaml").write_text("media: [slide-01.jpg]\nnetworks:\n  instagram: null\n  facebook: {caption: caption.txt}\n",
+                                           encoding="utf-8")
+    shown = preview(card.folder)
+    assert shown["caption"] == "Save this for your next weekend build." and shown["problems"]

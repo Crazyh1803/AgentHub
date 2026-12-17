@@ -46,6 +46,9 @@
     </div>
     {% if shown.tiktok_title %}<p class="muted">TikTok title: {{ shown.tiktok_title }}</p>{% endif %}
     <p class="muted">To: {{ shown.networks|join(", ") }}{% if shown.no_time %} · no time yet (set from the slots before Schedule){% endif %}</p>
+    {% if shown.stale and card.stage == "created" %}
+    <p class="error" role="alert">The script changed since this was made: Make again before approving.</p>
+    {% endif %}
     {% if shown.problems %}
     <ul class="error" role="alert">{% for p in shown.problems %}<li>{{ p }}</li>{% endfor %}</ul>
     {% endif %}
@@ -72,7 +75,7 @@
           hx-target="#board" hx-swap="outerHTML">
       <input type="hidden" name="seen" value="{{ card.revision }}">
       <input type="hidden" name="media" value="{{ shown.digest }}">
-      <button type="submit" hx-disabled-elt="this"{% if shown.problems %} disabled{% endif %}>Approve</button>
+      <button type="submit" hx-disabled-elt="this"{% if shown.problems or shown.stale %} disabled{% endif %}>Approve</button>
     </form>
     {% endif %}
   </details>

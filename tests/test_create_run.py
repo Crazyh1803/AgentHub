@@ -117,7 +117,8 @@ def test_approve_records_exactly_what_was_shown(client, social):
     assert card.stage == "content_ok"
     approval = publish_record.last_content_approval(card.folder)
     assert approval["hashes"] == social_create.content_hashes(card.folder)
-    assert set(approval["hashes"]) == {f"{card.name}.mp4", f"{card.name}-cover.jpg", "caption.txt"}
+    assert set(approval["hashes"]) == {f"{card.name}.mp4", f"{card.name}-cover.jpg", "caption.txt",
+                                       "post.yaml (without time)"}
     assert "Content approved in the preview" in (card.folder / "publish-record.md").read_text(encoding="utf-8")
     assert not publish_record.state(card.folder)["approvals"]               # not a Schedule approval
 
@@ -176,3 +177,38 @@ def test_changes_to_made_content_rewrite_then_make_again(client, social, setting
     assert card.stage == "created" and card.history[-1]["event"] == "made again"
     script = yaml.safe_load((card.folder / "script.yaml").read_text(encoding="utf-8"))
     assert script["lines"][1]["text"] == "So here is the app, shorter."
+
+
+def test_a_rewrite_whose_remake_fails_cannot_be_approved(client, social, settings):
+    project_id, folder, made = social
+    _create(client, project_id, _card(folder, "dan_video"))
+    made["dan_video"].make, made["dan_video"].exit_code = None, 5
+    card = _card(folder, "dan_video")
+    client.post(f"/projects/{project_id}/content/{card.name}/changes", data={"seen": card.revision, "note": "x"})
+    assert _card(folder, "dan_video").stage == "created"
+    page = client.get(f"/projects/{project_id}").text
+    assert "Make again before approving" in page
+    page = _approve(client, project_id, folder, "dan_video").text
+    assert "Make it again first" in page and _card(folder, "dan_video").stage == "created"
+
+
+def test_the_schedule_run_refuses_files_changed_after_the_click(client, social, settings, monkeypatch):
+    project_id, folder, _ = social
+    monkeypatch.setattr(main, "drive", lambda: FakeDrive())
+    _create(client, project_id, _card(folder, "dan_video"))
+    card = _card(folder, "dan_video")
+    post = card.folder / "post.yaml"
+    post.write_text(post.read_text(encoding="utf-8").replace("timezone:", "time: 2099-12-03T18:00:00+00:00\ntimezone:"),
+                    encoding="utf-8")
+    _approve(client, project_id, folder, "dan_video")
+    real = publish_record.approve
+    def approve_then_edit(*args):
+        found = real(*args)
+        (card.folder / f"{card.name}.mp4").write_bytes(b"another video")
+        return found
+    monkeypatch.setattr(publish_record, "approve", approve_then_edit)
+    row = publish_record.row(main.social_post.load(card.folder))
+    answer = client.post(f"/projects/{project_id}/posts/{card.name}/schedule", data={"digest": row["digest"]})
+    run = _run(settings, int(answer.headers["HX-Redirect"].rsplit("/", 1)[1]))
+    assert run["exit_code"] == 1 and "changed after Schedule was clicked" in run["stderr"]
+    assert FakeClaude.seen == [] and not publish_record.scheduled(card.folder)

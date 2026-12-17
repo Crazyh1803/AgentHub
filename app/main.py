@@ -1012,6 +1012,7 @@ def _sketch_or_404(project, image: str) -> dict:
 
 SOCIAL_TYPE = "social"
 SCHEDULE_STOPPED = "# Schedule run\n\nStopped before Metricool: the media could not be shared.\n"
+SCHEDULE_CHANGED = "# Schedule run\n\nStopped before Metricool: the files changed after the click.\n"
 
 
 # --- Content board (social projects, social pipeline SP1, Dan 2026-12-17) -------
@@ -1649,6 +1650,8 @@ def approve_content(request: Request, project_id: int, name: str, seen: str = Fo
         shown = social_create.preview(card.folder)
         if not shown["ready"] or shown["digest"] != media:
             raise _Refuse(f"{name}'s files changed since this page was opened. Look them over again.")
+        if shown["stale"]:
+            raise _Refuse(f"{name}'s script changed since it was made. Make it again first.")
         if shown["problems"]:
             raise _Refuse(f"{name} has problems to fix first: {'; '.join(shown['problems'])}")
         publish_record.approve_content(card.folder, social_create.content_hashes(card.folder),
@@ -1758,7 +1761,15 @@ def schedule_post(request: Request, background: BackgroundTasks, project_id: int
 
 def _schedule_run(run_id: int, project_id: int, folder: Path, package, done: list[dict], config) -> None:
     """The background job: share the media on Drive, run the agent with only
-    the Metricool tools, then record its result lines. Never retries."""
+    the Metricool tools, then record its result lines. Never retries. The
+    files are checked against the approval again first, in case one changed
+    after the click."""
+    approval = publish_record.last_approval(package.folder) or {}
+    package = social_post.load(package.folder)
+    if approval.get("hashes") != social_post.fingerprint(package) or _content_refusal(package.folder):
+        execute_run(settings.db_path, run_id, _Refused(config.agent, "the files changed after Schedule was clicked; "
+                    "nothing was sent. Look them over and schedule again."), SCHEDULE_CHANGED, folder)
+        return
     try:
         links = social_schedule.share_media(package, drive())
     except gdrive.DriveError as exc:

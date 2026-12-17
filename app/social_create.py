@@ -17,6 +17,7 @@ RunResult), so `runs.execute_run` records it like any tool run. The tools it
 drives are passed in, so the tests use fakes.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -155,14 +156,34 @@ class Create:
                 "log": ["dan_voice:", voice.stdout.strip(), "dan_video:", video.stdout.strip()]}
 
     def _carousel(self, card: social_content.Card, workdir: Path) -> dict:
+        """Made in pictures.new/ first: the old slides and picks stay until every
+        new slide is ready, so a failure leaves the card as it was."""
         slides = _slides(card.folder)
-        pictures = card.folder / PICTURES
+        pictures, staging = card.folder / PICTURES, card.folder / f"{PICTURES}.new"
+        for path in (pictures, staging):
+            if path.is_symlink():
+                raise CreateError(f"{path.name} is a link")
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir()
+        try:
+            log, media = self._slides(slides, staging, workdir)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
         _clear(card.folder, pictures)
+        staging.rename(pictures)
+        _save_picks(pictures, {})
+        for number in range(1, len(slides) + 1):
+            _copy_pick(card.folder, number, 1)
+        return {"media": media, "log": log}
+
+    def _slides(self, slides: list[dict], out: Path, workdir: Path) -> tuple[list[str], list[str]]:
         log, media = [], []
         for number, slide in enumerate(slides, 1):
             stem = f"slide-{number:02d}"
             params = (f"prompt={slide['image']}\ncount={self.config.versions}\n"
-                      f"out={pictures.relative_to(workdir).as_posix()}\nname={stem}")
+                      f"out={out.relative_to(workdir).as_posix()}\nname={stem}")
             if self.config.workflow:
                 params += f"\nworkflow={self.config.workflow}"
             made = self._tool("comfyui", params, workdir)
@@ -171,13 +192,10 @@ class Create:
             if not raw:
                 raise CreateError(f"ComfyUI made no picture for slide {number}")
             for version, picture in enumerate(raw, 1):
-                lay_text(picture, slide["text"], pictures / f"{stem}-v{version}.jpg", self.config)
+                lay_text(picture, slide["text"], out / f"{stem}-v{version}.jpg", self.config)
             media.append(f"{stem}.jpg")
             log.append(f"slide {number}: {len(raw)} versions")
-        _save_picks(pictures, {})
-        for number in range(1, len(slides) + 1):
-            _copy_pick(card.folder, number, 1)
-        return {"media": media, "log": log}
+        return log, media
 
 
 def _post_folder(workdir: Path, name: str) -> Path:
@@ -219,12 +237,9 @@ def _yaml(path: Path) -> dict:
 
 
 def _clear(folder: Path, pictures: Path) -> None:
-    """A carousel made again starts clean: old versions and slides go."""
-    if pictures.is_symlink():
-        raise CreateError(f"{PICTURES} is a link")
+    """The old versions and slides go, once the new ones are ready."""
     if pictures.exists():
         shutil.rmtree(pictures)
-    pictures.mkdir()
     for old in folder.glob("slide-*.jpg"):
         if SLIDE_FILE.fullmatch(old.name) and not old.is_symlink():
             old.unlink()
@@ -266,13 +281,14 @@ def lay_text(picture: Path, text: str, out: Path, config: Config) -> Path:
 
 
 def _fit(text: str, width: int, height: int, font_file: str):
-    """The largest font (72 down to 28 px) at which the wrapped text fits."""
-    for size in range(72, 27, -4):
+    """The largest font (72 down to 20 px) at which the wrapped text fits.
+    Raises CreateError if it doesn't fit even at the smallest."""
+    for size in range(72, 19, -4):
         font = _font(font_file, size)
         lines = _wrap(text, font, width)
-        if len(lines) * _line_height(font) <= height:
+        if len(lines) * _line_height(font) <= height and all(font.getlength(l) <= width for l in lines):
             return font, lines
-    return font, lines
+    raise CreateError("the slide text doesn't fit on the slide even at the smallest size: shorten it")
 
 
 def _font(font_file: str, size: int):
@@ -290,8 +306,9 @@ def _line_height(font) -> int:
 
 
 def _wrap(text: str, font, width: int) -> list[str]:
+    """Words onto lines no wider than `width`; a word too long for a line is broken."""
     lines, line = [], ""
-    for word in text.split():
+    for word in _pieces(text.split(), font, width):
         trial = f"{line} {word}".strip()
         if line and font.getlength(trial) > width:
             lines.append(line)
@@ -299,6 +316,15 @@ def _wrap(text: str, font, width: int) -> list[str]:
         else:
             line = trial
     return lines + ([line] if line else [])
+
+
+def _pieces(words: list[str], font, width: int) -> list[str]:
+    for word in words:
+        while font.getlength(word) > width and len(word) > 1:
+            cut = max(1, next((i for i in range(len(word), 0, -1) if font.getlength(word[:i]) <= width), 1))
+            yield word[:cut]
+            word = word[cut:]
+        yield word
 
 
 def versions(folder: Path) -> list[dict]:
@@ -386,19 +412,36 @@ def write_post(card: social_content.Card, media: list[str], cover: str, config: 
     return social_content.write_file(card.folder, social_post.FILE, text)
 
 
+POST_SETTINGS = "post.yaml (without time)"
+
+
 def content_hashes(folder: Path) -> dict[str, str]:
-    """The hashes Approve covers: the media, cover and captions (not post.yaml,
-    whose time SP6 sets after approval). Schedule refuses if any changed."""
+    """The hashes Approve covers: the media, cover and captions, and post.yaml
+    without `time` (SP6 sets that after approval): the media's order, the
+    networks, their types and TikTok's title. Schedule refuses if any changed."""
     package = social_post.load(folder)
-    return {name: digest for name, digest in social_post.fingerprint(package).items() if name != social_post.FILE}
+    found = {name: value for name, value in social_post.fingerprint(package).items() if name != social_post.FILE}
+    settings = {key: value for key, value in package.data.items() if key != "time"}
+    found[POST_SETTINGS] = hashlib.sha256(
+        json.dumps(settings, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    return found
+
+
+def needs_making(card: social_content.Card) -> bool:
+    """The script was rewritten after the content was last made: what is in
+    the folder no longer matches it, so it can't be approved until made again."""
+    made = [h.get("event") for h in card.history if h.get("event") in ("created", "made again", "rewritten")]
+    return bool(made) and made[-1] == "rewritten"
 
 
 def preview(folder: Path, now: datetime | None = None) -> dict:
     """What the preview shows for a created card."""
     if not (folder / social_post.FILE).is_file():
         return {"ready": False}
+    stale = needs_making(social_content.load(folder))
     package = social_post.load(folder)
-    caption = package.caption(next(iter(package.networks), "")) if package.networks else ""
+    usable = [name for name, options in package.networks.items() if isinstance(options, dict)]
+    caption = package.caption(usable[0]) if usable else ""
     short = caption if len(caption) <= INSTAGRAM_MORE else caption[:INSTAGRAM_MORE].rstrip()
     tiktok = package.networks.get("tiktok") if isinstance(package.networks.get("tiktok"), dict) else {}
     problems = social_post.check(package, now)
@@ -412,7 +455,7 @@ def preview(folder: Path, now: datetime | None = None) -> dict:
         "networks": list(package.networks),
         "problems": [p for p in problems if not p.startswith("time ")],
         "no_time": any(p.startswith("time ") for p in problems),
-        "versions": versions(folder), "digest": digest(hashes),
+        "versions": versions(folder), "digest": digest(hashes), "stale": stale,
     }
 
 
