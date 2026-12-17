@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import traceback
 import time
@@ -1763,27 +1764,31 @@ def schedule_post(request: Request, background: BackgroundTasks, project_id: int
 
 
 def _schedule_run(run_id: int, project_id: int, folder: Path, package, done: list[dict], config) -> None:
-    """The background job: share the media on Drive, run the agent with only
-    the Metricool tools, then record its result lines. Never retries. The
-    files are checked against the approval again first, in case one changed
-    after the click."""
+    """The background job: copy the post's files once (social_post.snapshot),
+    check the copy against the click's approval, share the media on Drive and
+    build the Metricool posts from that copy only, run the agent with only
+    the Metricool tools, then record its result lines. Never retries. An edit
+    to the real folder at any point after the click can't be sent."""
     approval = publish_record.last_approval(package.folder) or {}
-    package = social_post.load(package.folder)
-    try:
-        changed = approval.get("hashes") != social_post.fingerprint(package) or bool(_content_refusal(package.folder))
-    except (OSError, ValueError):            # gone or unreadable: not what was approved
-        changed = True
-    if changed:
-        execute_run(settings.db_path, run_id, _Refused(config.agent, "the files changed after Schedule was clicked; "
-                    "nothing was sent. Look them over and schedule again."), SCHEDULE_CHANGED, folder)
-        return
-    try:
-        links = social_schedule.share_media(package, drive())
-    except gdrive.DriveError as exc:
-        execute_run(settings.db_path, run_id, _Refused(config.agent, f"Google Drive: {exc}"),
-                    SCHEDULE_STOPPED, folder)
-        return
-    posts = social_schedule.pending(social_post.metricool_posts(package, links), done)
+    with tempfile.TemporaryDirectory(prefix="hub-schedule-") as scratch:
+        try:
+            refusal = _content_refusal(package.folder)
+            if refusal:
+                raise OSError(f"the Content board says: {refusal.rstrip('.')}")
+            copy_of = social_post.snapshot(social_post.load(package.folder), Path(scratch))
+            if approval.get("hashes") != social_post.fingerprint(copy_of):
+                raise OSError("the files changed after Schedule was clicked")
+        except (OSError, ValueError) as exc:        # gone, unreadable or changed: not what was approved
+            execute_run(settings.db_path, run_id, _Refused(config.agent, f"{exc}; nothing was sent. "
+                        "Look the files over and schedule again."), SCHEDULE_CHANGED, folder)
+            return
+        try:
+            links = social_schedule.share_media(copy_of, drive())
+            posts = social_schedule.pending(social_post.metricool_posts(copy_of, links), done)
+        except (gdrive.DriveError, OSError) as exc:
+            execute_run(settings.db_path, run_id, _Refused(config.agent, f"Google Drive: {exc}"),
+                        SCHEDULE_STOPPED, folder)
+            return
     adapter = copy.copy(adapters[config.agent])
     adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
     adapter.model = config.model

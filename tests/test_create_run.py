@@ -210,7 +210,8 @@ def test_the_schedule_run_refuses_files_changed_after_the_click(client, social, 
     row = publish_record.row(main.social_post.load(card.folder))
     answer = client.post(f"/projects/{project_id}/posts/{card.name}/schedule", data={"digest": row["digest"]})
     run = _run(settings, int(answer.headers["HX-Redirect"].rsplit("/", 1)[1]))
-    assert run["exit_code"] == 1 and "changed after Schedule was clicked" in run["stderr"]
+    assert run["exit_code"] == 1 and "changed since you approved them" in run["stderr"]
+    assert "nothing was sent" in run["stderr"]
     assert FakeClaude.seen == [] and not publish_record.scheduled(card.folder)
 
 
@@ -252,6 +253,6 @@ def test_an_unreadable_file_at_the_schedule_check_fails_the_run_not_the_project(
     row = publish_record.row(main.social_post.load(card.folder))
     answer = client.post(f"/projects/{project_id}/posts/{card.name}/schedule", data={"digest": row["digest"]})
     run = _run(settings, int(answer.headers["HX-Redirect"].rsplit("/", 1)[1]))
-    assert run["exit_code"] == 1 and "changed after Schedule was clicked" in run["stderr"]
+    assert run["exit_code"] == 1 and "locked; nothing was sent" in run["stderr"]
     with closing(connect(settings.db_path)) as conn:
         assert not main._busy(conn, project_id)

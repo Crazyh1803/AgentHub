@@ -2578,8 +2578,14 @@ healthy and no run in progress.
 background after the click (an ordinary run: brief file, snapshot and run
 commits, run page):
 
-1. The media and cover are shared on Google Drive. If that fails the run
-   fails before Metricool is touched.
+1. Every file the post uses is copied once into a temporary folder outside
+   the project (`social_post.snapshot`), and the copy's hashes are checked
+   against the click's approval (and, for a board post, the Content board's
+   approval). The media and cover are shared on Google Drive from that copy,
+   and the Metricool posts (captions included) are built from it, so an
+   edit to the project folder after the click is never sent. A missing,
+   unreadable or changed file stops the run before Drive; a Drive failure
+   stops it before Metricool is touched.
 2. The brief gives the exact `getScheduledPosts` call for that day and one
    exact `createScheduledPost` call per post (`info` as a JSON string).
    Only networks not yet in `metricool.json` are sent, so after a partial
@@ -2820,8 +2826,8 @@ shows each slide's versions to pick from (`POST .../content/{name}/pick`).
 - **Schedule** (M3) of a post folder with a card (`_content_refusal`) needs
   the card at *Content approved* (or *Scheduled*) and its media and
   captions as approved; a package without a card is unchanged. The
-  schedule job checks the files against the click's approval (and this)
-  again before sharing anything, and stops if one changed in between.
+  schedule job checks its copy of the files against the click's approval
+  (and this) before sharing anything, and sends only that copy (M4, step 1).
 
 ## Git panel *(added, GH1, Dan 2026-12-04)*
 

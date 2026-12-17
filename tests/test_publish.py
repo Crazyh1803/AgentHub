@@ -213,3 +213,33 @@ def test_schedule_refuses_a_post_dropped_on_the_board(client, social):
     page = _schedule(client, project_id, folder).text
     assert "dropped on the Content board" in page
     assert not publish_record.state(folder)["approvals"]
+
+
+def test_an_edit_during_the_upload_is_never_sent(client, social, monkeypatch):
+    """Drive and Metricool get the copy checked against the approval, never the live files."""
+    project_id, folder = social
+
+    class EditingDrive(FakeDrive):
+        def __init__(self):
+            super().__init__()
+            self.bytes = {}
+
+        def share_file(self, path):
+            if not self.bytes:                      # Dan (or anything) edits the folder mid-upload
+                (folder / "final.mp4").write_bytes(b"a different video")
+                (folder / "shared.txt").write_text("Edited after the click\n", encoding="utf-8")
+            self.bytes[path.name] = path.read_bytes()
+            assert folder not in path.parents       # never the project's own file
+            return super().share_file(path)
+    drive = EditingDrive()
+    monkeypatch.setattr(main, "drive", lambda: drive)
+    _schedule(client, project_id, folder)
+    assert drive.bytes["final.mp4"] == b"video"
+    brief = FakeClaude.seen[-1]["brief"]
+    assert "Four wishes #apps" in brief and "Edited after the click" not in brief
+
+
+def test_a_snapshot_refuses_a_missing_file(tmp_path):
+    (tmp_path / "post.yaml").write_text("media: [gone.mp4]\nnetworks: {}\n", encoding="utf-8")
+    with pytest.raises(OSError, match="gone.mp4"):
+        social_post.snapshot(social_post.load(tmp_path), tmp_path / "copy")
