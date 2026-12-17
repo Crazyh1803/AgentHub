@@ -190,7 +190,8 @@ def build(dan: dict | None = None) -> str:
 {sheet_cards(task, extra)}
 </div>
 </section>''')
-    saved = json.dumps(dan or {})
+    # Inside <script>: "<" escaped, so a note holding </script> can't end it.
+    saved = json.dumps(dan or {}).replace("<", "\\u003c")
     status = ("Revealed. Your scores are filled in from dan_scores.json." if reveal else
               "Blind: nothing on this page says which tool made a sheet. Score every sheet "
               "1-5 (5 = exactly what was asked, clean; 3 = recognisable with clear flaws; "

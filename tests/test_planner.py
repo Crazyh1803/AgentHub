@@ -265,7 +265,9 @@ def test_the_brief_adds_collision_hulls_and_the_size_rule_with_hullyeah():
     from app.planner import planner_brief
     workers = {"model3d": "raw meshes", "mesh_finish": "blender", "hullyeah": "hulls"}
     brief = planner_brief("A troll for the arena", {"name": "Arena"}, workers, [], 12)
-    assert "4. For a 3D game: hullyeah: mode=collision file=assets/models/<model>.glb" in brief
+    assert "4. For a 3D game: hullyeah, input two lines, mode=collision and\n" \
+           "   file=assets/models/<model>.glb (after step 3)" in brief
+    assert "refuses a bigger mesh in either mode" in brief
     assert "## hullyeah: full mode only for small raw meshes" in brief
     without = planner_brief("A troll", {"name": "Arena"}, {"model3d": "m", "mesh_finish": "b"}, [], 12)
     assert "hullyeah" not in without

@@ -40,7 +40,7 @@ def test_collision_mode_writes_hulls_beside_each_finished_model(project):
     assert args[4] == 'crate = load("assets/models/crate.glb") | decompose(max_hulls=12, concavity=0.05, ' \
                       'max_verts=32, per_part=false)'
     assert "decimate" not in args[4] and "lod(" not in args[4]
-    assert args[5:] == ["--glb", "assets/models/crate_collision.glb",
+    assert args[5:] == ["--glb", "assets/models/.hullyeah-crate_collision.glb",
                         "--render", "assets/previews/crate_collision.png"]
 
 
@@ -49,6 +49,7 @@ def test_collision_mode_writes_hulls_beside_each_finished_model(project):
     ({"tris": "50"}, "tris must be 100 to 200000"),
     ({"mode": "collision", "tris": "500"}, "Unknown parameter tris: use file, mode or hulls"),
     ({"file": "../x.glb"}, "inside the project"),
+    ({"file": "assets/models/crate.glb"}, "is where full mode writes its result"),
 ])
 def test_bad_parameters_are_refused(project, params, message):
     result = Hullyeah().run("\n".join(f"{k}={v}" for k, v in params.items()), project)
@@ -129,7 +130,7 @@ def test_keep_only_hulls_drops_the_model_from_the_scene(tmp_path):
     path = tmp_path / "c.glb"
     path.write_bytes(_glb(["crate", "UCX_crate_01", "UCX_crate_02"]))
 
-    keep_only_hulls(path)
+    keep_only_hulls(path, "crate")
 
     gltf, rest = _read(path)
     assert gltf["scenes"][0]["nodes"] == [1, 2]
@@ -140,7 +141,58 @@ def test_keep_only_hulls_refuses_a_file_without_hulls(tmp_path):
     path = tmp_path / "c.glb"
     path.write_bytes(_glb(["crate"]))
     with pytest.raises(ValueError, match="no hulls"):
-        keep_only_hulls(path)
+        keep_only_hulls(path, "crate")
+
+
+def test_a_source_named_ucx_is_not_kept_as_a_hull(tmp_path):
+    path = tmp_path / "c.glb"
+    path.write_bytes(_glb(["UCX_crate", "UCX_UCX_crate_01"]))
+
+    keep_only_hulls(path, "UCX_crate")
+
+    assert _read(path)[0]["scenes"][0]["nodes"] == [1]
+
+
+def _fake_runs(monkeypatch, exports):
+    """Every inspect says 1000 tris; each eval writes `exports` (hull node
+    names, or None for a failed export) in order."""
+    queue = list(exports)
+
+    def fake(name, executable, args, workdir, timeout_s, *a, **k):
+        now = hy.datetime.now(hy.timezone.utc)
+        if args[0] == "inspect":
+            return make_result(name, now, 0, '{"tris": 1000}', "")
+        nodes = queue.pop(0)
+        if nodes is None:
+            return make_result(name, now, 1, "", "export failed")
+        (workdir / args[args.index("--glb") + 1]).write_bytes(_glb(nodes))
+        return make_result(name, now, 0, "", "")
+
+    monkeypatch.setattr(hy, "run_command", fake)
+    monkeypatch.setattr("app.tools.base.run_command", fake)
+
+
+def test_collision_files_are_saved_only_when_every_export_worked(project, monkeypatch):
+    (project / "assets" / "models" / "crate_collision.glb").unlink()
+    (project / "assets" / "models" / "barrel.glb").write_bytes(b"x")
+    _fake_runs(monkeypatch, [["barrel", "UCX_barrel_01"], None])
+
+    result = Hullyeah().run("mode=collision", project)
+
+    assert result.exit_code == 1
+    models = project / "assets" / "models"
+    assert sorted(p.name for p in models.iterdir() if p.is_file()) == ["barrel.glb", "crate.glb"]
+
+
+def test_a_saved_collision_file_holds_only_the_hulls(project, monkeypatch):
+    _fake_runs(monkeypatch, [["crate", "UCX_crate_01"]])
+
+    result = Hullyeah().run("mode=collision\nfile=assets/models/crate.glb", project)
+
+    assert result.exit_code == 0, result.stderr
+    gltf, _ = _read(project / "assets" / "models" / "crate_collision.glb")
+    assert gltf["scenes"][0]["nodes"] == [1]
+    assert not list((project / "assets" / "models").glob(".hullyeah-*"))
 
 
 # ---- the real program (skipped when it isn't installed)

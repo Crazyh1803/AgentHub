@@ -17,7 +17,7 @@ a fixed recipe, so no agent writes its scripts. Two modes:
 
 Size cap: Hullyeah slowed to minutes per step, or stalled, on meshes much
 over 200,000 triangles in the trial (.ai/plans/mesh-tools.md), so the hub
-reads the mesh's triangle count first and refuses a bigger one, naming
+reads the mesh's triangle count first, in both modes, and refuses a bigger one, naming
 mesh_finish (Blender) instead. The cap is `max_input_tris` in the tool's
 capabilities.yaml entry.
 
@@ -31,6 +31,7 @@ Parameters (one name=value per line):
 """
 
 import json
+import os
 import re
 import struct
 from datetime import datetime, timezone
@@ -43,6 +44,7 @@ RAW_DIR = "assets/models/raw"
 MODEL_DIR = "assets/models"
 PREVIEW_DIR = "assets/previews"
 COLLISION = "_collision"
+STAGE = ".hullyeah-"             # a collision export before it is cut down to its hulls
 DEFAULT_MAX_TRIS = 200_000
 MODES = ("full", "collision")
 INSPECT_TIMEOUT_S = 120
@@ -85,22 +87,28 @@ class Hullyeah(Tool):
         for args, _, _ in planned:          # Hullyeah doesn't make missing folders
             for flag in ("--glb", "--render"):
                 (workdir / args[args.index(flag) + 1]).parent.mkdir(parents=True, exist_ok=True)
-        result = self.run_commands([args for args, _, _ in planned], workdir, started)
-        if result.exit_code == 0:
-            for _, _, hulls_only in planned:
-                if hulls_only is None:
-                    continue
-                try:
-                    keep_only_hulls(workdir / hulls_only)
-                except (OSError, ValueError) as exc:
-                    result.exit_code = 1
-                    result.stderr = f"{result.stderr}\nCould not keep only the hulls in {hulls_only}: {exc}".strip()
-                    break
-        return result
+        staged = [cut for _, _, cut in planned if cut is not None]
+        try:
+            result = self.run_commands([args for args, _, _ in planned], workdir, started)
+            if result.exit_code == 0:
+                # Collision files go into place only when every export worked
+                # and each is cut down to its hulls.
+                for temp, final, asset in staged:
+                    try:
+                        keep_only_hulls(workdir / temp, asset)
+                        os.replace(workdir / temp, workdir / final)
+                    except (OSError, ValueError) as exc:
+                        result.exit_code = 1
+                        result.stderr = f"{result.stderr}\nCould not save the hulls in {final}: {exc}".strip()
+                        break
+            return result
+        finally:
+            for temp, _, _ in staged:
+                (workdir / temp).unlink(missing_ok=True)
 
-    def _plan(self, params: dict[str, str], workdir: Path) -> list[tuple[list[str], Path, str | None]]:
+    def _plan(self, params: dict[str, str], workdir: Path) -> list[tuple[list[str], Path, tuple | None]]:
         """Per mesh: the eval arguments, the source, and (collision mode) the
-        output to cut down to its hulls."""
+        staged export, its final path and the asset name its hulls carry."""
         params = dict(params)
         mode = (params.pop("mode", "full").strip().lower() or "full")
         if mode not in MODES:
@@ -115,7 +123,7 @@ class Hullyeah(Tool):
         else:
             chosen = params.pop("file", "")
             sources = [s for s in source_files(chosen, workdir, MODEL_DIR, ".glb")
-                       if chosen or not s.stem.endswith(COLLISION)]
+                       if chosen or not (s.stem.endswith(COLLISION) or s.name.startswith(STAGE))]
             if not sources:
                 raise ParamError(f"There are no models in {MODEL_DIR}/ to make collision hulls for")
         hulls = HULLS.format(hulls=number_param(params, "hulls", 32, 1, 64))
@@ -132,11 +140,16 @@ class Hullyeah(Tool):
             if full:
                 script = FULL.format(v=v, src=src, voxels=voxels, tris=tris, tex=tex, hulls=hulls)
                 out, preview, cut = f"{MODEL_DIR}/{source.stem}.glb", f"{PREVIEW_DIR}/{source.stem}.png", None
+                if (workdir / out).resolve() == source.resolve():
+                    raise ParamError(f"file={src} is where full mode writes its result: full mode is for raw "
+                                     f"meshes in {RAW_DIR}/; for a finished model use mode=collision")
             else:
                 script = ONLY_HULLS.format(v=v, src=src, hulls=hulls)
                 name = f"{source.stem}{COLLISION}"
-                out = f"{source.parent.relative_to(workdir).as_posix()}/{name}.glb"
-                preview, cut = f"{PREVIEW_DIR}/{name}.png", out
+                folder = source.parent.relative_to(workdir).as_posix()
+                final = f"{folder}/{name}.glb"
+                out = f"{folder}/{STAGE}{name}.glb"
+                preview, cut = f"{PREVIEW_DIR}/{name}.png", (out, final, v)
             planned.append((["eval", "--json", "-q", "-e", script, "--glb", out, "--render", preview],
                             source, cut))
         return planned
@@ -171,9 +184,10 @@ def triangle_count(inspect_output: str) -> int | None:
     return tris if isinstance(tris, int) else None
 
 
-def keep_only_hulls(path: Path) -> None:
-    """Rewrite a GLB so its scene holds only the UCX_ hull nodes (the model's
-    own copy, which Hullyeah exports too, is dropped from the scene).
+def keep_only_hulls(path: Path, asset: str) -> None:
+    """Rewrite a GLB so its scene holds only the asset's hull nodes,
+    UCX_<asset>_NN (the model's own copy, which Hullyeah exports too, is
+    dropped from the scene, even when its own name starts with UCX_).
     Raises ValueError when the file is not a GLB or has no hulls."""
     data = path.read_bytes()
     if len(data) < 20 or data[:4] != b"glTF":
@@ -184,7 +198,8 @@ def keep_only_hulls(path: Path) -> None:
     gltf = json.loads(data[20:20 + length])
     rest = data[20 + length:]
     nodes = gltf.get("nodes", [])
-    hulls = [i for i, node in enumerate(nodes) if str(node.get("name", "")).startswith("UCX_")]
+    hull = re.compile(rf"UCX_{re.escape(asset)}_\d+")
+    hulls = [i for i, node in enumerate(nodes) if hull.fullmatch(str(node.get("name", "")))]
     if not hulls:
         raise ValueError("Hullyeah made no hulls")
     for scene in gltf.get("scenes", []):

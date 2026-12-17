@@ -344,6 +344,12 @@ def prep(cfg: dict) -> None:
                  f"{done.stdout[-3000:]}\n{done.stderr[-2000:]}")
 
 
+def check_broke(run_dir: Path) -> bool:
+    """True when the run's check crashed (an error, not a failed check)."""
+    metrics = read_json(run_dir / "metrics.json") or {}
+    return bool((metrics.get("check") or {}).get("error"))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -365,6 +371,7 @@ def main() -> None:
     else:
         if a.arm not in cfg["tasks"][a.task]["arms"]:
             sys.exit(f"{a.arm} is not an arm of {a.task}")
+        broken = []
         for n in range(a.first, a.first + (a.runs or cfg["runs_per_arm"])):
             run_id = f"{a.task}-{a.arm}-{n:02d}"
             now = "new" if a.redo else state(RUNS / run_id)
@@ -375,6 +382,10 @@ def main() -> None:
                 check(cfg, run_id)
             else:
                 run_one(cfg, a.task, a.arm, n)
+            if check_broke(RUNS / run_id):
+                broken.append(run_id)
+        if broken:
+            sys.exit(f"the check itself failed (not the model) for {', '.join(broken)}: see check.log")
 
 
 if __name__ == "__main__":

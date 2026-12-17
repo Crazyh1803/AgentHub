@@ -36,3 +36,9 @@ Bash/Read/Write/Edit/Glob/Grep, and Bash allowed only for the arm's command plus
 
 Smoke runs: `trial.py run <task> <arm> --runs 1 --first 99`. Run numbers 99 and up are
 left out of judging and results.
+
+After the trial (MT6) BoneDry was dropped: its `config/capabilities.yaml`
+entry and its folder are gone, so the rig trial's BoneDry arm needs both put
+back before it can run again. The tests here run with
+`.venv/Scripts/python -m pytest .ai/trials/mesh-tools/test_trial.py`: they
+are outside `tests/`, so `ak-test` doesn't run them.

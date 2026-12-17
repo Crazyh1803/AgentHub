@@ -297,3 +297,25 @@ def test_blind_page_names_no_arm(tmp_path, monkeypatch):
         assert word not in page
     assert judge_page.check_scores({"bracket": {"A-1": {"score": 4}, "Z-9": {"score": 9}}}) == \
         ["bracket: unknown sheet Z-9"]
+
+
+def test_reveal_page_escapes_pasted_notes(tmp_path, monkeypatch):
+    import judge_page
+    for task in judge_page.TASK_ORDER:
+        (tmp_path / task).mkdir()
+        (tmp_path / task / "A-1.png").write_bytes(b"")
+    monkeypatch.setattr(judge_page, "BLIND", tmp_path)
+    monkeypatch.setattr(judge_page, "load_task", lambda task: (
+        {"arms": {"x": "A"}, "codes": {"A-1": "t-x-01"}}, {}, {}))
+    monkeypatch.setattr(judge_page, "report", lambda dan: {t: {} for t in judge_page.TASK_ORDER})
+    page = judge_page.build({"bracket": {"A-1": {"score": 3, "note": "</script><b>hi"}}})
+    assert "</script><b>" not in page
+    assert "\\u003c/script>\\u003cb>hi" in page
+
+
+def test_a_crashed_check_is_told_apart_from_a_failed_one(tmp_path):
+    import trial
+    (tmp_path / "metrics.json").write_text(json.dumps({"check": {"pass": False, "error": "TypeError"}}))
+    assert trial.check_broke(tmp_path)
+    (tmp_path / "metrics.json").write_text(json.dumps({"check": {"pass": False, "error": None}}))
+    assert not trial.check_broke(tmp_path)

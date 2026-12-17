@@ -460,14 +460,16 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
                   "Then sprites: file=assets/models/<model>.glb for a 2D game. For quick filler",
                   "(crate, rock, tree, terrain) use blender_make instead."]
         if "hullyeah" in workers:
-            lines += ["4. For a 3D game: hullyeah: mode=collision file=assets/models/<model>.glb",
-                      "   (after step 3): convex collision hulls in assets/models/<model>_collision.glb."]
+            lines += ["4. For a 3D game: hullyeah, input two lines, mode=collision and",
+                      "   file=assets/models/<model>.glb (after step 3): convex collision hulls in",
+                      "   assets/models/<model>_collision.glb."]
     if "hullyeah" in workers:
         lines += ["", "## hullyeah: full mode only for small raw meshes",
                   "hullyeah with no mode (full) replaces mesh_finish only for a raw mesh of up to",
                   "200,000 triangles (a scan or an imported model, not model3d's, which are millions):",
                   "it cleans, reduces, bakes, and adds two LODs and collision hulls in seconds. The",
-                  "hub refuses a bigger mesh. mode=collision works on any finished model."]
+                  "hub refuses a bigger mesh in either mode. mode=collision makes hulls for a finished",
+                  "model (mesh_finish's are well under the limit); a bigger one needs mesh_finish first."]
     if "sculta" in workers:
         lines += ["", "## Recipe: an exact-size part (sizes matter: a bracket, enclosure, crate, furniture)",
                   "1. agent: write sculta/<part>.sculta, a Sculta-Pipe script with the sizes as named",
