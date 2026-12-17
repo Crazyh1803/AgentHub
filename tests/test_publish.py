@@ -203,3 +203,13 @@ def test_brief_checks_the_day_and_passes_info_as_a_string(tmp_path):
     assert '"fromDate": "2026-12-03T00:00:00+01:00"' in text and '"timezone": "Europe/Berlin"' in text
     assert '"info": "{\\"draft\\": false' in text and "### Post 2: tiktok" in text
     assert social_schedule.pending(posts, [{"networks": ["tiktok"], "uuid": "1"}]) == posts[:1]
+
+
+def test_schedule_refuses_a_post_dropped_on_the_board(client, social):
+    project_id, folder = social
+    (folder / "content.yaml").write_text("stage: dropped\nformat: dan_video\nhistory:\n"
+                                         "- {at: x, event: dropped, from: content_ok, to: dropped}\n",
+                                         encoding="utf-8")
+    page = _schedule(client, project_id, folder).text
+    assert "dropped on the Content board" in page
+    assert not publish_record.state(folder)["approvals"]

@@ -1013,24 +1013,30 @@ SCHEDULE_STOPPED = "# Schedule run\n\nStopped before Metricool: the media could 
 _board_lock = threading.Lock()     # one board move at a time: read, check, write
 
 
-def _in_metricool(card) -> bool:
-    """Approved for Metricool (a schedule run made or may be making posts):
-    dropping it here would leave it queued there, so the board won't."""
+def _in_metricool(card, busy: bool) -> bool:
+    """In Metricool, or maybe on its way (approved while the project has a run
+    going): dropping it here would leave it queued there, so the board won't.
+    An approval whose run ended with nothing made (Drive failed first) doesn't block."""
     state = publish_record.state(card.folder)
-    return bool(state["approvals"] or state["posts"])
-
-
-def _can_drop(card) -> bool:
-    return card.can(social_content.DROPPED) and not _in_metricool(card)
+    return bool(state["posts"] or (state["approvals"] and busy))
 
 
 def _board_context(project, error: str = "") -> dict:
     """The content board: cards (posts/*/content.yaml) by stage."""
+    with closing(connect(settings.db_path)) as conn:
+        busy = _busy(conn, project["id"])
     cards = social_content.find(Path(project["path"]))
     return {"board": social_content.columns(cards), "board_count": len(cards), "board_error": error,
             "stages": social_content.STAGES, "labels": social_content.LABELS,
             "format_labels": social_content.FORMAT_LABELS, "restore_to": social_content.restore_to,
-            "can_drop": _can_drop}
+            "can_drop": lambda card: card.can(social_content.DROPPED) and not _in_metricool(card, busy)}
+
+
+def _dropped(folder: Path) -> bool:
+    """A post folder whose content.yaml says dropped: Schedule refuses it."""
+    return (folder / social_content.FILE).is_file() and social_content.load(folder).stage == social_content.DROPPED
+
+
 
 
 def _board_move(request: Request, project_id: int, name: str, seen: str, to_of, event: str,
@@ -1041,15 +1047,17 @@ def _board_move(request: Request, project_id: int, name: str, seen: str, to_of, 
         project = _project_or_404(conn, project_id)
     if project["type"] != SOCIAL_TYPE:
         raise HTTPException(status_code=404, detail="Not a social project")
-    with _board_lock:
+    with _admission, _board_lock:      # the same locks as Schedule, in the same order
+        with closing(connect(settings.db_path)) as conn:
+            busy = _busy(conn, project_id)
         card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
         if card is None:
             raise HTTPException(status_code=404, detail="No such content")
         to, error = to_of(card), ""
         if card.revision != seen:
             error = f"{name} changed since this page was opened; here is the board as it is now."
-        elif to == social_content.DROPPED and _in_metricool(card):
-            error = f"{name} is approved for Metricool; delete it there first."
+        elif to == social_content.DROPPED and _in_metricool(card, busy):
+            error = f"{name} is in Metricool or being sent there; delete it there first."
         else:
             try:
                 social_content.save(social_content.move(card, to, event, note=note))
@@ -1070,7 +1078,7 @@ def drop_content(request: Request, project_id: int, name: str, seen: str = Form(
 def restore_content(request: Request, project_id: int, name: str, seen: str = Form("")) -> HTMLResponse:
     """Put a dropped card back in the stage it was dropped from."""
     return _board_move(request, project_id, name, seen,
-                       lambda c: social_content.restore_to(c) or social_content.DROPPED, "restored")
+                       lambda c: social_content.restore_to(c) or "(not dropped)", "restored")
 
 
 @app.post("/projects/{project_id}/posts/{name}/schedule", response_class=HTMLResponse)
@@ -1108,10 +1116,11 @@ def schedule_post(request: Request, background: BackgroundTasks, project_id: int
         return templates.TemplateResponse(request, "_publish_row.html", context)
     posts = social_schedule.pending(
         social_post.metricool_posts(package, {f: f for f in social_post.files(package)}), row["scheduled"])
-    with _admission, closing(connect(settings.db_path)) as conn:
+    with _admission, _board_lock, closing(connect(settings.db_path)) as conn:
         _still_there(conn, project)
-        if _busy(conn, project_id):
-            context = {"project": project, "post": row, "post_error": BUSY_ERROR}
+        if _busy(conn, project_id) or _dropped(package.folder):
+            error = BUSY_ERROR if _busy(conn, project_id) else "It was dropped on the Content board. Restore it first."
+            context = {"project": project, "post": row, "post_error": error}
             return templates.TemplateResponse(request, "_publish_row.html", context)
         publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
         task_id = create_task(conn, project_id, f"Schedule {name} in Metricool",

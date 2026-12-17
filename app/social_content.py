@@ -15,6 +15,7 @@ The board shows one column per stage. `move()` is the only way a stage
 changes; it refuses a move the pipeline doesn't allow.
 """
 
+import hashlib
 import os
 import tempfile
 from dataclasses import dataclass, field
@@ -56,6 +57,7 @@ class Card:
     slot: str = ""
     history: list[dict] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    digest: str = ""          # sha256 of content.yaml as read
 
     @property
     def name(self) -> str:
@@ -63,9 +65,9 @@ class Card:
 
     @property
     def revision(self) -> str:
-        """Stage and history length: a form carries it, so an old form fails
-        even after a drop and restore brings the card back to the same stage."""
-        return f"{self.stage}:{len(self.history)}"
+        """The file as read (a hash): a form carries it, so an old form fails after
+        any change, even a drop and restore back to the same stage or a hand edit."""
+        return self.digest[:16]
 
     @property
     def last(self) -> dict:
@@ -111,15 +113,17 @@ def _inside(posts: Path, folder: Path) -> bool:
 def load(folder: Path) -> Card:
     """Read content.yaml; a file that can't be read is a card with a problem."""
     try:
-        data = yaml.safe_load((folder / FILE).read_text(encoding="utf-8"))
+        raw = (folder / FILE).read_bytes()
+        data = yaml.safe_load(raw.decode("utf-8"))
     except (OSError, ValueError, yaml.YAMLError) as exc:     # ValueError: not UTF-8
         return Card(folder, problems=[f"{FILE} can't be read: {exc}"])
+    digest = hashlib.sha256(raw).hexdigest()
     if not isinstance(data, dict):
-        return Card(folder, problems=[f"{FILE} must be a mapping (name: value lines)"])
-    history = data.get("history") or []
+        return Card(folder, problems=[f"{FILE} must be a mapping (name: value lines)"], digest=digest)
+    history = data["history"] if data.get("history") is not None else []    # only a missing one is empty
     card = Card(folder, stage=str(data.get("stage") or ""), format=str(data.get("format") or ""),
                 trend=str(data.get("trend") or ""), slot=str(data.get("slot") or ""),
-                history=history if isinstance(history, list) else [])
+                history=history if isinstance(history, list) else [], digest=digest)
     # A broken history blocks moves (a save would rewrite it), never silently dropped.
     if not isinstance(history, list) or not all(isinstance(h, dict) for h in history):
         card.problems.append("history must be a list of entries (at, event, from, to)")

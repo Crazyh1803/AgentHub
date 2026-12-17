@@ -107,11 +107,12 @@ def test_invalid_utf8_and_broken_history_are_problems(project):
 
 
 def test_revision_changes_with_every_move(project):
-    card = load(project / "posts" / "2026-12-24-slides")
-    first = card.revision
-    move(card, "dropped", "dropped")
-    move(card, "created", "restored")
-    assert card.stage == "created" and card.revision != first
+    folder = project / "posts" / "2026-12-24-slides"
+    first = load(folder).revision
+    save(move(load(folder), "dropped", "dropped"))
+    save(move(load(folder), "created", "restored"))
+    again = load(folder)
+    assert again.stage == "created" and again.revision != first and len(again.revision) == 16
 
 
 def test_linked_folders_are_left_out(project, tmp_path_factory):
@@ -125,3 +126,15 @@ def test_linked_folders_are_left_out(project, tmp_path_factory):
     card = load(project / "posts" / "linked")
     with pytest.raises(ContentError):
         save(card)
+
+
+@pytest.mark.parametrize("value", ["{}", "false", "0", "''"])
+def test_a_falsey_history_is_a_problem_not_empty(project, value):
+    folder = project / "posts" / "2026-12-22-hook"
+    text = f"stage: script\nformat: dan_video\nhistory: {value}\n"
+    (folder / "content.yaml").write_text(text, encoding="utf-8")
+    card = load(folder)
+    assert any("history" in p for p in card.problems)
+    with pytest.raises(ContentError):
+        move(card, "dropped", "dropped")
+    assert (folder / "content.yaml").read_text(encoding="utf-8") == text

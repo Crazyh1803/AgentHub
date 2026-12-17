@@ -10,14 +10,14 @@
   <ul class="error" role="alert">{% for p in card.problems %}<li>{{ p }}</li>{% endfor %}</ul>
   {% endif %}
   {% if can_drop(card) %}
-  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name }}/drop"
+  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/drop"
         hx-target="#board" hx-swap="outerHTML">
     <input type="hidden" name="seen" value="{{ card.revision }}">
     <input type="text" name="note" placeholder="Why drop it? (optional)" aria-label="Why drop {{ card.name }}">
     <button type="submit" hx-disabled-elt="this">Drop</button>
   </form>
   {% elif card.stage == "dropped" and not card.problems and restore_to(card) %}
-  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name }}/restore"
+  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/restore"
         hx-target="#board" hx-swap="outerHTML">
     <input type="hidden" name="seen" value="{{ card.revision }}">
     <button type="submit" hx-disabled-elt="this">Restore to {{ labels[restore_to(card)] }}</button>

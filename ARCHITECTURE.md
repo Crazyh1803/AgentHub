@@ -2616,12 +2616,15 @@ Social projects show a **Content** panel (`_board.html`, `_board_card.html`)
 above Publish: one column per stage, dropped cards folded away. SP1's
 actions are **Drop** (with an optional note, kept in the history) and
 **Restore** (`POST /projects/{id}/content/{name}/drop|restore`, htmx, answer
-with the redrawn board). Each form posts the card's `revision` (stage and
-history length) as Dan saw it; if it changed since, even by a drop and a
-restore, nothing changes and the board says so. One lock in `main.py`
-covers the read, the check and the write. Drop is refused once the post
-folder's `metricool.json` has an approval or a Metricool post (it may be
-queued there already).
+with the redrawn board). Each form posts the card's `revision` (a hash of
+`content.yaml` as read) as Dan saw it; if the file changed since, by a
+move or by hand, nothing changes and the board says so. Board moves and
+Schedule hold the same two locks (`_admission`, then `_board_lock`), so
+neither can slip between the other's check and write. Drop is refused
+while the post folder's `metricool.json` has a Metricool post, or has an
+approval while the project has a run going (it may be on its way); an
+approval whose run made nothing (Drive failed first) doesn't block it.
+Schedule refuses a post whose `content.yaml` says dropped.
 
 ## Git panel *(added, GH1, Dan 2026-12-04)*
 
