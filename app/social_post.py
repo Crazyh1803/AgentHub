@@ -26,7 +26,7 @@ one text per post).
 import hashlib
 import shutil
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -105,7 +105,7 @@ def check(package: Package, now: datetime | None = None) -> list[str]:
         problems.append("timezone is missing, e.g. Europe/Berlin")
     elif zone(package) is None:
         problems.append(f"timezone {data['timezone']} is not a known zone, e.g. Europe/Berlin")
-    elif when is not None and zoned_time(package).fold:
+    elif when is not None and _happens_twice(zoned_time(package)):
         problems.append("the time falls in the hour the clocks repeat, which Metricool can't tell apart: pick another")
     media = package.media
     for rel in media:
@@ -170,7 +170,13 @@ def publish_time(package: Package) -> datetime | None:
             when = datetime.fromisoformat(str(value))
         except ValueError:
             return None
-    return when if when.tzinfo is not None else None
+    if when.tzinfo is None:
+        return None
+    try:
+        when - timedelta(days=2), when + timedelta(days=2)      # room for any zone's offset
+    except OverflowError:                                       # year 1 or 9999: not a real post time
+        return None
+    return when
 
 
 def zone(package: Package) -> ZoneInfo | None:
@@ -186,6 +192,12 @@ def zoned_time(package: Package) -> datetime | None:
     in post.yaml may carry another offset (the laptop's): same moment."""
     when, there = publish_time(package), zone(package)
     return when.astimezone(there) if when is not None and there is not None else None
+
+
+def _happens_twice(there: datetime) -> bool:
+    """A wall time in the hour the clocks go back over, the first or second
+    time round. (A moment converted to a zone is never in a skipped hour.)"""
+    return there.replace(fold=0).utcoffset() != there.replace(fold=1).utcoffset()
 
 
 def files(package: Package) -> list[str]:

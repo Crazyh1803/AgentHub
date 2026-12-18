@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from app import social_post
+from app import publish_record, social_post
 from app.social_post import check, fingerprint, metricool_posts
 
 NOW = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
@@ -121,7 +121,21 @@ def test_an_unknown_zone_is_a_problem(project, zone):
     assert any("is not a known zone" in p for p in check(package, NOW))
 
 
-def test_the_repeated_hour_is_a_problem(project):
-    _edit(project, "2026-12-03T17:00:00+01:00", "2027-10-31T01:30:00+00:00")     # 02:30 in Berlin, the second time
+@pytest.mark.parametrize("time, repeated", [
+    ("2027-10-31T00:30:00+00:00", True),        # 02:30 in Berlin, the first time
+    ("2027-10-31T01:30:00+00:00", True),        # 02:30 again
+    ("2027-10-30T23:30:00+00:00", False),       # 01:30, before
+    ("2027-10-31T02:30:00+00:00", False),       # 03:30, after
+])
+def test_both_times_round_the_repeated_hour_are_a_problem(project, time, repeated):
+    _edit(project, "2026-12-03T17:00:00+01:00", time)
     [package] = social_post.find(project)
-    assert any("clocks repeat" in p for p in check(package, NOW))
+    assert any("clocks repeat" in p for p in check(package, NOW)) is repeated
+
+
+@pytest.mark.parametrize("time", ["9999-12-31T23:30:00-05:00", "0001-01-01T00:30:00+05:00"])
+def test_a_time_at_the_calendars_edge_is_a_problem_not_a_crash(project, time):
+    _edit(project, "2026-12-03T17:00:00+01:00", f"'{time}'")
+    [package] = social_post.find(project)
+    assert any(p.startswith("time must be") for p in check(package, NOW))
+    assert publish_record.row(package, NOW)["problems"]
