@@ -125,7 +125,9 @@ def test_parse_names_strangers_repeats_junk_and_silence(tmp_path):
 
 
 @pytest.mark.parametrize("url", ["javascript:alert(1)", "http://www.instagram.com/x",
-                                 "https://instagram.com.evil.test/x", "https://evil.test/instagram.com"])
+                                 "https://instagram.com.evil.test/x", "https://evil.test/instagram.com",
+                                 "https://evil.test\\\\.instagram.com/x", "https://evil.test\\.instagram.com/x",
+                                 "https://www.instagram.com@evil.test/", "https://me:x@www.instagram.com/"])
 def test_a_strange_link_is_left_out(tmp_path, url):
     post(tmp_path, networks=("instagram",))
     found, _ = parse(line(url=url), due(tmp_path, OUT + timedelta(hours=50)))
@@ -200,11 +202,14 @@ def test_two_posts_with_the_same_text_at_nearly_the_same_time_get_no_numbers(tmp
     wanted = due(tmp_path, OUT + timedelta(hours=50))                   # only the first is due, its twin still counts
     assert [w.name for w in wanted] == [NAME]
     found, _ = parse(line(), wanted)
-    assert "another post has the same text" in found[NAME][0]["missing"]
-    (other / "caption.txt").write_text(CAPTION + " but this one ends another way", encoding="utf-8")
+    assert "fits another post as well" in found[NAME][0]["missing"]
+    (other / "caption.txt").write_text(CAPTION[:45] + " but this one ends another way", encoding="utf-8")
     post_yaml = other / "post.yaml"
     post_yaml.write_text(post_yaml.read_text(encoding="utf-8").replace("Four wishes", "Other"), encoding="utf-8")
-    found, problems = parse(line(text=CAPTION), due(tmp_path, OUT + timedelta(hours=50)))
+    wanted = due(tmp_path, OUT + timedelta(hours=50))
+    found, _ = parse(line(text=CAPTION[:42]), wanted)                   # cut where both still agree
+    assert "fits another post as well" in found[NAME][0]["missing"]
+    found, problems = parse(line(text=CAPTION), wanted)
     assert has_numbers(found[NAME][0]) and problems == []
 
 
@@ -278,3 +283,25 @@ def test_a_link_edited_into_the_record_is_not_shown(tmp_path):
         {"network": "instagram", "numbers": {"views": 1}, "url": "javascript:alert(1)"}]}]
     publish_record.save_state(folder, data)
     assert social_results.shown(folder)[0]["rows"][0]["url"] == ""
+
+
+def test_posts_never_read_come_before_retries(tmp_path):
+    later = OUT + timedelta(hours=60)
+    for n in range(social_results.MAX_POSTS):
+        post(tmp_path, f"old{n}", out=OUT - timedelta(hours=1))
+    social_results.mark_started(due(tmp_path, later), 5, later)
+    post(tmp_path, "new")
+    found = due(tmp_path, later, again=True)
+    assert found[0].name == "new" and len(found) == social_results.MAX_POSTS
+
+
+@pytest.mark.parametrize("check", [None, "soon", ["48h"], {}])
+def test_an_odd_check_in_the_record_breaks_nothing(tmp_path, check):
+    folder = post(tmp_path, networks=("instagram",))
+    data = publish_record.state(folder)
+    data["results"] = [{"check": check, "rows": [{"network": "instagram", "numbers": {"views": 1}}]}]
+    publish_record.save_state(folder, data)
+    assert summary(tmp_path) == "" and social_results.shown(folder)
+    later = OUT + timedelta(hours=50)
+    record(due(tmp_path, later)[0], [{"network": "instagram", "numbers": {"views": 7}}], 5, later)
+    assert "7 views" in summary(tmp_path)

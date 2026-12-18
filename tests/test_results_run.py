@@ -197,3 +197,20 @@ def test_a_brief_that_cannot_be_made_costs_no_run_and_no_check(sent, settings, m
     assert _titles(settings) == [] and _checks(post_folder) == []
     monkeypatch.setattr(social_results, "brief", real)
     assert len(main._calendar_tick(MONDAY, in_place)) == 1
+
+
+def test_a_partly_sent_post_keeps_its_stage_so_the_rest_can_go(sent):
+    _, _, folder, post_folder, _ = sent
+    post_yaml = post_folder / "post.yaml"
+    text = post_yaml.read_text(encoding="utf-8")
+    post_yaml.write_text(text + "  tiktok: {caption: caption.txt, title: Four wishes}\n", encoding="utf-8")
+    card = post_folder / "content.yaml"
+    card.write_text(card.read_text(encoding="utf-8").replace("scheduled", "content_ok"), encoding="utf-8")
+    main._calendar_tick(MONDAY, in_place)
+    assert "| instagram | 1200 |" in (post_folder / "results.md").read_text(encoding="utf-8")
+    assert social_content.load(post_folder).stage == "content_ok"
+    main._card_scheduled(main.social_post.load(post_folder), 1)
+    assert social_content.load(post_folder).stage == "content_ok"
+    post_yaml.write_text(text, encoding="utf-8")                        # now everything it names is sent
+    main._card_scheduled(main.social_post.load(post_folder), 1)
+    assert social_content.load(post_folder).stage == "scheduled"

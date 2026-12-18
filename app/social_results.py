@@ -77,9 +77,8 @@ def load_config(path: Path = social_trends.CONFIG_FILE) -> Config:
 @dataclass
 class Wanted:
     """One post to read: the check, when it went out, and per network the
-    kind (REEL or POST), its `caption` and `title`, and whether another post
-    has the same text at nearly the same time (`twin`: a row can't be told
-    apart, so no numbers are taken)."""
+    kind (REEL or POST), its `caption` and `title`, and the `others`: this
+    project's posts there at nearly the same time, which a row must not fit."""
     folder: Path
     check: str
     published: datetime
@@ -115,7 +114,7 @@ def has_numbers(row: dict) -> bool:
 
 
 def due(project_folder: Path, now: datetime, again: bool = False) -> list[Wanted]:
-    """The posts to read now, oldest first, at most MAX_POSTS. The timer takes
+    """The posts to read now, at most MAX_POSTS: never read first, then oldest. The timer takes
     only checks that never started; `again` (Dan's button) also those still
     without all their numbers."""
     out = []                    # every post in Metricool: (package, when, {network: what to look for})
@@ -137,12 +136,14 @@ def due(project_folder: Path, now: datetime, again: bool = False) -> list[Wanted
                 continue
             have = {r.get("network") for r in rows(before) if has_numbers(r)}
             sent = {n: what for n, what in sent.items() if n not in have}
-        networks = {n: what | {"twin": any(
-            other.folder != package.folder and n in theirs and abs(when - published) <= 2 * NEAR
-            and _alike(what, theirs[n]) for other, when, theirs in out)} for n, what in sent.items()}
+        networks = {n: what | {"others": [
+            (when, theirs[n]) for other, when, theirs in out
+            if other.folder != package.folder and n in theirs and abs(when - published) <= 2 * NEAR]}
+            for n, what in sent.items()}
         if networks:
-            found.append(Wanted(package.folder, check, published, networks))
-    return sorted(found, key=lambda w: w.published)[:MAX_POSTS]
+            found.append((before is not None, published, Wanted(package.folder, check, published, networks)))
+    found.sort(key=lambda item: item[:2])       # never read first, so retries can't crowd them out
+    return [want for _, _, want in found[:MAX_POSTS]]
 
 
 def _sent(package) -> dict[str, dict]:
@@ -159,10 +160,6 @@ def _sent(package) -> dict[str, dict]:
         if what["caption"] or what["title"]:
             found[name] = what
     return found
-
-
-def _alike(one: dict, other: dict) -> bool:
-    return any(one[key] and one[key].casefold()[:MATCH] == other[key].casefold()[:MATCH] for key in ("caption", "title"))
 
 
 # --- The run -----------------------------------------------------------------------
@@ -266,12 +263,13 @@ def _row(data: dict, want: Wanted, what: dict) -> tuple[dict, str]:
     network = str(data["network"])
     if data.get("missing"):
         return {"network": network, "missing": " ".join(str(data["missing"]).split())[:200]}, ""
-    if what.get("twin"):
-        problem = "another post has the same text at nearly the same time"
-    elif not _same_text(str(data.get("text") or ""), what):
+    text, when = str(data.get("text") or ""), data.get("published")
+    if not _same_text(text, what):
         problem = "the row's text is not this post's"
-    elif not _near(data.get("published"), want.published):
+    elif not _near(when, want.published):
         problem = "the row's publish time is not this post's"
+    elif any(_same_text(text, other) and _near(when, out) for out, other in what.get("others", ())):
+        problem = "the row fits another post as well"
     else:
         raw = data.get("numbers") if isinstance(data.get("numbers"), dict) else {}
         numbers = {name: int(raw[name]) for name in NUMBERS if _count(raw.get(name))}
@@ -318,7 +316,8 @@ def _link(url: str, network: str) -> bool:
         host = (parts.hostname or "").lower()
     except ValueError:
         return False
-    return (parts.scheme == "https" and not any(c.isspace() for c in url)
+    # A backslash or user:password@ can make a browser go to another host than the one read here.
+    return (parts.scheme == "https" and not any(c.isspace() or c in "\\@" for c in url)
             and any(host == h or host.endswith("." + h) for h in HOSTS.get(network, ())))
 
 
@@ -362,11 +361,20 @@ def record(want: Wanted, found: list[dict], run_id: int, at: datetime, then=None
             merged[row["network"]] = row
     new = {"check": want.check, "run": run_id, "at": _stamp(at), "rows": list(merged.values())}
     data["results"] = [e for e in data["results"] if e.get("check") != want.check] + [new]
-    data["results"].sort(key=lambda e: list(CHECKS).index(e["check"]) if e.get("check") in CHECKS else len(CHECKS))
+    data["results"].sort(key=lambda e: _order(e.get("check")))
     social_content.write_file(want.folder, FILE, render(want.name, want.published, data["results"]))
     if then:
         then(any(has_numbers(r) for r in new["rows"]))
     publish_record.save_state(want.folder, data)
+
+
+def _order(check) -> int:
+    names = list(CHECKS)
+    return names.index(check) if check in names else len(names)
+
+
+def _label(check) -> str:
+    return LABELS.get(check, check) if isinstance(check, str) else "Unknown check"
 
 
 def _state(folder: Path) -> dict:
@@ -387,7 +395,7 @@ def render(name: str, published: datetime, results: list[dict]) -> str:
     lines = [f"# Results: {name}", "", f"Published {published.isoformat(timespec='minutes')}."
              " Written by the hub from Metricool (read only); a dash means Metricool gave no number."]
     for found in results:
-        lines += ["", f"## {LABELS.get(found.get('check'), found.get('check'))}", "",
+        lines += ["", f"## {_label(found.get('check'))}", "",
                   f"Read {found.get('at')} (run {found.get('run')}).", ""]
         good = [r for r in rows(found) if has_numbers(r)]
         if good:
@@ -406,7 +414,7 @@ def render(name: str, published: datetime, results: list[dict]) -> str:
 
 def shown(folder: Path) -> list[dict]:
     """For the card: each check with its rows as short text."""
-    return [{"label": LABELS.get(e.get("check"), str(e.get("check"))), "run": e.get("run"),
+    return [{"label": _label(e.get("check")), "run": e.get("run"),
              "rows": [{"network": r.get("network"), "url": link(r), "text": _words(r)} for r in rows(e)]}
             for e in publish_record.state(folder)["results"]]
 
@@ -430,10 +438,11 @@ def summary(project_folder: Path) -> str:
     found = []
     for package in social_post.find(project_folder):
         published = social_post.publish_time(package)
-        checks = [e for e in publish_record.state(package.folder)["results"] if any(has_numbers(r) for r in rows(e))]
+        checks = [e for e in publish_record.state(package.folder)["results"]
+                  if e.get("check") in list(CHECKS) and any(has_numbers(r) for r in rows(e))]
         if published is None or not checks:
             continue
-        latest = max(checks, key=lambda e: list(CHECKS).index(e["check"]) if e.get("check") in CHECKS else -1)
+        latest = max(checks, key=lambda e: list(CHECKS).index(e["check"]))
         card = (social_content.load(package.folder) if (package.folder / social_content.FILE).is_file()
                 else social_content.Card(package.folder))
         about = [f"published {published:%a %Y-%m-%d %H:%M}", LABELS.get(latest["check"], "")]

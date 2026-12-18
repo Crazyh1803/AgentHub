@@ -1544,8 +1544,10 @@ def _results_save(want, rows: list[dict], run_id: int, now: datetime) -> list[Pa
         card = social_content.load(want.folder) if has_numbers and has_card else None
         if card is None or card.problems or card.stage not in ("content_ok", "scheduled"):
             return
-        if card.stage == "content_ok":          # sent before the hub moved cards itself, or in part
-            social_content.move(card, "scheduled", "scheduled")
+        if card.stage == "content_ok":
+            if not _all_sent(social_post.load(want.folder)):
+                return                          # Schedule can still send the rest
+            social_content.move(card, "scheduled", "scheduled")     # sent before the hub moved cards itself
         social_content.save(social_content.move(card, "published", "published", run=run_id,
                                                 note="Metricool has its numbers"))
     social_results.record(want, rows, run_id, now, then=publish)
@@ -2089,11 +2091,16 @@ def _schedule_job(run_id: int, project_id: int, folder: Path, package, done: lis
     _rescan(project_id, folder)
 
 
+def _all_sent(package) -> bool:
+    """Every network of the post is in Metricool."""
+    sent = {str(n) for post in publish_record.scheduled(package.folder) for n in post.get("networks") or []}
+    return set(package.networks) <= sent
+
+
 def _card_scheduled(package, run_id: int) -> None:
     """Once every network of a board post is in Metricool, its card moves to
     Scheduled (a part that failed keeps it where Schedule can send the rest)."""
-    sent = {n for post in publish_record.scheduled(package.folder) for n in post.get("networks") or []}
-    if not (package.folder / social_content.FILE).is_file() or not set(package.networks) <= sent:
+    if not (package.folder / social_content.FILE).is_file() or not _all_sent(package):
         return
     try:
         with _board_lock:
