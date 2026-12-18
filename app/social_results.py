@@ -41,7 +41,8 @@ MAX_POSTS = 8                   # per run; the rest go in the next one
 NUMBERS = ("views", "reach", "likes", "comments", "shares", "saves", "interactions")
 TOOLS = ("getAnalyticsAvailableMetrics", "getAnalyticsDataByMetrics")
 HOSTS = {"instagram": ("instagram.com",), "facebook": ("facebook.com", "fb.watch"), "tiktok": ("tiktok.com",)}
-MATCH = 40                      # characters of the text that must agree
+MATCH = 120                     # characters of the text that must agree, as far as both go
+SHORTEST = 40                   # a row's text shorter than this must be the whole post text
 NEAR = timedelta(days=1)        # a row's publish time may be in another zone
 KEEP = 10                       # posts in the trend brief's summary
 
@@ -76,7 +77,9 @@ def load_config(path: Path = social_trends.CONFIG_FILE) -> Config:
 @dataclass
 class Wanted:
     """One post to read: the check, when it went out, and per network the
-    kind (REEL or POST) and the texts its row may carry."""
+    kind (REEL or POST), its `caption` and `title`, and whether another post
+    has the same text at nearly the same time (`twin`: a row can't be told
+    apart, so no numbers are taken)."""
     folder: Path
     check: str
     published: datetime
@@ -115,30 +118,51 @@ def due(project_folder: Path, now: datetime, again: bool = False) -> list[Wanted
     """The posts to read now, oldest first, at most MAX_POSTS. The timer takes
     only checks that never started; `again` (Dan's button) also those still
     without all their numbers."""
-    found = []
+    out = []                    # every post in Metricool: (package, when, {network: what to look for})
     for package in social_post.find(project_folder):
         published = social_post.publish_time(package)
         if package.problems or published is None or not social_content.own_folder(package.folder):
             continue
+        networks = _sent(package)
+        if networks:
+            out.append((package, published, networks))
+    found = []
+    for package, published, sent in out:
         check = current_check(published, now)
-        sent = list(dict.fromkeys(str(n) for post in publish_record.scheduled(package.folder)
-                                  for n in post.get("networks") or [] if n in package.networks))
-        if not check or not sent:
+        if not check:
             continue
         before = entry(package.folder, check)
         if before is not None:
             if not again:
                 continue
             have = {r.get("network") for r in rows(before) if has_numbers(r)}
-            sent = [n for n in sent if n not in have]
-        networks = {}
-        for name in sent:
-            options = package.networks[name] if isinstance(package.networks[name], dict) else {}
-            networks[name] = {"kind": str(options.get("type") or "POST").upper(),
-                              "texts": [t for t in (package.caption(name), str(options.get("title") or "")) if t.strip()]}
+            sent = {n: what for n, what in sent.items() if n not in have}
+        networks = {n: what | {"twin": any(
+            other.folder != package.folder and n in theirs and abs(when - published) <= 2 * NEAR
+            and _alike(what, theirs[n]) for other, when, theirs in out)} for n, what in sent.items()}
         if networks:
             found.append(Wanted(package.folder, check, published, networks))
     return sorted(found, key=lambda w: w.published)[:MAX_POSTS]
+
+
+def _sent(package) -> dict[str, dict]:
+    """The networks this post is in Metricool for, with the text to find it
+    by. One without any text (a story) can't be recognised, so it is left out."""
+    found = {}
+    for name in dict.fromkeys(str(n) for post in publish_record.scheduled(package.folder)
+                              for n in post.get("networks") or []):
+        options = package.networks.get(name)
+        if not isinstance(options, dict):
+            continue
+        what = {"kind": str(options.get("type") or "POST").upper(), "caption": _plain(package.caption(name)),
+                "title": _plain(str(options.get("title") or ""))}
+        if what["caption"] or what["title"]:
+            found[name] = what
+    return found
+
+
+def _alike(one: dict, other: dict) -> bool:
+    return any(one[key] and one[key].casefold()[:MATCH] == other[key].casefold()[:MATCH] for key in ("caption", "title"))
 
 
 # --- The run -----------------------------------------------------------------------
@@ -147,7 +171,7 @@ def brief(wanted: list[Wanted], config: Config) -> str:
     """The exact instructions for a results run."""
     posts = [{"post": w.name, "network": network, "kind": what["kind"],
               "published": w.published.astimezone(timezone.utc).isoformat(timespec="seconds"),
-              "text_starts": _plain(what["texts"][0])[:120] if what["texts"] else ""}
+              "text_starts": (what["caption"] or what["title"])[:MATCH]}
              for w in wanted for network, what in w.networks.items()]
     first = min(w.published for w in wanted).astimezone(timezone.utc) - NEAR
     last = max(w.published for w in wanted).astimezone(timezone.utc) + NEAR
@@ -182,7 +206,7 @@ def brief(wanted: list[Wanted], config: Config) -> str:
         f"Print one JSON object per line, one for each post and network above, between a line"
         f" `{START}` and a line `{END}`, nothing after it:",
         "",
-        json.dumps({"post": "<post>", "network": "<network>", "text": "<first 120 characters of the row's text>",
+        json.dumps({"post": "<post>", "network": "<network>", "text": f"<first {MATCH} characters of the row's text>",
                     "published": "<the row's date and time, ISO 8601>", "url": "<the row's url>",
                     "numbers": {name: None for name in NUMBERS}}),
         "",
@@ -228,6 +252,12 @@ def parse(text: str, wanted: list[Wanted]) -> tuple[dict[str, list[dict]], list[
         if (name, network) not in seen:
             problems.append(f"{name} {network}: no answer")
             found.setdefault(name, []).append({"network": network, "missing": "no answer from the run"})
+    urls = [row["url"] for kept in found.values() for row in kept if row.get("url")]
+    for name, kept in found.items():            # one row can't be two posts
+        for at, row in enumerate(kept):
+            if row.get("url") and urls.count(row["url"]) > 1:
+                kept[at] = {"network": row["network"], "missing": "the same row was given for another post"}
+                problems.append(f"{name} {row['network']}: the same row was given for another post")
     return found, problems
 
 
@@ -236,7 +266,9 @@ def _row(data: dict, want: Wanted, what: dict) -> tuple[dict, str]:
     network = str(data["network"])
     if data.get("missing"):
         return {"network": network, "missing": " ".join(str(data["missing"]).split())[:200]}, ""
-    if not _same_text(str(data.get("text") or ""), what["texts"]):
+    if what.get("twin"):
+        problem = "another post has the same text at nearly the same time"
+    elif not _same_text(str(data.get("text") or ""), what):
         problem = "the row's text is not this post's"
     elif not _near(data.get("published"), want.published):
         problem = "the row's publish time is not this post's"
@@ -263,10 +295,12 @@ def _plain(text: str) -> str:
     return " ".join(text.split())
 
 
-def _same_text(row: str, texts: list[str]) -> bool:
-    """Both start the same way for MATCH characters (or all of a shorter post text)."""
-    row = _plain(row).casefold()
-    return any(row[:len(start)] == start for start in (_plain(t).casefold()[:MATCH] for t in texts) if start)
+def _same_text(row: str, what: dict) -> bool:
+    """The row's text is the caption as far as both go (at least SHORTEST
+    characters, or all of a shorter caption), or exactly the title."""
+    row, caption, title = (_plain(t).casefold() for t in (row, what["caption"], what["title"]))
+    size = min(len(row), len(caption), MATCH)
+    return bool(row) and (row == title or (size >= min(SHORTEST, len(caption)) > 0 and row[:size] == caption[:size]))
 
 
 def _near(value, published: datetime) -> bool:
@@ -315,9 +349,11 @@ def unmark(wanted: list[Wanted], run_id: int) -> None:
             continue
 
 
-def record(want: Wanted, found: list[dict], run_id: int, at: datetime) -> bool:
+def record(want: Wanted, found: list[dict], run_id: int, at: datetime, then=None) -> None:
     """Keep a check's rows (numbers read earlier stay when this time there are
-    none) and write results.md again. True if the check has any numbers."""
+    none). results.md first, then `then(has numbers)` (the card), and the
+    record last: until it is saved, the check still counts as not read, so
+    after any failure Read results does the rest."""
     data = _state(want.folder)
     before = next((e for e in data["results"] if e.get("check") == want.check), None)
     merged = {r.get("network"): r for r in rows(before)}
@@ -327,9 +363,10 @@ def record(want: Wanted, found: list[dict], run_id: int, at: datetime) -> bool:
     new = {"check": want.check, "run": run_id, "at": _stamp(at), "rows": list(merged.values())}
     data["results"] = [e for e in data["results"] if e.get("check") != want.check] + [new]
     data["results"].sort(key=lambda e: list(CHECKS).index(e["check"]) if e.get("check") in CHECKS else len(CHECKS))
-    publish_record.save_state(want.folder, data)
     social_content.write_file(want.folder, FILE, render(want.name, want.published, data["results"]))
-    return any(has_numbers(r) for r in new["rows"])
+    if then:
+        then(any(has_numbers(r) for r in new["rows"]))
+    publish_record.save_state(want.folder, data)
 
 
 def _state(folder: Path) -> dict:
@@ -357,7 +394,7 @@ def render(name: str, published: datetime, results: list[dict]) -> str:
             lines += ["| Network | " + " | ".join(NUMBERS) + " |", "|---" * (len(NUMBERS) + 1) + "|"]
             lines += [f"| {r['network']} | " + " | ".join(str(r["numbers"].get(n, "-")) for n in NUMBERS) + " |"
                       for r in good]
-            links = [f"- {r['network']}: <{r['url']}>" for r in good if r.get("url")]
+            links = [f"- {r['network']}: <{link(r)}>" for r in good if link(r)]
             lines += ["", *links] if links else []
         missing = [r for r in rows(found) if not has_numbers(r)]
         if missing:
@@ -370,8 +407,15 @@ def render(name: str, published: datetime, results: list[dict]) -> str:
 def shown(folder: Path) -> list[dict]:
     """For the card: each check with its rows as short text."""
     return [{"label": LABELS.get(e.get("check"), str(e.get("check"))), "run": e.get("run"),
-             "rows": [{"network": r.get("network"), "url": r.get("url") or "", "text": _words(r)} for r in rows(e)]}
+             "rows": [{"network": r.get("network"), "url": link(r), "text": _words(r)} for r in rows(e)]}
             for e in publish_record.state(folder)["results"]]
+
+
+def link(row: dict) -> str:
+    """The row's link if it is on its network's own site: checked again here,
+    as metricool.json may have been edited or come with an import."""
+    url = str(row.get("url") or "")
+    return url if _link(url, str(row.get("network"))) else ""
 
 
 def _words(row: dict) -> str:

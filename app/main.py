@@ -1212,6 +1212,8 @@ def _admit_social(project, agent: str, model: str, title: str, description: str,
     else:
         error = "" if agent in adapters and health.get(agent, False) else f"{agent} isn't available right now."
     with _admission, closing(connect(settings.db_path)) as conn:
+        if watch.is_watch_only(get_project(conn, project["id"])):
+            error = WATCH_ONLY_ERROR            # the timer doesn't pass through watch.Guard
         if not error and _busy(conn, project["id"]):
             error = BUSY_ERROR
         error = error or check()
@@ -1360,7 +1362,7 @@ def _calendar_tick(now: datetime, start=None) -> list[int]:
     One project's failure is shown on its board and never stops the others."""
     start = start or (lambda job, *args: threading.Thread(target=job, args=args, daemon=True).start())
     with closing(connect(settings.db_path)) as conn:
-        projects = conn.execute("SELECT * FROM projects WHERE type = ?", (SOCIAL_TYPE,)).fetchall()
+        projects = conn.execute("SELECT * FROM projects WHERE type = ? AND watch_only = 0", (SOCIAL_TYPE,)).fetchall()
     started = []
     for project in projects:
         try:
@@ -1452,12 +1454,19 @@ def _results_admit(project, now: datetime, again: bool) -> tuple[int | None, str
     job's arguments) or (None, why not, ())."""
     folder, config = Path(project["path"]), social_results.load_config()
     wanted: list = []
+    ready: list = []                            # the adapter and its brief, made before anything is marked
 
     def check() -> str:                         # under admission: nothing else is writing the posts
-        wanted[:] = social_results.due(folder, now, again)
-        if not wanted:
-            return "No post has results to read now."
-        return "" if config.brand_id else "Set brand_id in config/metricool.yaml first."
+        if not config.brand_id:
+            return "Set brand_id in config/metricool.yaml first."
+        try:
+            wanted[:] = social_results.due(folder, now, again)
+            if not wanted:
+                return "No post has results to read now."
+            ready[:] = [_results_adapter(config, folder), social_results.brief(wanted, config)]
+        except Exception as exc:
+            return f"The results check could not be prepared: {exc}"
+        return ""
     run_id, error = _admit_social(project, config.agent, config.results_model, f"Results check {now:%Y-%m-%d}",
                                   "Read the numbers of posts that went out 2 or 7 days ago from Metricool.", check)
     if error:
@@ -1469,7 +1478,17 @@ def _results_admit(project, now: datetime, again: bool) -> tuple[int | None, str
         with closing(connect(settings.db_path)) as conn:
             fail_run(conn, run_id, error)
         return None, error, ()
-    return run_id, "", (run_id, project["id"], folder, wanted, config, now)
+    note = f"results: {config.agent} with only {', '.join(config.tool_names())}"
+    return run_id, "", (run_id, project["id"], folder, wanted, *ready, note, now)
+
+
+def _results_adapter(config, folder: Path):
+    adapter = copy.copy(adapters[config.agent])
+    adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
+    adapter.model = config.results_model
+    adapter.env = social_schedule.WAIT_FOR_CONNECTOR
+    adapter.run_args = config.run_args(social_trends.inherited_grants(social_trends.settings_files(folder)))
+    return adapter
 
 
 def _results_launch(run_id: int, job: tuple, start) -> str:
@@ -1485,22 +1504,12 @@ def _results_launch(run_id: int, job: tuple, start) -> str:
         return error
 
 
-def _results_run(run_id: int, project_id: int, folder: Path, wanted: list, config, now: datetime) -> None:
+def _results_run(run_id: int, project_id: int, folder: Path, wanted: list, adapter, text: str, note: str,
+                 now: datetime) -> None:
     """The background job: the read-only run, then the numbers that check out
     into each post. A bad answer changes nothing in results.md."""
     with _holding(project_id):
-        try:
-            adapter = copy.copy(adapters[config.agent])
-            adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
-            adapter.model = config.results_model
-            adapter.env = social_schedule.WAIT_FOR_CONNECTOR
-            adapter.run_args = config.run_args(social_trends.inherited_grants(social_trends.settings_files(folder)))
-            text = social_results.brief(wanted, config)
-        except Exception as exc:                # whatever it is, never leave the run open
-            _fail_unstarted(run_id, project_id, folder, f"the results brief could not be made: {exc}")
-            return
-        execute_run(settings.db_path, run_id, adapter, text, folder,
-                    f"results: {config.agent} with only {', '.join(config.tool_names())}")
+        execute_run(settings.db_path, run_id, adapter, text, folder, note)
         with closing(connect(settings.db_path)) as conn:
             run = get_run(conn, run_id)
             if run["exit_code"] != 0 or not folder.is_dir():
@@ -1529,17 +1538,19 @@ def _results_run(run_id: int, project_id: int, folder: Path, wanted: list, confi
 def _results_save(want, rows: list[dict], run_id: int, now: datetime) -> list[Path]:
     """One post's rows, under _board_lock. Numbers prove it went out, so its
     card moves to Published. Returns the files to commit."""
-    has_numbers = social_results.record(want, rows, run_id, now)
-    paths = [want.folder / publish_record.STATE_FILE, want.folder / social_results.FILE]
-    if has_numbers and (want.folder / social_content.FILE).is_file():
-        card = social_content.load(want.folder)
-        if not card.problems and card.stage in ("content_ok", "scheduled"):
-            if card.stage == "content_ok":      # sent before the hub moved cards itself, or in part
-                social_content.move(card, "scheduled", "scheduled")
-            social_content.save(social_content.move(card, "published", "published", run=run_id,
-                                                    note="Metricool has its numbers"))
-            paths.append(want.folder / social_content.FILE)
-    return paths
+    has_card = (want.folder / social_content.FILE).is_file()
+
+    def publish(has_numbers: bool) -> None:
+        card = social_content.load(want.folder) if has_numbers and has_card else None
+        if card is None or card.problems or card.stage not in ("content_ok", "scheduled"):
+            return
+        if card.stage == "content_ok":          # sent before the hub moved cards itself, or in part
+            social_content.move(card, "scheduled", "scheduled")
+        social_content.save(social_content.move(card, "published", "published", run=run_id,
+                                                note="Metricool has its numbers"))
+    social_results.record(want, rows, run_id, now, then=publish)
+    return [want.folder / name for name in (publish_record.STATE_FILE, social_results.FILE)
+            + ((social_content.FILE,) if has_card else ())]
 
 
 def _results_context(project) -> dict:

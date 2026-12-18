@@ -170,3 +170,30 @@ def test_a_busy_project_is_tried_again_without_a_word(sent, monkeypatch):
 
 def test_a_results_run_is_never_handed_to_another_agent():
     assert main._hub_only({"title": "Results check 2026-12-21"})
+
+
+def test_a_watched_folder_is_left_alone_by_the_timer(sent, settings, client):
+    project_id, _, folder, post_folder, _ = sent
+    _turn_on(folder)                                                     # the weekly runs are due too
+    before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    with closing(connect(settings.db_path)) as conn:
+        conn.execute("UPDATE projects SET watch_only = 1 WHERE id = ?", (project_id,))
+        conn.commit()
+        project = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    assert main._calendar_tick(MONDAY, in_place) == []
+    assert main._results_admit(project, MONDAY, again=True)[1] == main.WATCH_ONLY_ERROR
+    assert Reads.seen == [] and {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
+
+
+def test_a_brief_that_cannot_be_made_costs_no_run_and_no_check(sent, settings, monkeypatch):
+    _, uid, _, post_folder, _ = sent
+    real = social_results.brief
+
+    def broken(*args):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(social_results, "brief", broken)
+    assert main._calendar_tick(MONDAY, in_place) == []
+    assert "could not be prepared: boom" in main._results_errors[uid]
+    assert _titles(settings) == [] and _checks(post_folder) == []
+    monkeypatch.setattr(social_results, "brief", real)
+    assert len(main._calendar_tick(MONDAY, in_place)) == 1

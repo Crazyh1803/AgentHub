@@ -18,6 +18,8 @@ the post uses) here first, before anything is sent.
 """
 
 import json
+import os
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -86,7 +88,16 @@ def last_content_approval(folder: Path) -> dict | None:
 
 
 def save_state(folder: Path, data: dict) -> None:
-    (folder / STATE_FILE).write_bytes((json.dumps(data, indent=2) + "\n").encode("utf-8"))
+    """Through a new temporary file, then replaced: a write that fails leaves
+    the approvals and Metricool ids as they were."""
+    handle, tmp = tempfile.mkstemp(prefix=".hub-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write((json.dumps(data, indent=2) + "\n").encode("utf-8"))
+        os.replace(tmp, folder / STATE_FILE)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def add_results(folder: Path, found: list[dict], run_id: int, at: datetime) -> None:

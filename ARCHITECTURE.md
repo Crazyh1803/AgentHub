@@ -2909,15 +2909,23 @@ days after a post went out, a read-only Metricool run reads its numbers.
 - **Matching.** Metricool's analytics don't carry the planner's post id.
   The agent answers one JSON line per post and network between
   `RESULTS-START` and `RESULTS-END` with the row's own text and publish
-  time; `parse()` takes its numbers only if the text starts like the
-  post's caption (or title) and the time is within a day. Counts must be
+  time; `parse()` takes its numbers only if the text is the post's caption
+  as far as both go (or exactly its title) and the time is within a day.
+  Two posts with the same text at nearly the same time can't be told apart,
+  and one row given for two posts proves neither: no numbers. A post with
+  no text (a story) isn't asked for. Counts must be
   whole numbers; one Metricool doesn't give is left out, never 0. A link
-  is kept only on that network's own site. What doesn't check out is a
+  is kept, and shown, only on that network's own site. What doesn't check out is a
   `missing` row with its reason, and a note on the run page.
 - **Kept.** `record()` merges the rows (numbers read before are never lost
   to a later miss) and writes `results.md` from them, a table per check. A
   failed run or an answer with no markers changes nothing. Numbers prove the
-  post went out, so its card moves to *Published*. Those files are committed.
+  post went out, so its card moves to *Published*. `metricool.json` is
+  written last (and, like the others, through a temporary file), so after
+  any failed write the check still counts as not read and **Read results**
+  does the rest. Those files are committed.
+- **Watch-only projects** get no timed or other social runs:
+  `_admit_social` refuses them (the timer doesn't pass `watch.Guard`).
 - **Used.** `summary()` gives the trend brief the 10 newest posts with
   numbers (title, format, time, latest check), marked as data.
 

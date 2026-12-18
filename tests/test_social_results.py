@@ -136,7 +136,10 @@ def test_record_keeps_old_numbers_both_checks_and_the_post(tmp_path):
     folder = post(tmp_path)
     later = OUT + timedelta(hours=50)
     [want] = due(tmp_path, later)
-    assert record(want, [{"network": "instagram", "numbers": {"views": 10}}, {"network": "tiktok", "missing": "x"}], 5, later)
+    had = []
+    record(want, [{"network": "instagram", "numbers": {"views": 10}}, {"network": "tiktok", "missing": "x"}], 5, later,
+           then=had.append)
+    assert had == [True]
     [again] = due(tmp_path, later, again=True)
     assert list(again.networks) == ["tiktok"]                           # only what is still missing
     record(want, [{"network": "instagram", "missing": "gone"}, {"network": "tiktok", "numbers": {"views": 0}}], 6, later)
@@ -189,3 +192,89 @@ def test_brief_and_extract(tmp_path):
     text = social_results.brief(due(tmp_path, OUT + timedelta(hours=50)), Config(brand_id="42"))
     assert "brandId 42" in text and "2026-12-21T17:00:00+00:00" in text and CAPTION[:40] in text
     assert extract("x\nRESULTS-START\n{}\nRESULTS-END\n") == "{}\n" and extract("nothing") == ""
+
+
+def test_two_posts_with_the_same_text_at_nearly_the_same_time_get_no_numbers(tmp_path):
+    post(tmp_path, networks=("instagram",))
+    other = post(tmp_path, "2026-12-21-again", out=OUT + timedelta(hours=20), networks=("instagram",))
+    wanted = due(tmp_path, OUT + timedelta(hours=50))                   # only the first is due, its twin still counts
+    assert [w.name for w in wanted] == [NAME]
+    found, _ = parse(line(), wanted)
+    assert "another post has the same text" in found[NAME][0]["missing"]
+    (other / "caption.txt").write_text(CAPTION + " but this one ends another way", encoding="utf-8")
+    post_yaml = other / "post.yaml"
+    post_yaml.write_text(post_yaml.read_text(encoding="utf-8").replace("Four wishes", "Other"), encoding="utf-8")
+    found, problems = parse(line(text=CAPTION), due(tmp_path, OUT + timedelta(hours=50)))
+    assert has_numbers(found[NAME][0]) and problems == []
+
+
+def test_one_row_cannot_be_two_posts(tmp_path):
+    post(tmp_path, networks=("instagram",))
+    other = post(tmp_path, "2026-12-21-other", networks=("instagram",))
+    (other / "caption.txt").write_text("Something else entirely", encoding="utf-8")
+    (other / "post.yaml").write_text((other / "post.yaml").read_text(encoding="utf-8").replace("Four wishes", "Other"),
+                                     encoding="utf-8")
+    found, _ = parse(line() + "\n" + line(post="2026-12-21-other", text="Something else entirely"),
+                     due(tmp_path, OUT + timedelta(hours=50)))
+    assert not any(has_numbers(r) for kept in found.values() for r in kept)
+
+
+@pytest.mark.parametrize("text, same", [
+    ("Four wishes", True), ("Four wishes and then some other video", False), (CAPTION + " #more", True),
+    (CAPTION[:45], True), (CAPTION[:39], False), (CAPTION[:45] + "x", False)])
+def test_the_rows_text_must_be_the_caption_or_exactly_the_title(tmp_path, text, same):
+    post(tmp_path, networks=("instagram",))
+    found, _ = parse(line(text=text), due(tmp_path, OUT + timedelta(hours=50)))
+    assert has_numbers(found[NAME][0]) is same
+
+
+def test_a_post_without_any_text_is_not_asked_for(tmp_path):
+    folder = post(tmp_path, networks=("instagram",))
+    (folder / "post.yaml").write_text((folder / "post.yaml").read_text(encoding="utf-8")
+                                      .replace("{type: REEL, caption: caption.txt, title: Four wishes}", "{type: STORY}"),
+                                      encoding="utf-8")
+    assert due(tmp_path, OUT + timedelta(hours=50)) == []
+
+
+def test_a_write_that_fails_half_way_leaves_the_record(tmp_path, monkeypatch):
+    folder = post(tmp_path)
+    before = (folder / "metricool.json").read_bytes()
+
+    def broken(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(publish_record.os, "replace", broken)
+    with pytest.raises(OSError):
+        publish_record.save_state(folder, {"posts": []})
+    assert (folder / "metricool.json").read_bytes() == before
+    assert not list(folder.glob(".hub-*"))
+
+
+@pytest.mark.parametrize("step", ["report", "card", "record"])
+def test_after_any_failed_write_the_check_can_be_read_again(tmp_path, monkeypatch, step):
+    folder = post(tmp_path, networks=("instagram",))
+    later = OUT + timedelta(hours=50)
+    [want] = due(tmp_path, later)
+    row = {"network": "instagram", "numbers": {"views": 10}}
+
+    def broken(*args):
+        raise OSError("disk full")
+    with monkeypatch.context() as patch:
+        if step == "report":
+            patch.setattr(social_results.social_content, "write_file", broken)
+        if step == "record":
+            patch.setattr(publish_record, "save_state", broken)
+        with pytest.raises(OSError):
+            record(want, [row], 5, later, then=broken if step == "card" else None)
+    [again] = due(tmp_path, later, again=True)
+    record(again, [row], 6, later)
+    assert "| instagram | 10 |" in (folder / "results.md").read_text(encoding="utf-8")
+    assert due(tmp_path, later, again=True) == []
+
+
+def test_a_link_edited_into_the_record_is_not_shown(tmp_path):
+    folder = post(tmp_path, networks=("instagram",))
+    data = publish_record.state(folder)
+    data["results"] = [{"check": "48h", "run": 1, "at": "x", "rows": [
+        {"network": "instagram", "numbers": {"views": 1}, "url": "javascript:alert(1)"}]}]
+    publish_record.save_state(folder, data)
+    assert social_results.shown(folder)[0]["rows"][0]["url"] == ""
