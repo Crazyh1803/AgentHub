@@ -24,7 +24,8 @@ class FakeClaude:
     seen: list = []
 
     def run(self, brief, workdir):
-        type(self).seen.append({"brief": brief, "args": self.run_args, "model": self.model})
+        type(self).seen.append({"brief": brief, "args": self.run_args, "model": self.model,
+                                "env": getattr(self, "env", None)})
         now = datetime.now(timezone.utc)
         return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1,
                          exit_code=self.exit_code, stdout=self.answer, stderr="")
@@ -58,6 +59,7 @@ def test_trend_brief_runs_read_only_and_saves_the_brief(client, social):
     answer = client.post(f"/projects/{project_id}/trends")
     assert answer.headers["HX-Redirect"].startswith("/runs/")
     seen = FakeClaude.seen[-1]
+    assert seen["env"] == {"MCP_CONNECTION_NONBLOCKING": "0"}             # waits for the Metricool connector
     assert seen["model"] == "sonnet" and "blogId) 42" in seen["brief"] and "Indie app videos" in seen["brief"]
     allowed = seen["args"][seen["args"].index("--allowedTools") + 1]
     assert "getAnalyticsDataByMetrics" in allowed and "createScheduledPost" not in allowed

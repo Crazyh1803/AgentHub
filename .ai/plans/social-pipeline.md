@@ -120,11 +120,13 @@ them, so the scripts learn what worked for Dan.
 - [x] SP4 The timeline (*changed when built:* its own `calendar.yaml`, not
   `project.yaml`, which the hub never rewrites; off by default), the board's editor, the
   timer, catch-up once per week. Tests with a fake clock.
-- SP5 Create (both formats) and the preview with Approve / Ask for changes,
+- [x] SP5 Create (both formats) and the preview with Approve / Ask for changes,
   hash-locked approval shared with M3. Tests; browser check of the preview.
-- SP6 Slot times and best-time suggestion into `post.yaml`; Schedule as now;
+- [x] SP6 Slot times and best-time suggestion into `post.yaml`; Schedule as now;
   the 20-a-month counter. Tests.
-- SP7 Results back in (48 h and 7 d runs, `results.md`, read by SP2). Tests.
+- [x] SP7 Results back in (48 h and 7 d runs, `results.md`, read by SP2). Tests.
+  *As built:* one run per project reads all its due posts, only with the timeline
+  on (or by the board's button); cards now move to Scheduled and Published.
 - SP8 Phone: `notify` kinds `scripts_ready` and `content_ready`, reply
   "ok" or "change: <notes>" (as CK5).
 - ARCHITECTURE.md updated in each step that changes structure.

@@ -27,6 +27,19 @@
     </details>
     {% endif %}
   </div>
+  {% if results_waiting or results_error %}
+  <div class="board-trends">
+    <p><strong>Results</strong>
+      {% if results_waiting %}<span class="muted">{{ results_waiting }} post{{ "" if results_waiting == 1 else "s" }} to read</span>{% endif %}</p>
+    {% if results_error %}<p class="error" role="alert">Results couldn't be read: {{ results_error }} The hub tries again every minute.</p>{% endif %}
+    {% if results_waiting %}
+    <form class="actions" hx-post="/projects/{{ project.uid }}/results" hx-target="#board" hx-swap="outerHTML"
+          hx-confirm="Read these posts' numbers from Metricool? (read only, uses tokens)">
+      <button type="submit" hx-disabled-elt="this">Read results</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
   <details class="board-timeline"{% if calendar.problems or calendar_error %} open{% endif %}>
     <summary>
       <strong>Timeline</strong>
@@ -36,7 +49,7 @@
     {% if calendar.problems %}<p class="error" role="alert">{{ calendar.problems[0] }} (the timer is off until it is fixed)</p>{% endif %}
     {% if calendar_error %}<p class="error" role="alert">This week's runs couldn't start: {{ calendar_error }} The hub tries again every minute.</p>{% endif %}
     <form class="timeline-form" hx-post="/projects/{{ project.uid }}/calendar" hx-target="#board" hx-swap="outerHTML">
-      <label class="check"><input type="checkbox" name="on"{% if calendar.on %} checked{% endif %}> On: each week, write a trend brief, then the scripts (uses tokens)</label>
+      <label class="check"><input type="checkbox" name="on"{% if calendar.on %} checked{% endif %}> On: each week, write a trend brief, then the scripts; and read each post's results after 2 and 7 days (uses tokens)</label>
       <label>Day
         <select name="day">{% for d in calendar_days %}<option value="{{ d }}"{% if d == calendar.day %} selected{% endif %}>{{ d|title }}</option>{% endfor %}</select>
       </label>

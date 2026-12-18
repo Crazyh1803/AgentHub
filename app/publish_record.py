@@ -8,7 +8,8 @@ Two files in the post folder:
                       run (app/social_schedule.py) fills "posts". A post
                       made on the Content board also has
                       "content_approvals" (SP5): the media and captions
-                      Dan approved in the preview.
+                      Dan approved in the preview. "results" (SP7): the
+                      numbers read back (app/social_results.py).
   publish-record.md   the human record the social conventions already ask
                       for. The hub only appends to it, never rewrites it.
 
@@ -38,7 +39,7 @@ def state(folder: Path) -> dict:
         found = data.get(key) if isinstance(data.get(key), list) else []
         return [entry for entry in found if isinstance(entry, dict)]
     return {"approvals": entries("approvals"), "posts": entries("posts"),
-            "content_approvals": entries("content_approvals")}
+            "content_approvals": entries("content_approvals"), "results": entries("results")}
 
 
 def scheduled(folder: Path) -> list[dict]:
@@ -62,7 +63,7 @@ def approve(folder: Path, hashes: dict[str, str], posts: list[dict], at: datetim
     approval = {"at": at.isoformat(timespec="seconds"), "hashes": dict(sorted(hashes.items()))}
     data = state(folder)
     data["approvals"].append(approval)
-    _save_state(folder, data)
+    save_state(folder, data)
     _append_record(folder, _record_lines(approval, posts))
     return approval
 
@@ -73,7 +74,7 @@ def approve_content(folder: Path, hashes: dict[str, str], at: datetime) -> dict:
     approval = {"at": at.isoformat(timespec="seconds"), "hashes": dict(sorted(hashes.items()))}
     data = state(folder)
     data["content_approvals"].append(approval)
-    _save_state(folder, data)
+    save_state(folder, data)
     _append_record(folder, ["", f"## Content approved in the preview, {approval['at']}", "",
                             *[f"- {name}: sha256 {value}" for name, value in approval["hashes"].items()]])
     return approval
@@ -84,7 +85,7 @@ def last_content_approval(folder: Path) -> dict | None:
     return approvals[-1] if approvals else None
 
 
-def _save_state(folder: Path, data: dict) -> None:
+def save_state(folder: Path, data: dict) -> None:
     (folder / STATE_FILE).write_bytes((json.dumps(data, indent=2) + "\n").encode("utf-8"))
 
 
@@ -107,7 +108,7 @@ def add_results(folder: Path, found: list[dict], run_id: int, at: datetime) -> N
                      + (f", {item['plannerUrl']}" if item.get("plannerUrl") else ""))
     if not found:
         lines.append("- No result from the run. Check Metricool before scheduling again.")
-    _save_state(folder, data)
+    save_state(folder, data)
     _append_record(folder, lines)
 
 

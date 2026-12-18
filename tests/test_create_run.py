@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from app import main, publish_record, social_content, social_create
+from app import main, publish_record, social_content, social_create, social_post
 from app.db import connect
 from app.social_content import find
 from app.social_scripts import parse, write_new
@@ -275,3 +275,6 @@ def test_the_board_approval_is_checked_on_the_same_copy(client, social, settings
     client.post(f"/projects/{project_id}/posts/{card.name}/schedule", data={"digest": row["digest"]})
     assert seen and not str(seen[-1]).startswith(str(folder))           # the job's check read the copy
     assert publish_record.scheduled(card.folder)
+    sent = {n for made in publish_record.scheduled(card.folder) for n in made["networks"]}
+    everything = set(social_post.load(card.folder).networks) <= sent
+    assert social_content.load(card.folder).stage == ("scheduled" if everything else "content_ok")

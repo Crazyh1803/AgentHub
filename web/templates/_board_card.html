@@ -15,6 +15,18 @@
     {% if cap %}<p class="muted">Caption:</p><pre class="post-caption">{{ cap }}</pre>{% endif %}
   </details>
   {% endif %}
+  {% set results = results_of(card.folder) %}
+  {% if results %}
+  <details class="board-results" open>
+    <summary class="muted">Results</summary>
+    {% for check in results %}
+    <p><strong>{{ check.label }}</strong>{% if not check.rows %} <span class="muted">no numbers yet (<a href="/runs/{{ check.run }}">run {{ check.run }}</a>)</span>{% endif %}</p>
+    {% if check.rows %}
+    <ul>{% for r in check.rows %}<li>{% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.network }}</a>{% else %}{{ r.network }}{% endif %}: {{ r.text }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% endfor %}
+  </details>
+  {% endif %}
   {% if card.problems %}
   <ul class="error" role="alert">{% for p in card.problems %}<li>{{ p }}</li>{% endfor %}</ul>
   {% endif %}

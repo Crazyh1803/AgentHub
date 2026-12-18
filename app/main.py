@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_slots, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
+from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_results, social_slots, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
@@ -1036,7 +1036,7 @@ def _board_context(project, error: str = "") -> dict:
         busy = _busy(conn, project["id"])
     cards = social_content.find(Path(project["path"]))
     return {"board": social_content.columns(cards), "board_count": len(cards), "board_error": error,
-            **_trends_context(project), **_calendar_context(project),
+            **_trends_context(project), **_calendar_context(project), **_results_context(project),
             "stages": social_content.STAGES, "labels": social_content.LABELS,
             "format_labels": social_content.FORMAT_LABELS, "restore_to": social_content.restore_to,
             "can_drop": lambda card: card.can(social_content.DROPPED) and not _in_metricool(card, busy),
@@ -1152,9 +1152,14 @@ def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, co
         adapter = copy.copy(adapters[config.agent])
         adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
         adapter.model = config.trends_model
+        adapter.env = social_schedule.WAIT_FOR_CONNECTOR
         adapter.run_args = config.run_args(social_trends.inherited_grants(social_trends.settings_files(folder)))
         note = f"trend brief: {config.agent} with only {', '.join(config.tool_names())}"
-        text = social_trends.brief(name, social_trends.niche(folder), today, config)
+        try:
+            results = social_results.summary(folder)
+        except Exception as exc:                # the brief is still worth having without them
+            results, note = "", f"{note}; the posts' own results could not be read: {exc}"
+        text = social_trends.brief(name, social_trends.niche(folder), today, config, results)
         execute_run(settings.db_path, run_id, adapter, text, folder, note)
         with closing(connect(settings.db_path)) as conn:
             run = get_run(conn, run_id)
@@ -1359,7 +1364,11 @@ def _calendar_tick(now: datetime, start=None) -> list[int]:
     started = []
     for project in projects:
         try:
-            run_id = _calendar_start(project, now, start)
+            # Results first (SP7): the week's trend brief reads them. The weekly
+            # runs then start on a later tick, when the project is free.
+            run_id = _results_tick(project, now, start)
+            if run_id is None:
+                run_id = _calendar_start(project, now, start)
         except Exception as exc:
             _calendar_errors[project["uid"]] = f"the timer failed: {exc}"
             continue
@@ -1406,6 +1415,153 @@ def _calendar_start(project, now: datetime, start) -> int | None:
         return _calendar_not_started(run_id, uid, exc)
     _calendar_errors.pop(uid, None)
     return run_id
+
+
+# --- Results back in (social pipeline SP7, Dan 2026-12-18) ---------------------------
+
+_results_errors: dict[str, str] = {}       # project uid -> why the timer couldn't read results
+
+
+def _results_tick(project, now: datetime, start) -> int | None:
+    """Read the results that have come due, if the project's timeline is on.
+    A project that is only busy is tried again next minute without a word."""
+    folder, uid = Path(project["path"]), project["uid"]
+    if not folder.is_dir():
+        return None
+    try:
+        with _calendar_lock:                    # a timeline saved as off meanwhile is respected
+            calendar = social_calendar.load(folder)
+            if not calendar.on or calendar.problems or not social_results.due(folder, now):
+                _results_errors.pop(uid, None)
+                return None
+            run_id, error, job = _results_admit(project, now, again=False)
+        if not error:
+            error = _results_launch(run_id, job, start)
+    except Exception as exc:                    # never in the way of the weekly runs
+        run_id, error = None, f"the timer failed: {exc}"
+    if error:
+        if error != BUSY_ERROR:
+            _results_errors[uid] = error
+        return None
+    _results_errors.pop(uid, None)
+    return run_id
+
+
+def _results_admit(project, now: datetime, again: bool) -> tuple[int | None, str, tuple]:
+    """Admit a results run and mark its checks as started: (run id, "", the
+    job's arguments) or (None, why not, ())."""
+    folder, config = Path(project["path"]), social_results.load_config()
+    wanted: list = []
+
+    def check() -> str:                         # under admission: nothing else is writing the posts
+        wanted[:] = social_results.due(folder, now, again)
+        if not wanted:
+            return "No post has results to read now."
+        return "" if config.brand_id else "Set brand_id in config/metricool.yaml first."
+    run_id, error = _admit_social(project, config.agent, config.results_model, f"Results check {now:%Y-%m-%d}",
+                                  "Read the numbers of posts that went out 2 or 7 days ago from Metricool.", check)
+    if error:
+        return None, error, ()
+    try:
+        social_results.mark_started(wanted, run_id, now)
+    except Exception as exc:                    # nothing ran: close the run
+        error = f"the check could not be noted on the posts: {exc}"
+        with closing(connect(settings.db_path)) as conn:
+            fail_run(conn, run_id, error)
+        return None, error, ()
+    return run_id, "", (run_id, project["id"], folder, wanted, config, now)
+
+
+def _results_launch(run_id: int, job: tuple, start) -> str:
+    """Start the job; if it can't, take the marks back and close the run. "" or why not."""
+    try:
+        start(_results_run, *job)
+        return ""
+    except Exception as exc:
+        social_results.unmark(job[3], run_id)
+        error = f"it could not start: {exc}"
+        with closing(connect(settings.db_path)) as conn:
+            fail_run(conn, run_id, error)
+        return error
+
+
+def _results_run(run_id: int, project_id: int, folder: Path, wanted: list, config, now: datetime) -> None:
+    """The background job: the read-only run, then the numbers that check out
+    into each post. A bad answer changes nothing in results.md."""
+    with _holding(project_id):
+        try:
+            adapter = copy.copy(adapters[config.agent])
+            adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
+            adapter.model = config.results_model
+            adapter.env = social_schedule.WAIT_FOR_CONNECTOR
+            adapter.run_args = config.run_args(social_trends.inherited_grants(social_trends.settings_files(folder)))
+            text = social_results.brief(wanted, config)
+        except Exception as exc:                # whatever it is, never leave the run open
+            _fail_unstarted(run_id, project_id, folder, f"the results brief could not be made: {exc}")
+            return
+        execute_run(settings.db_path, run_id, adapter, text, folder,
+                    f"results: {config.agent} with only {', '.join(config.tool_names())}")
+        with closing(connect(settings.db_path)) as conn:
+            run = get_run(conn, run_id)
+            if run["exit_code"] != 0 or not folder.is_dir():
+                return
+            answer = social_results.extract(run["stdout"] or "")
+            if not answer:
+                add_note(conn, run_id, "hub: no results between RESULTS-START and RESULTS-END, so nothing was saved")
+                return
+            found, problems = social_results.parse(answer, wanted)
+            changed: list[Path] = []
+            for want in wanted:
+                try:
+                    with _board_lock:
+                        changed += _results_save(want, found.get(want.name, []), run_id, now)
+                except (OSError, ValueError) as exc:
+                    problems.append(f"{want.name}: not saved: {exc}")
+            try:
+                commit_paths(folder, changed, f"hub: results of {len(wanted)} post(s) (run {run_id})")
+            except (OSError, RunError) as exc:
+                problems.append(f"the results were written but not committed: {exc}")
+            for problem in problems:
+                add_note(conn, run_id, f"hub: {problem}")
+    _rescan(project_id, folder)
+
+
+def _results_save(want, rows: list[dict], run_id: int, now: datetime) -> list[Path]:
+    """One post's rows, under _board_lock. Numbers prove it went out, so its
+    card moves to Published. Returns the files to commit."""
+    has_numbers = social_results.record(want, rows, run_id, now)
+    paths = [want.folder / publish_record.STATE_FILE, want.folder / social_results.FILE]
+    if has_numbers and (want.folder / social_content.FILE).is_file():
+        card = social_content.load(want.folder)
+        if not card.problems and card.stage in ("content_ok", "scheduled"):
+            if card.stage == "content_ok":      # sent before the hub moved cards itself, or in part
+                social_content.move(card, "scheduled", "scheduled")
+            social_content.save(social_content.move(card, "published", "published", run=run_id,
+                                                    note="Metricool has its numbers"))
+            paths.append(want.folder / social_content.FILE)
+    return paths
+
+
+def _results_context(project) -> dict:
+    try:
+        waiting = len(social_results.due(Path(project["path"]), datetime.now(), again=True))
+    except (OSError, ValueError):               # a post that can't be read: the timer's error says so
+        waiting = 0
+    return {"results_waiting": waiting, "results_of": social_results.shown,
+            "results_error": _results_errors.get(project["uid"], "")}
+
+
+@app.post("/projects/{project_id}/results", response_class=HTMLResponse)
+def read_results(request: Request, background: BackgroundTasks, project_id: int) -> Response:
+    """Read results by hand: also the checks that came back without all their numbers."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _social_project(conn, project_id)
+    run_id, error, job = _results_admit(project, datetime.now(), again=True)
+    if error:
+        context = {"project": project, **_board_context(project, error)}
+        return templates.TemplateResponse(request, "_board.html", context)
+    background.add_task(_results_run, *job)
+    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
 
 def _calendar_not_started(run_id: int, uid: str, exc: Exception) -> None:
@@ -1911,13 +2067,31 @@ def _schedule_job(run_id: int, project_id: int, folder: Path, package, done: lis
     adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
     adapter.model = config.model
     adapter.run_args = config.run_args()
+    adapter.env = social_schedule.WAIT_FOR_CONNECTOR
     note = f"schedule run: {config.agent} with only {', '.join(config.tool_names())}"
     execute_run(settings.db_path, run_id, adapter, social_schedule.brief(package.name, posts, config), folder, note)
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
     found = social_schedule.results(run["stdout"] or "")
     publish_record.add_results(package.folder, found, run_id, datetime.now(timezone.utc))
+    _card_scheduled(package, run_id)
     _rescan(project_id, folder)
+
+
+def _card_scheduled(package, run_id: int) -> None:
+    """Once every network of a board post is in Metricool, its card moves to
+    Scheduled (a part that failed keeps it where Schedule can send the rest)."""
+    sent = {n for post in publish_record.scheduled(package.folder) for n in post.get("networks") or []}
+    if not (package.folder / social_content.FILE).is_file() or not set(package.networks) <= sent:
+        return
+    try:
+        with _board_lock:
+            card = social_content.load(package.folder)
+            if card.stage == "content_ok":
+                social_content.save(social_content.move(card, "scheduled", "scheduled", run=run_id))
+    except (OSError, social_content.ContentError) as exc:
+        with closing(connect(settings.db_path)) as conn:
+            add_note(conn, run_id, f"hub: it is in Metricool, but its card was not moved: {exc}")
 
 
 def _schedule_copy(run_id: int, folder: Path, package, scratch: Path, approval: dict, done: list[dict],
@@ -4653,12 +4827,12 @@ def _limited(run) -> bool:
             and limits.hit_limit(run["exit_code"], run["stdout"], run["stderr"]))
 
 
-HUB_ONLY_TITLES = ("Trend brief ", "Scripts from ", "Rewrite script ", "Make content ")
+HUB_ONLY_TITLES = ("Trend brief ", "Scripts from ", "Rewrite script ", "Make content ", "Results check ")
 
 
 def _hub_only(run) -> bool:
     """A run only the hub can redo with its tool limits and its own follow-up
-    (trend brief, scripts, schedule run): never offered to another agent as an
+    (trend brief, scripts, results check, schedule run): never offered to another agent as an
     ordinary task."""
     title = run["title"] or ""
     return title.startswith(HUB_ONLY_TITLES) or (title.startswith("Schedule ") and title.endswith(" in Metricool"))

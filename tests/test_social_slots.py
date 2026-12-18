@@ -81,7 +81,7 @@ def test_month_counts_sent_and_planned_but_not_dropped_or_other_months(tmp_path)
         social_content.save(social_slots.set_time(card, local(datetime(2026, 12, 22 + i, 18, 0))))
     data = publish_record.state(december[0].folder)
     data["posts"] = [{"networks": ["instagram"], "uuid": "-1"}, {"networks": ["tiktok"], "uuid": "-2"}]
-    publish_record._save_state(december[0].folder, data)
+    publish_record.save_state(december[0].folder, data)
     social_content.save(social_content.move(social_content.load(december[2].folder), "dropped", "dropped"))
     january = _made(tmp_path)
     social_content.save(social_slots.set_time(january, local(datetime(2027, 1, 5, 18, 0))))
@@ -108,7 +108,7 @@ def test_month_counts_one_post_per_caption_and_only_what_is_left(tmp_path):
     assert month(tmp_path, MONDAY, 20)["planned"] == 2                  # two captions: two Metricool posts
     data = publish_record.state(card.folder)
     data["posts"] = [{"networks": ["instagram"], "uuid": "-1"}]           # half sent
-    publish_record._save_state(card.folder, data)
+    publish_record.save_state(card.folder, data)
     assert month(tmp_path, MONDAY, 20) == {"sent": 1, "planned": 1, "limit": 20, "over": False}
 
 

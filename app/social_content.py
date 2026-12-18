@@ -105,6 +105,11 @@ def find(project_folder: Path) -> list[Card]:
     return [load(folder) for folder in folders]
 
 
+def own_folder(folder: Path) -> bool:
+    """True if folder is a real folder directly under its posts/ (see _inside)."""
+    return folder.parent.name == "posts" and _inside(folder.parent, folder)
+
+
 def _inside(posts: Path, folder: Path) -> bool:
     """True if folder is a real directory directly under posts/ (not a link
     and not resolving elsewhere), with content.yaml not a link either."""
@@ -154,7 +159,7 @@ def _digest(folder: Path, raw: bytes) -> str:
 def write_file(card_folder: Path, name: str, text: str) -> Path:
     """Write one file in a card's folder through a new temporary file, then
     replace: never follows an existing file or link at that name."""
-    if card_folder.parent.name != "posts" or not _inside(card_folder.parent, card_folder):
+    if not own_folder(card_folder):
         raise ContentError(f"{card_folder.name} is not a folder of its own under posts/")
     handle, tmp = tempfile.mkstemp(prefix=".hub-", suffix=".tmp", dir=card_folder)
     try:

@@ -10,6 +10,9 @@ model: haiku                # a cheap model: the brief spells out every call
 # The trend brief run (social pipeline SP2): same agent and connector, read
 # only (analytics and the web). It reads and weighs more, so a mid model.
 trends_model: sonnet
+# The results run (SP7): reads each post's numbers after 48 hours and 7 days,
+# with only the two analytics tools. It has to match rows to posts, so a mid model.
+results_model: sonnet
 # Posts a month the Metricool plan allows (Free: 20). The Content board counts
 # this month's posts against it (SP6); each Metricool post counts once.
 monthly_limit: 20

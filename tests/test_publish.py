@@ -44,7 +44,8 @@ class FakeClaude:
     seen: list = []
 
     def run(self, brief, workdir):
-        type(self).seen.append({"brief": brief, "args": self.run_args, "model": self.model})
+        type(self).seen.append({"brief": brief, "args": self.run_args, "model": self.model,
+                                "env": getattr(self, "env", None)})
         now = datetime.now(timezone.utc)
         return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1,
                          exit_code=0, stdout=self.answer, stderr="")
@@ -102,6 +103,7 @@ def test_schedule_approves_shares_on_drive_runs_and_records(client, social, fake
 
     assert fakes.shared == ["final.mp4", "cover.jpg"]
     [run] = FakeClaude.seen
+    assert run["env"] == {"MCP_CONNECTION_NONBLOCKING": "0"}
     assert run["model"] == "haiku" and "--permission-mode" in run["args"]
     assert "mcp__claude_ai_Metricool_Social_Media_Management__createScheduledPost" in ",".join(run["args"])
     assert "https://drive/final.mp4" in run["brief"] and '"blogId": "7607067"' in run["brief"]
@@ -180,7 +182,7 @@ def test_only_social_projects_have_the_panel(client, social):
 
 def test_state_survives_a_broken_file(tmp_path):
     (tmp_path / "metricool.json").write_text("{not json", encoding="utf-8")
-    assert publish_record.state(tmp_path) == {"approvals": [], "posts": [], "content_approvals": []}
+    assert publish_record.state(tmp_path) == {"approvals": [], "posts": [], "content_approvals": [], "results": []}
     assert publish_record.scheduled(tmp_path) == []
 
 
