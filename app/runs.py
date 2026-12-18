@@ -374,6 +374,24 @@ def _commit(git: str, folder: Path, message: str) -> None:
     _git(git, folder, "commit", "-m", message)
 
 
+def commit_paths(folder: Path, paths: list[Path], message: str) -> None:
+    """Commit files or folders the hub wrote after a run (a trend brief, SP2;
+    new or rewritten scripts, SP3), and nothing else that may be staged.
+    Raises RunError if git fails."""
+    git = shutil.which("git")
+    if git is None:
+        raise RunError("git was not found on PATH")
+    _check_branch(git, folder)
+    rels = [path.relative_to(folder).as_posix() for path in paths]
+    if not rels:
+        return
+    _git(git, folder, "add", "-A", "--", *rels)
+    if subprocess.run([git, "diff", "--cached", "--quiet", "--", *rels], cwd=folder,
+                      creationflags=NO_WINDOW).returncode == 0:
+        return                                  # nothing changed in those paths
+    _git(git, folder, "commit", "-q", "-m", message, "--only", "--", *rels)
+
+
 def _check_branch(git: str, folder: Path) -> None:
     """A checkout whose git config names its branch (Hub Maintenance:
     hub/maintenance) is never committed to on another one, say after an

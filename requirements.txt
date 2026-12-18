@@ -5,6 +5,8 @@ pyyaml>=6.0,<7.0
 python-multipart>=0.0.9,<1.0   # form posts
 pywebview>=6.2,<7.0             # the desktop window (app/desktop.py)
 certifi>=2024.2                 # Telegram's certificates (app/phone/telegram.py)
+pillow>=11.0,<13.0              # carousel text on slide pictures (social pipeline SP5; Dan 2026-12-17)
+tzdata>=2025.1                  # time-zone data Windows Python lacks (post times; Dan 2026-12-18)
 
 # tests
 pytest>=8.0,<9.0

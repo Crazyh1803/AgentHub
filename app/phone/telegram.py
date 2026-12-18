@@ -95,32 +95,40 @@ class Telegram:
         return result.get("message_id") if isinstance(result, dict) else None
 
     def send_photo(self, chat_id: int, path, http_timeout: float = 60, caption: str = "") -> int | None:
-        """CK5: upload one picture (multipart/form-data, as sendPhoto needs for
-        a local file); its message id. `caption` (IP2): its number."""
+        """CK5: upload one picture; its message id. `caption` (IP2): its number."""
+        return self._upload("sendPhoto", "photo", chat_id, path, http_timeout, caption)
+
+    def send_video(self, chat_id: int, path, http_timeout: float = 300) -> int | None:
+        """SP8: upload one MP4 (a bot may send up to 50 MB); its message id."""
+        return self._upload("sendVideo", "video", chat_id, path, http_timeout)
+
+    def _upload(self, method: str, kind: str, chat_id: int, path, http_timeout: float,
+                caption: str = "") -> int | None:
+        """POST a local file (multipart/form-data, as Telegram needs for one)."""
         boundary = f"----agenthub{secrets.token_hex(12)}"
         name = Path(path).name.replace('"', "")
         parts = [
             f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat_id}\r\n'.encode(),
             *([f'--{boundary}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n{caption}\r\n'.encode()]
               if caption else []),
-            (f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="{name}"\r\n'
+            (f'--{boundary}\r\nContent-Disposition: form-data; name="{kind}"; filename="{name}"\r\n'
              "Content-Type: application/octet-stream\r\n\r\n").encode("utf-8"),
             Path(path).read_bytes(), f"\r\n--{boundary}--\r\n".encode(),
         ]
         request = urllib.request.Request(
-            f"{API}/bot{self._token}/sendPhoto", data=b"".join(parts),
+            f"{API}/bot{self._token}/{method}", data=b"".join(parts),
             headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
         try:
             with self._open(request, timeout=http_timeout) as response:
                 body = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             body = self._body(exc)
-            raise TelegramError(self._clean(f"sendPhoto: HTTP {exc.code} {body.get('description', '')}"),
+            raise TelegramError(self._clean(f"{method}: HTTP {exc.code} {body.get('description', '')}"),
                                 exc.code, self._retry_after(body)) from None
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
-            raise TelegramError(self._clean(f"sendPhoto: {type(exc).__name__} {exc}")) from None
+            raise TelegramError(self._clean(f"{method}: {type(exc).__name__} {exc}")) from None
         if not isinstance(body, dict) or not body.get("ok"):
-            raise TelegramError(self._clean("sendPhoto: not ok"))
+            raise TelegramError(self._clean(f"{method}: not ok"))
         result = body.get("result")
         return result.get("message_id") if isinstance(result, dict) else None
 

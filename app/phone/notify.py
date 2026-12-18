@@ -19,23 +19,30 @@ A step waiting for Dan's check (CK5, `step_checking`) is an approval
 message too, followed by up to MAX_PHOTOS of the pictures it made
 (`photos()`): images, or a model's preview. Dan asked for these
 (2026-12-15); they go only to his own chat, like the rest.
+
+A social card waiting for his OK (SP8, `card_ready`) is app/phone/cards.py.
 """
 
+import hashlib
 import json
 import queue
+import shutil
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
 from app import outputs, reports
+from app.phone import cards
 from app.phone.links import plan_link, run_link
 from app.plans import DRAFT, fingerprint, plan_path, read_plan
 from app.phone.telegram import TelegramError
 
 RUN_DONE, RUN_FAILED, APPROVAL = "run_done", "run_failed", "approval_waiting"
-KINDS = (RUN_DONE, RUN_FAILED, APPROVAL)
+DEFAULT_KINDS = (RUN_DONE, RUN_FAILED, APPROVAL)        # without a `notify` list
+KINDS = (*DEFAULT_KINDS, cards.SCRIPTS_READY, cards.CONTENT_READY)      # SP8's only when listed
 MAX_FILES = 8
 RETRY_S = 10
 MAX_PHOTOS = 3
@@ -222,12 +229,20 @@ class Notifier:
     def __call__(self, event: str, data: dict) -> None:
         if not self._chat_id:
             return
+        if event == "card_ready":
+            if cards.kind(data) in self._kinds:
+                self._put((data,))
+            return
         built = message(event, data, self._hub_url())
         if not built or built[0] not in self._kinds:
             return
         spec = plan_offer(event, data) if self._offer and built[0] == APPROVAL else None
+        self._put((built[1], spec, photos(event, data)))
+
+    def _put(self, item: tuple) -> None:
+        """Queue send_one()'s arguments, or (card_ready data,) for send_card()."""
         try:
-            self._queue.put_nowait((built[1], spec, photos(event, data)))
+            self._queue.put_nowait(item)
         except queue.Full:
             print("Agent Hub: Telegram: too many messages waiting; one was dropped", file=sys.stderr)
 
@@ -246,7 +261,7 @@ class Notifier:
             item = self._queue.get()
             if item and not self._stop.is_set():
                 try:
-                    self.send_one(*item)
+                    self._deliver(item)
                 except Exception as exc:         # the sender never dies
                     print(f"Agent Hub: Telegram: sending failed ({type(exc).__name__})", file=sys.stderr)
 
@@ -255,7 +270,60 @@ class Notifier:
         while not self._queue.empty():
             item = self._queue.get_nowait()
             if item:
-                self.send_one(*item)
+                self._deliver(item)
+
+    def _deliver(self, item: tuple) -> None:
+        if isinstance(item[0], dict):
+            self.send_card(item[0])
+        else:
+            self.send_one(*item)
+
+    def send_card(self, data: dict) -> None:
+        """SP8: made content's files first, then the message. It offers OK only
+        if everything an OK covers arrived, so Dan never approves what he
+        wasn't shown; `change: ...` works either way."""
+        sent, missing = [], []
+        files = cards.files(data)
+        for number, name in enumerate(files, 1):
+            caption = "cover" if name == data.get("cover") else str(number) if len(files) > 1 else ""
+            message_id = self._send_file(data, name, caption)
+            if message_id is None:
+                missing.append(name)
+            else:
+                sent.append(message_id)
+        text, complete = cards.message(data, self._hub_url(), missing)
+        offered = self._offer(cards.offer(data, complete)) if self._offer else None
+        extra, buttons, token = offered or ("", None, None)
+        if not self._send(text + extra, buttons, token):
+            if token and self._release:
+                self._release(token)
+            return
+        if token and self._bind:
+            for message_id in sent:             # a reply to a slide answers too
+                self._bind(message_id, token)
+
+    def _send_file(self, data: dict, name: str, caption: str) -> int | None:
+        """Send a copy of one file, if it is still what the card's hashes say.
+        Its message id, or None. Once more after a failure, like a message."""
+        path = cards.sendable(data, name)
+        if path is None:
+            return None
+        with tempfile.TemporaryDirectory(prefix="hub-phone-", ignore_cleanup_errors=True) as scratch:
+            for attempt in range(2):
+                try:
+                    copy = Path(shutil.copyfile(path, Path(scratch) / path.name))
+                    if hashlib.sha256(copy.read_bytes()).hexdigest() != data["hashes"].get(name):
+                        return None
+                    if copy.suffix.lower() in cards.VIDEO_TYPES:
+                        return self._client.send_video(self._chat_id, copy)
+                    return self._client.send_photo(self._chat_id, copy, caption=caption)
+                except (TelegramError, OSError) as exc:
+                    print(f"Agent Hub: Telegram: {name} wasn't sent ({exc})", file=sys.stderr)
+                    if attempt == 0 and not getattr(exc, "permanent", False):
+                        time.sleep(getattr(exc, "retry_after", None) or self._retry_s)
+                    else:
+                        return None
+        return None
 
     def send_one(self, text: str, spec: dict | None = None, pictures: list[Path] = ()) -> None:
         buttons = token = None

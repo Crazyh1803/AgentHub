@@ -21,7 +21,7 @@ import yaml
 from app import events
 from app.phone.chat import Chat
 from app.phone.commands import Hub
-from app.phone.notify import KINDS, Notifier
+from app.phone.notify import DEFAULT_KINDS, KINDS, Notifier
 from app.phone.telegram import Telegram, TelegramError
 from app.settings import ROOT
 
@@ -55,7 +55,7 @@ def load_config(path: Path | None = None) -> BotConfig | None:
         chat_id = int(raw.get("chat_id") or 0)
     except (TypeError, ValueError):
         chat_id = 0
-    notify = raw.get("notify", list(KINDS))
+    notify = raw.get("notify", list(DEFAULT_KINDS))
     notify = tuple(kind for kind in (notify if isinstance(notify, list) else []) if kind in KINDS)
     return BotConfig(str(raw["token"]).strip(), chat_id, notify)
 

@@ -67,6 +67,8 @@ class Adapter:
     # commands, no tools (R5's plan summary). None: this CLI has no such mode,
     # so it never gets that kind of run.
     read_only_args: list[str] | None = None
+    # Environment variables for a run, on top of the hub's own (None: just those).
+    env: dict[str, str] | None = None
 
     def command_args(self) -> list[str]:
         """Everything after the executable for a run."""
@@ -81,7 +83,8 @@ class Adapter:
     def run(self, brief: str, workdir: Path) -> RunResult:
         """Send the brief headless on stdin, wait, return output + exit code."""
         return run_command(
-            self.name, self.executable, self.command_args(), workdir, self.run_timeout_s, stdin=brief
+            self.name, self.executable, self.command_args(), workdir, self.run_timeout_s, stdin=brief,
+            env=self.env,
         )
 
     def _result(self, started: datetime, exit_code: int, stdout: str, stderr: str) -> RunResult:

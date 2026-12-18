@@ -311,7 +311,7 @@ def test_config_reads_token_chat_and_kinds(tmp_path):
     path.write_text(f'token: "{TOKEN}"\nchat_id: 42\nnotify: [run_failed, nonsense]\n', encoding="utf-8")
     assert bot.load_config(path) == bot.BotConfig(TOKEN, 42, ("run_failed",))
     path.write_text(f'token: "{TOKEN}"\n', encoding="utf-8")
-    assert bot.load_config(path).notify == notify.KINDS
+    assert bot.load_config(path).notify == notify.DEFAULT_KINDS
 
 
 def test_example_config_matches_the_loader(tmp_path):

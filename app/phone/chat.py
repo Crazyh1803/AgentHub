@@ -23,6 +23,11 @@ the plan changed and does nothing. A plan message becomes the latest
 question only when no other question is open, so a "yes" meant for a task
 never approves a plan.
 
+A social card waiting for Dan's OK (SP8) works like a step check, but stays
+open for a week: scripts arrive on a timer and he may read them days later.
+After the first hour it is answered by its buttons or a reply to its
+message or pictures only, never by a bare "ok" (`Pending.fresh`).
+
 Start checks again before it starts: if routing would now pick another
 agent than the one shown, it asks again instead (review 2026-12-08). The
 project travels with its uid and path, so a project deleted meanwhile is
@@ -41,10 +46,11 @@ from pathlib import Path
 from app import reports
 from app.phone import commands
 from app.phone.commands import Command, Hub, Project
-from app.phone.links import plan_link, run_link
+from app.phone.links import plan_link, project_link, run_link
 from app.phone.telegram import TelegramError
 
 TTL_S = 3600
+CARD_TTL_S = 7 * 24 * 3600      # SP8
 MAX_PENDING = 50
 RECENT = 5
 YES = {"yes", "y", "start", "ok", "go"}         # a task's Start
@@ -52,16 +58,16 @@ PLAN_WORDS = {"approve", "retry", "skip"}       # a plan's buttons; never a task
 NO = {"no", "n", "cancel", "stop"}
 LOOKS_GOOD = YES | {"approve", "looks good", "good"}    # CK5: a step check's Looks good
 CHANGE = re.compile(r"\s*change\s*:\s*(\S.*)", re.IGNORECASE | re.DOTALL)    # CK5: change: <notes or input>
-STALE_CHECK = ("isn't waiting", "ran again meanwhile", "gone")      # answers that can never work again
+STALE_CHECK = ("isn't waiting", "ran again meanwhile", "gone", "changed since this message", "is not waiting")      # answers that can never work again
 MAX_CHECK_MESSAGES = 200
-CHECK_MESSAGE = re.compile(r"Plan \d+, step \d+ waits for your check")       # notify.check_message()
+CHECK_MESSAGE = re.compile(r"Plan \d+, step \d+ waits for your check|(?:Script|Content) ready for your OK: ")
 CONFIRM_HINT = "\n\nReply yes to start, or no to cancel."
 CHOICE_HINT = "\n\nReply with a number, or no to cancel."
 
 
 @dataclass
 class Pending:
-    kind: str                       # task, plan, answer (R6: words holds the answers) or plan_action (PA6)
+    kind: str                       # task, plan, answer (R6: words holds the answers), plan_action (PA6) or card (SP8)
     project: Project | None
     words: str                      # the title (task) or goal (plan), first line
     body: str
@@ -75,7 +81,26 @@ class Pending:
     check_run: int | None = None    # CK5: a step check, the run Dan looks at
     worker: str = ""                # CK5: its worker (a tool takes name=value lines)
     pictures: list = field(default_factory=list)    # IP2: what replying 1, 2, ... picks
+    card: dict = field(default_factory=dict)        # SP8: cards.offer()'s card, stage, seen, digest
     created: float = field(default_factory=time.monotonic)
+
+    @property
+    def is_check(self) -> bool:
+        """Takes ok / change: ... (a step check or a social card)."""
+        return self.check_run is not None or self.kind == "card"
+
+    @property
+    def offered(self) -> bool:
+        """The notifier sent it (a plan or a card), not a command's question."""
+        return self.kind in ("plan_action", "card")
+
+    def age(self) -> float:
+        return time.monotonic() - self.created
+
+    @property
+    def fresh(self) -> bool:
+        """A bare "ok" may still answer it; later it takes a reply or a button."""
+        return self.age() <= TTL_S
 
 
 class Chat:
@@ -127,13 +152,13 @@ class Chat:
             self._say("That question is no longer open. Send the command again." if question is not None
                       else "Nothing is waiting for an answer. Send /help to see what I can do.")
             return True
-        if pending.kind == "plan_action" and question is None and self._open_offers() > 1:
-            self._say("More than one plan is waiting. Reply to that plan's message with your "
+        if pending.offered and question is None and self._open_offers() > 1:
+            self._say("More than one plan or post is waiting. Reply to its message with your "
                       "answer, or use its buttons.")
             return True
         if word in NO:
             notice = self._press("c", token, "", None)
-        elif pending.kind == "plan_action" and pending.check_run is not None:
+        elif pending.is_check:
             if word in LOOKS_GOOD:
                 notice = self._press("o", token, "", None)
             elif number and 1 <= int(word) <= len(pending.pictures):      # IP2: pick that picture
@@ -319,16 +344,19 @@ class Chat:
                                     or question in self._check_messages):
                 self._say("That check is no longer open.")
                 return True
-            if pending is None or pending.check_run is None:
+            if pending is None or not pending.is_check:
                 return False
         else:
             with self._lock:
                 self._expire()
-                checks = [t for t, p in self._pending.items() if p.kind == "plan_action" and p.check_run is not None]
-            if not checks:
+                waiting = [t for t, p in self._pending.items() if p.is_check]
+                sent = set(self._asked.values())        # not one whose message is still on its way
+                checks = [t for t in waiting if self._pending[t].fresh and t in sent]
+            if not waiting:
                 return False
-            if len(checks) > 1:
-                self._say("More than one step is waiting for your check. Reply to its message with change: ...")
+            if len(checks) != 1:        # several, or only cards from a while ago
+                self._say("More than one step or post is waiting for your check. Reply to its message with change: ..."
+                          if checks else "Reply to its message with change: ..., so I know which one you mean.")
                 return True
             token = checks[0]
         pending = self._take(token)         # single-use, before anything starts
@@ -354,15 +382,16 @@ class Chat:
         if kind == "c":
             pending = self._get(token)
             self._drop(token)
-            left = pending is not None and pending.kind == "plan_action"
-            self._show("Left as it is. Open the plan in the hub to change it." if left else "Cancelled.",
+            left = pending is not None and pending.offered
+            where = "project" if left and pending.kind == "card" else "plan"
+            self._show(f"Left as it is. Open the {where} in the hub to change it." if left else "Cancelled.",
                        message_id)
             return ""
         if kind in ("a", "r", "k", "o"):
             pending = self._take(token)         # single-use, before anything starts
-            if pending is None or pending.kind != "plan_action":
+            if pending is None or not pending.offered or (pending.kind == "card" and kind != "o"):
                 return "Already done, left or expired."
-            text = (self._check_answer("ok", pending, "", token) if kind == "o" and pending.check_run is not None
+            text = (self._check_answer("ok", pending, "", token) if kind == "o" and pending.is_check
                     else self._plan_action(kind, pending))
             self._show(text, message_id)
             return ""
@@ -401,6 +430,8 @@ class Chat:
                         and p.uid == spec.get("project_uid")), None)
         if project is None:     # gone, or its id reused by another project since
             return None
+        if spec.get("card"):
+            return self._card_offer(project, spec)
         pending = Pending("plan_action", project, spec.get("step_title", ""), "", {},
                           plan_id=spec["plan_id"], step=spec.get("step"), fingerprint=spec["fingerprint"],
                           check_run=spec.get("check_run"), worker=spec.get("worker", ""),
@@ -423,11 +454,28 @@ class Chat:
             buttons.append([("Open", link)])
         return self._plan_hint(pending), buttons, token
 
+    def _card_offer(self, project: Project, spec: dict) -> tuple[str, list, str]:
+        """SP8: OK / Leave it for a script or made content. A newer message
+        about the same card replaces the older one."""
+        pending = Pending("card", project, "", "", {},
+                          card={key: spec[key] for key in ("card", "stage", "seen", "digest", "ok")})
+        with self._lock:
+            for old, other in list(self._pending.items()):
+                if (other.kind == "card" and other.card["card"] == spec["card"]
+                        and other.project.uid == project.uid):
+                    del self._pending[old]
+        token = self._keep(pending)
+        approve = [("OK", f"o:{token}")] if spec["ok"] else []
+        buttons = [[*approve, ("Leave it", f"c:{token}")]]
+        if link := project_link(self._hub_url(), project.uid):
+            buttons.append([("Open", link)])
+        return self._plan_hint(pending), buttons, token
+
     def bind(self, message_id: int, token: str) -> None:
         """For the notifier: replies to this message answer its offer. It is
         the latest question only if no other question is open."""
         pending = self._get(token)
-        if pending is not None and pending.check_run is not None:      # CK5: known even once answered
+        if pending is not None and pending.is_check:      # CK5: known even once answered
             with self._lock:
                 self._check_messages = [*self._check_messages, message_id][-MAX_CHECK_MESSAGES:]
         self._remember(message_id, token, latest=False)
@@ -442,14 +490,18 @@ class Chat:
             if message_id is not None:
                 self._asked[message_id] = token
             self._asked = {mid: t for mid, t in self._asked.items() if t in self._pending}
-            if latest or self._latest not in self._pending:
+            if latest or not self._is_fresh(self._latest):
                 self._latest = token
 
+    def _is_fresh(self, token: str | None) -> bool:
+        """Open, and a bare answer may still mean it (under the lock)."""
+        return token in self._pending and self._pending[token].fresh
+
     def _open_offers(self) -> int:
-        """How many plan messages (PA6) are open."""
+        """How many plan (PA6) and card (SP8) messages a bare answer could mean."""
         with self._lock:
             self._expire()
-            return sum(1 for p in self._pending.values() if p.kind == "plan_action")
+            return sum(1 for p in self._pending.values() if p.offered and p.fresh)
 
     def release(self, token: str) -> None:
         """For the notifier: an offer whose message never went out."""
@@ -460,14 +512,19 @@ class Chat:
         (say, a plan message that came while a task question was open)."""
         with self._lock:
             self._expire()
-            if self._latest in self._pending:
+            if self._is_fresh(self._latest):
                 return self._latest
-            newest = [token for token in list(self._asked.values()) if token in self._pending]
+            newest = [token for token in list(self._asked.values()) if self._is_fresh(token)]
             self._latest = newest[-1] if newest else None
             return self._latest
 
     @staticmethod
     def _plan_hint(pending: Pending) -> str:
+        if pending.kind == "card":              # SP8
+            if pending.card["ok"]:
+                return "\n\nReply ok to approve it, change: and what to change, or no to leave it."
+            return ("\n\nApprove this one on the Content board in the hub. Here you can reply change: and "
+                    "what to change, or no to leave it.")
         if pending.check_run is not None:       # CK5
             how = ("change: and its new name=value lines (a tool can't read notes)"
                    if pending.worker not in ("agent", "ollama") else "change: and what to change")
@@ -506,6 +563,8 @@ class Chat:
         buttons do; refused there if the step ran again since this message.
         A refused answer (a mistyped name=value line) puts the check back
         under its token, so Dan can answer it again."""
+        if pending.kind == "card":
+            return self._card_answer(action, pending, text, token)
         project, plan_id = pending.project, pending.plan_id
         link = plan_link(self._hub_url(), project.uid, plan_id)
         error = self._hub.plan_check(project, plan_id, pending.step, action, pending.check_run, text)
@@ -521,6 +580,28 @@ class Chat:
         else:
             done = f"Step {pending.step} runs again with your change. I'll message you when it's ready to check."
         return "\n".join(part for part in (done, link) if part)
+
+    def _card_answer(self, action: str, pending: Pending, text: str, token: str) -> str:
+        """SP8: the board's Approve or Ask for changes, refused there if the
+        card or its files changed since this message. Refused for another
+        reason (a run going, say), it stays open to answer again."""
+        project, card = pending.project, pending.card
+        error = "" if card["ok"] or action == "change" else "approve this one on the Content board"
+        error = error or self._hub.card_answer(project, card["card"], action, card["stage"], card["seen"],
+                                      card["digest"], text)
+        if error:
+            done = f"Not done: {error}"
+            if not any(part in error for part in STALE_CHECK):
+                with self._lock:
+                    self._pending.setdefault(token, pending)
+                done += "\nReply to its message to try again."
+        elif action == "change":
+            done = f"Changing {card['card']}. I'll message you when it's ready to look at."
+        elif card["stage"] == "script":
+            done = f"Script {card['card']} approved. Press Create on the Content board to make it."
+        else:
+            done = f"Content {card['card']} approved. Press Schedule in the Publish panel to send it."
+        return "\n".join(part for part in (done, project_link(self._hub_url(), project.uid)) if part)
 
     def _start(self, pending: Pending) -> str:
         base = self._hub_url()
@@ -572,8 +653,8 @@ class Chat:
             self._pending.pop(token, None)
 
     def _expire(self) -> None:
-        now = time.monotonic()
-        for token in [t for t, p in self._pending.items() if now - p.created > TTL_S]:
+        for token in [t for t, p in self._pending.items()
+                      if p.age() > (CARD_TTL_S if p.kind == "card" else TTL_S)]:
             del self._pending[token]
 
     # --- sending ----------------------------------------------------------

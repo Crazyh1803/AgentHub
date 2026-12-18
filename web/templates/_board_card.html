@@ -1,0 +1,151 @@
+{# One card on the content board. Drop and Restore post back the revision Dan saw, so a stale page can't move it twice. #}
+<article class="board-card">
+  <h4>{{ card.title or card.name }}</h4>
+  <p class="muted">{% if card.title %}<code>{{ card.name }}</code> · {% endif %}{{ format_labels.get(card.format, card.format or "no format") }}{% if card.slot %} · {{ card.slot[:16]|replace("T", " ") }}{% endif %}</p>
+  {% if card.trend %}<p class="muted">Trend: <code>{{ card.trend }}</code></p>{% endif %}
+  {% if card.last %}
+  <p class="muted">{{ card.last.event }} {{ card.last.at }}{% if card.last.note %}: “{{ card.last.note }}”{% endif %}</p>
+  {% endif %}
+  {% set said = script_lines(card.folder, card.format) %}
+  {% if said %}
+  <details class="board-script"{% if card.stage == "script" %} open{% endif %}>
+    <summary class="muted">{% if card.format == "carousel" %}Slides ({{ said|length }}){% else %}Script ({{ said|length }} lines){% endif %}</summary>
+    <ol>{% for line in said %}<li>{{ line }}</li>{% endfor %}</ol>
+    {% set cap = script_caption(card.folder) %}
+    {% if cap %}<p class="muted">Caption:</p><pre class="post-caption">{{ cap }}</pre>{% endif %}
+  </details>
+  {% endif %}
+  {% set results = results_of(card.folder) %}
+  {% if results %}
+  <details class="board-results" open>
+    <summary class="muted">Results</summary>
+    {% for check in results %}
+    <p><strong>{{ check.label }}</strong>{% if not check.rows %} <span class="muted">no numbers yet (<a href="/runs/{{ check.run }}">run {{ check.run }}</a>)</span>{% endif %}</p>
+    {% if check.rows %}
+    <ul>{% for r in check.rows %}<li>{% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.network }}</a>{% else %}{{ r.network }}{% endif %}: {{ r.text }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% endfor %}
+  </details>
+  {% endif %}
+  {% if card.problems %}
+  <ul class="error" role="alert">{% for p in card.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if card.stage in ("script_ok", "created") and not card.problems %}
+  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/create"
+        hx-target="#board" hx-swap="outerHTML">
+    <input type="hidden" name="seen" value="{{ card.revision }}">
+    <button type="submit" hx-disabled-elt="this">{% if card.stage == "created" %}Make again{% else %}Create{% endif %}</button>
+  </form>
+  {% endif %}
+  {% if card.stage in ("created", "content_ok", "scheduled") and not card.problems %}
+  {% set shown = preview(card.folder) %}
+  {% if shown.ready %}
+  {% set base = "/projects/" ~ project.uid ~ "/play/posts/" ~ card.name ~ "/" %}
+  {% set v = "?v=" ~ (shown.digest|urlencode) %}
+  <details class="board-preview"{% if card.stage == "created" or open_preview == card.name or approval_changed(card) %} open{% endif %}>
+    <summary class="muted">Preview</summary>
+    <div class="phone" aria-label="Phone preview of {{ card.title or card.name }}">
+      <div class="phone-media">
+        {% for m in shown.media %}
+        {% if m.video %}
+        <video src="{{ base }}{{ m.file }}{{ v }}" controls preload="metadata"{% if shown.cover %} poster="{{ base }}{{ shown.cover }}{{ v }}"{% endif %}></video>
+        {% else %}
+        <img src="{{ base }}{{ m.file }}{{ v }}" alt="Slide {{ loop.index }}" loading="lazy">
+        {% endif %}
+        {% endfor %}
+      </div>
+      <p class="phone-caption">{{ shown.caption_short }}{% if shown.caption_more %}<span class="muted">… more</span>{% endif %}</p>
+    </div>
+    {% if shown.tiktok_title %}<p class="muted">TikTok title: {{ shown.tiktok_title }}</p>{% endif %}
+    <p class="muted">To: {{ shown.networks|join(", ") }}{% if shown.no_time %} · no time yet{% endif %}</p>
+    {% if card.stage in ("created", "content_ok") %}
+    {% set choices = slot_choices(card) %}
+    <form class="actions board-time" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/time"
+          hx-target="#board" hx-swap="outerHTML">
+      <input type="hidden" name="seen" value="{{ card.revision }}">
+      <label>Goes out
+        <select name="when" aria-label="When {{ card.title or card.name }} goes out">
+          {% if shown.no_time %}<option value="" selected disabled>Pick a time</option>{% endif %}
+          {% for value, label in choices %}<option value="{{ value }}"{% if loop.first and not shown.no_time %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="submit" hx-disabled-elt="this">Set time</button>
+    </form>
+    <details class="board-time-other">
+      <summary class="muted">Another time</summary>
+      <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/time"
+            hx-target="#board" hx-swap="outerHTML">
+        <input type="hidden" name="seen" value="{{ card.revision }}">
+        <input type="datetime-local" name="when" required aria-label="Another time for {{ card.title or card.name }}">
+        <button type="submit" hx-disabled-elt="this">Set time</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if shown.stale and card.stage == "created" %}
+    <p class="error" role="alert">The script changed since this was made: Make again before approving.</p>
+    {% endif %}
+    {% if shown.problems %}
+    <ul class="error" role="alert">{% for p in shown.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if card.stage == "created" and card.format == "carousel" %}
+    {% for slide in shown.versions if slide.versions|length > 1 %}
+    <fieldset class="board-picks">
+      <legend>Slide {{ slide.number }}</legend>
+      {% for ver in slide.versions %}
+      <form hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/pick" hx-target="#board" hx-swap="outerHTML">
+        <input type="hidden" name="media" value="{{ shown.digest }}">
+        <input type="hidden" name="slide" value="{{ slide.number }}">
+        <input type="hidden" name="version" value="{{ ver.version }}">
+        <button type="submit" class="pick{% if ver.version == slide.picked %} picked{% endif %}" hx-disabled-elt="this"
+                aria-pressed="{{ 'true' if ver.version == slide.picked else 'false' }}" aria-label="Use version {{ ver.version }} for slide {{ slide.number }}">
+          <img src="{{ base }}{{ ver.file }}" alt="" loading="lazy">
+        </button>
+      </form>
+      {% endfor %}
+    </fieldset>
+    {% endfor %}
+    {% endif %}
+    {% if card.stage == "content_ok" and approval_changed(card) %}
+    <p class="error" role="alert">Changed since you approved it: look it over and approve it again before Schedule.</p>
+    {% endif %}
+    {% if card.stage == "created" or (card.stage == "content_ok" and approval_changed(card)) %}
+    <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/approve-content"
+          hx-target="#board" hx-swap="outerHTML">
+      <input type="hidden" name="seen" value="{{ card.revision }}">
+      <input type="hidden" name="media" value="{{ shown.digest }}">
+      <button type="submit" hx-disabled-elt="this"{% if shown.problems or shown.stale %} disabled{% endif %}>Approve</button>
+    </form>
+    {% endif %}
+  </details>
+  {% endif %}
+  {% endif %}
+  {% if card.stage in ("script", "created") and not card.problems %}
+  {% if card.stage == "script" %}
+  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/approve"
+        hx-target="#board" hx-swap="outerHTML">
+    <input type="hidden" name="seen" value="{{ card.revision }}">
+    <button type="submit" hx-disabled-elt="this">Approve</button>
+  </form>
+  {% endif %}
+  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/changes"
+        hx-target="#board" hx-swap="outerHTML">
+    <input type="hidden" name="seen" value="{{ card.revision }}">
+    <textarea name="note" rows="2" required placeholder="What to change" aria-label="What to change in {{ card.title or card.name }}"></textarea>
+    <button type="submit" hx-disabled-elt="this">Ask for changes</button>
+  </form>
+  {% endif %}
+  {% if can_drop(card) %}
+  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/drop"
+        hx-target="#board" hx-swap="outerHTML">
+    <input type="hidden" name="seen" value="{{ card.revision }}">
+    <input type="text" name="note" placeholder="Why drop it? (optional)" aria-label="Why drop {{ card.name }}">
+    <button type="submit" hx-disabled-elt="this">Drop</button>
+  </form>
+  {% elif card.stage == "dropped" and not card.problems and restore_to(card) %}
+  <form class="actions" hx-post="/projects/{{ project.uid }}/content/{{ card.name|urlencode }}/restore"
+        hx-target="#board" hx-swap="outerHTML">
+    <input type="hidden" name="seen" value="{{ card.revision }}">
+    <button type="submit" hx-disabled-elt="this">Restore to {{ labels[restore_to(card)] }}</button>
+  </form>
+  {% endif %}
+</article>

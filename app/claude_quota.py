@@ -80,7 +80,7 @@ def agents(capabilities_file: Path) -> set[str]:
 
 def reset_time(text: str, now: datetime) -> datetime | None:
     """'Dec 11, 3:59pm (Europe/Berlin)' or '5pm (Europe/Berlin)' in UTC; None
-    if it can't be read. Without the zone's data (Windows has no tzdata) the
+    if it can't be read. Without the zone's data (tzdata not installed) the
     time is read as this computer's own, which is the zone the CLI reports."""
     match = RESET.fullmatch(text.strip())
     if not match:

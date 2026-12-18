@@ -674,3 +674,13 @@ def test_opencode_relative_paths_resolve_dot_dot_first():
     assert line == "read: C:/Work/Proj/../outside.txt"
     inside = tool_line({"tool": "read", "state": {"input": {"path": "C:/Work/Proj/src/../a.py"}}}, project)
     assert inside == "read: a.py"
+
+
+def test_a_run_gets_the_adapters_own_environment(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(base, "run_command", lambda *args, **options: seen.append(options["env"]))
+    claude = load_adapters()["claude_code"]
+    claude.run("x", tmp_path)
+    claude.env = {"MCP_CONNECTION_NONBLOCKING": "0"}
+    claude.run("x", tmp_path)
+    assert seen == [None, {"MCP_CONNECTION_NONBLOCKING": "0"}]

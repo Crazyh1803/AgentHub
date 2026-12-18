@@ -11,6 +11,8 @@ Events:
     plan_settled   {"project_id", "project_name", "project_uid", "plan_id", "status",
                     "summary" (the plan's one line), "report" (R6: its summary run's
                     {"Done", "Needs you", "Next"}, or None), "folder" (PA6)}
+    step_checking  a plan's step waits for Dan's check (CK5, plans._announce_check())
+    card_ready     a script or made content waits for Dan's OK (SP8, main._announce_card())
 """
 
 import sys

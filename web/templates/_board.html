@@ -1,0 +1,95 @@
+{# Content board (social projects, social pipeline SP1): one column per stage, a card per post folder with a content.yaml. #}
+<section id="board" class="panel">
+  <h2>Content <span class="muted">{{ board_count }}</span></h2>
+  <p class="board-month{% if month.over %} error{% endif %}">This month: {{ month.sent }} in Metricool{% if month.planned %} + {{ month.planned }} planned{% endif %} of {{ month.limit }}{% if month.over %}: over the plan's limit, so Metricool will refuse some{% endif %}</p>
+  {% if board_error %}<p class="error" role="alert">{{ board_error }}</p>{% endif %}
+  <div class="board-trends">
+    <p>
+      <strong>Trends</strong>
+      {% if trend_brief %}<span class="muted">newest: <code>{{ trend_brief }}</code> ({{ trend_count }} in all)</span>
+      {% else %}<span class="muted">no brief yet</span>{% endif %}
+    </p>
+    <p class="muted">Niche: {{ niche or "not set: add a niche: line to project.yaml" }}</p>
+    <form class="actions" hx-post="/projects/{{ project.uid }}/trends" hx-target="#board" hx-swap="outerHTML"
+          hx-confirm="Start a trend brief? An agent reads your Metricool results and searches the web (read only, uses tokens).">
+      <button type="submit" hx-disabled-elt="this">Trend brief</button>
+    </form>
+    {% if trend_brief %}
+    <form class="actions" hx-post="/projects/{{ project.uid }}/scripts" hx-target="#board" hx-swap="outerHTML"
+          hx-confirm="Write new scripts from {{ trend_brief }}? (uses tokens)">
+      <button type="submit" hx-disabled-elt="this">Write scripts</button>
+    </form>
+    {% endif %}
+    {% if trend_text %}
+    <details>
+      <summary class="muted">Read the newest brief</summary>
+      <pre class="board-brief">{{ trend_text }}</pre>
+    </details>
+    {% endif %}
+  </div>
+  {% if results_waiting or results_error %}
+  <div class="board-trends">
+    <p><strong>Results</strong>
+      {% if results_waiting %}<span class="muted">{{ results_waiting }} post{{ "" if results_waiting == 1 else "s" }} to read</span>{% endif %}</p>
+    {% if results_error %}<p class="error" role="alert">Results couldn't be read: {{ results_error }} The hub tries again every minute.</p>{% endif %}
+    {% if results_waiting %}
+    <form class="actions" hx-post="/projects/{{ project.uid }}/results" hx-target="#board" hx-swap="outerHTML"
+          hx-confirm="Read these posts' numbers from Metricool? (read only, uses tokens)">
+      <button type="submit" hx-disabled-elt="this">Read results</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+  <details class="board-timeline"{% if calendar.problems or calendar_error %} open{% endif %}>
+    <summary>
+      <strong>Timeline</strong>
+      {% if calendar.on %}<span class="muted">weekly, {{ calendar.day|title }} {{ calendar.time }}{% if calendar_next %} · next {{ calendar_next }}{% endif %}{% if calendar_last %} · last started {{ calendar_last }}{% endif %}</span>
+      {% else %}<span class="muted">off: no runs start by themselves</span>{% endif %}
+    </summary>
+    {% if calendar.problems %}<p class="error" role="alert">{{ calendar.problems[0] }} (the timer is off until it is fixed)</p>{% endif %}
+    {% if calendar_error %}<p class="error" role="alert">This week's runs couldn't start: {{ calendar_error }} The hub tries again every minute.</p>{% endif %}
+    <form class="timeline-form" hx-post="/projects/{{ project.uid }}/calendar" hx-target="#board" hx-swap="outerHTML">
+      <label class="check"><input type="checkbox" name="on"{% if calendar.on %} checked{% endif %}> On: each week, write a trend brief, then the scripts; and read each post's results after 2 and 7 days (uses tokens)</label>
+      <label>Day
+        <select name="day">{% for d in calendar_days %}<option value="{{ d }}"{% if d == calendar.day %} selected{% endif %}>{{ d|title }}</option>{% endfor %}</select>
+      </label>
+      <label>Time <input type="time" name="time" value="{{ calendar.time }}" required></label>
+      <label>Scripts per week <input type="number" name="count" min="1" max="10" value="{{ calendar.count }}" required></label>
+      <fieldset>
+        <legend>Formats</legend>
+        {% for f, label in format_labels.items() %}
+        <label class="check"><input type="checkbox" name="formats" value="{{ f }}"{% if f in calendar.formats %} checked{% endif %}> {{ label }}</label>
+        {% endfor %}
+      </fieldset>
+      <label>Posting slots <span class="muted">(day and time, one per line or comma-separated)</span>
+        <textarea name="slots" rows="3">{{ calendar.slots|join("\n") }}</textarea>
+      </label>
+      <button type="submit" hx-disabled-elt="this">Save timeline</button>
+    </form>
+    {% if best_times %}
+    <form class="actions" hx-post="/projects/{{ project.uid }}/calendar/best-times" hx-target="#board" hx-swap="outerHTML">
+      <span class="muted">Best times in the newest brief: {{ best_times|join(", ") }}</span>
+      {% if best_times != calendar.slots %}<button type="submit" hx-disabled-elt="this">Use these as slots</button>{% endif %}
+    </form>
+    {% endif %}
+    <p class="muted">Times are this laptop's. The hub must be running: if it was off at the time, it starts once when it next runs that week.</p>
+  </details>
+  {% if not board_count %}
+  <p class="muted">No content yet. A piece of content is a folder <code>posts/&lt;date&gt;-&lt;slug&gt;/</code> with a <code>content.yaml</code>; the weekly script run will make them.</p>
+  {% else %}
+  <div class="board">
+    {% for stage in stages %}
+    <div class="board-column">
+      <h3>{{ labels[stage] }} <span class="muted">{{ board[stage]|length }}</span></h3>
+      {% for card in board[stage] %}{% include "_board_card.html" %}{% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  {% if board.dropped %}
+  <details class="board-dropped">
+    <summary class="muted">Dropped ({{ board.dropped|length }})</summary>
+    {% for card in board.dropped %}{% include "_board_card.html" %}{% endfor %}
+  </details>
+  {% endif %}
+  {% endif %}
+</section>

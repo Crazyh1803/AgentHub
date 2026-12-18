@@ -24,9 +24,11 @@ one text per post).
 """
 
 import hashlib
+import shutil
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -61,7 +63,8 @@ class Package:
 
     def caption(self, network: str) -> str:
         """The caption text for a network ("" if its file is missing)."""
-        rel = str(self.networks.get(network, {}).get("caption") or "")
+        options = self.networks.get(network)
+        rel = str(options.get("caption") or "") if isinstance(options, dict) else ""
         path = _inside(self.folder, rel) if rel else None
         try:
             return path.read_text(encoding="utf-8").strip() if path else ""
@@ -100,6 +103,10 @@ def check(package: Package, now: datetime | None = None) -> list[str]:
         problems.append(f"time {data['time']} is not in the future")
     if not str(data.get("timezone") or "").strip():
         problems.append("timezone is missing, e.g. Europe/Berlin")
+    elif zone(package) is None:
+        problems.append(f"timezone {data['timezone']} is not a known zone, e.g. Europe/Berlin")
+    elif when is not None and _happens_twice(zoned_time(package)):
+        problems.append("the time falls in the hour the clocks repeat, which Metricool can't tell apart: pick another")
     media = package.media
     for rel in media:
         path = _inside(package.folder, rel)
@@ -163,7 +170,34 @@ def publish_time(package: Package) -> datetime | None:
             when = datetime.fromisoformat(str(value))
         except ValueError:
             return None
-    return when if when.tzinfo is not None else None
+    if when.tzinfo is None:
+        return None
+    try:
+        when - timedelta(days=2), when + timedelta(days=2)      # room for any zone's offset
+    except OverflowError:                                       # year 1 or 9999: not a real post time
+        return None
+    return when
+
+
+def zone(package: Package) -> ZoneInfo | None:
+    """The post's `timezone` (an IANA name), or None if it isn't one."""
+    try:
+        return ZoneInfo(str(package.data.get("timezone") or "").strip())
+    except (KeyError, ValueError, OSError):
+        return None
+
+
+def zoned_time(package: Package) -> datetime | None:
+    """The publish time as the clock shows it in the post's own zone. The time
+    in post.yaml may carry another offset (the laptop's): same moment."""
+    when, there = publish_time(package), zone(package)
+    return when.astimezone(there) if when is not None and there is not None else None
+
+
+def _happens_twice(there: datetime) -> bool:
+    """A wall time in the hour the clocks go back over, the first or second
+    time round. (A moment converted to a zone is never in a skipped hour.)"""
+    return there.replace(fold=0).utcoffset() != there.replace(fold=1).utcoffset()
 
 
 def files(package: Package) -> list[str]:
@@ -187,11 +221,31 @@ def fingerprint(package: Package) -> dict[str, str]:
     return found
 
 
+def snapshot(package: Package, into: Path) -> Package:
+    """Copy every file the post uses into `into` (an empty folder outside the
+    project) and load the copy. Schedule checks the copy's hashes against the
+    approval and sends only from it, so an edit to the real folder after the
+    check can't reach Drive or Metricool. A file that isn't there is left
+    out, as fingerprint() leaves it out (a STORY's caption is optional): the
+    hash check and the checker decide. Raises OSError if one can't be read."""
+    for rel in files(package):
+        source = _inside(package.folder, rel)
+        target = (into / rel).resolve()
+        if source is None or not source.is_file() or not target.is_relative_to(into.resolve()):
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    return load(into)
+
+
 def metricool_posts(package: Package, links: dict[str, str]) -> list[dict]:
     """The createScheduledPost calls for a checked package: one per distinct
     caption, each {"networks", "date", "info"}. `links` maps each media file
-    (and the cover) to its public link (app/gdrive.py)."""
-    when = publish_time(package)
+    (and the cover) to its public link (app/gdrive.py). Metricool reads
+    dateTime as wall time in `timezone`, so the moment is converted to it."""
+    when = zoned_time(package)
+    if when is None:
+        raise ValueError(f"{package.name}: no usable time and timezone")
     groups: dict[str, list[str]] = {}
     for name in package.networks:
         groups.setdefault(package.caption(name), []).append(name)

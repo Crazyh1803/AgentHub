@@ -173,6 +173,14 @@ message: otherwise the bot says so and does nothing. A step that installs a
 tool still starts only from the plan page. With two plans waiting, reply
 to the one you mean.
 
+**Social posts from the phone.** Add `scripts_ready` and `content_ready`
+under `notify` in `telegram.local.yaml` to get each new script, and each
+made post with its slides or video. Reply **ok** to approve it or
+**change: what to change** to have it redone; **no** leaves it. Reply to the
+message you mean when several are waiting or it is over an hour old. They
+can be answered for a week, or until the hub restarts (then use the Content
+board). Create and Schedule stay buttons in the hub.
+
 ## Using it
 
 1. **Create a project.** On the home page give it a name, pick a type (Game,

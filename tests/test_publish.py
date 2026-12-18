@@ -44,7 +44,8 @@ class FakeClaude:
     seen: list = []
 
     def run(self, brief, workdir):
-        type(self).seen.append({"brief": brief, "args": self.run_args, "model": self.model})
+        type(self).seen.append({"brief": brief, "args": self.run_args, "model": self.model,
+                                "env": getattr(self, "env", None)})
         now = datetime.now(timezone.utc)
         return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1,
                          exit_code=0, stdout=self.answer, stderr="")
@@ -102,6 +103,7 @@ def test_schedule_approves_shares_on_drive_runs_and_records(client, social, fake
 
     assert fakes.shared == ["final.mp4", "cover.jpg"]
     [run] = FakeClaude.seen
+    assert run["env"] == {"MCP_CONNECTION_NONBLOCKING": "0"}
     assert run["model"] == "haiku" and "--permission-mode" in run["args"]
     assert "mcp__claude_ai_Metricool_Social_Media_Management__createScheduledPost" in ",".join(run["args"])
     assert "https://drive/final.mp4" in run["brief"] and '"blogId": "7607067"' in run["brief"]
@@ -180,7 +182,7 @@ def test_only_social_projects_have_the_panel(client, social):
 
 def test_state_survives_a_broken_file(tmp_path):
     (tmp_path / "metricool.json").write_text("{not json", encoding="utf-8")
-    assert publish_record.state(tmp_path) == {"approvals": [], "posts": []}
+    assert publish_record.state(tmp_path) == {"approvals": [], "posts": [], "content_approvals": [], "results": []}
     assert publish_record.scheduled(tmp_path) == []
 
 
@@ -203,3 +205,73 @@ def test_brief_checks_the_day_and_passes_info_as_a_string(tmp_path):
     assert '"fromDate": "2026-12-03T00:00:00+01:00"' in text and '"timezone": "Europe/Berlin"' in text
     assert '"info": "{\\"draft\\": false' in text and "### Post 2: tiktok" in text
     assert social_schedule.pending(posts, [{"networks": ["tiktok"], "uuid": "1"}]) == posts[:1]
+
+
+def test_schedule_refuses_a_post_dropped_on_the_board(client, social):
+    project_id, folder = social
+    (folder / "content.yaml").write_text("stage: dropped\nformat: dan_video\nhistory:\n"
+                                         "- {at: x, event: dropped, from: content_ok, to: dropped}\n",
+                                         encoding="utf-8")
+    page = _schedule(client, project_id, folder).text
+    assert "dropped on the Content board" in page
+    assert not publish_record.state(folder)["approvals"]
+
+
+def test_an_edit_during_the_upload_is_never_sent(client, social, monkeypatch):
+    """Drive and Metricool get the copy checked against the approval, never the live files."""
+    project_id, folder = social
+
+    class EditingDrive(FakeDrive):
+        def __init__(self):
+            super().__init__()
+            self.bytes = {}
+
+        def share_file(self, path):
+            if not self.bytes:                      # Dan (or anything) edits the folder mid-upload
+                (folder / "final.mp4").write_bytes(b"a different video")
+                (folder / "shared.txt").write_text("Edited after the click\n", encoding="utf-8")
+            self.bytes[path.name] = path.read_bytes()
+            assert folder not in path.parents       # never the project's own file
+            return super().share_file(path)
+    drive = EditingDrive()
+    monkeypatch.setattr(main, "drive", lambda: drive)
+    _schedule(client, project_id, folder)
+    assert drive.bytes["final.mp4"] == b"video"
+    brief = FakeClaude.seen[-1]["brief"]
+    assert "Four wishes #apps" in brief and "Edited after the click" not in brief
+
+
+def test_a_snapshot_leaves_out_what_fingerprint_leaves_out(tmp_path):
+    (tmp_path / "post.yaml").write_text("media: [a.jpg]\nnetworks: {instagram: {type: STORY, caption: gone.txt}}\n",
+                                        encoding="utf-8")
+    (tmp_path / "a.jpg").write_bytes(b"jpg")
+    copy_of = social_post.snapshot(social_post.load(tmp_path), tmp_path / "copy")
+    assert social_post.fingerprint(copy_of) == social_post.fingerprint(social_post.load(tmp_path))
+
+
+def test_the_job_uses_this_clicks_approval(client, social, monkeypatch):
+    """A later approval record can't stand in for the one this click made."""
+    project_id, folder = social
+    real = publish_record.approve
+    def approve_then_replace(*args):
+        found = real(*args)
+        (folder / "final.mp4").write_bytes(b"swapped")
+        real(folder, social_post.fingerprint(social_post.load(folder)), [], datetime.now(timezone.utc))
+        return found
+    monkeypatch.setattr(publish_record, "approve", approve_then_replace)
+    _schedule(client, project_id, folder)
+    assert FakeClaude.seen == [] and not publish_record.scheduled(folder)
+
+
+def test_no_temporary_folder_fails_the_run_not_the_project(client, social, settings, monkeypatch):
+    project_id, folder = social
+    def no_temp(*args, **kwargs):
+        raise OSError("no space for a temporary folder")
+    monkeypatch.setattr(main.tempfile, "TemporaryDirectory", no_temp)
+    answer = _schedule(client, project_id, folder)
+    run_id = int(answer.headers["HX-Redirect"].rsplit("/", 1)[1])
+    with closing(connect(settings.db_path)) as conn:
+        run = main.get_run(conn, run_id)
+        assert run["finished_at"] and "no space for a temporary folder" in run["stderr"]
+        assert not main._busy(conn, project_id)
+    assert FakeClaude.seen == []

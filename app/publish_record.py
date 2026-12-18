@@ -5,7 +5,11 @@ Two files in the post folder:
   metricool.json      the hub's own state, read back by the Publish panel:
                       {"approvals": [{"at", "hashes"}], "posts": [{"networks",
                       "id", "uuid", "plannerUrl", "run"}]}. The schedule
-                      run (app/social_schedule.py) fills "posts".
+                      run (app/social_schedule.py) fills "posts". A post
+                      made on the Content board also has
+                      "content_approvals" (SP5): the media and captions
+                      Dan approved in the preview. "results" (SP7): the
+                      numbers read back (app/social_results.py).
   publish-record.md   the human record the social conventions already ask
                       for. The hub only appends to it, never rewrites it.
 
@@ -14,6 +18,8 @@ the post uses) here first, before anything is sent.
 """
 
 import json
+import os
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -31,10 +37,11 @@ def state(folder: Path) -> dict:
         data = {}
     if not isinstance(data, dict):
         data = {}
-    approvals = data.get("approvals") if isinstance(data.get("approvals"), list) else []
-    posts = data.get("posts") if isinstance(data.get("posts"), list) else []
-    return {"approvals": [a for a in approvals if isinstance(a, dict)],
-            "posts": [p for p in posts if isinstance(p, dict)]}
+    def entries(key: str) -> list[dict]:
+        found = data.get(key) if isinstance(data.get(key), list) else []
+        return [entry for entry in found if isinstance(entry, dict)]
+    return {"approvals": entries("approvals"), "posts": entries("posts"),
+            "content_approvals": entries("content_approvals"), "results": entries("results")}
 
 
 def scheduled(folder: Path) -> list[dict]:
@@ -58,13 +65,39 @@ def approve(folder: Path, hashes: dict[str, str], posts: list[dict], at: datetim
     approval = {"at": at.isoformat(timespec="seconds"), "hashes": dict(sorted(hashes.items()))}
     data = state(folder)
     data["approvals"].append(approval)
-    _save_state(folder, data)
+    save_state(folder, data)
     _append_record(folder, _record_lines(approval, posts))
     return approval
 
 
-def _save_state(folder: Path, data: dict) -> None:
-    (folder / STATE_FILE).write_bytes((json.dumps(data, indent=2) + "\n").encode("utf-8"))
+def approve_content(folder: Path, hashes: dict[str, str], at: datetime) -> dict:
+    """Dan's OK in the preview (SP5) for exactly these media and captions.
+    Schedule refuses the post if any of them changed since."""
+    approval = {"at": at.isoformat(timespec="seconds"), "hashes": dict(sorted(hashes.items()))}
+    data = state(folder)
+    data["content_approvals"].append(approval)
+    save_state(folder, data)
+    _append_record(folder, ["", f"## Content approved in the preview, {approval['at']}", "",
+                            *[f"- {name}: sha256 {value}" for name, value in approval["hashes"].items()]])
+    return approval
+
+
+def last_content_approval(folder: Path) -> dict | None:
+    approvals = state(folder)["content_approvals"]
+    return approvals[-1] if approvals else None
+
+
+def save_state(folder: Path, data: dict) -> None:
+    """Through a new temporary file, then replaced: a write that fails leaves
+    the approvals and Metricool ids as they were."""
+    handle, tmp = tempfile.mkstemp(prefix=".hub-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write((json.dumps(data, indent=2) + "\n").encode("utf-8"))
+        os.replace(tmp, folder / STATE_FILE)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def add_results(folder: Path, found: list[dict], run_id: int, at: datetime) -> None:
@@ -86,7 +119,7 @@ def add_results(folder: Path, found: list[dict], run_id: int, at: datetime) -> N
                      + (f", {item['plannerUrl']}" if item.get("plannerUrl") else ""))
     if not found:
         lines.append("- No result from the run. Check Metricool before scheduling again.")
-    _save_state(folder, data)
+    save_state(folder, data)
     _append_record(folder, lines)
 
 
@@ -118,7 +151,7 @@ def row(package, now: datetime | None = None) -> dict:
     problems = social_post.check(package, now)
     approval = last_approval(folder)
     made = scheduled(folder)
-    when = social_post.publish_time(package)
+    when = social_post.zoned_time(package) or social_post.publish_time(package)     # as Metricool gets it
     to_send = social_schedule.pending(social_post.metricool_posts(package, _same_names(package)), made)         if not problems else []
     networks = []
     for name, options in package.networks.items():

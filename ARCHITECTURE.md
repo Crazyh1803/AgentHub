@@ -99,6 +99,12 @@ agent-hub/
     social_post.py   # (added, S3 M2) post packages: post.yaml, checks, hashes, Metricool post data
     publish_record.py # (added, S3 M3) a post's approvals and Metricool ids: metricool.json, publish-record.md
     social_schedule.py # (added, S3 M4) the schedule run: Drive links, brief, Metricool result lines
+    social_content.py # (added, SP1) content stages: content.yaml, allowed moves, board columns
+    social_trends.py # (added, SP2) the trend brief run: read-only brief, markers, notes/trends/
+    social_scripts.py # (added, SP3) the script run: no-tools brief, checked YAML, script.yaml/slides.yaml
+    social_calendar.py # (added, SP4) the weekly timeline: calendar.yaml, due(), the week each project last started
+    social_create.py # (added, SP5) Create (dan_voice+dan_video or ComfyUI+Pillow), post.yaml, picks, the preview
+    social_slots.py # (added, SP6) posting times from the slots, best times from the brief, the month's count
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     access.py        # (added, 2026-12-03) per-project extra folders and commands for agent runs
@@ -2538,15 +2544,18 @@ post, so the hub never reads them; `post.yaml` is the one fixed format.
   time without an offset or not in the future, a missing timezone, media or
   cover outside the folder or missing, a Reel without a video, Instagram or
   TikTok without media, a missing or empty caption, TikTok without a title,
-  an unknown type, privacy or network. The offset is required because this
-  Windows Python has no time-zone database (`tzdata` would be a new
-  dependency).
+  an unknown type, privacy, network or timezone, or a time in the hour the
+  clocks repeat. The offset is required: it makes `time` one exact moment.
 - `fingerprint()` hashes `post.yaml`, the media, cover and captions, so an
   approval covers exactly those bytes.
 - `metricool_posts(package, links)` builds the `createScheduledPost` data,
   `draft: false`, `autoPublish: true`. Networks with the same caption share
   one Metricool post; each different caption is its own post, since
-  Metricool has one text per post.
+  Metricool has one text per post. Metricool reads the date as
+  wall time in `timezone`, so `zoned_time()` converts the moment to that
+  zone first (the offset in `time` may be the laptop's). Windows Python has
+  no zone data of its own, so `tzdata` is a dependency (Dan, 2026-12-18).
+  The Publish panel shows the converted time.
 
 ## Publish panel *(added, S3 step M3, Dan 2026-12-02)*
 
@@ -2573,8 +2582,21 @@ healthy and no run in progress.
 background after the click (an ordinary run: brief file, snapshot and run
 commits, run page):
 
-1. The media and cover are shared on Google Drive. If that fails the run
-   fails before Metricool is touched.
+1. Every file the post uses is copied once into a temporary folder outside
+   the project (`social_post.snapshot`), and the copy's hashes are checked
+   against the click's own approval (passed to the job, never re-read) and,
+   for a board post, the Content board's approval. A file the post names but
+   that isn't there (a STORY's optional caption) is left out of the copy, as
+   `fingerprint()` leaves it out. The media and cover are shared on Google Drive from that copy,
+   and the Metricool posts (captions included) are built from it, so an
+   edit to the project folder after the click is never sent. Both
+   approvals are checked against that one copy. A missing, unreadable or
+   changed file stops the run before Drive, as does a temporary folder that
+   can't be made; a Drive failure stops it before Metricool is touched.
+   Every stop finishes the run, so the project is never left busy. The project is held from the click
+   until Metricool's results are saved, so nothing (a new time, say) can
+   change the post in between. Once every network is in Metricool, a board
+   post's card moves to *Scheduled* (SP7); after a part failed it stays.
 2. The brief gives the exact `getScheduledPosts` call for that day and one
    exact `createScheduledPost` call per post (`info` as a JSON string).
    Only networks not yet in `metricool.json` are sent, so after a partial
@@ -2584,10 +2606,360 @@ commits, run page):
    with only those two tools in `--allowedTools`, so every other tool is
    refused headless; the shell, file and web tools are also in
    `--disallowedTools`. (`--tools ""` would hide the MCP tools too.)
+   `claude -p` connects MCP servers in the background and can answer before
+   the connector is there, so every Metricool run (this, the trend brief,
+   the results check) sets `MCP_CONNECTION_NONBLOCKING=0` through
+   `Adapter.env` (`WAIT_FOR_CONNECTOR`): the CLI then waits for it.
 4. The agent ends with `METRICOOL:`, `DUPLICATE:` (same text and time
    already queued: not created again) or `ERROR:` lines, each with a JSON
    object. The hub adds made and found posts to `metricool.json` and every
    line to `publish-record.md`. Nothing is retried.
+
+## Content board *(added, social pipeline SP1, Dan 2026-12-17)*
+
+`app/social_content.py`, pure (no network). The social pipeline
+(`.ai/plans/social-pipeline.md`) tracks each piece of content in its post
+folder with a hub-owned `content.yaml`: `stage` (`script`, `script_ok`,
+`created`, `content_ok`, `scheduled`, `published`, or `dropped`), `format`
+(`dan_video`, `carousel`), optional `title` (SP3), `trend` and `slot`, and `history`, one
+entry per event (`at`, `event`, `from`, `to`, optional `note` and `run`).
+`post.yaml` stays the Metricool format; the two live side by side.
+
+- `find()` and `load()` as in `social_post`: an unreadable file (bad YAML,
+  not UTF-8, a history that isn't a list of entries) is a card with a
+  problem, never an exception; such a card can't move, so a save never
+  rewrites what it couldn't read. A folder that is a link or resolves
+  outside `posts/` is left out.
+- `move()` is the only way a stage changes. `MOVES` lists what each stage
+  may go to; scheduled and published content can't be dropped (it is in
+  Metricool). A dropped card can only go back to the stage it was dropped
+  from (`restore_to()`). `save()` writes a new temporary file in the card's
+  own folder (`mkstemp`), then replaces `content.yaml`.
+- `columns()` groups cards by stage, in pipeline order, then dropped.
+
+Social projects show a **Content** panel (`_board.html`, `_board_card.html`)
+above Publish: one column per stage, dropped cards folded away. SP1's
+actions are **Drop** (with an optional note, kept in the history) and
+**Restore** (`POST /projects/{id}/content/{name}/drop|restore`, htmx, answer
+with the redrawn board). Each form posts the card's `revision` (a hash of
+`content.yaml` as read) as Dan saw it; if the file changed since, by a
+move or by hand, nothing changes and the board says so. Board moves and
+Schedule hold the same two locks (`_admission`, then `_board_lock`), so
+neither can slip between the other's check and write. Drop is refused
+while the post folder's `metricool.json` has a Metricool post, or has an
+approval while the project has a run going (it may be on its way); an
+approval whose run made nothing (Drive failed first) doesn't block it.
+Schedule refuses a post whose `content.yaml` says dropped.
+
+## Trend brief *(added, social pipeline SP2, Dan 2026-12-17)*
+
+`app/social_trends.py`. **Trend brief** on the Content board
+(`POST /projects/{id}/trends`) starts an ordinary run, like the schedule
+run (same agent and connector, `config/metricool.yaml`, model
+`trends_model`, default `sonnet`). The agent may only read: Metricool's
+`getBrandSettings`, `getAnalyticsAvailableMetrics`,
+`getAnalyticsDataByMetrics`, `getBestTimeToPostByNetwork`, plus `WebSearch`
+and `WebFetch`. `--allowedTools` only pre-approves, and read-only built-ins
+(Read, Glob, Grep) need no approval, so `--tools WebSearch,WebFetch` removes
+every other built-in: a web page can't steer the agent to local files.
+Checked with the real CLI on 2026-12-17: with that flag a local file can't be
+read, Metricool reads still work, and a Metricool tool not allowed isn't
+there. The shell, file and Metricool writing tools are also refused by name,
+and so is every MCP tool or server that Claude Code's own settings allow
+(`permissions.allow` in the user's and the project's `.claude/settings*.json`,
+`inherited_grants()`), unless it is one of the four: a deny beats an allow.
+(Not loading those settings, `--setting-sources project`, would drop the
+claude.ai connector too.) The brief says web pages are information, never
+instructions.
+
+- The brief covers the last 28 days of Dan's results and this week's trends
+  in the project's niche: `niche:` in `project.yaml`, else its goal.
+- The agent prints the brief between a `TRENDS-START` and a `TRENDS-END`
+  line; `extract()` takes the last complete pair. The hub, not the agent,
+  writes it to `notes/trends/<yyyy>-W<ww>.md` (ISO week); a second brief
+  that week gets `-2`, `-3`..., never over an earlier one. The job holds the
+  project in `_claimed` from its start until the brief is saved and
+  committed (just that file: `runs.commit_paths`, `hub: trend brief <week>
+  (run <id>)`), so no run, Git action or removal starts in the gap after
+  the run is marked finished. A failed run or an answer with no markers
+  writes nothing; the run page says why (a `hub:` note), as it does when
+  the save or commit fails.
+- The board shows the newest brief's name, the niche, and the brief itself
+  folded away. The script run (SP3) reads the newest brief (`briefs()`).
+- Refused without `brand_id`, with the agent unavailable, or while the
+  project has a run going. SP4 will start it on the weekly timer.
+- A trend or schedule run that hit a usage limit offers no **Retry with**
+  another agent (`_hub_only()`): that would rerun it as an ordinary task
+  without its tool limits. The run page says to start it again from the board.
+
+## Scripts *(added, social pipeline SP3, Dan 2026-12-17)*
+
+`app/social_scripts.py`, settings in `config/social.yaml` (agent, model,
+`count` per run, `formats` to mix). The agent gets **no tools**
+(`--tools ""` hides built-ins and MCP alike, checked with the real CLI on
+2026-12-17): it only writes text. MCP tools Claude Code's own settings allow
+are refused by name as well, as in the trend run.
+
+- **Write scripts** (`POST /projects/{id}/scripts`, shown once there is a
+  trend brief) briefs the agent with the newest brief, the last 20 card
+  titles (not to repeat) and the last 10 reasons Dan gave when dropping a
+  card. It answers with a YAML list between `SCRIPTS-START` and
+  `SCRIPTS-END`. `parse()`/`check()` keep each good item and name each bad
+  one on the run page (a `hub:` note). `accept()` then keeps at most
+  `count` items, only in the configured `formats`, and names the rest.
+- The hub writes each item to `posts/<date>-<slug>/` (`-2`... if taken):
+  `content.yaml` (stage `script`, `title`, `trend` = brief path · trend name,
+  history `made` with the run id), `caption.txt`, and `script.yaml` (the
+  format Digital Dan's `dan_voice`/`dan_video` read: `name` = the folder
+  name, `1080x1920`, `tail`, `lines` with id, text, pause, label, deadpan,
+  brow; limits as in `dan_script.py`) or `slides.yaml` (`title`, 2-10
+  `slides` of text and a picture prompt). Every file goes through
+  `social_content.write_file()` (a temporary file, then replace: never half
+  written, never through a link); a folder that fails part-way is removed,
+  and the others are still written and committed (just those folders,
+  `runs.commit_paths`), with the failure named on the run page.
+- Script files are read only if they are the card's own (`_read()`: not a
+  link, not resolving outside the folder), on the board and in a change
+  brief alike, so a linked file never reaches the page or an agent.
+- A card's `revision` also covers `script.yaml`, `slides.yaml` and
+  `caption.txt` (`social_content.TRACKED`), so an edit there makes an old
+  form fail too.
+- A script card shows its lines or slides and caption, with **Approve**
+  (`.../content/{name}/approve`: to `script_ok`), **Ask for changes**
+  (`.../changes`, a note) and Drop. Ask for changes is a run of its own
+  (`change_brief()`: the card's files and the note; one item back);
+  `rewrite()` replaces the files only if the card's revision is still the
+  one Dan saw and it is still a script (checked and written under
+  `_board_lock`, so no Approve or Drop slips in), else the run page says it
+  was left alone. If any file fails to write, every file is put back as it
+  was. Only the files it wrote are committed. History:
+  `rewritten` with the note and run id.
+- Each job holds the project (`_holding`, `_claimed`) from its start until
+  its files are written and committed, as the trend run does. If the brief
+  can't be made (the trend brief or script can't be read) the run is ended
+  with `fail_run`, so the project isn't left busy. Both runs are hub-only: a
+  usage-limited one offers no Retry with another agent. Both (and the trend
+  run) refuse any agent but `claude_code`: their tool limits are Claude Code
+  flags.
+
+## The weekly timeline *(added, social pipeline SP4, Dan 2026-12-17)*
+
+`app/social_calendar.py`, pure (the clock is an argument). A social
+project's timeline is its own `calendar.yaml` (not `project.yaml`, which
+the hub never rewrites): `on` (default **off**: the runs use tokens),
+`day` and `time` (the laptop's local time), `count` and `formats` (they
+override `config/social.yaml` for that project's script runs, by hand or
+timed), and `slots` (posting times, `tue 18:00`; SP6 uses them). A file
+that can't be used is off, with its problem shown. (YAML 1.1 reads a bare
+`on:` key as the boolean `True`; `check()` accepts both.)
+
+- `due(calendar, now, last_week)`: on, this ISO week's moment has passed,
+  and this week hasn't started. So if the laptop was off at the moment, the
+  week starts on the next tick that week (catch-up); a whole week missed is
+  skipped, never made up.
+- The hub's record of the week each project last started is
+  `data/social_calendar.json` (project uid -> `2026-W52`), outside the
+  project so nothing is committed for it. Only a missing file is an empty
+  record: one that can't be read, or holds a value that isn't a week, holds
+  every start (`StateError`, shown on the board) so no paid week runs twice.
+  `calendar.yaml` and the record are written through a new temporary file
+  (`mkstemp`), then replaced.
+- `_calendar_loop` (a thread from the lifespan, stopped with it) calls
+  `_calendar_tick(datetime.now())` once a minute. For each due project it
+  admits a trend brief run as the button does (`_admit_social`); if that is
+  refused (agent out, project busy...) nothing is recorded, the reason shows
+  on the board, and the next minute tries again. The state and calendar are
+  read again, the run admitted and the week recorded under `_calendar_lock`,
+  which a timeline save also takes, so a timeline turned off can't slip in
+  between. The job starts outside the lock; if it can't, the run is closed
+  (`fail_run`) and the week's record put back. Each project's turn is
+  separate: one failing (shown on its board) never stops the others, and an
+  error in the loop itself is printed to the console. The trend run's job carries
+  the project's uid: when it saves a brief, `_chain_scripts` checks the
+  project is the same one (uid and folder: ids can be reused), that exact
+  brief still exists, and, under `_calendar_lock`, the timeline is still on;
+  then it admits and runs the week's script run from that brief in the same
+  thread. If it is refused or the brief is gone, the trend run's page says
+  why.
+- The board's **Timeline** (folded; open when there is a problem) shows the
+  state, the next start and the last week started, with a form
+  (`POST /projects/{id}/calendar`) checked by `social_calendar.check()`.
+
+## Create and preview *(added, social pipeline SP5, Dan 2026-12-17)*
+
+`app/social_create.py`. **Create** on a *Script approved* card (and **Make
+again** on a *Created* one) starts a hub run, agent `social_create`, task
+`Make content <name>`: no agent and no tokens, recorded by `execute_run`
+like any tool run (snapshot, report, commit). `Create` has a tool's shape
+and drives the hub's own tools, passed in (`_tool_for_run`), each through
+`run_with_lock` so the GPU lock is taken per step:
+
+- `dan_video`: `dan_voice` (`device` from config; `lines=` the changed
+  line ids when made again after a change), then `dan_video`. Media
+  `<name>.mp4`, cover `<name>-cover.jpg` (the `name` in script.yaml).
+- `carousel`: made in `pictures.new/` (the old slides and picks stay
+  until every new slide is ready; then the old slides and versions move to
+  `pictures.old/` until `post.yaml` is written, and come back if anything
+  fails); per slide `comfyui` makes
+  `versions` pictures (its `Saved` lines name them) and Pillow (a
+  dependency since SP5) crops each to `size` and lays the slide text (the
+  largest size from 72 to 20 px that fits; an overlong word is broken; text
+  that can't fit fails the run) on a
+  dark band at the bottom: `pictures/slide-NN-vK.jpg`. Version 1 is copied
+  to `slide-NN.jpg`; `pictures/picks.json` records later picks.
+
+Then `post.yaml` (M2's format): the media, cover, and per configured network
+`caption.txt`, REEL or POST, TikTok's title, and `ai_generated: true` (both
+formats are AI-made). A `time` already there is kept; SP6 sets it from the
+slots. Settings: `create:` in `config/social.yaml` (networks, timezone,
+versions, workflow, size, font, voice_device). After a run that exits 0 the
+card moves to *Created* (`created`, or `made again`) under `_board_lock`, if it
+is still where it was. Retry is not offered (`HUB_ONLY_TITLES`).
+
+The card's **Preview** (folded on other stages): a 9:16 phone frame with the
+video or the slides (scroll sideways), the caption cut at 125 characters
+where Instagram shows "more", TikTok's title, the networks, and the
+checker's problems (a missing time is only noted: SP6 sets it). A carousel
+shows each slide's versions to pick from (`POST .../content/{name}/pick`).
+
+- **Approve** (`POST .../content/{name}/approve-content`) carries the card
+  revision and a digest of the content hashes Dan saw:
+  `content_hashes()` is `social_post.fingerprint()` with `post.yaml`
+  replaced by a hash of its settings without `time` (set later): the
+  media's order, the networks, types and TikTok's title. Refused if either
+  changed, the project is busy, the script was rewritten since it was last
+  made (`needs_making()`; the preview says Make again), or the checker has
+  problems; the hashes compared are the ones recorded. Else `publish_record.approve_content`
+  writes `content_approvals` in `metricool.json` (kept apart from
+  Schedule's `approvals`) and a section in `publish-record.md`, and the card
+  moves to *Content approved*. If its files change after that, the board
+  says so and offers Approve again (`content_ok` -> `content_ok`). Picks are refused after that.
+- **Ask for changes** on made content runs the script rewrite (SP3); the
+  card stays *Created* and `_chain_create` then makes it again in the same
+  thread, remaking only the takes whose lines changed
+  (`changed_lines()`). If it can't start, the rewrite run's page says why.
+- **Schedule** (M3) of a post folder with a card (`_content_refusal`) needs
+  the card at *Content approved* (or *Scheduled*) and its media and
+  captions as approved; a package without a card is unchanged. The
+  schedule job checks its copy of the files against the click's approval
+  (and this) before sharing anything, and sends only that copy (M4, step 1).
+
+## Posting times and the month's count *(added, social pipeline SP6, Dan 2026-12-17)*
+
+`app/social_slots.py`, pure (the clock is an argument). The timeline's
+`slots` (`tue 18:00`) are the laptop's local time; `upcoming()` dates them
+over the next 4 weeks (each at least 30 minutes ahead, with the laptop's
+UTC offset for that date; a time a clock change skips is left out, and a
+typed one is refused) and `free()` leaves out times other posts
+already have (`taken()`: every post.yaml time but dropped cards').
+
+- **On Create** (`_first_slot`, in `_create_run` under `_board_lock`): a
+  post with no time gets the next free slot, written into `post.yaml` and the
+  card's `slot`, committed with the card; the history notes it (and
+  `post.yaml` is put back if the card can't be saved). A post made again
+  keeps its time. **Restore** of a dropped card clears its time if another
+  post took it meanwhile, and says so.
+- **Goes out** on *Created* and *Content approved* cards: a choice of the
+  card's time and the free slots, or another typed time
+  (`POST .../content/{name}/time`, with the card revision). Refused for a
+  stale page, a busy project (a send in progress), a time too soon or
+  another post's, or a post already in Metricool (change it there); after a
+  send that stopped before Metricool it can change, as Schedule can run
+  again. `apply()` writes `post.yaml` then the card, putting `post.yaml`
+  back if the card can't be saved. The content approval (SP5) leaves `time`
+  out, so it stays valid.
+- **Best times**: the trend brief (SP2) now asks for a `## Best times`
+  section from `getBestTimeToPostByNetwork`, in the hub's local UTC offset.
+  `best_times()` reads its `day HH:MM` times; the Timeline shows them with
+  **Use these as slots** (`POST .../calendar/best-times`, under
+  `_calendar_lock`).
+- **The month's count**, at the top of the board: posts in Metricool this
+  month (each Metricool post in `metricool.json` counts once, by its post's
+  time) plus the Metricool posts Schedule would still make for posts with a
+  time this month that Schedule could send now (no checker problems; one
+  per distinct caption, less those made; not dropped). Each post's month is
+  read in the laptop's offset at that moment,
+  against `monthly_limit` in `config/metricool.yaml` (Free: 20). Over the
+  limit, the line turns into a warning; nothing is blocked, since Metricool
+  itself refuses.
+
+## Results back in *(added, social pipeline SP7, Dan 2026-12-18)*
+
+`app/social_results.py` (the clock is an argument). About 48 hours and 7
+days after a post went out, a read-only Metricool run reads its numbers.
+
+- **When.** `_calendar_tick` first calls `_results_tick` for each project
+  whose timeline is **on** (it uses tokens). `due()` lists the posts in
+  Metricool (`metricool.json` has a uuid) whose newest check has come due:
+  48 hours, then 7 days, up to 28 days after the post. If the laptop was
+  off past the 7 days, only that check runs: the 48-hour numbers can't be
+  had any more. One run, `Results check <date>`, reads up to 8 posts. It
+  goes before the weekly trend brief, which then starts on a later tick
+  and reads the new numbers.
+- **Once.** An entry in `metricool.json` (`results`: `check`, `run`, `at`,
+  `rows`) is written when the run is admitted, so the timer tries each check
+  once whatever comes back; it is taken back only if the job never started.
+  **Read results** on the board (`POST /projects/{id}/results`) reads by
+  hand, timeline on or off, also the checks still without all their
+  numbers, and asks only for the missing networks.
+- **Tools.** `Config` extends the trend run's, with only
+  `getAnalyticsAvailableMetrics` and `getAnalyticsDataByMetrics`, and the
+  web tools refused, so no built-in tool is left (checked with the real
+  CLI). Model `results_model` in `config/metricool.yaml`.
+- **Matching.** Metricool's analytics don't carry the planner's post id.
+  The agent answers one JSON line per post and network between
+  `RESULTS-START` and `RESULTS-END` with the row's own text and publish
+  time; `parse()` takes its numbers only if the text is the post's caption
+  as far as both go (or exactly its title) and the time is within a day.
+  A row that also fits another of the project's posts there, or was given
+  for two posts, proves neither: no numbers. A post with
+  no text (a story) isn't asked for. Counts must be
+  whole numbers; one Metricool doesn't give is left out, never 0. A link
+  is kept, and shown, only on that network's own site. What doesn't check out is a
+  `missing` row with its reason, and a note on the run page.
+- **Kept.** `record()` merges the rows (numbers read before are never lost
+  to a later miss) and writes `results.md` from them, a table per check. A
+  failed run or an answer with no markers changes nothing. Numbers prove the
+  post went out, so its card moves to *Published* (not while a network is
+  still to be sent: Schedule must be able to). `metricool.json` is
+  written last (and, like the others, through a temporary file), so after
+  any failed write the check still counts as not read and **Read results**
+  does the rest. Those files are committed.
+- **Watch-only projects** get no timed or other social runs:
+  `_admit_social` refuses them (the timer doesn't pass `watch.Guard`).
+- **Used.** `summary()` gives the trend brief the 10 newest posts with
+  numbers (title, format, time, latest check), marked as data.
+
+## Scripts and posts on the phone *(added, social pipeline SP8, Dan 2026-12-18)*
+
+When a script or a made post waits for Dan's OK, the Telegram bot sends it
+and takes his answer (as CK5 does for a plan step's check).
+
+- **Event.** `main._announce_card()` emits `card_ready` with what the board
+  shows: after a script run (one per new script), a rewrite (the new script,
+  or the old one with `problem`, why it wasn't rewritten) and a Create run
+  (the made post, or the earlier one with why it wasn't made again). Always
+  after the project is free again, so an answer can start a run. The card is
+  read until two reads agree, so the text fits its hashes.
+- **Message.** `app/phone/cards.py`, kinds `scripts_ready` and
+  `content_ready`, sent only when listed in `telegram.local.yaml`. Unlike other messages these hold
+  the text itself (script lines, caption), since Dan can only OK what he can
+  read: redacted, cut to what one message holds. Made content's slides (10 MB
+  each) or MP4 (`Telegram.send_video()`, 50 MB, a bot's limit) and cover are
+  sent first, each from a copy checked against the card's hashes. If a file
+  didn't arrive, the text was cut, redacted or unreadable, or something is left to fix,
+  the message says so and offers no OK: that one is approved on the board.
+- **Answer.** **OK** / **ok** and `change: <notes>`, through
+  `Hub.card_answer()`: the board's own `_move_card()`, `_content_ok()` and
+  `_changes_start()`. It carries the card's revision and, for made content,
+  the files' digest, so only what the message showed is approved; a card
+  changed since is refused. Refused because the project is busy, it stays
+  open to answer again. Nothing is made or scheduled from the phone: Create
+  and Schedule stay buttons in the hub.
+- **How long.** A card's message can be answered for a week
+  (`chat.CARD_TTL_S`), but after the first hour only by its buttons or a
+  reply to it or its pictures, so a bare "ok" never lands on an old card.
+  Open questions are in memory: after a hub restart, use the board.
 
 ## Git panel *(added, GH1, Dan 2026-12-04)*
 
@@ -3455,7 +3827,7 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   it too; the stop is checked under the ask lock. Refresh shows the problem
   in the panel. "Current session" -> `five_hour`,
   "Current week (all models)" -> `seven_day`; reset times like
-  `Dec 12, 4:59pm (Europe/Berlin)` use zoneinfo, else (no tzdata on Windows)
+  `Dec 12, 4:59pm (Europe/Berlin)` use zoneinfo, else (if tzdata is missing)
   this computer's own zone; a time-only reset already past moves to the next
   local day before converting. A percent without a readable reset is dropped.
   The numbers go to the same snapshot file, with `source: claude /usage`, so

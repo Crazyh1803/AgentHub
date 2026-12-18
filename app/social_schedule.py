@@ -37,6 +37,11 @@ CONFIG_FILE = ROOT / "config" / "metricool.yaml"
 TOOLS = ("getScheduledPosts", "createScheduledPost")
 REFUSED = ("Bash", "PowerShell", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch", "Agent")
 KINDS = ("METRICOOL", "DUPLICATE", "ERROR")
+# claude -p connects MCP servers in the background and may answer before the
+# Metricool connector is there; with this it waits for it (real CLI 2.1.330,
+# 2026-12-18: without it a results run never had the tools and a trend run
+# missed them once in 4; with it 6 of 6 had them).
+WAIT_FOR_CONNECTOR = {"MCP_CONNECTION_NONBLOCKING": "0"}
 
 
 @dataclass
