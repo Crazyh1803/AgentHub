@@ -9,6 +9,7 @@ import pytest
 from app import events, main, publish_record
 from app.db import connect
 from app.phone import cards, notify
+from app.phone.bot import load_config
 from app.phone.chat import Chat
 from app.phone.commands import Project
 from app.phone.telegram import Telegram, TelegramError
@@ -386,3 +387,46 @@ def test_the_client_uploads_a_video(tmp_path):
     assert client.send_video(DAN, path) == 9
     assert sent[0].full_url.endswith("/sendVideo")
     assert b'name="video"; filename="demo.mp4"' in sent[0].data and b"the video" in sent[0].data
+
+
+@pytest.mark.parametrize("line", ["word " * 2000, "\U0001f600" * 3000])
+def test_what_is_offered_for_ok_always_fits_one_message(talk, line):
+    """Telegram.send() cuts at 4000: never with an OK button on it."""
+    client, _, chat = talk
+    for count in range(0, len(line), 200):
+        data = event(lines=[line[:count] + "end"], title="T" * 500, problem="p" * 900)
+        text, ok = cards.message(data, BASE)
+        assert len(text.encode("utf-16-le")) // 2 <= cards.MAX_TEXT
+        assert not ok or "end\n" in text
+    send(chat, client, event(lines=[line]))
+    assert client.sent[-1][2][0][0][0] == "Leave it" and len(client.sent[-1][1]) < 4000
+
+
+@pytest.mark.parametrize("broken", [{"lines": []}, {"captions": []}, {"lines": ["One", ""]}])
+def test_a_script_that_cannot_be_read_offers_no_ok(broken):
+    text, ok = cards.message(event(**broken), BASE)
+    assert not ok and "can't be read" in text
+
+
+def test_a_bare_change_never_means_a_message_still_on_its_way(talk):
+    client, fake, chat = talk
+    real = client.send
+
+    def send_slowly(chat_id, text, buttons=None):
+        if buttons:                                 # Dan writes while it is being sent
+            client.send = real
+            say(chat, "change: shorter")
+        return real(chat_id, text, buttons)
+    client.send = send_slowly
+    send(chat, client, event())
+    assert fake.calls == []
+    say(chat, "change: shorter")
+    assert len(fake.calls) == 1
+
+
+def test_cards_are_sent_only_when_the_config_lists_them(tmp_path):
+    path = tmp_path / "telegram.local.yaml"
+    path.write_text("token: x\nchat_id: 1\n", encoding="utf-8")
+    assert load_config(path).notify == notify.DEFAULT_KINDS
+    path.write_text("token: x\nchat_id: 1\nnotify: [scripts_ready]\n", encoding="utf-8")
+    assert load_config(path).notify == ("scripts_ready",)

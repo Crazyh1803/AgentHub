@@ -41,7 +41,8 @@ from app.plans import DRAFT, fingerprint, plan_path, read_plan
 from app.phone.telegram import TelegramError
 
 RUN_DONE, RUN_FAILED, APPROVAL = "run_done", "run_failed", "approval_waiting"
-KINDS = (RUN_DONE, RUN_FAILED, APPROVAL, cards.SCRIPTS_READY, cards.CONTENT_READY)
+DEFAULT_KINDS = (RUN_DONE, RUN_FAILED, APPROVAL)        # without a `notify` list
+KINDS = (*DEFAULT_KINDS, cards.SCRIPTS_READY, cards.CONTENT_READY)      # SP8's only when listed
 MAX_FILES = 8
 RETRY_S = 10
 MAX_PHOTOS = 3

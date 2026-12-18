@@ -15,7 +15,7 @@ from app import reports
 from app.phone.links import project_link
 
 SCRIPTS_READY, CONTENT_READY = "scripts_ready", "content_ready"
-MAX_TEXT = 3000                 # of script and captions; Telegram takes 4096 in all
+MAX_TEXT = 3700                 # of a whole message, leaving room for the reply hint: Telegram takes 4096
 PHOTO_TYPES = {".png", ".jpg", ".jpeg", ".webp"}
 VIDEO_TYPES = {".mp4"}          # what Telegram plays in the chat
 MAX_BYTES = {"photo": 10_000_000, "video": 50_000_000}      # a bot's upload limits
@@ -36,13 +36,17 @@ def message(data: dict, base: str, missing: list[str] = ()) -> tuple[str, bool]:
         head.append(f"About your last change: {reports.phone_line(data['problem'])}")
     fix = data.get("fix") or []
     body = []
+    readable = True
     if script:
+        readable = bool(data["lines"] and data["captions"]) and all(line.strip() for line in data["lines"])
+        if not readable:
+            head.append("Part of this script is missing or can't be read: look at it in the hub.")
         body.append("\n".join(f"{n}. {line}" for n, line in enumerate(data["lines"], 1)))
     else:
         head.append(f"To: {', '.join(data['networks'])}, {data['time'] or 'no time set yet'}")
         head += [f"Fix first: {reports.phone_line(text)}" for text in fix[:5]]
         if missing:
-            head.append(f"Not sent here: {', '.join(missing)}")
+            head.append(f"Not sent here: {reports.phone_line(', '.join(missing))}")
         if data["tiktok_title"]:
             body.append(f"TikTok title: {data['tiktok_title']}")
     for networks, text in data["captions"]:
@@ -50,11 +54,19 @@ def message(data: dict, base: str, missing: list[str] = ()) -> tuple[str, bool]:
         body.append(f"{label}:\n{text or '(none)'}")
     plain = "\n\n".join(body)
     shown = reports.redact(plain)
-    whole = shown == plain and len(shown) <= MAX_TEXT
-    if len(shown) > MAX_TEXT:
-        shown = shown[:MAX_TEXT].rstrip() + "…\n(Cut here: read the rest in the hub.)"
-    parts = ["\n".join(head), shown, project_link(base, data.get("project_uid"))]
-    return "\n\n".join(part for part in parts if part), whole and not missing and not fix
+    top, link = "\n".join(head), project_link(base, data.get("project_uid")) or ""
+    room = max(0, MAX_TEXT - _length(top) - _length(link) - 60)      # 60: blank lines and the note below
+    whole = shown == plain and _length(shown) <= room
+    if _length(shown) > room:
+        cut = shown.encode("utf-16-le")[:room * 2].decode("utf-16-le", errors="ignore")
+        shown = cut.rstrip() + "…\n(Cut here: read the rest in the hub.)"
+    text = "\n\n".join(part for part in (top, shown, link) if part)
+    return text, whole and readable and not missing and not fix
+
+
+def _length(text: str) -> int:
+    """As Telegram counts it: an emoji is 2."""
+    return len(text.encode("utf-16-le")) // 2
 
 
 def offer(data: dict, ok: bool) -> dict:

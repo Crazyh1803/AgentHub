@@ -350,7 +350,8 @@ class Chat:
             with self._lock:
                 self._expire()
                 waiting = [t for t, p in self._pending.items() if p.is_check]
-                checks = [t for t in waiting if self._pending[t].fresh]
+                sent = set(self._asked.values())        # not one whose message is still on its way
+                checks = [t for t in waiting if self._pending[t].fresh and t in sent]
             if not waiting:
                 return False
             if len(checks) != 1:        # several, or only cards from a while ago
