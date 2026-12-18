@@ -96,3 +96,32 @@ def test_fingerprint_covers_every_file_the_post_uses(project):
     assert set(hashes) == {"post.yaml", "final.mp4", "cover.jpg", "shared.txt", "tiktok.txt"}
     (project / "posts" / "2026-12-03-four-wishes" / "final.mp4").write_bytes(b"changed")
     assert fingerprint(package)["final.mp4"] != hashes["final.mp4"]
+
+
+@pytest.mark.parametrize("time, zone, wall, date", [
+    ("2026-12-03T18:00:00+01:00", "Europe/London", "2026-12-03T17:00:00", "2026-12-03T17:00:00+00:00"),
+    ("2027-07-01T18:00:00+02:00", "America/New_York", "2027-07-01T12:00:00", "2027-07-01T12:00:00-04:00"),
+    ("2026-12-03T23:30:00+01:00", "Asia/Tokyo", "2026-12-04T07:30:00", "2026-12-04T07:30:00+09:00"),   # the next day
+])
+def test_the_time_is_converted_to_the_posts_zone(project, time, zone, wall, date):
+    _edit(project, "2026-12-03T17:00:00+01:00", time)
+    _edit(project, "Europe/Berlin", zone)
+    [package] = social_post.find(project)
+    assert check(package, NOW) == []
+    for post in metricool_posts(package, {"final.mp4": "v", "cover.jpg": "c"}):
+        assert post["info"]["publicationDate"] == {"dateTime": wall, "timezone": zone}
+        assert post["date"] == date
+        assert datetime.fromisoformat(post["date"]) == datetime.fromisoformat(time)      # the same moment
+
+
+@pytest.mark.parametrize("zone", ["Europe/Nowhere", "Europe", "../x"])
+def test_an_unknown_zone_is_a_problem(project, zone):
+    _edit(project, "Europe/Berlin", zone)
+    [package] = social_post.find(project)
+    assert any("is not a known zone" in p for p in check(package, NOW))
+
+
+def test_the_repeated_hour_is_a_problem(project):
+    _edit(project, "2026-12-03T17:00:00+01:00", "2027-10-31T01:30:00+00:00")     # 02:30 in Berlin, the second time
+    [package] = social_post.find(project)
+    assert any("clocks repeat" in p for p in check(package, NOW))

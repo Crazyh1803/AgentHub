@@ -2544,15 +2544,18 @@ post, so the hub never reads them; `post.yaml` is the one fixed format.
   time without an offset or not in the future, a missing timezone, media or
   cover outside the folder or missing, a Reel without a video, Instagram or
   TikTok without media, a missing or empty caption, TikTok without a title,
-  an unknown type, privacy or network. The offset is required because this
-  Windows Python has no time-zone database (`tzdata` would be a new
-  dependency).
+  an unknown type, privacy, network or timezone, or a time in the hour the
+  clocks repeat. The offset is required: it makes `time` one exact moment.
 - `fingerprint()` hashes `post.yaml`, the media, cover and captions, so an
   approval covers exactly those bytes.
 - `metricool_posts(package, links)` builds the `createScheduledPost` data,
   `draft: false`, `autoPublish: true`. Networks with the same caption share
   one Metricool post; each different caption is its own post, since
-  Metricool has one text per post.
+  Metricool has one text per post. Metricool reads the date as
+  wall time in `timezone`, so `zoned_time()` converts the moment to that
+  zone first (the offset in `time` may be the laptop's). Windows Python has
+  no zone data of its own, so `tzdata` is a dependency (Dan, 2026-12-18).
+  The Publish panel shows the converted time.
 
 ## Publish panel *(added, S3 step M3, Dan 2026-12-02)*
 
@@ -3741,7 +3744,7 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   it too; the stop is checked under the ask lock. Refresh shows the problem
   in the panel. "Current session" -> `five_hour`,
   "Current week (all models)" -> `seven_day`; reset times like
-  `Dec 12, 4:59pm (Europe/Berlin)` use zoneinfo, else (no tzdata on Windows)
+  `Dec 12, 4:59pm (Europe/Berlin)` use zoneinfo, else (if tzdata is missing)
   this computer's own zone; a time-only reset already past moves to the next
   local day before converting. A percent without a readable reset is dropped.
   The numbers go to the same snapshot file, with `source: claude /usage`, so

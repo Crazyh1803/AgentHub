@@ -139,7 +139,7 @@ def row(package, now: datetime | None = None) -> dict:
     problems = social_post.check(package, now)
     approval = last_approval(folder)
     made = scheduled(folder)
-    when = social_post.publish_time(package)
+    when = social_post.zoned_time(package) or social_post.publish_time(package)     # as Metricool gets it
     to_send = social_schedule.pending(social_post.metricool_posts(package, _same_names(package)), made)         if not problems else []
     networks = []
     for name, options in package.networks.items():
