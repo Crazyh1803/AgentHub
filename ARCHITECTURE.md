@@ -2938,15 +2938,17 @@ and takes his answer (as CK5 does for a plan step's check).
 - **Event.** `main._announce_card()` emits `card_ready` with what the board
   shows: after a script run (one per new script), a rewrite (the new script,
   or the old one with `problem`, why it wasn't rewritten) and a Create run
-  that moved its card. Always after the project is free again, so an answer
-  can start a run.
+  (the made post, or the earlier one with why it wasn't made again). Always
+  after the project is free again, so an answer can start a run. The card is
+  read until two reads agree, so the text fits its hashes.
 - **Message.** `app/phone/cards.py`, kinds `scripts_ready` and
   `content_ready` in `telegram.local.yaml`. Unlike other messages these hold
   the text itself (script lines, caption), since Dan can only OK what he can
-  read: redacted, at most 3000 characters, and saying so when cut. Made
-  content is followed by every slide (10 MB each) or its MP4
-  (`Telegram.send_video()`, 50 MB, a bot's limit); files that can't be sent
-  are counted in the message.
+  read: redacted, at most 3000 characters. Made content's slides (10 MB
+  each) or MP4 (`Telegram.send_video()`, 50 MB, a bot's limit) and cover are
+  sent first, each from a copy checked against the card's hashes. If a file
+  didn't arrive, the text was cut or redacted, or something is left to fix,
+  the message says so and offers no OK: that one is approved on the board.
 - **Answer.** **OK** / **ok** and `change: <notes>`, through
   `Hub.card_answer()`: the board's own `_move_card()`, `_content_ok()` and
   `_changes_start()`. It carries the card's revision and, for made content,

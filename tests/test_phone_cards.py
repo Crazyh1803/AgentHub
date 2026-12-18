@@ -1,5 +1,6 @@
 """Social cards on the phone: ready messages, ok and change: ... (social pipeline SP8)."""
 
+import hashlib
 import time
 from contextlib import closing
 
@@ -10,7 +11,7 @@ from app.db import connect
 from app.phone import cards, notify
 from app.phone.chat import Chat
 from app.phone.commands import Project
-from app.phone.telegram import Telegram
+from app.phone.telegram import Telegram, TelegramError
 from app.social_content import load
 from tests.test_create_run import _card, _create, social as made_social  # noqa: F401 (fixture)
 from tests.test_phone_plans import BASE, DAN, FARM, FakeClient, PlanHub, press, say
@@ -21,11 +22,13 @@ from tests.test_trend_run import FakeClaude
 def event(**more):
     return {"project_id": 1, "project_uid": "uid-1", "project_name": "Farm", "card": "2026-12-21-demo",
             "title": "Demo", "stage": "script", "seen": "rev1", "format": "Carousel", "problem": "",
-            "folder": "C:/farm/posts/2026-12-21-demo", "lines": ["First", "Second"], "caption": "Look! #app"} | more
+            "folder": "C:/farm/posts/2026-12-21-demo", "lines": ["First", "Second"], "captions": [("", "Look! #app")]} | more
 
 
 def content(folder, media, **more):
-    return event(stage="created", folder=folder, media=media, networks=["instagram", "tiktok"],
+    hashes = {name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
+              for name in media if (folder / name).is_file()}
+    return event(hashes=hashes, cover="", stage="created", folder=folder, media=media, networks=["instagram", "tiktok"],
                  tiktok_title="Tiny app", digest="d1", time="Tue 22 Dec 18:00", fix=[]) | more
 
 
@@ -69,26 +72,30 @@ def send(chat, client, data):
 # --- messages -------------------------------------------------------------------
 
 def test_a_script_message_holds_the_whole_script():
-    kind, text = cards.message(event(), BASE)
-    assert kind == "scripts_ready" and text.startswith("Script ready for your OK: Demo\nProject: Farm")
+    text, ok = cards.message(event(), BASE)
+    assert ok and cards.kind(event()) == "scripts_ready" and text.startswith("Script ready for your OK: Demo\nProject: Farm")
     assert "1. First\n2. Second" in text and "Caption:\nLook! #app" in text
     assert text.endswith(f"{BASE}/projects/uid-1")
 
 
 def test_a_long_script_says_it_was_cut_and_secrets_are_hidden():
-    _, text = cards.message(event(lines=["password: hunter2secret", "x " * 3000]), "")
-    assert len(text) < 3800 and "Cut here: read the rest in the hub" in text and "hunter2secret" not in text
+    text, ok = cards.message(event(lines=["password: hunter2secret", "x " * 3000]), "")
+    assert not ok and len(text) < 3800 and "Cut here: read the rest in the hub" in text and "hunter2secret" not in text
 
 
 def test_a_content_message_names_networks_time_and_what_to_fix(tmp_path):
-    kind, text = cards.message(content(tmp_path, [], fix=["caption is too long"], problem="busy"), BASE)
-    assert kind == "content_ready" and text.startswith("Content ready for your OK: Demo")
+    data = content(tmp_path, [], fix=["caption is too long"], problem="busy",
+                   captions=[("instagram", "One"), ("tiktok", "Two")])
+    text, ok = cards.message(data, BASE)
+    assert not ok and cards.kind(data) == "content_ready" and text.startswith("Content ready for your OK: Demo")
     for part in ("To: instagram, tiktok, Tue 22 Dec 18:00", "TikTok title: Tiny app",
-                 "Fix first: caption is too long", "About your last change: busy"):
+                 "Fix first: caption is too long", "About your last change: busy",
+                 "Caption (instagram):\nOne", "Caption (tiktok):\nTwo"):
         assert part in text
 
 
-def test_only_files_telegram_takes_are_sent_and_the_rest_is_said(tmp_path, monkeypatch):
+def test_only_files_telegram_takes_are_sent_and_the_rest_is_said(talk, tmp_path, monkeypatch):
+    client, fake, chat = talk
     monkeypatch.setitem(cards.MAX_BYTES, "video", 5)
     folder = tmp_path / "card"
     folder.mkdir()
@@ -96,8 +103,42 @@ def test_only_files_telegram_takes_are_sent_and_the_rest_is_said(tmp_path, monke
                        (tmp_path / "outside.jpg", b"x")):
         path.write_bytes(data)
     data = content(folder, ["a.jpg", "big.mp4", "c.mov", "../outside.jpg", "gone.jpg"])
-    assert cards.media(data) == [folder / "a.jpg"]
-    assert "4 of its files can't be sent here" in cards.message(data, BASE)[1]
+    message_id = send(chat, client, data)
+    assert [name for name, _ in client.media] == ["a.jpg"]
+    text, buttons = client.sent[-1][1:]
+    assert "Not sent here: big.mp4, c.mov, ../outside.jpg, gone.jpg" in text
+    assert [label for label, _ in buttons[0]] == ["Leave it"] and "Approve this one on the Content board" in text
+    say(chat, "ok", reply_id=message_id)
+    assert fake.calls == [] and "Not done: approve this one on the Content board" in client.sent[-1][1]
+    say(chat, "change: another picture", reply_id=message_id)       # still open, and change works
+    assert fake.calls[0][2] == "change"
+
+
+@pytest.mark.parametrize("failures, ok", [(1, True), (2, False)])
+def test_a_failed_upload_is_tried_again_then_takes_the_ok_away(talk, tmp_path, failures, ok):
+    client, _, chat = talk
+    real, left = client.send_photo, [failures]
+
+    def send_photo(chat_id, path, caption=""):
+        if path.name == "b.jpg" and left[0]:
+            left[0] -= 1
+            raise TelegramError("no")
+        return real(chat_id, path, caption)
+    client.send_photo = send_photo
+    for name in ("a.jpg", "b.jpg"):
+        (tmp_path / name).write_bytes(b"x")
+    send(chat, client, content(tmp_path, ["a.jpg", "b.jpg"]))
+    text, buttons = client.sent[-1][1:]
+    assert ("Not sent here: b.jpg" in text) is not ok and (buttons[0][0][0] == "OK") is ok
+
+
+def test_a_file_changed_since_the_hashes_is_not_shown_as_approvable(talk, tmp_path):
+    client, _, chat = talk
+    (tmp_path / "a.jpg").write_bytes(b"x")
+    data = content(tmp_path, ["a.jpg"])
+    (tmp_path / "a.jpg").write_bytes(b"y")
+    send(chat, client, data)
+    assert client.media == [] and client.sent[-1][2][0][0][0] == "Leave it"
 
 
 def test_kinds_not_asked_for_are_not_sent():
@@ -135,9 +176,12 @@ def test_every_slide_is_sent_numbered_and_takes_an_answer(talk, tmp_path):
 
 def test_a_video_is_sent_as_a_video(talk, tmp_path):
     client, _, chat = talk
-    (tmp_path / "demo.mp4").write_bytes(b"x")
-    send(chat, client, content(tmp_path, ["demo.mp4"]))
-    assert client.media == [("demo.mp4", "video")]
+    for name in ("demo.mp4", "cover.jpg"):
+        (tmp_path / name).write_bytes(b"x")
+    data = content(tmp_path, ["demo.mp4"])
+    data |= {"cover": "cover.jpg", "hashes": data["hashes"] | {"cover.jpg": data["hashes"]["demo.mp4"]}}
+    send(chat, client, data)
+    assert client.media == [("demo.mp4", "video"), ("cover.jpg", "cover")]
 
 
 def test_several_scripts_need_a_reply(talk):
@@ -246,7 +290,7 @@ def test_new_scripts_are_announced_and_approved(client, social, settings, heard)
     client.post(f"/projects/{project_id}/scripts")
     assert len(heard) == 2 and {data["stage"] for data in heard} == {"script"}
     video = next(data for data in heard if data["format"] == "Digital Dan video")
-    assert "Nobody wants to see my face." in cards.message(video, BASE)[1]
+    assert "Nobody wants to see my face." in cards.message(video, BASE)[0]
     assert "changed since this message" in answer(settings, project_id, video, seen="old")
     assert answer(settings, project_id, video) is None
     card = load(folder / "posts" / video["card"])
@@ -266,6 +310,9 @@ def test_change_rewrites_the_script_and_announces_it_again(client, social, setti
     FakeClaude.answer = "no markers here"
     assert answer(settings, project_id, again, "change", "funnier") is None
     assert heard[-1]["problem"] and heard[-1]["lines"] == ["Short now."]        # kept, and says why
+    FakeClaude.exit_code = 1
+    assert answer(settings, project_id, again, "change", "funnier") is None
+    assert "the rewrite failed (run" in heard[-1]["problem"] and len(heard) == 3
 
 
 def test_a_busy_or_replaced_project_is_refused(client, social, settings, heard):  # noqa: F811
@@ -282,7 +329,11 @@ def test_made_content_is_announced_and_only_those_files_approved(client, made_so
     project_id, folder, _ = made_social
     _create(client, project_id, _card(folder, "carousel"))
     data, = heard
-    assert data["stage"] == "created" and len(cards.media(data)) == len(data["media"]) > 1
+    assert data["stage"] == "created" and len(cards.files(data)) == len(data["media"]) > 1
+    assert all(cards.sendable(data, name) for name in data["media"]) and cards.message(data, BASE)[1]
+    runs = len(FakeClaude.seen)
+    assert "changed since this message" in answer(settings, project_id, data, "change", "x", digest="other")
+    assert len(FakeClaude.seen) == runs
     assert "changed since this message" in answer(settings, project_id, data, digest="other")
     assert answer(settings, project_id, data) is None
     card = _card(folder, "carousel")
@@ -304,12 +355,20 @@ def test_a_failed_create_announces_nothing(client, made_social, heard):  # noqa:
     assert heard == []
 
 
+def test_a_failed_remake_says_so(client, made_social, settings, heard):  # noqa: F811
+    project_id, folder, made = made_social
+    _create(client, project_id, _card(folder, "dan_video"))
+    made["dan_voice"].exit_code = 2
+    assert answer(settings, project_id, heard[0], "change", "shorter") is None
+    assert "making it failed (run" in heard[-1]["problem"] and len(heard) == 2
+
+
 def test_a_rewrite_that_cannot_be_made_again_says_so(client, made_social, settings, heard, monkeypatch):  # noqa: F811
     project_id, folder, _ = made_social
     _create(client, project_id, _card(folder, "dan_video"))
     monkeypatch.setattr(main, "tool_health", {name: False for name in main.tools})
     assert answer(settings, project_id, heard[0], "change", "shorter") is None
-    text = cards.message(heard[-1], BASE)[1]
+    text = cards.message(heard[-1], BASE)[0]
     assert "not made again" in text and "make it again first" in text
 
 

@@ -457,14 +457,15 @@ class Chat:
         """SP8: OK / Leave it for a script or made content. A newer message
         about the same card replaces the older one."""
         pending = Pending("card", project, "", "", {},
-                          card={key: spec[key] for key in ("card", "stage", "seen", "digest")})
+                          card={key: spec[key] for key in ("card", "stage", "seen", "digest", "ok")})
         with self._lock:
             for old, other in list(self._pending.items()):
                 if (other.kind == "card" and other.card["card"] == spec["card"]
                         and other.project.uid == project.uid):
                     del self._pending[old]
         token = self._keep(pending)
-        buttons = [[("OK", f"o:{token}"), ("Leave it", f"c:{token}")]]
+        approve = [("OK", f"o:{token}")] if spec["ok"] else []
+        buttons = [[*approve, ("Leave it", f"c:{token}")]]
         if link := project_link(self._hub_url(), project.uid):
             buttons.append([("Open", link)])
         return self._plan_hint(pending), buttons, token
@@ -519,7 +520,10 @@ class Chat:
     @staticmethod
     def _plan_hint(pending: Pending) -> str:
         if pending.kind == "card":              # SP8
-            return "\n\nReply ok to approve it, change: and what to change, or no to leave it."
+            if pending.card["ok"]:
+                return "\n\nReply ok to approve it, change: and what to change, or no to leave it."
+            return ("\n\nApprove this one on the Content board in the hub. Here you can reply change: and "
+                    "what to change, or no to leave it.")
         if pending.check_run is not None:       # CK5
             how = ("change: and its new name=value lines (a tool can't read notes)"
                    if pending.worker not in ("agent", "ollama") else "change: and what to change")
@@ -581,7 +585,8 @@ class Chat:
         card or its files changed since this message. Refused for another
         reason (a run going, say), it stays open to answer again."""
         project, card = pending.project, pending.card
-        error = self._hub.card_answer(project, card["card"], action, card["stage"], card["seen"],
+        error = "" if card["ok"] or action == "change" else "approve this one on the Content board"
+        error = error or self._hub.card_answer(project, card["card"], action, card["stage"], card["seen"],
                                       card["digest"], text)
         if error:
             done = f"Not done: {error}"
