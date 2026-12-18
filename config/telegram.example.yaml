@@ -10,3 +10,5 @@ notify:
   - run_done          # a run finished (and a whole plan finished)
   - run_failed        # a run failed
   - approval_waiting  # a plan is ready to approve, or a plan step needs you
+  - scripts_ready     # a social script waits for your OK (reply ok, or change: ...)
+  - content_ready     # a made post waits for your OK, with its video or slides

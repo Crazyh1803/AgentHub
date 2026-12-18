@@ -19,6 +19,8 @@ A step waiting for Dan's check (CK5, `step_checking`) is an approval
 message too, followed by up to MAX_PHOTOS of the pictures it made
 (`photos()`): images, or a model's preview. Dan asked for these
 (2026-12-15); they go only to his own chat, like the rest.
+
+A social card waiting for his OK (SP8, `card_ready`) is app/phone/cards.py.
 """
 
 import json
@@ -30,12 +32,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 from app import outputs, reports
+from app.phone import cards
 from app.phone.links import plan_link, run_link
 from app.plans import DRAFT, fingerprint, plan_path, read_plan
 from app.phone.telegram import TelegramError
 
 RUN_DONE, RUN_FAILED, APPROVAL = "run_done", "run_failed", "approval_waiting"
-KINDS = (RUN_DONE, RUN_FAILED, APPROVAL)
+KINDS = (RUN_DONE, RUN_FAILED, APPROVAL, cards.SCRIPTS_READY, cards.CONTENT_READY)
+OFFERS = (APPROVAL, cards.SCRIPTS_READY, cards.CONTENT_READY)      # may have buttons
 MAX_FILES = 8
 RETRY_S = 10
 MAX_PHOTOS = 3
@@ -50,6 +54,8 @@ def message(event: str, data: dict, base: str) -> tuple[str, str] | None:
         return plan_message(data, base)
     if event == "step_checking":
         return check_message(data, base)
+    if event == "card_ready":
+        return cards.message(data, base)
     return None
 
 
@@ -65,7 +71,9 @@ def check_message(data: dict, base: str) -> tuple[str, str]:
 def photos(event: str, data: dict) -> list[Path]:
     """CK5: the pictures a step waiting for a check made, to send after its
     message: images and models' previews inside the project, at most
-    MAX_PHOTOS, each one Telegram takes."""
+    MAX_PHOTOS, each one Telegram takes. SP8: made content's own files."""
+    if event == "card_ready":
+        return cards.media(data)
     if event != "step_checking" or not data.get("folder"):
         return []
     return [path for path, _ in check_pictures(data)]
@@ -137,6 +145,8 @@ def plan_offer(event: str, data: dict) -> dict | None:
     """What a waiting plan's message may offer (PA6): Approve for a draft,
     Retry / Skip for its first failed step. With the plan's fingerprint, so a
     press on a message older than the plan does nothing."""
+    if event == "card_ready":
+        return cards.offer(data)
     if event == "run_finished":
         run, folder = data["run"], data.get("folder")
         if run.get("exit_code") != 0 or folder is None:
@@ -225,7 +235,7 @@ class Notifier:
         built = message(event, data, self._hub_url())
         if not built or built[0] not in self._kinds:
             return
-        spec = plan_offer(event, data) if self._offer and built[0] == APPROVAL else None
+        spec = plan_offer(event, data) if self._offer and built[0] in OFFERS else None
         try:
             self._queue.put_nowait((built[1], spec, photos(event, data)))
         except queue.Full:
@@ -270,7 +280,8 @@ class Notifier:
         for number, path in enumerate(pictures, 1):     # CK5: after the message, so its buttons come first
             try:
                 caption = str(number) if len(pictures) > 1 else ""      # IP2: reply that number to pick it
-                photo_id = self._client.send_photo(self._chat_id, path, caption=caption)
+                photo_id = (self._client.send_video(self._chat_id, path) if path.suffix.lower() in cards.VIDEO_TYPES
+                            else self._client.send_photo(self._chat_id, path, caption=caption))
                 if token and photo_id and self._bind:     # a reply to a picture answers the check too
                     self._bind(photo_id, token)
             except (TelegramError, OSError) as exc:

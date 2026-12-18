@@ -64,6 +64,8 @@ class Hub:
     # CK5: plan_check(project, plan_id, n, "ok" | "change", seen run, notes or name=value lines)
     plan_check: Callable[[Project, int, int, str, int, str], str | None] = lambda *args: "not available"
     answer: Callable[[Project, int, str], tuple[int | None, str | None]] | None = None
+    # SP8: card_answer(project, card, "ok" | "change", stage, its revision seen, media digest, notes)
+    card_answer: Callable[[Project, str, str, str, str, str, str], str | None] = lambda *args: "not available"
 
 
 @dataclass

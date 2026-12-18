@@ -548,7 +548,7 @@ def test_two_waiting_plans_need_a_reply_or_a_button(talk):
     first = offered(chat, client)
     offered(chat, client)
     say(chat, "approve")
-    assert fake.calls == [] and "More than one plan is waiting" in client.sent[-1][1]
+    assert fake.calls == [] and "More than one plan or post is waiting" in client.sent[-1][1]
     say(chat, "approve", reply_id=first)
     assert fake.calls == [("approve", 7, "abc")]
 

@@ -127,7 +127,7 @@ them, so the scripts learn what worked for Dan.
 - [x] SP7 Results back in (48 h and 7 d runs, `results.md`, read by SP2). Tests.
   *As built:* one run per project reads all its due posts, only with the timeline
   on (or by the board's button); cards now move to Scheduled and Published.
-- SP8 Phone: `notify` kinds `scripts_ready` and `content_ready`, reply
+- [x] SP8 Phone: `notify` kinds `scripts_ready` and `content_ready`, reply
   "ok" or "change: <notes>" (as CK5).
 - ARCHITECTURE.md updated in each step that changes structure.
 
