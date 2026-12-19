@@ -1175,6 +1175,10 @@ def test_a_draft_loads_what_a_step_made_into_its_own_row(hub, settings):
     assert 'class="plan-form"' in page
     loader = page[page.index('class="output-loader"'):].split(">", 1)[0]
     assert 'hx-target="this"' in loader
+    # Plan 766: the 2 s refresh must keep what loaded, or the pictures
+    # reload and the page jumps while Dan picks one.
+    run_id = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]["run_id"]
+    assert f'<div id="plan-out-1-{run_id}-done" hx-preserve="true">' in page
 
 
 def test_edits_keep_a_step_that_ran_and_approve_runs_only_the_rest(hub, settings):
