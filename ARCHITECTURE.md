@@ -2065,7 +2065,9 @@ Steps panel.
 *(added, v0.4 L6, Dan 2026-11-27)* **What a step made.** A step with a
 run (not while it runs) has **Show**, which opens a row under it (the same
 toggle as ▸, `web/plan.js`) that loads `GET /runs/<id>/outputs` the first
-time it opens (`plan.js` sends the `show-output` event; `hx-trigger="show-output once"`). The loader sits in
+time it opens (`plan.js` sends the `show-output` event; `hx-trigger="show-output"`). What loads replaces
+the loader, so it loads once; a load that fails says so and the next Show or
+refresh tries again (`hx-sync="this:drop"`: never two at a time, and one gives up after 30 s). The loader sits in
 `<div id="plan-out-<step>-<run>-<status>" hx-preserve>`, so the plan's
 2-second refresh keeps what loaded instead of reloading it (the page jumped
 while Dan picked a picture in plan 766); a new try or status loads afresh. `app/outputs.py` turns the

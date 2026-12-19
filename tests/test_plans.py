@@ -1173,8 +1173,10 @@ def test_a_draft_loads_what_a_step_made_into_its_own_row(hub, settings):
     hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
     page = hub.get(f"/projects/1/plans/{plan_id}").text
     assert 'class="plan-form"' in page
-    loader = page[page.index('class="output-loader"'):].split(">", 1)[0]
+    loader = re.search(r'<div [^>]*class="output-loader"[^>]*>', page).group()
     assert 'hx-target="this"' in loader
+    # Not "once": a failed load must be able to run again.
+    assert 'hx-trigger="show-output" hx-sync="this:drop"' in loader
     # Plan 766: the 2 s refresh must keep what loaded, or the pictures
     # reload and the page jumps while Dan picks one.
     run_id = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]["run_id"]

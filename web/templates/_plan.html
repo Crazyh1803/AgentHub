@@ -182,7 +182,7 @@
           {# kept as loaded while the plan refreshes every 2 s, so pictures don't reload and the page doesn't jump;
              a new try or status gets a new id, so it loads afresh #}
           <div id="plan-out-{{ n }}-{{ step.run_id }}-{{ step.status }}" hx-preserve="true">
-          <div hx-get="/runs/{{ step.run_id }}/outputs{% if step.status == "checking" %}?plan={{ plan_id }}&amp;step={{ n }}{% endif %}" hx-trigger="show-output once" class="output-loader" hx-target="this" hx-swap="outerHTML"><p class="muted">Loading what step {{ n }} made…</p></div>
+          <div hx-get="/runs/{{ step.run_id }}/outputs{% if step.status == "checking" %}?plan={{ plan_id }}&amp;step={{ n }}{% endif %}" hx-trigger="show-output" hx-sync="this:drop" hx-request='{"timeout": 30000}' class="output-loader" hx-target="this" hx-swap="outerHTML"><p class="muted">Loading what step {{ n }} made…</p></div>
           </div>
         </td>
       </tr>
