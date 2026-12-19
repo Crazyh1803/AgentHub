@@ -274,7 +274,7 @@
         <td></td>
         <td colspan="6">
           {% set seen = step.tries[-1] if step.tries else step.run_id %}
-          <p>Step {{ n }} is waiting for your check: look at what it made (Show), then say it looks good. If it made several pictures, Use this one under a picture picks it for the steps after.</p>
+          <p>Step {{ n }} is waiting for your check: look at what it made (Show), then say it looks good. If it made several pictures or videos, Use this one under one of them picks it for the steps after.</p>
           <div class="actions">
             <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/ok" hx-vals='{"seen": "{{ seen }}"}'
                     hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Looks good</button>

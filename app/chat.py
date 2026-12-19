@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from app import plans, reports
+from app import outputs, plans, reports
 from app.runs import QUESTIONS
 
 MAX_TURNS = 20
@@ -48,14 +48,15 @@ class Turn:
     plan_id: int | None = None      # a planner run that wrote a plan file
     files: list[str] = field(default_factory=list)
     pictures: list[str] = field(default_factory=list)   # images it made, still on disk
+    videos: list[str] = field(default_factory=list)     # videos it made, the same
 
 
-def pictures(folder: Path, files: list[str]) -> list[str]:
-    """The images among a run's changed files that are still in the project,
+def pictures(folder: Path, files: list[str], types: set[str] = PICTURE_TYPES) -> list[str]:
+    """The images (or other `types`) among a run's changed files that are still in the project,
     at most MAX_PICTURES, for its bubble (C1: a sketch shows itself)."""
     found = []
     for rel in files:
-        if Path(rel).suffix.lower() in PICTURE_TYPES and (folder / rel).is_file():
+        if Path(rel).suffix.lower() in types and (folder / rel).is_file():
             found.append(rel)
             if len(found) == MAX_PICTURES:
                 break
@@ -97,6 +98,7 @@ def turn(run, style: str, is_tool: Callable[[sqlite3.Row], bool],
         item.working = True
         return item
     item.pictures = pictures(Path(run["project_path"]), item.files)
+    item.videos = pictures(Path(run["project_path"]), item.files, outputs.VIDEOS)
     item.failed = run["exit_code"] != 0
     if not item.is_tool and run["task_status"] == QUESTIONS:
         item.questions = reports.parse_questions(run["stdout"])

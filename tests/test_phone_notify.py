@@ -162,6 +162,19 @@ def test_check_photos_are_numbered_only_when_there_is_a_choice(check_event, coun
                     for number, (picture, _) in enumerate(choices, 1)]
 
 
+def test_check_videos_are_not_sent_and_do_not_shift_the_numbers(check_event):
+    folder = check_event["folder"]
+    check_event["files"] = ["a-walk.mp4", "front.png", "b-run.webm", "back.webp"]
+    for name in check_event["files"]:
+        (folder / name).touch()
+    assert notify.check_pictures(check_event) == [(folder / "front.png", "front.png"), (folder / "back.webp", "back.webp")]
+    assert notify.plan_offer("step_checking", check_event)["pictures"] == ["front.png", "back.webp"]
+
+    check_event["files"] = ["a-walk.mp4", "b-run.webm"]
+    assert notify.photos("step_checking", check_event) == []
+    assert notify.plan_offer("step_checking", check_event)["pictures"] == []
+
+
 @pytest.fixture
 def conn(settings, git_identity):
     settings.projects_root.mkdir()

@@ -13,6 +13,8 @@
       <a href="{{ base ~ (item.picture|urlencode) }}" target="_blank" rel="noopener"><img src="{{ base ~ (item.picture|urlencode) }}" alt="Preview of {{ item.path }}" loading="lazy"></a>
       {% elif item.kind == "model" %}
       <p class="muted">No preview picture yet (Blender's preview action makes one).</p>
+      {% elif item.kind == "video" %}
+      <video controls preload="metadata" src="{{ url }}" aria-label="{{ item.path }}"></video>
       {% elif item.kind == "sound" %}
       <audio controls preload="none" src="{{ url }}"></audio>
       {% elif item.kind == "text" %}
@@ -20,7 +22,7 @@
 {% endfor %}</pre>
       {% endif %}
       <p class="output-name"><code>{{ item.path }}</code>{% if item.kind == "removed" %} <span class="muted">removed</span>{% elif item.kind != "image" %} <a href="{{ url }}" target="_blank" rel="noopener">open</a>{% endif %}</p>
-      {% if choose and item.picture %}
+      {% if choose and item.can_pick %}
       <button type="button" hx-post="{{ choose }}" hx-vals='{{ {"seen": run.id|string, "picked": item.path}|tojson }}'
               hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Use this one</button>
       {% endif %}

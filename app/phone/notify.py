@@ -86,12 +86,15 @@ def _numbered(data: dict) -> list[str]:
 
 def check_pictures(data: dict) -> list[tuple[Path, str]]:
     """(picture to send, what picking it picks) for a step check: an image
-    picks itself, a model's preview picks the model (IP2)."""
+    picks itself, a model's preview picks the model (IP2). Videos are picked on the
+    plan page only."""
     if not data.get("folder"):
         return []
     folder = Path(data["folder"]).resolve()
     found, seen = [], set()
     for item in outputs.choices(folder, [str(f) for f in data.get("files") or []]):
+        if item.picture is None:
+            continue
         path = (folder / item.picture).resolve()
         if (path.is_relative_to(folder) and path.suffix.lower() in PHOTO_TYPES and path.is_file()
                 and path.stat().st_size <= MAX_PHOTO_BYTES and path not in seen):

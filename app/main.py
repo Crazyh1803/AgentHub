@@ -2810,8 +2810,15 @@ def step_pictures(project, text: str, plan: dict) -> str:
         if source is None or source["status"] != "done" or not source.get("run_id"):
             raise plans.StepError(f"image=step:{number}: step {number} hasn't made its picture yet")
         if source.get("picked"):
+            if Path(source["picked"]).suffix.lower() in outputs.VIDEOS:
+                raise plans.StepError(f"image=step:{number}: {source['picked']}, picked at step {number}, is a "
+                                      "video, and image= needs a picture. Give it a picture in the project.")
             return match.group(1) + source["picked"]
-        found = [o.path for o in check_choices(project, source["run_id"]) if o.kind == "image"]
+        made = check_choices(project, source["run_id"])
+        found = [o.path for o in made if o.kind == "image"]
+        if not found and any(o.kind == "video" for o in made):
+            raise plans.StepError(f"image=step:{number}: step {number} made video, not a picture, and image= "
+                                  "needs a picture. Give it a picture in the project.")
         if len(found) != 1:
             raise plans.StepError(f"image=step:{number}: step {number} made {len(found) or 'no'} pictures "
                                   "and none was picked. Check it and press Use this one.")
@@ -3061,7 +3068,7 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
     (form: agent) picks who does a final review that found no free agent.
     `run` runs one step of a draft (v0.4 W4); the plan stays a draft.
     `ok` and `change` answer a step waiting for a check (CK2, `_answer_check()`);
-    `choose` (form: picked) is Looks good with one of its pictures (IP2)."""
+    `choose` (form: picked) is Looks good with one of its pictures or videos (IP2)."""
     form = {key: str(value) for key, value in (await request.form()).items()}
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
@@ -3340,9 +3347,9 @@ def run_page(request: Request, run_id: int) -> HTMLResponse:
 @app.get("/runs/{run_id}/outputs", response_class=HTMLResponse)
 def run_outputs(request: Request, run_id: int, plan: int | None = None, step: int | None = None) -> HTMLResponse:
     """What the run made, to show in place (v0.4 L6): images, model
-    previews, sounds with a player, the first lines of text. `plan` and
+    previews, videos and sounds with a player, the first lines of text. `plan` and
     `step` (IP2): shown under a step waiting for a check, each of two or
-    more pictures gets Use this one, if this run is still its latest try."""
+    more pictures or videos gets Use this one, if this run is still its latest try."""
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
     if run is None:
@@ -3354,7 +3361,7 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
         saved = plans.read_plan(folder, plan, run["project_id"]) or {"steps": []}
         waiting = next((s for s in saved["steps"] if s["number"] == step and s["status"] == plans.CHECKING), None)
         if (waiting and (waiting.get("tries") or [None])[-1] == run_id
-                and len([o for o in found.files if o.picture]) > 1):
+                and len([o for o in found.files if o.can_pick]) > 1):
             choose = f"/projects/{run['project_uid']}/plans/{plan}/steps/{step}/choose"
     context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose}
     return templates.TemplateResponse(request, "_outputs.html", context)
@@ -5399,10 +5406,10 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
     if not seen.isdecimal():       # not isdigit(): "²" is a digit int() refuses
         return "Which try did you look at? Reload the page."
     change, new_input, picked = None, None, None
-    if action == "choose":      # IP2: one of the pictures that try made
+    if action == "choose":      # IP2: one of the pictures or videos that try made
         picked = form.get("picked", "")
         if picked not in [o.path for o in check_choices(project, int(seen))]:
-            return "That picture isn't one this step made. Reload the page."
+            return "That file isn't one this step made. Reload the page."
     if action == "change":
         if step["worker"] in plans.TEXT_WORKERS:
             change = form.get(f"check_change_{number}", form.get("change", ""))
@@ -5429,7 +5436,7 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
 
 
 def check_choices(project, run_id: int) -> list:
-    """IP2: the pictures run `run_id` made that a check can pick one of
+    """IP2: the pictures and videos run `run_id` made that a check can pick one of
     (outputs.Output items; none for a run that isn't this project's)."""
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
@@ -5687,7 +5694,7 @@ CHANGE_ANSWER_CHARS = 4000      # CK2: how much of Qwen's last answer goes into 
 
 
 def picks_for(step: dict, plan: dict) -> str:
-    """IP2: the pictures Dan picked at the checks of the steps this one
+    """IP2: the pictures and videos Dan picked at the checks of the steps this one
     waits for, directly or through others, for its brief ("" if none)."""
     by_number = {s["number"]: s for s in plan["steps"]}
     before, todo = set(), list(step.get("after") or ())
@@ -5700,7 +5707,7 @@ def picks_for(step: dict, plan: dict) -> str:
     if not picked:
         return ""
     lines = "\n".join(f"- step {s['number']} ({s['title']}): {s['picked']}" for s in picked)
-    return ("\n\nDan checked the pictures these steps made and picked one each. "
+    return ("\n\nDan checked what these steps made and picked one file each. "
             f"Use the one he picked, not the others:\n{lines}")
 
 
