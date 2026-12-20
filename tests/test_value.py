@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app import db, main, value
+from app.routes import planning as planning_routes
 
 AGENTS = {"codex", "claude_code", "gemini", "ollama", "opencode"}
 NOW = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
@@ -153,23 +154,23 @@ def test_an_answer_at_a_check_is_his_word_on_the_run(client, settings, monkeypat
     with closing(db.connect(settings.db_path)) as conn:
         add(conn)
         conn.commit()
-    main._judge_at_check(1, 1, False, "too dark")
+    planning_routes._judge_at_check(1, 1, False, "too dark")
     assert said() == (0, "too dark")
     client.post("/runs/1/judge", data={"verdict": "clear", "seen": "0", "project": uid(settings)})
     client.post("/runs/1/judge", data={"verdict": "accept", "reason": "lovely", "project": uid(settings)})
-    main._judge_at_check(1, 1, True, "")
+    planning_routes._judge_at_check(1, 1, True, "")
     assert said() == (1, "lovely")          # his own reason stays
-    main._judge_at_check(1, 1, False, "changed my mind")
+    planning_routes._judge_at_check(1, 1, False, "changed my mind")
     assert said() == (0, "changed my mind")
-    main._judge_at_check(1, 99, True, "")      # a run that is gone
-    main._judge_at_check(2, 1, True, "")    # another project's plan names it
+    planning_routes._judge_at_check(1, 99, True, "")      # a run that is gone
+    planning_routes._judge_at_check(2, 1, True, "")    # another project's plan names it
     assert said() == (0, "changed my mind")
 
     def locked(*args):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(main, "judge", locked)
-    main._judge_at_check(1, 1, True, "")       # the plan goes on all the same
+    monkeypatch.setattr(planning_routes, "judge", locked)
+    planning_routes._judge_at_check(1, 1, True, "")       # the plan goes on all the same
     assert "not kept on run 1: database is locked" in capsys.readouterr().err
 
 

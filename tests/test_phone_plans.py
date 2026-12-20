@@ -10,6 +10,7 @@ from test_plans import (BrokenTool, hub, make_plan, plan_waiting_for_check,  # n
                         plan_waiting_for_picture_check)
 
 from app import events, main, plans
+from app.routes import planning as planning_routes
 from app import engine
 from app import core
 from app.db import connect
@@ -439,7 +440,7 @@ def test_the_hub_approves_a_draft_like_the_plan_page(hub, settings):     # noqa:
     sent = phone.plan_fingerprint(farm, plan_id)
     assert phone.approve_plan(farm, plan_id, sent) is None
     wait_until(plan_done(folder, plan_id))
-    assert phone.approve_plan(farm, plan_id, sent) == main.PLAN_CHANGED     # it ran: no longer that draft
+    assert phone.approve_plan(farm, plan_id, sent) == planning_routes.PLAN_CHANGED     # it ran: no longer that draft
 
 
 class FailsOnce(FakeTool):
@@ -478,7 +479,7 @@ def test_the_hub_skips_a_failed_step(hub, monkeypatch, settings):     # noqa: F8
     assert phone.plan_step(farm, plan_id, 1, "skip", sent) is None
     wait_until(plan_done(folder, plan_id))
     assert [s["status"] for s in plans.read_plan(folder, plan_id)["steps"]] == ["skipped", "done", "done", "done"]
-    assert phone.plan_step(farm, plan_id, 99, "retry", sent) in (main.PLAN_CHANGED, "that plan or step is gone.")
+    assert phone.plan_step(farm, plan_id, 99, "retry", sent) in (planning_routes.PLAN_CHANGED, "that plan or step is gone.")
 
 
 def test_an_edit_before_approve_changes_nothing(hub, settings):     # noqa: F811
@@ -489,7 +490,7 @@ def test_an_edit_before_approve_changes_nothing(hub, settings):     # noqa: F811
     sent = phone.plan_fingerprint(farm, plan_id)
     edited = plans.read_plan(folder, plan_id) | {"description": "Edited on the web"}
     plans.write_plan(folder, plan_id, edited)
-    assert phone.approve_plan(farm, plan_id, sent) == main.PLAN_CHANGED
+    assert phone.approve_plan(farm, plan_id, sent) == planning_routes.PLAN_CHANGED
     assert plans.read_plan(folder, plan_id) == edited
 
 
@@ -508,7 +509,7 @@ def test_an_edit_during_approve_is_caught_under_the_lock(hub, settings, monkeypa
         real_recheck(*args)
         plans.write_plan(folder, plan_id, edited)
     monkeypatch.setattr(main.plans, "recheck", recheck_then_web_edit)
-    assert phone.approve_plan(farm, plan_id, sent) == main.PLAN_CHANGED
+    assert phone.approve_plan(farm, plan_id, sent) == planning_routes.PLAN_CHANGED
     assert plans.read_plan(folder, plan_id) == edited and not plans.is_active(1)
 
 

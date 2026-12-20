@@ -6,6 +6,7 @@ import pytest
 from test_hub_project import hub_client, hub_repo  # noqa: F401 (fixtures)
 
 from app import hub_report, main
+from app.routes import planning as planning_routes
 from app import engine
 from app.db import connect, save_texts
 from app.projects import create_project, load_types
@@ -105,7 +106,7 @@ def test_a_hub_traceback_is_never_fixed_by_the_projects_agent(hub_client, settin
     run_id, _ = failed_run(settings, exit_code=1, stderr=HUB_TRACEBACK)
     monkeypatch.setattr(engine, "_is_tool", lambda run: True)
     monkeypatch.setattr(engine, "_saved_params", lambda run: "")
-    monkeypatch.setattr(main.fixretry, "load_config", lambda: main.fixretry.Config(auto=True, max_attempts=2))
+    monkeypatch.setattr(planning_routes.fixretry, "load_config", lambda: planning_routes.fixretry.Config(auto=True, max_attempts=2))
     monkeypatch.setattr(engine, "fix_run", lambda *a: pytest.fail("sent to the project's agent"))
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
@@ -243,8 +244,8 @@ def test_a_hub_side_plan_step_is_never_fixed_by_the_projects_agent(hub_client, s
     run_id, _ = failed_run(settings, exit_code=1, stderr=HUB_TRACEBACK)
     monkeypatch.setattr(engine, "_is_tool", lambda run: True)
     monkeypatch.setattr(engine, "_saved_params", lambda run: "")
-    monkeypatch.setattr(main.fixretry, "load_config", lambda: main.fixretry.Config(auto=True, max_attempts=2))
+    monkeypatch.setattr(planning_routes.fixretry, "load_config", lambda: planning_routes.fixretry.Config(auto=True, max_attempts=2))
     monkeypatch.setattr(engine, "_start_task", lambda *a, **k: pytest.fail("sent to the project's agent"))
     with closing(connect(settings.db_path)) as conn:
         project = conn.execute("SELECT * FROM projects WHERE name = 'Tool'").fetchone()
-    assert main._fix_plan_step(project, run_id, lambda: True, False) == (None, [])
+    assert planning_routes._fix_plan_step(project, run_id, lambda: True, False) == (None, [])

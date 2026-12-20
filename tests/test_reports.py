@@ -8,6 +8,7 @@ import pytest
 from conftest import FakeAgent, link, uid
 
 from app import crumbs, main, planner, plans, reports
+from app.routes import planning as planning_routes
 from app import engine
 from app import core
 from app.adapters.base import RunResult
@@ -394,7 +395,7 @@ def test_an_answer_sent_again_while_it_runs_goes_to_it(asking_hub, config, setti
 def test_an_answer_whose_run_never_started_doesn_t_count(asking_hub, config, monkeypatch):
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
-    monkeypatch.setattr(engine, "_schedule", lambda background, run_id, *args: main.fail_run(
+    monkeypatch.setattr(engine, "_schedule", lambda background, run_id, *args: planning_routes.fail_run(
         connect(core.settings.db_path), run_id, "no thread") or "The run could not be started (no thread)")
     assert "could not be started" in asking_hub.post(
         "/runs/1/answer", data={"project": uid(1), "answers": "1. x"}).text
@@ -609,8 +610,8 @@ def test_a_summary_that_fails_after_its_run_began_leaves_nothing_busy(plan_hub, 
 
     def broken(*args, **kwargs):
         raise RuntimeError("the run broke")
-    real = main.execute_run
-    monkeypatch.setattr(main, "execute_run", lambda db, run_id, adapter, brief, *a, **k: (
+    real = planning_routes.execute_run
+    monkeypatch.setattr(planning_routes, "execute_run", lambda db, run_id, adapter, brief, *a, **k: (
         broken() if brief.startswith("# Sum up") else real(db, run_id, adapter, brief, *a, **k)))
     plan_id, plan = run_plan(plan_hub, settings)
     assert plan["status"] == "done" and "summary_run" not in plan and "summarizing" not in plan
@@ -618,7 +619,7 @@ def test_a_summary_that_fails_after_its_run_began_leaves_nothing_busy(plan_hub, 
         summary = conn.execute("SELECT runs.* FROM runs JOIN tasks ON tasks.id = runs.task_id "
                                "WHERE tasks.title = ?", (f"Plan {plan_id}: summary",)).fetchone()
         assert summary["finished_at"] is not None and summary["exit_code"] == 125
-        assert not main.project_is_busy(conn, 1)
+        assert not planning_routes.project_is_busy(conn, 1)
 
 
 def test_running_a_plan_again_drops_its_old_summary(plan_hub, config, settings, monkeypatch):
@@ -628,7 +629,7 @@ def test_running_a_plan_again_drops_its_old_summary(plan_hub, config, settings, 
     plan["status"] = plans.ATTENTION
     plan["steps"][0]["status"] = plans.FAILED
     plans.write_plan(folder, plan_id, plan)
-    monkeypatch.setattr(main, "_summarize_plan", lambda *args: None)     # the new summary fails
+    monkeypatch.setattr(planning_routes, "_summarize_plan", lambda *args: None)     # the new summary fails
     plan_hub.post(f"/projects/1/plans/{plan_id}/steps/1/retry")
     again = plans.read_plan(folder, plan_id, 1)
     assert again["status"] == "done" and "summary_run" not in again

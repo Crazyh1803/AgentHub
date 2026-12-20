@@ -8,6 +8,7 @@ from conftest import FakeAgent, FakeTool, uid
 from test_main import fake_tool  # noqa: F401
 
 from app import fixretry, main
+from app.routes import planning as planning_routes
 from app import engine
 from app import core
 from app.adapters.base import RunResult
@@ -358,7 +359,7 @@ def test_a_fix_that_cannot_start_says_why_on_the_failed_run(automatic, monkeypat
 
 def test_a_retry_replays_the_failed_runs_parameters_exactly(broken, monkeypatch):
     # e.g. quality.yaml edited, or another position, since the run
-    monkeypatch.setattr(main.quality.QualityConfig, "tool_params", lambda self, tool, text, position: text + "\nkind=aab")
+    monkeypatch.setattr(planning_routes.quality.QualityConfig, "tool_params", lambda self, tool, text, position: text + "\nkind=aab")
     monkeypatch.setattr(core, "adapters", {"claude_code": FixingAgent()})
     fix(broken, 1)
     assert row(3)["title"] == "Retry: Render"

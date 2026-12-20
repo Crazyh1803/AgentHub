@@ -13,6 +13,7 @@ import yaml
 from conftest import FakeAgent, FakeTool, link
 
 from app import events, limits, main, outputs, planner, plans
+from app.routes import planning as planning_routes
 from app.routes import hub_settings as hub_settings_routes
 from app import engine
 from app import core
@@ -495,7 +496,7 @@ def test_stopping_a_step_pauses_the_plan_until_dan_goes_on(hub, monkeypatch, set
     monkeypatch.setattr(core, "REPORTS_FILE", tmp_path / "reports.yaml")
     reports.save("style", style, tmp_path / "reports.yaml")
     summaries = []
-    monkeypatch.setattr(main, "_summarize_plan", lambda *args: summaries.append(args))
+    monkeypatch.setattr(planning_routes, "_summarize_plan", lambda *args: summaries.append(args))
     monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(auto=True))
     monkeypatch.setattr(core, "tools", {"faketool": StoppedTool()})
     plan_id = make_plan(hub)
@@ -758,9 +759,9 @@ def test_a_single_video_has_nothing_to_pick(hub, plan_waiting_for_video_check):
 ])
 def test_step_pictures_never_passes_a_video_as_a_picture(monkeypatch, picked, made, problem):
     plan = {"steps": [{"number": 2, "status": "done", "run_id": 17, "picked": picked}]}
-    monkeypatch.setattr(main, "check_choices", lambda project, run_id: [outputs.Output(p, "video") for p in made])
+    monkeypatch.setattr(planning_routes, "check_choices", lambda project, run_id: [outputs.Output(p, "video") for p in made])
     with pytest.raises(plans.StepError, match=problem):
-        main.step_pictures({}, "image=step:2", plan)
+        planning_routes.step_pictures({}, "image=step:2", plan)
 
 
 def test_new_picture_try_drops_the_pick_and_refuses_a_stale_choose(hub, plan_waiting_for_picture_check):
@@ -847,13 +848,13 @@ def test_picks_for_includes_only_direct_and_indirect_dependencies():
         {"number": 5, "title": "Inventory", "after": [3, 4]},
     ]}
 
-    brief = main.picks_for(plan["steps"][4], plan)
+    brief = planning_routes.picks_for(plan["steps"][4], plan)
 
     assert [line for line in brief.splitlines() if line.startswith("- step ")] == [
         "- step 1 (Concept): out/concept.png",
         "- step 3 (Sprite): out/turnip.png",
     ]
-    assert main.picks_for(plan["steps"][0], plan) == ""
+    assert planning_routes.picks_for(plan["steps"][0], plan) == ""
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
@@ -862,13 +863,13 @@ def test_step_pictures_uses_the_pick_and_preserves_surrounding_lines(newline):
     text = newline.join(["prompt=Draw image=step:2", "", "image=step:2", "", "strength=0.5", ""])
     expected = newline.join(["prompt=Draw image=step:2", "", "image=out/turnip.png", "", "strength=0.5", ""])
 
-    assert main.step_pictures({}, text, plan) == expected
+    assert planning_routes.step_pictures({}, text, plan) == expected
 
 
 def test_step_pictures_leaves_other_image_values_alone():
     text = "prompt=Draw a turnip\nimage=references/turnip.png\nstrength=0.5\n"
 
-    assert main.step_pictures({}, text, {"steps": []}) == text
+    assert planning_routes.step_pictures({}, text, {"steps": []}) == text
 
 
 def test_step_pictures_uses_the_only_image_from_the_source_run(monkeypatch):
@@ -883,9 +884,9 @@ def test_step_pictures_uses_the_only_image_from_the_source_run(monkeypatch):
         assert run_id == 17
         return [outputs.Output("out/turnip.png", "image"), outputs.Output("out/model.glb", "model")]
 
-    monkeypatch.setattr(main, "check_choices", choices)
+    monkeypatch.setattr(planning_routes, "check_choices", choices)
 
-    assert main.step_pictures(project, "image=step:2", plan) == "image=out/turnip.png"
+    assert planning_routes.step_pictures(project, "image=step:2", plan) == "image=out/turnip.png"
 
 
 @pytest.mark.parametrize("status, pictures, problem", [
@@ -895,12 +896,12 @@ def test_step_pictures_uses_the_only_image_from_the_source_run(monkeypatch):
 ])
 def test_step_pictures_refuses_an_unusable_source(monkeypatch, status, pictures, problem):
     plan = {"steps": [{"number": 2, "status": status, "run_id": 17}]}
-    monkeypatch.setattr(main, "check_choices", lambda project, run_id: [
+    monkeypatch.setattr(planning_routes, "check_choices", lambda project, run_id: [
         outputs.Output(path, "image") for path in pictures
     ])
 
     with pytest.raises(plans.StepError, match=problem):
-        main.step_pictures({}, "image=step:2", plan)
+        planning_routes.step_pictures({}, "image=step:2", plan)
 
 
 def test_change_route_sends_qwen_the_notes_and_previous_answer(hub, plan_waiting_for_check, settings):
@@ -1237,7 +1238,7 @@ def test_with_no_agent_left_the_review_stops_and_asks_who_reviews(hub, settings,
     plan = plans.read_plan(folder, plan_id, 1)
     assert plan["status"] == "attention"
     assert [s["status"] for s in plan["steps"]] == ["done", "done", "failed"]
-    assert plan["steps"][2]["note"].startswith(main.NO_REVIEWER)
+    assert plan["steps"][2]["note"].startswith(planning_routes.NO_REVIEWER)
     page = hub.get(f"/projects/1/plans/{plan_id}").text
     assert "Review with codex" in page and "Review with claude_code" in page
     assert "not available" in hub.post(f"/projects/1/plans/{plan_id}/steps/3/reviewer", data={"agent": "gemini"}).text
@@ -2010,10 +2011,10 @@ def research_hub(installer_hub, monkeypatch, tmp_path):
 
     def researcher(adapter, model, timeout_s):
         agent = Researcher()
-        agent.model, agent.run_args = model, list(main.research.RUN_ARGS)
+        agent.model, agent.run_args = model, list(planning_routes.research.RUN_ARGS)
         Researcher.model = model
         return agent
-    monkeypatch.setattr(main.research, "adapter_for", researcher)
+    monkeypatch.setattr(planning_routes.research, "adapter_for", researcher)
     return installer_hub
 
 
@@ -2096,7 +2097,7 @@ def test_a_failed_research_run_writes_no_notes(research_hub, monkeypatch, settin
             result = super().run(brief, workdir)
             result.exit_code = 1
             return result
-    monkeypatch.setattr(main.research, "adapter_for", lambda adapter, model, timeout_s: Failing())
+    monkeypatch.setattr(planning_routes.research, "adapter_for", lambda adapter, model, timeout_s: Failing())
     plan_id, _ = _needs_plan(research_hub)
     research_hub.post(f"/projects/1/plans/{plan_id}/research/1", headers=HX)
     assert not (next(settings.projects_root.glob("*")) / "notes" / "tool-proposals.md").exists()
@@ -2372,7 +2373,7 @@ def test_a_failed_tool_step_is_fixed_and_run_again_before_attention(hub, monkeyp
     assert fix["title"].startswith("Fix: Plan") and fix["agent"] == "codex"
     assert first["fixed_by"] == ["codex"]
     with closing(connect(settings.db_path)) as conn:
-        assert main._plan_agents(conn, {"steps": [{"fixed_by": ["codex"]}]}) == {"codex": 1}
+        assert planning_routes._plan_agents(conn, {"steps": [{"fixed_by": ["codex"]}]}) == {"codex": 1}
 
 
 def test_stopping_a_plan_during_a_fix_starts_no_retry(hub, monkeypatch, settings):

@@ -8,6 +8,7 @@ import pytest
 from conftest import FakeAgent, FakeTool, link, uid
 
 from app import main
+from app.routes import planning as planning_routes
 from app.routes import hub_settings as hub_settings_routes
 from app.routes import make as make_routes
 from app import engine
@@ -90,6 +91,7 @@ def test_settings_show_adapter_health_and_the_header_counts_agents_down(client):
 
 def test_recheck_runs_the_checks_again(client, monkeypatch):
     from app import main
+    from app.routes import planning as planning_routes
     from app.routes import hub_settings as hub_settings_routes
     from app.routes import make as make_routes
     from app import engine
@@ -961,10 +963,10 @@ def test_a_plan_step_whose_tool_is_gone_fails_instead_of_going_to_an_agent(clien
     from app import plans
     step = {"worker": "gone_recipe", "input": "", "title": "Make it"}
     with pytest.raises(plans.StepError, match="not a hub tool any more"):
-        main._prepare_step(_project(1), step, {"quality": None, "steps": [step]})
+        planning_routes._prepare_step(_project(1), step, {"quality": None, "steps": [step]})
     step["worker"] = "writer"                      # exists, but the type doesn't list it
     with pytest.raises(plans.StepError):
-        main._prepare_step(_project(1), step, {"quality": None, "steps": [step]})
+        planning_routes._prepare_step(_project(1), step, {"quality": None, "steps": [step]})
 
 
 def _project(project_id: int):

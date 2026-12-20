@@ -8,6 +8,7 @@ from contextlib import closing
 import pytest
 
 from app import autoclose, instance, main
+from app.routes import planning as planning_routes
 from app import core
 from app.db import connect
 
@@ -145,7 +146,7 @@ def test_the_quit_rechecks_after_the_posts_in_flight(client, monkeypatch, delaye
 def test_a_plan_does_not_start_once_a_quit_is_accepted(client, delayed):
     client.post(QUIT, headers=MINE)
     project = {"id": 1, "path": "."}
-    assert main._start_plan(None, project, 1, {"steps": []}) == "Agent Hub is stopping."
+    assert planning_routes._start_plan(None, project, 1, {"steps": []}) == "Agent Hub is stopping."
 
 
 def test_a_failed_stop_lets_runs_start_again(client, monkeypatch, delayed):
