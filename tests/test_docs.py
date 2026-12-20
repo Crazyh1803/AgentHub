@@ -26,8 +26,10 @@ def test_the_layout_names_every_file():
 
 
 def test_the_layout_names_no_python_file_that_is_gone():
-    there = {path.name for path in folder in ("app", "tests") for path in (ROOT / folder).rglob("*.py")}
-    assert sorted(set(re.findall(r"^ +(\w+\.py)\b", layout(), re.M)) - there) == []
+    there = {path.name for folder in ("app", "tests") for path in (ROOT / folder).rglob("*.py")}
+    entries = [line.split("#")[0] for line in layout().splitlines()]        # without the descriptions
+    named = {name for entry in entries for name in re.findall(r"\w+\.py\b", entry)}
+    assert len(named) > 80 and sorted(named - there) == []
 
 
 def test_claude_md_points_at_files_that_exist():
