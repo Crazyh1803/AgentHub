@@ -77,7 +77,7 @@
   {% if not board_count %}
   <p class="muted">No content yet. A piece of content is a folder <code>posts/&lt;date&gt;-&lt;slug&gt;/</code> with a <code>content.yaml</code>; the weekly script run will make them.</p>
   {% else %}
-  <div class="board">
+  <div class="content-board">
     {% for stage in stages %}
     <div class="board-column">
       <h3>{{ labels[stage] }} <span class="muted">{{ board[stage]|length }}</span></h3>

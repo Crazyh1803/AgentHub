@@ -1,3 +1,4 @@
+import re
 from contextlib import closing
 
 import pytest
@@ -377,3 +378,15 @@ def test_board_writes_given_a_uid_skip_a_row_that_no_longer_has_it(conn):
     assert (status(conn, a), status(conn, b)) == ("workbench", "parked")
     real = conn.execute("SELECT uid FROM projects WHERE id = ?", (a,)).fetchone()["uid"]
     assert workbench.save_note(conn, a, "next_action", "glue", uid=real) == "glue"
+
+
+def test_home_board_and_content_board_do_not_share_a_class():
+    # Both once used .board, so the Content board's six columns squeezed the home page.
+    web = main.ROOT / "web"
+    css = (web / "base.css").read_text(encoding="utf-8")
+    assert re.findall(r"^\.board \{", css, re.M) == [".board {"]
+    assert len(re.findall(r"^\.content-board \{", css, re.M)) == 1
+    home = (web / "templates" / "_workbench.html").read_text(encoding="utf-8")
+    content = (web / "templates" / "_board.html").read_text(encoding="utf-8")
+    assert 'class="board"' in home and 'class="content-board"' not in home
+    assert 'class="content-board"' in content and 'class="board"' not in content
