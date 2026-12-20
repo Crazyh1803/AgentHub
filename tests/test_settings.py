@@ -1,4 +1,5 @@
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -102,6 +103,36 @@ def test_save_local_keeps_other_lines_and_takes_any_value(pair):
     assert text.startswith("# mine\n") and "b: 3   # keep\n" in text
     assert yaml.safe_load(text) == {"a": "off", "list": ["C:\\C# work", "~/é 'x'"], "b": 3, "new": True}
     assert [p.name for p in local.parent.glob("*.tmp")] == []
+
+
+def test_save_local_keeps_comments_around_the_changed_entry(pair):
+    path, local = pair
+    local.write_text("list:\n  # inside\n  - 1\n  # about a\n# also a\na: 1\n  # end\n", encoding="utf-8")
+    save_local(path, "list", [2])
+    save_local(path, "a", 3)
+    assert local.read_text(encoding="utf-8") == "list: [2]\n  # about a\n# also a\na: 3\n  # end\n"
+
+
+def test_two_saves_at_once_leave_the_running_hub_and_the_file_agreeing(client, monkeypatch):
+    from app import main
+    real, first_in, go = main.save_theme, threading.Event(), threading.Event()
+
+    def slow(theme, path):
+        real(theme, path)
+        if theme == "hackers":
+            first_in.set()
+            go.wait(10)
+    monkeypatch.setattr(main, "save_theme", slow)
+    one = threading.Thread(target=main.set_theme, args=("hackers",))
+    two = threading.Thread(target=main.set_theme, args=("comfy",))
+    one.start()
+    assert first_in.wait(10)
+    two.start()
+    two.join(0.3)           # time to overtake, if nothing held it back
+    go.set()
+    one.join(10)
+    two.join(10)
+    assert main.settings.default_theme == read_config(main.SETTINGS_FILE)["default_theme"] == "comfy"
 
 
 def test_git_ignores_every_local_file():

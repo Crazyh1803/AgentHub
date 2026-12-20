@@ -3764,6 +3764,9 @@ def _gdrive_back(message: str) -> Response:
     return Response(status_code=303, headers={"Location": f"/settings?{query}#gdrive"})
 
 
+_settings_lock = threading.Lock()     # a save and the running hub's copy change together
+
+
 def _not_saved(exc: ValueError | OSError) -> HTMLResponse:
     why = getattr(exc, "strerror", None) or str(exc)
     return HTMLResponse(f'<span class="error" role="alert">Not saved: {escape(why)}</span>')
@@ -3787,10 +3790,11 @@ def set_hub_url(url: str = Form("")) -> HTMLResponse:
     if error:
         return HTMLResponse(f'<span class="error">{escape(error)}</span>')
     try:
-        save_hub_url(url, SETTINGS_FILE)
+        with _settings_lock:
+            save_hub_url(url, SETTINGS_FILE)
+            settings = dataclasses.replace(settings, hub_url=url)
     except (ValueError, OSError) as exc:
         return _not_saved(exc)
-    settings = dataclasses.replace(settings, hub_url=url)
     return HTMLResponse('<span class="muted">Saved.</span>' if url
                         else '<span class="muted">Cleared: phone messages get no links, and the phone can no longer open the hub.</span>')
 
@@ -3815,10 +3819,11 @@ def set_theme(theme: str = Form("")) -> Response:
     if theme not in _themes():
         raise HTTPException(status_code=400, detail="Unknown theme")
     try:
-        save_theme(theme, SETTINGS_FILE)
+        with _settings_lock:
+            save_theme(theme, SETTINGS_FILE)
+            settings = dataclasses.replace(settings, default_theme=theme)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    settings = dataclasses.replace(settings, default_theme=theme)
     return Response(status_code=204)
 
 

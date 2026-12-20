@@ -14,13 +14,15 @@
     var list = event.target;
     if (!list.matches || !list.matches("select.theme-picker")) return;
     var status = document.getElementById(list.dataset.status);
+    var sent = event.detail.requestConfig.parameters[list.name];
     if (!event.detail.successful) {
-      list.value = list.dataset.saved;
+      // A newer pick waits its turn (hx-sync): htmx reads it from the list next.
+      if (list.value === sent) list.value = list.dataset.saved;
       status.textContent = "Not saved: " + why(event.detail.xhr);
       return;
     }
     status.textContent = "";
-    list.dataset.saved = event.detail.requestConfig.parameters[list.name];
+    list.dataset.saved = sent;
     if (list.dataset.themeHref) {
       document.getElementById("theme").href = list.dataset.themeHref.replace("THEME", list.dataset.saved);
     }

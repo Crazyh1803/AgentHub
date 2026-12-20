@@ -126,7 +126,8 @@ def save_local(path: Path, key: str, value) -> None:
     beside it, then swapped in)."""
     target = local_file(path)
     entry = f"{key}: {json.dumps(value, ensure_ascii=False)}"       # JSON is valid YAML
-    # The key's line, and a block's indented or "- ..." lines under it.
+    # The key's line, and a block's indented or "- ..." lines under it;
+    # comments at the end of those belong to what follows and stay.
     old_entry = re.compile(rf"^{re.escape(key)}[ \t]*:.*(?:\n(?:[ \t]+\S.*|-.*))*", re.MULTILINE)
     with _save_lock:
         try:
@@ -134,7 +135,7 @@ def save_local(path: Path, key: str, value) -> None:
                 _mapping(path.read_bytes(), path.name)
             before = _mapping(target.read_bytes(), target.name) if target.is_file() else {}
             text = target.read_text(encoding="utf-8") if target.is_file() else LOCAL_HEADER
-            text, count = old_entry.subn(lambda _: entry, text, count=1)
+            text, count = old_entry.subn(lambda m: entry + _last_comments(m.group()), text, count=1)
             if count == 0:
                 text = text.rstrip("\n") + f"\n{entry}\n"
             if _mapping(text.encode("utf-8"), target.name) != {**before, key: value}:
@@ -145,6 +146,15 @@ def save_local(path: Path, key: str, value) -> None:
         temporary = target.with_name(target.name + ".tmp")
         temporary.write_text(text, encoding="utf-8", newline="\n")
         os.replace(temporary, target)
+
+
+def _last_comments(block: str) -> str:
+    """The comment lines a block ends with, each after its newline."""
+    lines = block.split("\n")
+    end = len(lines)
+    while end > 1 and lines[end - 1].lstrip().startswith("#"):
+        end -= 1
+    return "".join(f"\n{line}" for line in lines[end:])
 
 
 def _mapping(data: bytes, name: str) -> dict:

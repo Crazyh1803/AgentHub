@@ -385,9 +385,10 @@ there too. The other files have no local version.
 
 Updating from a hub older than 2026-12-20, which saved your choices in the
 files in git? Before you update, see them with
-`git diff config/settings.yaml config/reports.yaml config/quality.yaml config/workbench.yaml`
+`git diff HEAD -- config/settings.yaml config/reports.yaml config/quality.yaml config/workbench.yaml`
 and copy each changed line into the matching `.local.yaml` file. Then put the
-defaults back with `git restore` and the same four files. Don't commit them:
+defaults back, staged or not, with
+`git restore --source=HEAD --staged --worktree` and the same four files. Don't commit them:
 `hub_url` is your own address.
 
 A new theme is one CSS file in `themes/` that sets the variables listed in
