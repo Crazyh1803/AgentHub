@@ -8,7 +8,7 @@ import pytest
 
 from app import db, main, value
 
-AGENTS = {"codex", "claude_code", "gemini", "ollama"}
+AGENTS = {"codex", "claude_code", "gemini", "ollama", "opencode"}
 NOW = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
 
 
@@ -82,11 +82,18 @@ def test_redone_is_the_same_work_run_again(conn):
     assert {row.name: row.redone for row in result.agents} == {"codex": 2, "claude_code": 0}
 
 
-def test_a_redone_plan_step_is_known_by_its_last_try_after_renumbering(conn):
-    add(conn, title="Plan 5, step 2: Icons")
-    add(conn, title="Plan 5, step 1: Icons", follows=1)
-    add(conn, title="Plan 5, step 2: Colours", follows=2)       # the next step, not a redo
-    assert report(conn).total.redone == 1
+def test_the_next_plan_step_with_the_same_title_is_no_redo(conn):
+    add(conn, title="Plan 5, step 1: Icons", text="red")
+    add(conn, title="Plan 5, step 2: Icons", text="blue", follows=1)
+    assert report(conn).total.redone == 0
+
+
+def test_opencode_on_this_pcs_model_spends_nothing_paid(conn):
+    for model, tokens in (("ollama/qwen", 500), ("ollama/qwen", None), ("other/model", 70)):
+        add(conn, agent="opencode", tokens=tokens)
+        conn.execute("UPDATE runs SET model = ? WHERE id = (SELECT max(id) FROM runs)", (model,))
+    total = report(conn).total
+    assert (total.tokens, total.local, total.unknown) == (70, 2, 0)
 
 
 def test_the_same_reply_twice_is_no_redo(conn):

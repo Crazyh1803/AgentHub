@@ -20,13 +20,12 @@ PERIODS = {7: "7 days", 30: "30 days", 90: "90 days", 0: "All time"}
 DEFAULT_DAYS = 30
 
 # A plan's step keeps its title when it runs again, with new notes or input.
-_PLAN_STEP = re.compile(r"(Plan \d+), step \d+: (.*)", re.DOTALL)
+_PLAN_STEP = re.compile(r"Plan \d+, step \d+: ")
 _REPLY = "Follow-up: "
 
 _QUERY = """
-SELECT runs.id, runs.agent, runs.started_at, runs.exit_code, runs.command, runs.tokens_in, runs.tokens_out,
+SELECT runs.id, runs.agent, runs.model, runs.started_at, runs.exit_code, runs.command, runs.tokens_in, runs.tokens_out,
        runs.accepted, tasks.title, tasks.description, tasks.status, tasks.project_id,
-       tasks.follows_run_id,
        projects.name AS project_name, projects.uid AS project_uid
 FROM runs JOIN tasks ON tasks.id = runs.task_id JOIN projects ON projects.id = tasks.project_id
 WHERE runs.finished_at IS NOT NULL ORDER BY runs.id DESC
@@ -88,7 +87,7 @@ class Row:
             self.redone += redone
         self.accepted += run["accepted"] == 1
         self.rejected += run["accepted"] == 0
-        if run["agent"] in LOCAL_AGENTS:
+        if _is_local(run):
             self.local += 1
         elif run["tokens_in"] is None or run["tokens_out"] is None:
             self.unknown += 1
@@ -117,18 +116,14 @@ def _work(run: sqlite3.Row) -> tuple:
     return run["project_id"], run["title"], same_text
 
 
-def _redo_of(run: sqlite3.Row) -> tuple | None:
-    """What a plan's step says it redoes if it follows its own last try,
-    whose number a draft's edit may have changed since."""
-    step = _PLAN_STEP.match(run["title"])
-    return (run["follows_run_id"], *step.groups()) if step and run["follows_run_id"] else None
-
-
 def _is_redone(run: sqlite3.Row, run_later: set[tuple]) -> bool:
-    if run["title"].startswith(_REPLY):     # the same words again ("go on") are new work
-        return False
-    step = _PLAN_STEP.match(run["title"])
-    return _work(run) in run_later or bool(step and (run["id"], *step.groups()) in run_later)
+    """Not a reply: the same words again ("go on") are new work."""
+    return _work(run) in run_later and not run["title"].startswith(_REPLY)
+
+
+def _is_local(run: sqlite3.Row) -> bool:
+    """It ran on this PC's own model, OpenCode's `ollama/...` ones too."""
+    return run["agent"] in LOCAL_AGENTS or (run["model"] or "").startswith("ollama/")
 
 
 def report(conn: sqlite3.Connection, agent_names: Collection[str], days: int = DEFAULT_DAYS,
@@ -145,7 +140,7 @@ def report(conn: sqlite3.Connection, agent_names: Collection[str], days: int = D
                         projects.setdefault(run["project_id"], Row(run["project_name"], run["project_uid"])),
                         agents.setdefault(run["agent"], Row(run["agent"]))):
                 row.add(run, _is_redone(run, run_later))
-        run_later |= {_work(run), _redo_of(run)}
+        run_later.add(_work(run))
 
     def order(rows: dict) -> list[Row]:
         return sorted(rows.values(), key=lambda row: (-row.tokens, -row.runs, row.name.lower()))
