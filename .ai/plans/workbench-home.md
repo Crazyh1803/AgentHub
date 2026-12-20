@@ -1,7 +1,7 @@
-# Workbench home page (draft, 2026-12-08)
+# Workbench home page (2026-12-08; built, steps W1-W5)
 
 Source: Dan's "Workbench OS" design doc (2026-12-08). Rather than build a separate
-app, the hub's home page turns into the workbench board. Nothing built yet.
+app, the hub's home page turns into the workbench board.
 
 ## What maps onto what the hub already has
 

@@ -1,6 +1,7 @@
 # Hub revamp: from a pile of good features to one solid application
 
-Asked by Dan 2026-12-19. Draft by Claude Code for Dan's review. Nothing built.
+Asked by Dan 2026-12-19. Written by Claude Code. Built one step at
+a time; the ticks below show how far.
 
 ## The short version
 
@@ -88,7 +89,7 @@ Goal: nothing can be lost, and there is a known good version to return to.
 - [x] RV2 (S). Backup of `hub.db` and local config, daily and before each upgrade, using SQLite's own backup call. Keep 14. Add Restore, and test it.
 - [x] RV3 (M). Land `feat/social-pipeline` on `main`, tag the version, run your daily hub from that tag. List merged branches for your OK before deleting any.
 - [x] RV4 (M). CI on Windows for every pull request. Split tests into fast (every change) and full (before merge).
-- [ ] RV5 (S). Fix the documents: `SPEC.md` link, README version, stale checkboxes such as GH1 and GH2.
+- [x] RV5 (S). Fix the documents: `SPEC.md` link, README version, stale checkboxes such as GH1 and GH2.
 
 **Done when:** a restore from backup works on a throwaway hub, CI blocks a broken
 pull request, and `main` is what you run.

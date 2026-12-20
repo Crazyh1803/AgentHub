@@ -1,4 +1,4 @@
-# Conversational reports and questions first (draft, Dan 2026-12-09)
+# Conversational reports and questions first (Dan 2026-12-09; built, steps R1-R6)
 
 ## What Dan asked for
 1. A setting to choose how a finished task or plan reports back:
