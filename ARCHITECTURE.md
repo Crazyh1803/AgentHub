@@ -223,6 +223,10 @@ agent-hub/
       _outputs.html  # (added, v0.4 L6) what a run made, loaded under a plan step
       plan.html      # (added, v0.4) one plan; _plan.html is its section (edit, approve, follow)
       _runs.html     # run log table on the project page
+      _run_rows.html  # one page of it (RV12); _plan_rows.html: the same for the plans
+      _asset_folder.html # one folder of the Assets tab, read when it is opened (RV12)
+      _run_record.html # a run's output, diff, log and brief, read when Details is opened (RV12)
+      _long_text.html # one long text, cut, with a link to all of it (RV12)
       run.html       # one run
       _run.html      # the run's details; reloads itself every 2 s while running
       _run_status.html # running / done / failed text
@@ -330,7 +334,12 @@ links (`?tab=general|agents|project`, no script):
 small type), then **What next?**: two tabs, Make a plan (the default) and
 One task (the default when following up a run, `?follow=`). Then the 3D
 print pipeline and printer, when the type has them, and three tabs:
-Plans, Run log and Assets, each with its count. Tabs are `[data-tabs]`
+Plans, Run log and Assets, each with its count. *(RV12, 2026-12-20)* Only
+the Plans come with the page; the other tabs, each asset folder and a run's
+Details are read when first shown (`hx-trigger="intersect once"`: a hidden
+part never intersects). Run log and plans show 50 rows and a folder 200
+files, with a button for more; a long text shows its first 100,000
+characters and links to `/runs/<id>/text/<part>` for all of it. Tabs are `[data-tabs]`
 groups with `[data-tab]` buttons and `[data-panel]` sections; the server
 renders the default with `hidden`, and `web/tabs.js` switches them and,
 with `data-remember`, keeps the last one picked in `localStorage`

@@ -56,7 +56,7 @@ def test_accept_reject_and_change(hub):
 def test_the_run_lists_say_it(hub):
     assert "· accepted" not in hub.client.get("/runs/recent").text
     hub.press("accept", "just right")
-    for page in ("/runs/recent", f"/projects/{hub.uid}"):
+    for page in ("/runs/recent", f"/projects/{hub.uid}/runs"):
         html = hub.client.get(page).text
         assert "· accepted" in html and 'title="just right"' in html
 

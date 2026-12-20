@@ -1,0 +1,33 @@
+{# One folder's contents: its sub-folders, each read when opened (RV12), then
+   its files, FILES_PAGE at a time. A "Show more files" puts the next ones in its own place. #}
+{% if not skip %}
+{% for sub in folder.folders %}
+<details class="folder">
+  <summary>
+    <span class="folder-name">{{ sub.name }}/</span>
+    <span class="muted">{{ sub.count }} file{{ "" if sub.count == 1 else "s" }}, {{ sub.size|filesizeformat }}</span>
+  </summary>
+  <div class="folder-body" hx-get="/projects/{{ project.uid }}/assets/folder?path={{ sub.path|urlencode }}"
+       hx-trigger="intersect once" hx-swap="innerHTML"><p class="muted">Reading the folder...</p></div>
+</details>
+{% endfor %}
+{% endif %}
+{% set shown = folder.files[skip:skip + files_page()] %}
+{% if shown %}
+<table class="files">
+  <tbody>
+    {% for asset in shown %}
+    <tr>
+      <td><code title="{{ asset.path }}">{{ asset.path.rsplit("/", 1)[-1] }}</code></td>
+      <td class="muted">{{ asset.type }}</td>
+      <td class="muted">{{ asset.size|filesizeformat }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% set left = folder.files|length - skip - files_page() %}
+{% if left > 0 %}
+<p><button type="button" class="quiet" hx-get="/projects/{{ project.uid }}/assets/folder?path={{ folder.path|urlencode }}&amp;skip={{ skip + files_page() }}"
+  hx-target="closest p" hx-swap="outerHTML" hx-disabled-elt="this">Show more files ({{ left }} left)</button></p>
+{% endif %}

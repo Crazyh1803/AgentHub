@@ -90,6 +90,16 @@ def asset_tree(assets: Sequence[Mapping]) -> Folder:
     return root
 
 
+def asset_folder(root: Folder, path: str) -> Folder | None:
+    """The folder with this path in an asset_tree(), or None. "": the root."""
+    if root.path == path:
+        return root
+    for sub in root.folders:
+        if path == sub.path or path.startswith(f"{sub.path}/"):
+            return asset_folder(sub, path)
+    return None
+
+
 def _merge_single_chains(folder: Folder) -> None:
     """Show a run of folders that only hold one folder each as one row,
     like "main/java/com/touchline", so deep source trees stay short."""

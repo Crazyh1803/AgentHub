@@ -91,11 +91,19 @@ def recent_runs(conn: sqlite3.Connection, limit: int = 10) -> list[sqlite3.Row]:
     return conn.execute(LIST_QUERY + "ORDER BY runs.id DESC LIMIT ?", (limit,)).fetchall()
 
 
-def list_runs(conn: sqlite3.Connection, project_id: int, limit: int = -1) -> list[sqlite3.Row]:
-    """The project's runs, newest first, as LIST_QUERY has them."""
+def list_runs(conn: sqlite3.Connection, project_id: int, limit: int = -1,
+              before: int | None = None) -> list[sqlite3.Row]:
+    """The project's runs, newest first, as LIST_QUERY has them; `before`:
+    only those older than that run."""
     return conn.execute(
-        LIST_QUERY + "WHERE tasks.project_id = ? ORDER BY runs.id DESC LIMIT ?", (project_id, limit)
+        LIST_QUERY + "WHERE tasks.project_id = ? AND runs.id < ? ORDER BY runs.id DESC LIMIT ?",
+        (project_id, 2**63 - 1 if before is None else before, limit)
     ).fetchall()
+
+
+def count_runs(conn: sqlite3.Connection, project_id: int) -> int:
+    return conn.execute("SELECT count(*) FROM runs JOIN tasks ON tasks.id = runs.task_id "
+                        "WHERE tasks.project_id = ?", (project_id,)).fetchone()[0]
 
 
 def whole_runs(conn: sqlite3.Connection, project_id: int) -> list[sqlite3.Row]:

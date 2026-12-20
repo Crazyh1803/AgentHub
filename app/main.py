@@ -32,7 +32,7 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -48,7 +48,7 @@ except ImportError:     # pragma: no cover
     android_version = None
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
-from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
+from app.assets import UploadError, asset_folder, asset_tree, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, connect, init_db
 from app.heavy_lock import run_with_lock
 from app.packer import OUTPUT_RULES, budget_for, build_brief
@@ -75,6 +75,7 @@ from app.runs import (
     answering_run,
     any_run_in_progress,
     commit_paths,
+    count_runs,
     create_task,
     execute_run,
     fail_run,
@@ -822,8 +823,8 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
         context = {
             "project": project,
             "current_project_id": project_id,
-            "assets": list_assets(conn, project_id),
-            "runs": list_runs(conn, project_id),
+            "asset_count": len(list_assets(conn, project_id)),
+            "run_count": count_runs(conn, project_id),
             **_task_context(form, project),
             **_pipeline_context(project),
             **_plans_context(project),
@@ -3452,6 +3453,61 @@ def _can_judge(run) -> bool:
             and run["agent"] != ideas.NOTE_AGENT)
 
 
+# RV12: how much of a long list or text a page shows at first.
+ROWS_PAGE = 50
+FILES_PAGE = 200
+SHOWN_CHARS = 100_000
+# Read at each use: a template that is imported keeps the globals it first saw.
+templates.env.globals.update(files_page=lambda: FILES_PAGE, shown_chars=lambda: SHOWN_CHARS)
+
+
+@app.get("/projects/{project_id}/runs", response_class=HTMLResponse)
+def run_log(request: Request, project_id: int, before: int | None = None) -> HTMLResponse:
+    """RV12: the Run log tab, read when it is first shown; with `before`,
+    the next page of it, as table rows."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        found = list_runs(conn, project_id, ROWS_PAGE + 1, before if before is None else max(0, min(before, 2**63 - 1)))
+    context = {"project": project, "runs": found[:ROWS_PAGE], "older": len(found) > ROWS_PAGE}
+    return templates.TemplateResponse(request, "_runs.html" if before is None else "_run_rows.html", context)
+
+
+@app.get("/projects/{project_id}/assets", response_class=HTMLResponse)
+def assets_panel(request: Request, project_id: int) -> HTMLResponse:
+    """RV12: the Assets tab, read when it is first shown."""
+    with closing(connect(settings.db_path)) as conn:
+        context = {"project": _project_or_404(conn, project_id), "assets": list_assets(conn, project_id)}
+    return templates.TemplateResponse(request, "_assets.html", context)
+
+
+@app.get("/projects/{project_id}/assets/folder", response_class=HTMLResponse)
+def assets_folder(request: Request, project_id: int, path: str = "", skip: int = 0) -> HTMLResponse:
+    """RV12: one folder of the Assets tab, read when it is opened."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        folder = asset_folder(asset_tree(list_assets(conn, project_id)), path)
+    if folder is None:
+        return HTMLResponse('<p class="muted">This folder is gone. Press Rescan.</p>')
+    context = {"project": project, "folder": folder, "skip": max(0, skip)}
+    return templates.TemplateResponse(request, "_asset_folder.html", context)
+
+
+@app.get("/runs/{run_id}/record", response_class=HTMLResponse)
+def run_record(request: Request, run_id: int) -> HTMLResponse:
+    """RV12: the long texts under a run's Details, read when they are opened."""
+    return templates.TemplateResponse(request, "_run_record.html", _run_context(run_id, with_thread=False))
+
+
+@app.get("/runs/{run_id}/text/{part}")
+def run_text(run_id: int, part: str) -> PlainTextResponse:
+    """RV12: the whole of one of a run's texts, for what a page cuts."""
+    context = _run_context(run_id, with_thread=False)
+    if part not in ("stdout", "stderr", "diff", "brief"):
+        raise HTTPException(status_code=404, detail="No such text")
+    text = context["brief"] if part == "brief" else context["run"][part]
+    return PlainTextResponse(text or "", headers={"X-Content-Type-Options": "nosniff"})
+
+
 @app.post("/projects/{project_id}/rescan", response_class=HTMLResponse)
 def rescan(request: Request, project_id: int) -> HTMLResponse:
     """Rescan the project folder, then return the assets section for htmx."""
@@ -5157,7 +5213,18 @@ def _plans_context(project) -> dict:
     """The Plans tab and the Make a plan form: the project's plans, newest first."""
     folder = Path(project["path"])
     found = plans.list_plans(folder, project["id"]) if folder.is_dir() else []
-    return {"plans": found, "plan_error": None, "plan_description": ""}
+    return {"plans": found[:ROWS_PAGE], "plan_count": len(found), "older_plans": len(found) > ROWS_PAGE,
+            "plan_error": None, "plan_description": ""}
+
+
+@app.get("/projects/{project_id}/plans", response_class=HTMLResponse)
+def older_plans(request: Request, project_id: int, before: int) -> HTMLResponse:
+    """RV12: the next page of the Plans tab, as table rows."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    older = [item for item in plans.list_plans(Path(project["path"]), project_id) if item[0] < before]
+    context = {"project": project, "plans": older[:ROWS_PAGE], "older_plans": len(older) > ROWS_PAGE}
+    return templates.TemplateResponse(request, "_plan_rows.html", context)
 
 
 def _plan_or_404(project, plan_id: int) -> dict:

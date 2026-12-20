@@ -46,17 +46,26 @@
 
 <div class="tab-group" data-tabs="project" data-remember="agenthub.projectTab">
   <nav class="tabs" role="tablist" aria-label="Project">
-    <button type="button" role="tab" data-tab="plans" aria-selected="true">Plans <span class="muted">{{ plans|length }}</span></button>
-    <button type="button" role="tab" data-tab="runs" aria-selected="false">Run log <span class="muted">{{ runs|length }}</span></button>
-    <button type="button" role="tab" data-tab="assets" aria-selected="false">Assets <span class="muted">{{ assets|length }}</span></button>
+    <button type="button" role="tab" data-tab="plans" aria-selected="true">Plans <span class="muted">{{ plan_count }}</span></button>
+    <button type="button" role="tab" data-tab="runs" aria-selected="false">Run log <span class="muted">{{ run_count }}</span></button>
+    <button type="button" role="tab" data-tab="assets" aria-selected="false">Assets <span class="muted">{{ asset_count }}</span></button>
     <button type="button" role="tab" data-tab="git" aria-selected="false"
             hx-get="/projects/{{ project.uid }}/git" hx-target="#git" hx-swap="outerHTML">Git</button>
   </nav>
   <div data-panel="plans">{% include "_plans.html" %}</div>
-  <div data-panel="runs" hidden>{% include "_runs.html" %}</div>
-  <div data-panel="assets" hidden>{% include "_assets.html" %}</div>
+  {# RV12: the other tabs read their part when first shown (a hidden one never intersects). #}
+  <div data-panel="runs" hidden>
+    <section id="runs" class="panel" hx-get="/projects/{{ project.uid }}/runs" hx-trigger="intersect once" hx-swap="outerHTML">
+      <h2>Run log</h2><p class="muted">Reading the runs...</p>
+    </section>
+  </div>
+  <div data-panel="assets" hidden>
+    <section id="assets" class="panel" hx-get="/projects/{{ project.uid }}/assets" hx-trigger="intersect once" hx-swap="outerHTML">
+      <h2>Assets</h2><p class="muted">Reading the files...</p>
+    </section>
+  </div>
   <div data-panel="git" hidden>
-    <section id="git" class="panel" hx-get="/projects/{{ project.uid }}/git" hx-trigger="load" hx-swap="outerHTML">
+    <section id="git" class="panel" hx-get="/projects/{{ project.uid }}/git" hx-trigger="intersect once" hx-swap="outerHTML">
       <h2>Git</h2><p class="muted">Reading the branches...</p>
     </section>
   </div>

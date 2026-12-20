@@ -1,0 +1,13 @@
+{# RV12: one page of the plans; "Show older plans" puts the next one in its own place. #}
+      {% for plan_id, plan in plans %}
+      <tr>
+        <td><a href="/projects/{{ project.uid }}/plans/{{ plan_id }}">#{{ plan_id }}</a></td>
+        <td>{{ plan|plan_summary }}</td>
+        <td class="muted">{{ plan.steps|rejectattr("status", "equalto", "dropped")|list|length }}</td>
+        <td>{% if plan.status == "attention" %}<span class="failed">needs attention</span>{% elif plan.status == "checking" %}<strong>waiting for your check</strong>{% else %}{{ plan.status }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+      {% if older_plans %}
+      <tr><td colspan="4"><button type="button" class="quiet" hx-get="/projects/{{ project.uid }}/plans?before={{ plans[-1][0] }}"
+        hx-target="closest tr" hx-swap="outerHTML" hx-disabled-elt="this">Show older plans</button></td></tr>
+      {% endif %}

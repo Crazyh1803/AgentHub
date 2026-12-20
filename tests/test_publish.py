@@ -141,7 +141,7 @@ def test_a_drive_failure_stops_before_metricool(client, social, fakes):
     fakes.fail = True
     run_url = _schedule(client, project_id, folder).headers["HX-Redirect"]
     assert FakeClaude.seen == []
-    assert "quota exceeded" in client.get(run_url).text
+    assert "quota exceeded" in client.get(f"{run_url}/record").text
     assert publish_record.scheduled(folder) == []
 
 

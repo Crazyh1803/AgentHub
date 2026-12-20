@@ -110,7 +110,7 @@ real run and everything it started.
 Goal: size of history no longer affects speed.
 
 - [x] RV11 (S). Run lists read only the columns they show.
-- [ ] RV12 (M). Tabs, logs, diffs and asset folders load when opened. Long lists are paged.
+- [x] RV12 (M). Tabs, logs, diffs and asset folders load when opened. Long lists are paged.
 - [ ] RV13 (M). Numbered migrations, each taking a backup first. Move output and diffs to their own table or compressed files; limit oversized diffs, with a note of what was cut.
 - [ ] RV14 (S). Real logging with run ids, rotating files, and a Diagnostics page with "Copy report".
 
