@@ -4751,7 +4751,7 @@ def _auto_fix(run_id: int) -> None:
     try:
         with closing(connect(settings.db_path)) as conn:
             run = get_run(conn, run_id)
-        if run is None or run["exit_code"] in (0, None) or not _is_tool(run):
+        if run is None or run["exit_code"] in (0, None) or not _is_tool(run) or stopping.asked(run_id):
             return
         if plans.is_active(run["project_id"]):      # a plan fixes its own steps (_fix_plan_step)
             return
@@ -5928,6 +5928,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "step_running": _step_running(plan),
         "going": going,         # RV7: the run Stop ends now: the step's, its fix's or the summary's
         "stopping": going is not None and stopping.asked(going),
+        "you_stopped": plans.was_stopped(plan),
         "carry_on": plans.can_carry_on(plan) and not plans.is_active(project["id"]),     # CK3
     }
 

@@ -491,6 +491,8 @@ def test_stopping_a_step_pauses_the_plan_until_dan_goes_on(hub, monkeypatch, set
     from app import fixretry, reports
     monkeypatch.setattr(main, "REPORTS_FILE", tmp_path / "reports.yaml")
     reports.save("style", style, tmp_path / "reports.yaml")
+    summaries = []
+    monkeypatch.setattr(main, "_summarize_plan", lambda *args: summaries.append(args))
     monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(auto=True))
     monkeypatch.setattr(main, "tools", {"faketool": StoppedTool()})
     plan_id = make_plan(hub)
@@ -506,10 +508,12 @@ def test_stopping_a_step_pauses_the_plan_until_dan_goes_on(hub, monkeypatch, set
         assert conn.execute("SELECT count(*) AS n FROM runs").fetchone()["n"] == 2      # the planner's and the step's
     page = hub.get(f"/projects/1/plans/{plan_id}").text
     assert "Carry on" in page and "Retry step 1" in page and "Stop now" not in page
+    assert "you stopped a step" in page and "a step failed" not in page and summaries == []
 
     monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
     hub.post(f"/projects/1/plans/{plan_id}/carry-on")
     assert [s["status"] for s in plans.read_plan(folder, plan_id, 1)["steps"]] == ["failed", "done", "pending", "pending"]
+    assert len(summaries) == 1          # it settled by itself this time
 
 
 def test_a_stop_pauses_nothing_without_a_running_plan():

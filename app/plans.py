@@ -420,6 +420,15 @@ def next_step(plan: dict) -> dict | None:
     return None
 
 
+STOPPED_NOTE = "you stopped it"
+
+
+def was_stopped(plan: dict) -> bool:
+    """RV7: it needs Dan only because he stopped a step, not for a failure."""
+    failed = [step for step in plan["steps"] if step["status"] == FAILED]
+    return bool(failed) and all((step.get("note") or "").startswith(STOPPED_NOTE) for step in failed)
+
+
 def can_carry_on(plan: dict) -> bool:
     """CK3: a settled plan (`checking` or `attention`) with a step that can
     run now, or a `checking` plan with no step left waiting for a check
@@ -560,7 +569,7 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                     else:
                         saved["status"] = "done" if ok else FAILED
                         if run["exit_code"] == EXIT_STOPPED:
-                            saved["note"] = f"you stopped it (run #{run_id})"
+                            saved["note"] = f"{STOPPED_NOTE} (run #{run_id})"
                         if ok and saved.get("check"):       # CK1: Dan looks first
                             saved["status"] = CHECKING
                             saved["tries"] = [*saved.get("tries", ()), run_id]
@@ -632,7 +641,7 @@ def _announce(db_path: Path, project_id: int, folder: Path, plan_id: int, plan: 
         report = reports.parse_summary(run["stdout"])
     events.emit("plan_settled", project_id=project_id, project_name=row["name"] if row else "",
                 project_uid=row["uid"] if row else None,
-                plan_id=plan_id, status=plan["status"], summary=summary(plan), report=report,
+                plan_id=plan_id, status=plan["status"], stopped=was_stopped(plan), summary=summary(plan), report=report,
                 folder=folder)
 
 

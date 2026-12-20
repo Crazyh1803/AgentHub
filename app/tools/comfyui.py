@@ -228,9 +228,11 @@ class ComfyUI(Tool):
 
     def _wait(self, prompt_id: str) -> dict:
         deadline = time.monotonic() + self.run_timeout_s
-        while time.monotonic() < deadline:
+        while True:
             if stopping.asked():
                 raise _Failed(self._cancel(prompt_id), stopping.EXIT_STOPPED)
+            if time.monotonic() >= deadline:
+                break
             try:
                 entry = self._get_json(f"/history/{prompt_id}").get(prompt_id)
             except _Failed:

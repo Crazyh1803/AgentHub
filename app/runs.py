@@ -4,6 +4,7 @@ See ARCHITECTURE.md, "Tasks and runs" and decision 11.
 """
 
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -258,6 +259,8 @@ def execute_run(
             result.exit_code = EXIT_HUB_ERROR
             _reconcile(conn, run, result, folder, brief_path, route_note)
         _save_result(conn, run, result, brief_path)
+        if stopping.asked(run_id) and result.exit_code != stopping.EXIT_STOPPED:
+            add_note(conn, run_id, "Stop came when it had already finished; nothing that follows it starts.")
         if announce:
             _announce(conn, run_id, folder)
 
@@ -290,8 +293,8 @@ def _free_index(git: str, folder: Path, since: float) -> None:
     lock = folder / _git(git, folder, "rev-parse", "--git-path", "index.lock").strip()
     deadline = time.monotonic() + INDEX_LOCK_WAIT_S
     try:
-        while lock.stat().st_mtime >= since - 1:
-            if not is_running("git"):
+        while (found := lock.stat()).st_mtime >= since - 1:
+            if not is_running("git") and os.path.samestat(found, lock.stat()):
                 lock.unlink()
                 return
             if time.monotonic() >= deadline:

@@ -546,14 +546,15 @@ class RunResult:
   it ends the whole process tree, as at a timeout), for the local GPU lock, or for
   ComfyUI, where it takes its own job off the queue or interrupts it (since
   ComfyUI 0.3.57; older ones would end anyone's job, so there it goes on).
-  A stop is only taken while the run goes; one that is taken always ends the
-  run as stopped, even if it had just finished, so nothing after it starts. A
+  A stop is only taken while the run goes. It ends the run as stopped, even if
+  its program had just finished; one that comes during the final commit leaves
+  the result as it is. Either way nothing that follows the run starts. A
   tool starts no further program, and a run not started yet never starts. The
   run ends with exit code 130 and its changes are committed as always, so
   reverting that one commit undoes them; an `index.lock` left by a git command
   that was cut off is removed first (`runs._free_index()`, after a
-  timeout too), only while no git runs on the PC. A stopped run is nobody's failure: no automatic fix, no usage-limit
-  rest, no report to Hub Maintenance. In a plan, `plans.stop_run()` also keeps
+  timeout too), only while no git runs on the PC. A stopped run is nobody's
+  failure: no automatic fix, no usage-limit rest, no report to Hub Maintenance. In a plan, `plans.stop_run()` also keeps
   the plan's thread from starting another step, fix or summary: the plan goes
   to `attention`, where Retry step and Carry on go on. A ComfyUI job an agent
   started by itself, and work a program handed to a service, go on.

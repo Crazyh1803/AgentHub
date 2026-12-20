@@ -178,6 +178,24 @@ def test_comfyui_out_of_reach_after_a_stop_says_so(run_ids, monkeypatch):
     assert failed.value.exit_code == EXIT_STOPPED and "may still be working" in str(failed.value)
 
 
+def test_a_stop_at_the_deadline_still_cancels_the_comfyui_job(run_ids, monkeypatch):
+    comfy, run_id = FakeComfy(), next(run_ids)
+    comfy.run_timeout_s = 0.05
+    real = comfy._get_json
+
+    def history_fails_late(path):
+        if not path.startswith("/history"):
+            return real(path)
+        time.sleep(0.1)
+        stopping.ask(run_id)
+        raise comfyui._Failed("no answer")
+
+    monkeypatch.setattr(comfy, "_get_json", history_fails_late)
+    with stopping.doing(run_id), pytest.raises(comfyui._Failed) as failed:
+        comfy._wait("mine")
+    assert failed.value.exit_code == EXIT_STOPPED and comfy.sent == ["/queue", "/interrupt"]
+
+
 def test_a_stopped_run_is_nobodys_failure():
     run = {"id": 7, "title": "Jump", "agent": "codex", "exit_code": EXIT_STOPPED, "finished_at": "x",
            "stdout": "usage limit reached", "stderr": "", "files_changed": "[]", "project_name": "Game"}
@@ -275,6 +293,27 @@ def test_a_run_that_just_finished_still_counts_as_stopped(tmp_path, run_ids):
         "codex", base.datetime.now(base.timezone.utc), 0, "all done", ""))
     result = runs._do(run_id, adapter, "", tmp_path)
     assert (result.exit_code, result.stdout) == (EXIT_STOPPED, "all done") and "just as you pressed Stop" in result.stderr
+
+
+def test_a_stop_during_the_final_commit_starts_nothing_after_it(game, settings, monkeypatch):
+    class Broken(Tool):
+        name, executable = "broken", sys.executable
+
+        def commands(self, params, workdir):
+            return [["-c", "import sys; sys.exit(3)"]]
+
+    real = runs._update_state
+    monkeypatch.setattr(runs, "_update_state", lambda *a: real(*a) or stopping.ask(1))
+    monkeypatch.setattr(main, "tools", {"broken": Broken()})
+    monkeypatch.setattr(main, "tool_health", {"broken": True})
+    caps = settings.db_path.parent / "capabilities.yaml"
+    caps.write_text("broken:\n  can_drive: [hub]\n", encoding="utf-8")
+    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(auto=True))
+    monkeypatch.setattr(main, "fix_run", lambda *a: pytest.fail("a fix started"))
+    game.client.post("/projects/1/tasks", data={"title": "Build", "type": "other", "agent": "broken"})
+    run = row(settings, 1)
+    assert run["exit_code"] == 3 and "already finished" in run["stderr"] and "didn't start" not in run["stderr"]
 
 
 def test_a_stop_is_taken_only_while_the_run_goes_and_holds_the_plan(run_ids, monkeypatch):

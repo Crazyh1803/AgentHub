@@ -140,7 +140,8 @@ def plan_message(data: dict, base: str) -> tuple[str, str] | None:
     if status == "done":
         return RUN_DONE, _join([f"Plan {plan_id} done: {data.get('summary', '')}", project, *report, link])
     if status == "attention":
-        return APPROVAL, _join([f"Plan {plan_id} needs you: a step failed or could not run.",
+        return APPROVAL, _join([f"Plan {plan_id} is paused: you stopped a step." if data.get("stopped") else
+                                f"Plan {plan_id} needs you: a step failed or could not run.",
                                 data.get("summary", ""), project, *report, link])
     return None
 
