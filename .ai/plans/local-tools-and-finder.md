@@ -1,6 +1,6 @@
 # Plan: Digital Dan as hub tools, config-defined tools, and finding missing tools
 
-Draft by Claude Code, 2026-12-03, for Dan's review. Nothing built yet.
+Written by Claude Code, 2026-12-03. Built, steps G1-G7.
 Code lane lead is Codex (`ak-lead`); this plan is the brief.
 
 ## Why

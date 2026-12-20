@@ -53,10 +53,10 @@ Known gaps, left for Dan to decide:
 
 - Decision 7 says the UI can edit the settings; only the theme can be. The
   projects folder and database path are edited in `config/settings.yaml`.
-- `CLAUDE.md` refers to `SPEC.md`, but the file is named
-  `Agent Hub — v0.1 Spec.md`.
+- `CLAUDE.md` referred to `SPEC.md`, but the file is named
+  `Agent Hub — v0.1 Spec.md`. Fixed 2026-12-20 (RV5).
 
-# Build plan, v0.3 (draft, written 2026-11-26)
+# Build plan, v0.3 (written 2026-11-26; done except the printer's real check)
 
 Started 2026-11-26 (Dan: "let's begin building the gemini integration").
 Same working style as v0.1: one step at a time, tests after each step, stop
@@ -219,7 +219,7 @@ Known gaps, left for Dan to decide:
 - ~~Hub tool runs don't take agent-kit's one-heavy-job lock.~~ Closed
   2026-11-27 (`app/heavy_lock.py`).
 
-# Build plan, v0.4 (draft, written 2026-11-27)
+# Build plan, v0.4 (written 2026-11-27; built, step 7 is open)
 
 Dan, 2026-11-27: start v0.4 now. The printer's real check waits until
 Dan is ready to root the K1 SE.
@@ -314,15 +314,15 @@ Steps:
 - [x] 6. Blender models with no agent. Today the Blender tool only
        inspects, previews and exports existing `.blend` files. Pick one
        or more with Dan:
-       - [ ] a. Hub-owned generators: a few parametric `bpy` scripts in
+       - [x] a. Hub-owned generators: a few parametric `bpy` scripts in
              `app/tools/scripts/` (blockout crate, rock, tree, terrain from
              a heightmap), run with `make=<generator>` and parameters.
              Zero tokens, limited shapes
-       - [ ] b. Agent writes a script once: an agent step writes a
+       - [x] b. Agent writes a script once: an agent step writes a
              project script (`.ai/blender/<name>.py`), and later steps run
              it with new parameters as a Blender tool run. Tokens once,
              then free
-       - [ ] c. Image to 3D: a ComfyUI image-to-3D workflow (Hunyuan3D,
+       - [x] c. Image to 3D: a ComfyUI image-to-3D workflow (Hunyuan3D,
              TRELLIS or similar, if Dan installs one) makes a mesh from a
              concept image, then the Blender tool cleans up and exports it.
              Needs the ComfyUI tool to save mesh outputs, not only images
@@ -427,7 +427,7 @@ Steps:
              style varies. Keep a and b too: a for quick filler and
              prototypes, b when an exact shape matters, c for most models.
              The planner picks the route; Dan can change it per step
-       - [ ] Rigged or animated characters: none of a, b or c does them.
+       - Not in v0.4: rigged or animated characters. None of a, b or c does them.
              Possible later: Blender's auto-rigging (Rigify plus automatic
              weights) on a TRELLIS.2 humanoid, as an agent-written script
              (option b). Out of v0.4 unless Dan asks
@@ -792,7 +792,7 @@ are not offered in the add-project forms.
       - Built 2026-12-02. Again has no quality choice: `config/quality.yaml`
         has no ComfyUI entries and there is one workflow, so it would change
         nothing. Images go to `assets/generated/sketchbook/` in the target
-- [ ] S3. Metricool scheduling (design in progress, 2026-12-02)
+- [ ] S3. Metricool scheduling (M1-M4 built 2026-12-02; only M5 is open)
       - Decided (Dan): stay on the current Metricool plan, so no API (that
         needs Advanced). Route: Metricool's MCP, used by an agent in social
         projects. Each post costs tokens; Free is capped at 20 scheduled

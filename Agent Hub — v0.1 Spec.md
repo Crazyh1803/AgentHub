@@ -46,14 +46,14 @@ v0.1 is done when Dan can create a project, send a task to Claude Code or Codex 
 - Grok adapter (last, before going public; no per-token spend until then)
 - Multi-user, cloud sync, auth
 
-**Done criteria**
+**Done criteria** (all checked on 2026-11-17, see `BUILD_PLAN.md`)
 
-- [ ] A new project from the `game` type creates the right folders and `project.yaml`
-- [ ] A task sent to Claude Code completes and its run appears in the log with the git diff
-- [ ] The same task sent to Codex works through the same form
-- [ ] Unplugging one CLI shows it as unavailable and routing falls back
-- [ ] Switching to the Hackers theme changes the whole UI with no reload errors
-- [ ] `ARCHITECTURE.md` matches the code
+- [x] A new project from the `game` type creates the right folders and `project.yaml`
+- [x] A task sent to Claude Code completes and its run appears in the log with the git diff
+- [x] The same task sent to Codex works through the same form
+- [x] Unplugging one CLI shows it as unavailable and routing falls back
+- [x] Switching to the Hackers theme changes the whole UI with no reload errors
+- [x] `ARCHITECTURE.md` matches the code
 
 ## ARCHITECTURE.md
 

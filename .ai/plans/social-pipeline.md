@@ -5,7 +5,7 @@ It reads trends (the internet and Dan's own posts), writes scripts on an
 adjustable timeline, makes the content once a script is approved, lets Dan
 preview and approve or ask for changes, then posts.
 
-Draft by Claude Code, 2026-12-17, for Dan's review. Nothing built yet.
+Written by Claude Code, 2026-12-17. Built, steps SP1-SP8.
 
 Decided (Dan, 2026-12-17): both formats from the start, Digital Dan
 talking-head videos and image carousels; weekly timeline by default.

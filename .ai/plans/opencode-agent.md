@@ -1,7 +1,6 @@
 # OpenCode as an agent: local open models that edit and test (steps OC0-OC6)
 
-Status: proposal, 2026-12-14. Needs Dan's go-ahead before OC1: OpenCode is not
-in the v0.2/v0.3 lists, phone access, workbench or Sculta plans.
+Status: built, steps OC0-OC6 (proposed 2026-12-14).
 
 ## Why
 

@@ -1,4 +1,4 @@
-# Phone access: Tailscale + Telegram (draft, 2026-12-07)
+# Phone access: Tailscale + Telegram (2026-12-07; built, steps PA1-PA8)
 
 **Goal.** Dan can use the hub from his Android phone. The hub tells him when a
 run finishes, fails or needs an approval. He can start tasks and plans, and

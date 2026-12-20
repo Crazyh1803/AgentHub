@@ -5,8 +5,9 @@ Claude Code or Codex with a packed brief. It creates the project folder, packs
 the context, picks the agent, runs it, and logs what changed, so you do not
 need a terminal for day-to-day use.
 
-This is v0.1. The full spec is in `Agent Hub — v0.1 Spec.md`; how the code is
-organised is in `ARCHITECTURE.md`.
+The latest version is v0.4.0 (see "Versions" below). How the code is organised is in
+`ARCHITECTURE.md`; what comes next is in `.ai/plans/hub-revamp.md`. The
+original spec is `Agent Hub — v0.1 Spec.md`.
 
 ## What you need
 
@@ -334,7 +335,7 @@ Nothing below happens without your click:
    agents read `CLAUDE.md` and `ARCHITECTURE.md` first.
 2. **Read what changed** on the run page, then press **Run the hub's
    tests**. They run on the branch as it is, in a throwaway copy, and take
-   about 20 minutes. The result appears on the run. They run code an agent
+   about half an hour. The result appears on the run. They run code an agent
    wrote, with your permissions, which is why they never start by
    themselves.
 3. **Merge into the hub** (a panel on Hub Maintenance's page) merges the

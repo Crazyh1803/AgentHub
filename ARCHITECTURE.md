@@ -37,7 +37,8 @@ agent-hub/
   README.md          # (added) how to install, start and use the hub
   CLAUDE.md          # (added) rules for agents working on the hub itself
   Agent Hub — v0.1 Spec.md   # (added) the spec this file was copied from
-  BUILD_PLAN.md      # (added) the v0.1 steps; "next step" = first unchecked one
+  BUILD_PLAN.md      # (added) the v0.1-v0.4 steps and what followed; the next steps are in .ai/plans/hub-revamp.md
+  FRICTION.md        # (added) notes on what got in the way while using the hub
   run.bat            # (changed, 2026-12-06) double-click launcher: the hub in its
                      #   own window (pythonw -m app.desktop), no console
   run-browser.bat    # (added) the earlier launcher: venv, uvicorn, browser tab;
@@ -106,6 +107,20 @@ agent-hub/
     social_calendar.py # (added, SP4) the weekly timeline: calendar.yaml, due(), the week each project last started
     social_create.py # (added, SP5) Create (dan_voice+dan_video or ComfyUI+Pillow), post.yaml, picks, the preview
     social_slots.py # (added, SP6) posting times from the slots, best times from the brief, the month's count
+    social_results.py # (added, SP7) about 48 hours and 7 days after a post: its numbers, back into the next scripts
+    events.py        # (added, PA4) hub events (a run finished, a plan needs Dan) for whoever listens
+    same_origin.py   # (added, PA2) refuses requests from other sites
+    keep_awake.py    # (added, PA7) no sleep while the hub works, on AC power only
+    build_targets.py # (added, T4) "Make it an Android / Windows app": the ways to do it, Qwen's pick
+    android_version.py # (added) an Android app's versionName and versionCode, in its own files
+    phone/           # (added, PA2-PA7) phone access; deletable
+      links.py       # links to hub pages for messages
+      telegram.py    # the Bot API client, standard library only
+      bot.py         # the bot's config, its polling loop, the chat check
+      chat.py        # the conversation: commands, confirmations, buttons
+      commands.py    # parsing, project matching, the hub calls they need
+      notify.py      # hub events as messages
+      cards.py       # (SP8) social cards waiting for Dan's OK
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     access.py        # (added, 2026-12-03) per-project extra folders and commands for agent runs
@@ -138,6 +153,9 @@ agent-hub/
       installer.py   # (added, 2026-12-03, G3) runs app/install.py; hub only, never a plan worker
       blender_make.py # (v0.4 step 6) crate, rock, tree, terrain generators (Blender)
       blender_script.py # (v0.4 step 6) reruns a project's own Blender script; hub only
+      android_build.py # (added) an APK or AAB with the project's Gradle wrapper, or Flutter
+      windows_build.py # (added, T2) a Windows app with the project's own packager
+      recipe.py      # (added, G1) a tool defined by an entry in config/recipes.yaml
       scripts/       # run inside other programs, never imported by the hub (no __init__.py)
         blender_hub.py # the Blender side of blender.py
         mesh_finish.py, sprites.py, generators.py # the Blender side of the v0.4 tools
@@ -145,6 +163,8 @@ agent-hub/
     game.yaml
     utility.yaml
     3d-print.yaml
+    website.yaml, social.yaml                 # (added)
+    ideas.yaml, sketchbook.yaml, hub.yaml     # (added) the standing projects' types
   themes/
     comfy.css
     hackers.css
@@ -164,6 +184,10 @@ agent-hub/
     recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
     tool_catalog.yaml  # (added, 2026-12-03, G2) per capability: free tools to install, paid ones as advice
     github.yaml      # (added, GH3) new GitHub repos: private or public by default, optional owner (org)
+    build_targets.yaml # (added, T4) per target and kind of app: the ways to make it
+    gdrive.yaml, metricool.yaml, social.yaml  # (added) post media, the schedule run, the social runs
+    telegram.example.yaml, android_signing.example.yaml  # (added) copy to .local.yaml and fill in
+    workflows/       # (added) ComfyUI workflows of the hub's own (video, image to image)
     tool_catalog_accepted.yaml  # (added, 2026-12-04, G4) proposals a person accepted; written by the hub, checked: false
     ollama/          # (added, 2026-12-07) Modelfiles for the local worker's models; README says how to create them
     opencode/        # (added, OC1 2026-12-14) opencode.jsonc: OpenCode's settings for hub runs (deny rules), passed with OPENCODE_CONFIG
@@ -201,6 +225,12 @@ agent-hub/
       _run_status.html # running / done / failed text
       _usage.html    # (added, v0.2) usage strip in the header top row, with the gauge data
       _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
+      _ideas.html, _promote.html, _sketchbook.html, _sketch_form.html  # (added) the standing Ideas and Sketchbook pages
+      _hub_merge.html, _hub_tests_status.html, _restarting.html  # (added, M4) Hub Maintenance: test, update, restart
+      _board.html, _board_card.html, _publish.html, _publish_row.html  # (added, SP1/S3) a social project's content and posts
+      _make_target.html, _android_version.html  # (added, T4) the Build menu's questions
+      _model_field.html, _agent_tools.html, _printer.html, _delete.html  # (added) the task form's models, project settings
+      _inventory.html, _backups.html           # (added, G7/RV2) Settings > Tools & disk, Settings > Backups
     gauges/          # (added, v0.2) gauge styles: gauges.js (loader), dial.js, terminal.js
     icons/           # logo.png (header), agent-hub.ico (graphic-only: /favicon.ico, desktop window/taskbar, shortcut), web/PWA PNG icons (favicon-32, apple-touch, home-screen)
     vendor/
@@ -217,6 +247,7 @@ agent-hub/
     restart.js       # (added, M4c 2026-12-13) after Restart hub: reload once another hub process answers
     plan.js          # (added, v0.4 W4) the plan table's rows that open in place
     copy.js          # (added, 2026-12-15) hover "Copy" button on output blocks (pre, .idea-reply, .copyable)
+    manifest.webmanifest # (added) the name and icons when a phone installs the hub as an app
   tests/             # (added) pytest tests, one file per core module
     split.py         # (added, RV4, 2026-12-20) which tests are slow (by fixture), and `--shard 2/6`: one part of a full run
   .github/workflows/tests.yml  # (added, RV4) the full suite on Windows for every pull request and on main, in six parts
