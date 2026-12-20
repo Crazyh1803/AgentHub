@@ -105,6 +105,22 @@ def test_a_broken_backup_file_takes_no_good_ones_place(db, monkeypatch):
     assert names(db) == ["2026-12-23_090000_daily.zip", "2026-12-22_090000_daily.zip", "2026-12-21_090000_daily.zip"]
 
 
+def test_the_default_folder_by_another_path_is_not_counted_twice(db, monkeypatch):
+    other_path = db.parent / "backups" / ".." / "backups"
+    monkeypatch.setattr(backup, "load_config", lambda *a: (other_path, 1))
+    backup.make(db, "daily", DAY)
+    made = backup.make(db, "daily", DAY + timedelta(days=1))
+    assert names(db) == [made.path.name] and made.path.is_file()
+
+
+def test_a_copy_in_both_folders_is_listed_once_from_the_chosen_one(db, tmp_path, monkeypatch):
+    made = backup.make(db, "daily", DAY)
+    (tmp_path / "chosen").mkdir()
+    (tmp_path / "chosen" / made.path.name).write_bytes(made.path.read_bytes())
+    monkeypatch.setattr(backup, "load_config", lambda *a: (tmp_path / "chosen", 14))
+    assert [b.path.parent for b in backup.backups(db)] == [tmp_path / "chosen"]
+
+
 def test_a_database_that_stays_locked_fails_in_time(db, monkeypatch):
     monkeypatch.setattr(backup, "COPY_S", 0.5)
     with closing(sqlite3.connect(db, isolation_level=None)) as other:
@@ -216,6 +232,12 @@ def test_the_daily_backup_runs_once_a_day(db):
     assert not backup.daily_due(db, DAY.replace(hour=23)) and backup.daily_due(db, DAY + timedelta(days=1))
 
 
+def test_a_broken_daily_backup_does_not_count_as_todays(db):
+    (db.parent / "backups").mkdir()
+    (db.parent / "backups" / "2026-12-20_080000_daily.zip").write_bytes(b"PK cut off")
+    assert backup.daily_due(db, DAY)
+
+
 def test_the_timer_makes_todays_backup_and_stops(db, monkeypatch):
     import threading
     done = threading.Event()
@@ -292,6 +314,28 @@ def test_a_failed_swap_puts_everything_back(db, tmp_path, monkeypatch, damaged):
     with pytest.raises(backup.BackupError, match="Nothing was restored.*in use"):
         backup.restore(db, made.path)
     assert db.read_bytes() == before and not list(db.parent.glob("hub.db.*"))
+
+
+def test_a_failed_undo_puts_back_what_it_can_and_names_the_rest(db, tmp_path, monkeypatch):
+    add_project(db, tmp_path / "farm")
+    made = backup.make(db, "daily", DAY)
+    db.write_bytes(b"garbage" * 1000)
+    before, real = db.read_bytes(), backup.os.replace
+
+    def damaged(*a):
+        for end in ("-wal", "-shm"):
+            (db.parent / f"hub.db{end}").write_bytes(b"side")
+        raise backup.Damaged("damaged")
+    monkeypatch.setattr(backup, "make", damaged)
+
+    def refuse(old, new):
+        if str(old).endswith(".restoring") or (".before-" in str(old) and str(old).endswith("-shm")):
+            raise PermissionError("in use")
+        real(old, new)
+    monkeypatch.setattr(backup.os, "replace", refuse)
+    with pytest.raises(backup.BackupError, match="rename in .*-shm back to hub.db-shm"):
+        backup.restore(db, made.path)
+    assert db.read_bytes() == before and (db.parent / "hub.db-wal").exists()
 
 
 def test_a_deleted_projects_run_numbers_are_not_used_again(db, tmp_path):
@@ -417,6 +461,17 @@ def test_the_command_refuses_beside_a_running_hub(db, command):
 def test_the_hub_starts_again_after_a_failed_restore(db, command):
     assert backup.main(["restore", "gone.zip", "--then", "hub"]) == 1
     assert command == [["hub"]] and backup.last_restore(db)["ok"] is False
+
+
+def test_the_hub_is_not_started_without_its_database(db, command, monkeypatch):
+    made = backup.make(db, "daily", DAY)
+
+    def lose_it(*a):
+        db.unlink()
+        raise backup.BackupError("rename it back")
+    monkeypatch.setattr(backup, "restore", lose_it)
+    assert backup.main(["restore", made.path.name, "--then", "hub"]) == 1
+    assert command == [] and backup.last_restore(db)["ok"] is False
 
 
 # --- Settings > Backups ---------------------------------------------------------------

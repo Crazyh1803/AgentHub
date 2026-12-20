@@ -114,14 +114,15 @@ def _default_folder(db_path: Path) -> Path:
 def backups(db_path: Path) -> list[Backup]:
     """Every backup, newest first, also those made beside the database while
     the chosen folder was missing or before it was chosen. Other files are
-    left out."""
-    found, files = [], []
-    for folder in {folder_for(db_path), _default_folder(db_path)}:
+    left out. One entry per name, the chosen folder's first: the two may be
+    the same folder by another path, or hold copies."""
+    found, files = [], {}
+    for folder in (_default_folder(db_path), folder_for(db_path)):
         try:
-            files += folder.iterdir()
+            files |= {file.name: file for file in folder.iterdir()}
         except OSError:
             continue
-    for file in files:
+    for file in files.values():
         match = _NAME.fullmatch(file.name)
         try:
             if match and file.is_file():
@@ -307,7 +308,8 @@ def _commit(code: str) -> str:
 
 
 def daily_due(db_path: Path, now: datetime) -> bool:
-    return not any(b.kind == "daily" and b.made.date() == now.date() for b in backups(db_path))
+    return not any(b.kind == "daily" and b.made.date() == now.date() and _opens(b)
+                   for b in backups(db_path))
 
 
 def start(db_path: Path) -> Callable[[], None]:
@@ -393,9 +395,16 @@ def _swap(db_path: Path, incoming: Path) -> str:
                 os.replace(old, aside)
                 moved.append((aside, old))
         os.replace(incoming, db_path)
-    except OSError:
+    except OSError as exc:
+        stuck = []
         for aside, old in reversed(moved):
-            os.replace(aside, old)
+            try:
+                os.replace(aside, old)
+            except OSError:
+                stuck.append(f"{aside.name} back to {old.name}")
+        if stuck:
+            raise BackupError(f"{exc}. Before starting the hub, rename in {db_path.parent}: "
+                              f"{', '.join(stuck)}.") from exc
         raise
     return kept
 
@@ -497,7 +506,9 @@ def _restore_command(db_path: Path, args) -> int:
             {"ok": ok, "message": said, "when": datetime.now().isoformat(timespec="seconds")}), encoding="utf-8")
     except OSError as exc:
         print(f"Could not note the result: {exc}", flush=True)
-    if args.then:                   # worked or not: the hub comes back and its page says which
+    # Worked or not, the hub comes back and its page says which; but never
+    # without its database, or it would start an empty one.
+    if args.then and db_path.is_file():
         restart.launch(args.then, db_path.parent / "hub-restart.log")
     return 0 if ok else 1
 
