@@ -101,9 +101,29 @@ def test_the_report_to_copy_holds_no_names_messages_or_secrets(client, settings,
     report = page.split('id="diagnostics-report">', 1)[1].split("</pre>", 1)[0]
     assert f"run {run_id}: codex, exit code 3, then" in report and 'data-copy="#diagnostics-report"' in page
     assert "ERROR runs:" in report and f"[run {failed}] the hub&#39;s own part of the run failed" in report
-    assert "runs.py:" in report and "\n  ValueError\n" in report and "(message in the log)" in report
+    assert "  @ app/runs.py:" in report and "\n  = ValueError\n" in report and "(message in the log)" in report
     for hidden in ("Token", "hunter2", "Private", Path.home().name, "ts.net", "git said"):
         assert hidden not in report
+
+
+def test_no_message_can_pass_for_a_trusted_line(logged):
+    """A message or error of several lines may look like a traceback, or like the log's own marks."""
+    fake = ("first\nPrivateError: hunter2\n  File \"C:\\x\\app\\secret.py\", line 3, in hunter2\n"
+            "  @ app/hunter2.py:1 in x\n  = hunter2Error\r\n2026-12-20 10:00:00 INFO hunter2:1 stopped")
+    log.warning(fake)
+    try:
+        raise ValueError(fake)
+    except ValueError:
+        log.exception(fake)
+    assert "hunter2" in logged[1]()
+    found = diagnostics.safe_lines(hub_log.tail(logged[0], 500))
+    assert len(found) == 3 and found[2] == "  = ValueError" and "hunter2" not in "".join(found)
+
+
+def test_one_huge_entry_is_cut_to_its_end(logged):
+    log.warning("start\n" + "x" * 50 + "\n" + "line\n" * 100_000 + "the end")
+    text = logged[1]()
+    assert len(text) < 2 * hub_log.LONGEST and text.rstrip().endswith("    | the end") and "    | (cut)" in text
 
 
 def test_a_start_that_fails_closes_the_log(client, settings, monkeypatch):
@@ -113,6 +133,7 @@ def test_a_start_that_fails_closes_the_log(client, settings, monkeypatch):
     with pytest.raises(RuntimeError), TestClient(main.app):
         pass
     assert hub_log._file is None and not logging.getLogger("app").handlers
+    assert "  = RuntimeError" in hub_log.path_for(settings.db_path).read_text(encoding="utf-8")
 
 
 def test_the_hub_logs_from_its_start_to_its_stop(client, settings):

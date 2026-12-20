@@ -54,8 +54,6 @@ def _working(found: dict[str, bool]) -> str:
 # code, which run, these fixed messages, and an error's kind and its place.
 _ENTRY = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [A-Z]+ \w+:\d+(?: \[run \d+\])?) (.*)")
 _FIXED = re.compile(r"ended: exit code -?\d+ after \d+ s, \d+ files changed|stopped|the hub's own part of the run failed")
-_FRAME = re.compile(r'  File ".*[\\/](app[\\/][\w\\/]+\.py)", line (\d+), in (\w+)')
-_ERROR = re.compile(r"((?:\w+\.)*\w*(?:Error|Exception|Interrupt|Warning|Expired))(?::.*)?")
 
 
 def safe_lines(lines: list[str]) -> list[str]:
@@ -64,8 +62,6 @@ def safe_lines(lines: list[str]) -> list[str]:
     for line in lines:
         if entry := _ENTRY.fullmatch(line):
             found.append(f"{entry[1]} {entry[2] if _FIXED.fullmatch(entry[2]) else '(message in the log)'}")
-        elif frame := _FRAME.fullmatch(line):
-            found.append(f"  {frame[1]}:{frame[2]} in {frame[3]}")
-        elif error := _ERROR.fullmatch(line):
-            found.append(f"  {error[1]}")
+        elif line.startswith((log.PLACE, log.KIND)):    # only log._Format starts a line so
+            found.append(line)
     return found

@@ -1,6 +1,7 @@
 """RV13: numbered migrations, and the long texts in their own table."""
 
 import sqlite3
+import threading
 from contextlib import closing
 
 import pytest
@@ -98,3 +99,20 @@ def test_texts_survive_odd_characters_and_a_note_is_added(old):
         add_note(conn, 2, "second")
         run = get_run(conn, 2)
     assert run["stdout"] == "half ? pair" and run["stderr"] == "first\nsecond" and run["diff"] is None
+
+
+def test_notes_added_at_once_all_stay(old):
+    with closing(db.connect(old)) as conn:
+        db.init_db(conn)
+
+    def write(name):
+        with closing(db.connect(old)) as conn:
+            for n in range(15):
+                add_note(conn, 2, f"{name}{n}")
+    threads = [threading.Thread(target=write, args=(name,)) for name in "ab"]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    with closing(db.connect(old)) as conn:
+        assert sorted(get_run(conn, 2)["stderr"].split("\n")) == sorted(f"{name}{n}" for name in "ab" for n in range(15))

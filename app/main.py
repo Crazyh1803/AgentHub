@@ -236,6 +236,9 @@ async def lifespan(app: FastAPI):
     try:
         async with _running(app):
             yield
+    except Exception:
+        log.exception("the hub could not start, or failed as it stopped")
+        raise
     finally:
         hub_log.stop()      # also after a start that failed
 
@@ -244,6 +247,7 @@ async def lifespan(app: FastAPI):
 async def _running(app: FastAPI):
     ensure_folders(settings)
     instance.lock_database(settings.db_path)     # before failing "unfinished" runs
+    hub_log.start(settings.db_path)              # it holds the database, so the log is its own
     global start_problem
     try:
         backup.before_start(settings.db_path)    # RV2: before new code changes the database
@@ -263,7 +267,6 @@ async def _running(app: FastAPI):
         for problem in ensure_standing(conn, settings.projects_root, load_types(TYPES_DIR), _prepare_standing):
             log.warning(f"could not create a standing project: {problem}")
         _check_hub_projects(conn)
-    hub_log.start(settings.db_path)
     log.info(f"started: {instance.code_version() or 'code version unknown'}")      # the checkout this hub started from
     health.update(check_health(adapters, CAPABILITIES_FILE))
     tool_health.update(check_tools(tools))
