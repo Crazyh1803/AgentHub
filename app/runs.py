@@ -187,12 +187,14 @@ def add_note(conn: sqlite3.Connection, run_id: int, note: str) -> None:
     conn.commit()
 
 
-def judge(conn: sqlite3.Connection, run_id: int, accepted: bool | None, reason: str = "") -> None:
+def judge(conn: sqlite3.Connection, run_id: int, accepted: bool | None, reason: str = "",
+          seen: bool | None = None) -> None:
     """RV8: keep what Dan says of a result; None takes it back. A record
-    only: it undoes and starts nothing."""
+    only: it undoes and starts nothing. `seen`: what his page showed; if
+    another tab changed it since, nothing changes."""
     reason = " ".join(reason.split())[:REASON_LIMIT] if accepted is not None else ""
-    conn.execute("UPDATE runs SET accepted = ?, accept_reason = ? WHERE id = ?",
-                 (None if accepted is None else int(accepted), reason or None, run_id))
+    conn.execute("UPDATE runs SET accepted = ?, accept_reason = ? WHERE id = ? AND accepted IS ?",
+                 (accepted, reason or None, run_id, seen))
     conn.commit()
 
 

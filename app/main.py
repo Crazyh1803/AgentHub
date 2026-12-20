@@ -3409,17 +3409,20 @@ def stop_run(request: Request, run_id: int, project: str = Form("")) -> HTMLResp
 
 @app.post("/runs/{run_id}/judge", response_class=HTMLResponse)
 def judge_run(request: Request, run_id: int, verdict: str = Form(""), reason: str = Form(""),
-              project: str = Form("")) -> HTMLResponse:
+              seen: str = Form(""), project: str = Form("")) -> HTMLResponse:
     """RV8: Accept or Reject on a result, with why if Dan says; `clear` takes
-    it back. `project` is the page's project uid. Returns that part alone."""
+    it back. `seen` is the answer the page showed ("1", "0" or none), `project`
+    its project uid. Returns that part alone, as it is now."""
     words = {"accept": True, "reject": False, "clear": None}
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
         if run is None:
             raise HTTPException(status_code=404, detail="Run not found")
         if verdict in words and _can_judge(run) and run["project_uid"] == project:
-            judge(conn, run_id, words[verdict], reason)
+            judge(conn, run_id, words[verdict], reason, {"1": True, "0": False}.get(seen))
             run = get_run(conn, run_id)
+            if run is None:     # its project was deleted meanwhile
+                raise HTTPException(status_code=404, detail="Run not found")
     return templates.TemplateResponse(request, "_judge.html", {"run": run, "can_judge": _can_judge(run)})
 
 

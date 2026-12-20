@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import db, ideas, runs
+from app import db, ideas, main, runs
 
 
 @pytest.fixture
@@ -29,8 +29,13 @@ def hub(client, settings):
     change("INSERT INTO runs (id, task_id, agent, started_at, finished_at, duration_s, exit_code, stdout) "
            "VALUES (1, 1, 'codex', '2026-12-20T10:00:00+00:00', '2026-12-20T10:01:00+00:00', 60, 0, 'made it')")
 
-    def press(verdict, reason="", project=uid):
-        return client.post("/runs/1/judge", data={"verdict": verdict, "reason": reason, "project": project}).text
+    def press(verdict, reason="", project=uid, seen=None):
+        """As the page does it: `seen` is what it showed, by default what is so now."""
+        if seen is None:
+            now = said()[0]
+            seen = "" if now is None else str(now)
+        return client.post("/runs/1/judge", data={"verdict": verdict, "reason": reason, "seen": seen,
+                                                  "project": project}).text
 
     return SimpleNamespace(client=client, change=change, said=said, press=press, uid=uid)
 
@@ -73,6 +78,20 @@ def test_another_projects_page_or_an_unknown_word_changes_nothing(hub):
     hub.press("perhaps")
     assert hub.said() == (None, None)
     assert hub.client.post("/runs/99/judge", data={"verdict": "accept"}).status_code == 404
+
+
+def test_an_old_tab_does_not_change_a_newer_answer(hub):
+    assert 'name="seen" value=""' in hub.client.get("/runs/1").text
+    assert 'name="seen" value="0"' in hub.press("reject", "broken")
+    assert "You rejected this result: broken" in hub.press("accept", seen="")       # shows what is so now
+    hub.press("clear", seen="1")
+    assert hub.said() == (0, "broken")
+
+
+def test_a_project_deleted_meanwhile_is_not_found(hub, monkeypatch):
+    monkeypatch.setattr(main, "judge", lambda conn, *args: conn.execute("DELETE FROM projects WHERE id = 1"))
+    reply = hub.client.post("/runs/1/judge", data={"verdict": "accept", "project": hub.uid})
+    assert reply.status_code == 404
 
 
 def test_a_long_reason_is_cut(hub):

@@ -3,13 +3,14 @@
 <form id="judge" class="judge" hx-post="/runs/{{ run.id }}/judge" hx-target="this" hx-swap="outerHTML"
   hx-sync="this:drop">
   <input type="hidden" name="project" value="{{ run.project_uid }}">
+  <input type="hidden" name="seen" value="{{ run.accepted if run.accepted is not none else '' }}">
   {% if run.accepted is none %}
   <label for="judge-reason">Is this result good?</label>
   <input id="judge-reason" type="text" name="reason" maxlength="500" placeholder="Why (optional)">
   {# First, hidden: Enter in the reason box presses a form's first button, and must not decide for him. #}
   <button type="submit" hidden disabled></button>
-  <button type="submit" name="verdict" value="accept">Accept</button>
-  <button type="submit" name="verdict" value="reject">Reject</button>
+  <span class="nowrap"><button type="submit" name="verdict" value="accept">Accept</button>
+  <button type="submit" name="verdict" value="reject">Reject</button></span>
   <span class="muted">Only recorded: the changes stay either way.</span>
   {% else %}
   <p role="status">You {{ "accepted" if run.accepted else "rejected" }} this result{% if run.accept_reason %}: {{ run.accept_reason }}{% endif %}</p>
