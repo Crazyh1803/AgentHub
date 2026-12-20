@@ -23,7 +23,7 @@ def test_the_manifest_is_served_as_a_manifest(client):
 def test_header_links_home_with_the_logo(client):
     page = client.get("/").text
     header = page.split('<header class="header-shell">', 1)[1].split("</header>", 1)[0]
-    logo = f"/static/icons/logo.png?v={main.ASSET_VERSION}"
+    logo = f"/static/icons/logo.png?v={core.ASSET_VERSION}"
     assert re.search(
         fr'<h1><a href="/"><img [^>]+src="{re.escape(logo)}" alt="Agent Hub"[^>]*></a></h1>',
         header,
@@ -42,7 +42,7 @@ def test_favicon_is_missing_when_the_file_is_absent(client, monkeypatch, tmp_pat
 def test_every_icon_the_hub_names_is_served(client):
     manifest = client.get("/manifest.webmanifest").json()
     page = client.get("/").text
-    assert f'<link rel="icon" href="/favicon.ico?v={main.ASSET_VERSION}" sizes="any">' in page
+    assert f'<link rel="icon" href="/favicon.ico?v={core.ASSET_VERSION}" sizes="any">' in page
     links = re.findall(r'<link rel="(icon|apple-touch-icon)"([^>]*)>', page)
     assert sorted(rel for rel, _ in links) == ["apple-touch-icon", "icon", "icon"], links
     assert any(icon.get("purpose") == "maskable" for icon in manifest["icons"])
@@ -50,7 +50,7 @@ def test_every_icon_the_hub_names_is_served(client):
     for _, attrs in links:
         sizes = re.search(r'sizes="([^"]+)"', attrs)
         src = re.search(r'href="([^"]+)"', attrs)[1]
-        assert src.endswith(f"?v={main.ASSET_VERSION}"), src
+        assert src.endswith(f"?v={core.ASSET_VERSION}"), src
         declared.append((src, sizes and sizes[1]))
     for src, sizes in declared:
         response = client.get(src)

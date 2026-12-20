@@ -9,6 +9,7 @@ from conftest import FakeAgent
 from test_hub_project import hub_client, hub_repo, run_in  # noqa: F401 (fixtures)
 
 from app import main
+from app import engine
 from app.db import connect
 
 
@@ -397,7 +398,7 @@ def test_test_the_changes_starts_the_suite_from_the_panel(hub_client, settings, 
     from app import hub_tests
     commit = agent_commit(settings)
     started = []
-    monkeypatch.setattr(main, "_hub_tests_job", lambda run_id, folder, sha: started.append(sha))
+    monkeypatch.setattr(engine, "_hub_tests_job", lambda run_id, folder, sha: started.append(sha))
     assert post(hub_client, settings, "/test", data={"commit": commit}, htmx=False).status_code == 403
     assert "new changes since" in post(hub_client, settings, "/test", data={"commit": "0" * 40}).text
     assert started == [] and hub_tests.running() is None

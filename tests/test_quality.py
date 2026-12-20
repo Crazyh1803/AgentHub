@@ -79,7 +79,7 @@ def hub(client, monkeypatch, tmp_path, config):
     caps.write_text("faketool:\n  can_drive: [hub]\nclaude_code:\n  models: [haiku, sonnet, opus]\n",
                     encoding="utf-8")
     monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "QUALITY_FILE", config)
+    monkeypatch.setattr(core, "QUALITY_FILE", config)
     monkeypatch.setattr(core, "tools", {"faketool": FakeTool()})
     monkeypatch.setattr(core, "tool_health", {"faketool": True})
     monkeypatch.setattr(core, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})

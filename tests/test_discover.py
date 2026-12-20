@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from app import discover, github, main, watch
+from app import engine
 from app import core
 from app.db import connect, init_db
 from app.projects import ProjectError, delete_project
@@ -144,9 +145,9 @@ def test_planner_and_tasks_refuse_a_watched_project_from_the_phone_too(client, s
         row = conn.execute("SELECT * FROM projects WHERE id = ?", (project,)).fetchone()
     scheduled = []
     background = type("B", (), {"add_task": lambda self, *a: scheduled.append(a)})()
-    run_id, error = main.start_planner(background, row, "Build it")
+    run_id, error = engine.start_planner(background, row, "Build it")
     assert run_id is None and error == core.WATCH_ONLY_ERROR
-    run_id, plan = main._start_task(background, row, main.task_form("Build it", agent="fake"))
+    run_id, plan = engine._start_task(background, row, engine.task_form("Build it", agent="fake"))
     assert run_id is None and plan["error"] == core.WATCH_ONLY_ERROR
     assert scheduled == []
     with closing(connect(settings.db_path)) as conn:

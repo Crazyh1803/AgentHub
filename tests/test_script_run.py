@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from app import main, social_scripts
+from app import engine
 from app import core
 from app.db import connect
 from app.social_content import find, load
@@ -144,8 +145,8 @@ def test_a_card_changed_during_the_rewrite_is_left_alone(client, social, setting
 
 
 def test_script_runs_are_hub_only():
-    assert main._hub_only({"title": "Scripts from 2026-W51"})
-    assert main._hub_only({"title": "Rewrite script 2026-12-17-x"})
+    assert engine._hub_only({"title": "Scripts from 2026-W51"})
+    assert engine._hub_only({"title": "Rewrite script 2026-12-17-x"})
 
 
 def test_an_unreadable_brief_fails_the_run_and_frees_the_project(client, social, settings, monkeypatch):

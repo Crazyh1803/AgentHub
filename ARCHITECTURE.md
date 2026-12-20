@@ -49,7 +49,8 @@ agent-hub/
   data/              # (added) hub.db lives here; git-ignored, created on startup
   app/
     main.py          # FastAPI app: startup, and the routes not yet moved to routes/
-    core.py          # (added, RV15) what the route modules share: settings, templates, agents, tools, run checks
+    core.py          # (added, RV15) what the route modules share: settings, templates, page frame, agents, tools, usage, run checks
+    engine.py        # (added, RV16) the run engine: picks agent or tool and model, builds the brief, starts runs
     routes/          # (added, RV15) the routes, one module per feature; main.py includes each router
       social.py      # a social project's content board, scripts, timeline, results, create, schedule run
       git.py         # the Git panel: branches, merge, push, pull, GitHub repos, pull requests
@@ -1384,7 +1385,7 @@ position has `models` (agent -> model) and `tools` (tool -> parameters).
   always win. The added lines are in the run's parameters file, so the run
   page shows what ran.
 - **Agent runs** with no model picked (task form, plan steps):
-  `_quality_model()` in `main.py` uses the position's model when it is in
+  `_quality_model()` in `engine.py` uses the position's model when it is in
   the agent's `models` list, else the agent's default. A model picked on
   the task wins. The planner's own run keeps `planner_models`.
 - **Overrides:** the task form's Quality list and a plan's own (`quality`
@@ -1521,7 +1522,7 @@ status `questions` (a run id SQLite gave again would have to match all
 three) and its project's uid, then shows "Answer
 run N's questions and start it again?" with Start / Cancel, like every
 token-spending command. Start calls `Hub.answer(project, run_id, text)`:
-`phone_hub()`'s `answer()` calls `main.answer_run()`, the same function
+`phone_hub()`'s `answer()` calls `engine.answer_run()`, the same function
 behind `POST /runs/<id>/answer`, so the phone gets the same checks, asks-once
 rule and "already answered" result.
 
@@ -1599,7 +1600,7 @@ concepts: a Fix and a Retry are ordinary tasks and runs in the same thread.
   run the tool yourself; if the cause is outside the project, change nothing
   and say so), the attempt count and `why_not()`.
 - **Button:** the run page of a finished tool run with a non-zero exit shows
-  **Fix and retry** (`POST /runs/<id>/fix`, `fix_run()` in `main.py`), unless
+  **Fix and retry** (`POST /runs/<id>/fix`, `fix_run()` in `engine.py`), unless
   the run already has a follow-up. Refused, with the reason shown instead: a
   hub error (exit 125: the hub's fault, not the project's), or
   `MAX_ATTEMPTS` (2) fixes already in this run's chain (counted back through
@@ -1949,7 +1950,7 @@ brief. `max_plan_steps` (12) replaces `MAX_STEPS` at run time.
 
 **Tool hint on one task** *(added, 2026-12-03)*: with the agent on `auto`,
 the task form's preview runs the same rules over the title and description
-(`_tool_nudge()` in `main.py`), counting only tools this project may run
+(`_tool_nudge()` in `engine.py`), counting only tools this project may run
 that are up. On a match it shows "\"<word>\" looks like a <tool> job" with
 two buttons (`web/nudge.js`): run it as a tool (picks the tool and previews
 it) or make a plan instead (copies the task into the plan form). Neither
@@ -1983,7 +1984,7 @@ fits), `free, doesn't fit` (why, per option) or `none`, plus the paid options.
 `fits()` checks GPU memory (`nvidia-smi`, read once), RAM and the disk left
 after the download against `tool_install.min_free_gb` in `settings.yaml`,
 which also sets where ComfyUI's models and other tools go. The plan checker
-in `main.py` (`_add_finder_notes()`) appends that to each `needs tool`
+in `engine.py` (`_add_finder_notes()`) appends that to each `needs tool`
 step's note, so the plan page says what could be done. Installing is G3.
 An installed option whose `becomes` names a ComfyUI workflow that isn't in
 the project's `workflows/` or ComfyUI's workflow folders says so instead of

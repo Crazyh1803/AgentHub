@@ -13,6 +13,7 @@ import yaml
 from conftest import FakeAgent, FakeTool, link
 
 from app import events, limits, main, outputs, planner, plans
+from app import engine
 from app import core
 from app.phone import notify
 from app.adapters.base import RunResult
@@ -140,8 +141,8 @@ def test_a_blender_step_that_only_reports_numbers_is_not_marked():
     from app.tools.blender import Blender
     assert not Blender().makes_pictures({"do": "info"})
     assert Blender().makes_pictures({"do": "info,preview"}) and Blender().makes_pictures({})
-    assert main._makes_pictures("blender", "do=preview") and not main._makes_pictures("blender", "do=info")
-    assert not main._makes_pictures("no such tool", "x=1")
+    assert engine._makes_pictures("blender", "do=preview") and not engine._makes_pictures("blender", "do=info")
+    assert not engine._makes_pictures("no such tool", "x=1")
 
 
 def test_a_dropped_step_keeps_the_later_steps_waiting_for_the_right_ones():
@@ -490,7 +491,7 @@ def project_uid():
 def test_stopping_a_step_pauses_the_plan_until_dan_goes_on(hub, monkeypatch, settings, style, tmp_path):
     """No other step, automatic fix or summary starts after Stop now."""
     from app import fixretry, reports
-    monkeypatch.setattr(main, "REPORTS_FILE", tmp_path / "reports.yaml")
+    monkeypatch.setattr(core, "REPORTS_FILE", tmp_path / "reports.yaml")
     reports.save("style", style, tmp_path / "reports.yaml")
     summaries = []
     monkeypatch.setattr(main, "_summarize_plan", lambda *args: summaries.append(args))
@@ -1195,7 +1196,7 @@ def test_a_review_step_never_goes_to_the_agent_that_wrote_the_change(hub, settin
 def test_a_plan_spreads_its_agent_steps_across_agents(hub, settings, monkeypatch):
     """v0.4 W1: with nothing else to tell them apart, each step an agent
     already has in the plan counts against it."""
-    monkeypatch.setattr(main, "_quota", lambda: {})
+    monkeypatch.setattr(engine, "_quota", lambda: {})
     Planner.answer = json.dumps([
         {"title": "Crops", "worker": "agent", "task_type": "code"},
         {"title": "Shop", "worker": "agent", "task_type": "code", "after": [1]},
@@ -1219,7 +1220,7 @@ def test_a_plan_spreads_its_agent_steps_across_agents(hub, settings, monkeypatch
 def test_with_no_agent_left_the_review_stops_and_asks_who_reviews(hub, settings, monkeypatch):
     """v0.4 W2: both agents wrote code, so the final review has nobody
     independent; the page warns before Approve and the step asks."""
-    monkeypatch.setattr(main, "_quota", lambda: {})
+    monkeypatch.setattr(engine, "_quota", lambda: {})
     Planner.answer = json.dumps([
         {"title": "Crops", "worker": "agent", "task_type": "code"},
         {"title": "Shop", "worker": "agent", "task_type": "code", "after": [1]},
@@ -1388,7 +1389,7 @@ def _agent_runs(settings, plan):
 
 def test_a_step_whose_agent_is_out_of_usage_goes_to_another_agent(hub, settings, monkeypatch):
     """Super Sammy, plan 94: claude_code was out, codex had quota left."""
-    monkeypatch.setattr(main, "_quota", lambda: {})
+    monkeypatch.setattr(engine, "_quota", lambda: {})
     monkeypatch.setattr(core, "adapters", {"claude_code": OutOfUsage(), "codex": FakeAgent(), "ollama": Qwen()})
     Planner.answer = json.dumps([{"title": "Crops", "worker": "agent", "task_type": "code", "agent": "claude_code"}])
     monkeypatch.setattr(core, "adapters", {"claude_code": Planner(), "codex": FakeAgent(), "ollama": Qwen()})
@@ -1440,7 +1441,7 @@ def test_when_every_agent_is_out_the_step_fails_and_offers_retry_with(hub, setti
 
 
 def test_you_can_pick_a_pending_step_s_agent(hub, settings, monkeypatch):
-    monkeypatch.setattr(main, "_quota", lambda: {})
+    monkeypatch.setattr(engine, "_quota", lambda: {})
     plan_id = make_plan(hub)                                   # step 3 is an agent step, codex by default
     folder = next(settings.projects_root.glob("*"))
     page = hub.post(f"/projects/1/plans/{plan_id}/steps/3/pick", data={"agent_3": "claude_code"}).text
@@ -1700,8 +1701,8 @@ def test_cleanup_advice_uses_the_option_that_ran_short_of_disk(tmp_path, monkeyp
     finder = tf.Settings(comfyui_models=tmp_path / "models", tools_root=tmp_path / "tools", min_free_gb=30)
     monkeypatch.setattr(tf, "machine", lambda folder: tf.Machine(8, 16, 40))
     found = tf.Resolution(kind=tf.NO_FIT)
-    assert main._disk_short_target(found, [gpu_hungry, tool], finder) == tmp_path / "tools"
-    assert main._disk_short_target(found, [gpu_hungry], finder) is None
+    assert engine._disk_short_target(found, [gpu_hungry, tool], finder) == tmp_path / "tools"
+    assert engine._disk_short_target(found, [gpu_hungry], finder) is None
 
 
 
@@ -2255,13 +2256,13 @@ def test_a_step_with_no_free_way_can_run_alone_for_its_advice(research_hub, sett
 
 
 def test_a_needs_step_in_words_becomes_the_prompt_of_its_tool():
-    assert main._with_params("workflow=w", "A fox runs.\nIn snow.") == "workflow=w\nprompt=A fox runs. In snow."
-    assert main._with_params("workflow=w", "prompt=x\nseed=1") == "workflow=w\nprompt=x\nseed=1"
-    assert main._with_params("workflow=w", "") == "workflow=w"
+    assert engine._with_params("workflow=w", "A fox runs.\nIn snow.") == "workflow=w\nprompt=A fox runs. In snow."
+    assert engine._with_params("workflow=w", "prompt=x\nseed=1") == "workflow=w\nprompt=x\nseed=1"
+    assert engine._with_params("workflow=w", "") == "workflow=w"
 
 
 def test_a_param_name_with_digits_is_not_taken_for_words():
-    assert main._with_params("workflow=w", "width2=832") == "workflow=w\nwidth2=832"
+    assert engine._with_params("workflow=w", "width2=832") == "workflow=w\nwidth2=832"
 
 
 def test_a_codex_planner_prompt_says_only_not_to_start_a_browser(client, monkeypatch):

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from app import main, social_trends
+from app import engine
 from app import core
 from app.adapters.base import RunResult
 from app.db import connect
@@ -144,6 +145,6 @@ def test_a_limited_trend_run_is_not_offered_to_another_agent(client, social, mon
     with closing(connect(core.settings.db_path)) as conn:
         run = conn.execute("SELECT r.*, t.title FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.id = ?",
                            (run_id,)).fetchone()
-    assert main._hub_only(run)
-    assert not main._hub_only({"title": "Schedule a meeting"})
-    assert main._hub_only({"title": "Schedule 2026-12-03-x in Metricool"})
+    assert engine._hub_only(run)
+    assert not engine._hub_only({"title": "Schedule a meeting"})
+    assert engine._hub_only({"title": "Schedule 2026-12-03-x in Metricool"})

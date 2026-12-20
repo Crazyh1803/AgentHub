@@ -8,6 +8,7 @@ import pytest
 from conftest import FakeAgent, FakeTool, link, uid
 
 from app import main
+from app import engine
 from app import core
 from app.adapters.base import RunResult
 from app.db import connect
@@ -87,6 +88,7 @@ def test_settings_show_adapter_health_and_the_header_counts_agents_down(client):
 
 def test_recheck_runs_the_checks_again(client, monkeypatch):
     from app import main
+    from app import engine
     from app import core
 
     monkeypatch.setattr(main, "check_health", lambda adapters, *_: {"claude_code": False, "codex": True})
@@ -445,7 +447,7 @@ def test_usage_panel_shows_each_agents_reading(client, monkeypatch, tmp_path, se
     caps = tmp_path / "caps.yaml"
     caps.write_text(f"codex:\n  usage:\n    reader: codex_logs\n    logs: {tmp_path / 'none'}\n", encoding="utf-8")
     monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "_usage", {"at": None, "readings": {}})
+    monkeypatch.setattr(core, "_usage", {"at": None, "readings": {}})
     assert 'hx-get="/usage"' in client.get("/").text
     panel = client.get("/usage").text
     assert "<strong>codex</strong>" in panel
@@ -464,7 +466,7 @@ def test_usage_panel_carries_gauge_data_and_pages_load_the_gauges(client, monkey
     caps = tmp_path / "caps.yaml"
     caps.write_text(f"codex:\n  usage:\n    reader: codex_logs\n    logs: {tmp_path / 'none'}\n", encoding="utf-8")
     monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "_usage", {"at": None, "readings": {}})
+    monkeypatch.setattr(core, "_usage", {"at": None, "readings": {}})
     page = client.get("/").text
     for name in ("gauges", "dial", "terminal"):
         assert f"/static/gauges/{name}.js?v=" in page
@@ -476,7 +478,7 @@ def test_usage_panel_carries_gauge_data_and_pages_load_the_gauges(client, monkey
 
 
 def test_every_theme_names_a_gauge_style_that_exists(client):
-    for theme in main._themes():
+    for theme in core.themes():
         css = client.get(f"/themes/{theme}.css").text
         style = re.search(r"--gauge-style:\s*([\w-]+)", css).group(1)
         assert (core.WEB_DIR / "gauges" / f"{style}.js").is_file()
@@ -486,7 +488,7 @@ def test_preview_passes_over_an_agent_low_on_quota(client, monkeypatch):
     from app.usage import Usage, Window
 
     monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True})
-    monkeypatch.setattr(main, "_usage", {"at": float("inf"), "readings": {
+    monkeypatch.setattr(core, "_usage", {"at": float("inf"), "readings": {
         "codex": Usage(agent="codex", windows=[Window(name="5h", pct_used=0.96)])}})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     page = client.post("/projects/1/brief", data={"title": "Add jumping", "type": "code", "agent": "auto"}).text
@@ -902,9 +904,9 @@ def recipe_tool(client, monkeypatch, tmp_path):
     monkeypatch.setattr(core, "tool_health", {"writer": True})
     types = tmp_path / "types"
     types.mkdir()
-    for path in main.TYPES_DIR.glob("*.yaml"):
+    for path in core.TYPES_DIR.glob("*.yaml"):
         (types / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
-    monkeypatch.setattr(main, "TYPES_DIR", types)
+    monkeypatch.setattr(core, "TYPES_DIR", types)
     client.post("/projects", data={"name": "Bracket", "type": "3d-print"})
     return types / "3d-print.yaml"
 
@@ -922,7 +924,7 @@ def test_a_listed_recipe_runs_with_its_own_time_limit(client, recipe_tool, monke
                            encoding="utf-8")
     assert '<option value="writer"' in client.get("/projects/1").text
     seen = {}
-    monkeypatch.setattr(main, "_run_and_rescan",
+    monkeypatch.setattr(engine, "_run_and_rescan",
                         lambda run_id, project_id, runner, *rest: seen.update(timeout=runner.run_timeout_s))
     response = client.post("/projects/1/tasks", data={
         "title": "Make", "description": "", "type": "other", "agent": "writer"})
@@ -1031,10 +1033,10 @@ def test_a_model_picked_on_the_form_is_checked_when_the_default_is_missing(monke
 
     monkeypatch.setattr(core, "adapters", {"ollama": Local()})
     monkeypatch.setattr(core, "health", {"ollama": False})   # its default model is missing
-    assert main._task_health({"agent": "ollama", "model": "installed:1"}) == {"ollama": True}
-    assert main._task_health({"agent": "ollama", "model": "missing:1"}) == {"ollama": False}
-    assert main._task_health({"agent": "ollama", "model": ""}) == {"ollama": False}
-    assert main._task_health({"agent": "auto", "model": ""}) == {"ollama": False}
+    assert engine._task_health({"agent": "ollama", "model": "installed:1"}) == {"ollama": True}
+    assert engine._task_health({"agent": "ollama", "model": "missing:1"}) == {"ollama": False}
+    assert engine._task_health({"agent": "ollama", "model": ""}) == {"ollama": False}
+    assert engine._task_health({"agent": "auto", "model": ""}) == {"ollama": False}
 
 
 def test_a_missing_model_picked_on_the_form_is_caught_when_the_default_is_fine(monkeypatch):
@@ -1047,7 +1049,7 @@ def test_a_missing_model_picked_on_the_form_is_caught_when_the_default_is_fine(m
 
     monkeypatch.setattr(core, "adapters", {"ollama": Local()})
     monkeypatch.setattr(core, "health", {"ollama": True})    # its default model is installed
-    assert main._task_health({"agent": "ollama", "model": "missing:1"}) == {"ollama": False}
+    assert engine._task_health({"agent": "ollama", "model": "missing:1"}) == {"ollama": False}
 
 
 def test_a_runs_tokens_reach_the_pages_and_its_report(client, fake_agent, settings, monkeypatch):

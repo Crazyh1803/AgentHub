@@ -7,6 +7,7 @@ import pytest
 from conftest import FakeAgent
 
 from app import main
+from app import engine
 from app import core
 from app.db import connect
 from app.phone import bot, chat as chat_module, commands
@@ -96,7 +97,7 @@ class FakeHub:
                                          "exit_code": 2, "project_name": "Sketchbook"}][:n],
             run=lambda run_id: ({"id": run_id, "title": "Add a menu", "project_id": 2,
                                  "task_type": "docs"} if run_id == 12 else None),
-            task_form=main.task_form,
+            task_form=engine.task_form,
         )
 
     def preview_task(self, project, form):
@@ -307,7 +308,7 @@ def wait_for_run(settings, run_id):
 
 def test_the_hub_starts_a_task_like_the_web_form(hub, settings):
     assert [p.name for p in hub.projects()] == ["MyGame"]
-    form = main.task_form("Say hello", type="docs")
+    form = engine.task_form("Say hello", type="docs")
     project = hub.projects()[0]
     assert hub.preview_task(project, form) == ("claude_code", None)
     run_id, error = hub.start_task(project, form)
@@ -322,16 +323,16 @@ def test_the_hub_refuses_a_busy_project_and_shows_it_in_status(hub, settings):
     with closing(connect(settings.db_path)) as conn:
         start_run(conn, create_task(conn, 1, "Slow one", "", "code", "auto"), "claude_code")
     project = hub.projects()[0]
-    assert hub.preview_task(project, main.task_form("Another"))[1] == core.BUSY_ERROR
-    assert hub.start_task(project, main.task_form("Another")) == (None, core.BUSY_ERROR)
+    assert hub.preview_task(project, engine.task_form("Another"))[1] == core.BUSY_ERROR
+    assert hub.start_task(project, engine.task_form("Another")) == (None, core.BUSY_ERROR)
     assert hub.preview_plan(project) == (None, core.BUSY_ERROR)
     assert hub.status() == ["Run 1 running: Slow one (MyGame, claude_code)"]
 
 
 def test_the_hub_says_a_vanished_project_is_gone(hub):
     gone = Project(99, "Gone", "nope", "C:/nowhere")
-    assert hub.preview_task(gone, main.task_form("x")) == (None, core.PROJECT_GONE)
-    assert hub.start_task(gone, main.task_form("x")) == (None, core.PROJECT_GONE)
+    assert hub.preview_task(gone, engine.task_form("x")) == (None, core.PROJECT_GONE)
+    assert hub.start_task(gone, engine.task_form("x")) == (None, core.PROJECT_GONE)
     assert hub.start_plan(gone, "a goal") == (None, core.PROJECT_GONE)
     assert hub.preview_plan(gone) == (None, core.PROJECT_GONE)
 
@@ -343,7 +344,7 @@ def test_a_project_whose_id_was_reused_is_gone(hub, settings):
     with closing(connect(settings.db_path)) as conn:
         conn.execute("UPDATE projects SET uid = 'someone-else' WHERE id = ?", (shown.id,))
         conn.commit()
-    assert hub.start_task(shown, main.task_form("Say hello")) == (None, core.PROJECT_GONE)
+    assert hub.start_task(shown, engine.task_form("Say hello")) == (None, core.PROJECT_GONE)
     assert hub.start_plan(shown, "a goal") == (None, core.PROJECT_GONE)
 
 
@@ -351,7 +352,7 @@ def test_the_hub_never_runs_the_installer(hub, monkeypatch):
     class Installer:
         in_plans = False
     monkeypatch.setattr(core, "tools", {"installer": Installer()})
-    form = main.task_form("Install", agent="installer")
+    form = engine.task_form("Install", agent="installer")
     project = hub.projects()[0]
     assert "runs only from the hub's own pages" in hub.preview_task(project, form)[1]
     assert hub.start_task(project, form)[0] is None
@@ -439,13 +440,13 @@ def test_start_refuses_when_routing_changes_between_check_and_launch(hub, settin
     """The confirmed agent goes into the start itself, so a change after the
     last check still never runs another agent (review 2026-12-08)."""
     project = hub.projects()[0]
-    run_id, error = hub.start_task(project, main.task_form("Say hello"), "codex")    # codex is down
-    assert run_id is None and error.startswith(main.ROUTE_CHANGED) and "now claude_code" in error
+    run_id, error = hub.start_task(project, engine.task_form("Say hello"), "codex")    # codex is down
+    assert run_id is None and error.startswith(engine.ROUTE_CHANGED) and "now claude_code" in error
     run_id, error = hub.start_plan(project, "a goal", "codex")
-    assert run_id is None and error.startswith(main.ROUTE_CHANGED)
+    assert run_id is None and error.startswith(engine.ROUTE_CHANGED)
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
-    run_id, error = hub.start_task(project, main.task_form("Say hello"), "claude_code")
+    run_id, error = hub.start_task(project, engine.task_form("Say hello"), "claude_code")
     assert error is None
     wait_for_run(settings, run_id)          # no thread left running into the next test
 

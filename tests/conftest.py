@@ -179,7 +179,7 @@ def client(settings, git_identity, monkeypatch):
     monkeypatch.setattr(main, "SETTINGS_FILE", settings_file)
     monkeypatch.setattr(core, "health", {"claude_code": True, "codex": False})
     # No usage readings (never stale), so routing never depends on this machine's logs.
-    monkeypatch.setattr(main, "_usage", {"at": float("inf"), "readings": {}})
+    monkeypatch.setattr(core, "_usage", {"at": float("inf"), "readings": {}})
     return UidClient(main.app, settings.db_path)
 
 

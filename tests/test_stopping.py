@@ -11,7 +11,7 @@ import pytest
 
 from app import (crumbs, db, fixretry, heavy_lock, hub_report, limits, main, pipeline, plans, procs, runs, state,
                  stopping, tokens)
-from app import core
+from app import core, engine
 from app.adapters import base
 from app.adapters.base import Adapter
 from app.heavy_lock import pid_alive
@@ -311,7 +311,7 @@ def test_a_stop_during_the_final_commit_starts_nothing_after_it(game, settings, 
     caps.write_text("broken:\n  can_drive: [hub]\n", encoding="utf-8")
     monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
     monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(auto=True))
-    monkeypatch.setattr(main, "fix_run", lambda *a: pytest.fail("a fix started"))
+    monkeypatch.setattr(engine, "fix_run", lambda *a: pytest.fail("a fix started"))
     game.client.post("/projects/1/tasks", data={"title": "Build", "type": "other", "agent": "broken"})
     run = row(settings, 1)
     assert run["exit_code"] == 3 and "already finished" in run["stderr"] and "didn't start" not in run["stderr"]

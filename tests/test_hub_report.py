@@ -6,6 +6,7 @@ import pytest
 from test_hub_project import hub_client, hub_repo  # noqa: F401 (fixtures)
 
 from app import hub_report, main
+from app import engine
 from app.db import connect, save_texts
 from app.projects import create_project, load_types
 from app.runs import create_task, get_run, start_run
@@ -102,14 +103,14 @@ def test_report_is_ignored_off_hub_maintenance_or_for_an_ordinary_failure(hub_cl
 
 def test_a_hub_traceback_is_never_fixed_by_the_projects_agent(hub_client, settings, monkeypatch):
     run_id, _ = failed_run(settings, exit_code=1, stderr=HUB_TRACEBACK)
-    monkeypatch.setattr(main, "_is_tool", lambda run: True)
-    monkeypatch.setattr(main, "_saved_params", lambda run: "")
+    monkeypatch.setattr(engine, "_is_tool", lambda run: True)
+    monkeypatch.setattr(engine, "_saved_params", lambda run: "")
     monkeypatch.setattr(main.fixretry, "load_config", lambda: main.fixretry.Config(auto=True, max_attempts=2))
-    monkeypatch.setattr(main, "fix_run", lambda *a: pytest.fail("sent to the project's agent"))
+    monkeypatch.setattr(engine, "fix_run", lambda *a: pytest.fail("sent to the project's agent"))
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
-    assert "report it to Hub Maintenance" in main._fix_why_not(run, True)
-    main._auto_fix(run_id)
+    assert "report it to Hub Maintenance" in engine._fix_why_not(run, True)
+    engine._auto_fix(run_id)
 
 
 class Raising:
@@ -240,10 +241,10 @@ def test_a_failed_final_commit_rewrites_the_run_report_and_state(hub_client, set
 
 def test_a_hub_side_plan_step_is_never_fixed_by_the_projects_agent(hub_client, settings, monkeypatch):
     run_id, _ = failed_run(settings, exit_code=1, stderr=HUB_TRACEBACK)
-    monkeypatch.setattr(main, "_is_tool", lambda run: True)
-    monkeypatch.setattr(main, "_saved_params", lambda run: "")
+    monkeypatch.setattr(engine, "_is_tool", lambda run: True)
+    monkeypatch.setattr(engine, "_saved_params", lambda run: "")
     monkeypatch.setattr(main.fixretry, "load_config", lambda: main.fixretry.Config(auto=True, max_attempts=2))
-    monkeypatch.setattr(main, "_start_task", lambda *a, **k: pytest.fail("sent to the project's agent"))
+    monkeypatch.setattr(engine, "_start_task", lambda *a, **k: pytest.fail("sent to the project's agent"))
     with closing(connect(settings.db_path)) as conn:
         project = conn.execute("SELECT * FROM projects WHERE name = 'Tool'").fetchone()
     assert main._fix_plan_step(project, run_id, lambda: True, False) == (None, [])

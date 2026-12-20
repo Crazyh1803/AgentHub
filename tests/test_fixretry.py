@@ -8,6 +8,7 @@ from conftest import FakeAgent, FakeTool, uid
 from test_main import fake_tool  # noqa: F401
 
 from app import fixretry, main
+from app import engine
 from app import core
 from app.adapters.base import RunResult
 from app.db import connect
@@ -200,7 +201,7 @@ def test_a_signed_bundle_is_fixed_but_not_run_again(broken, monkeypatch):
 
 def test_a_retry_that_cannot_start_says_why_on_the_fix(broken, monkeypatch):
     monkeypatch.setattr(core, "adapters", {"claude_code": FixingAgent()})
-    monkeypatch.setattr(main, "_start_task", _refuse_second(main._start_task))
+    monkeypatch.setattr(engine, "_start_task", _refuse_second(engine._start_task))
     fix(broken, 1)
     assert row(3) is None
     assert "faketool was not run again: tool is gone" in row(2)["stderr"]
@@ -283,7 +284,7 @@ def test_auto_why_not():
 
 
 class _JoinedThreads:
-    """main._Threads for a test: real threads, all joined by `wait()`."""
+    """engine._Threads for a test: real threads, all joined by `wait()`."""
 
     started = []
 
@@ -303,7 +304,7 @@ class _JoinedThreads:
 def automatic(client, fake_tool, monkeypatch):  # noqa: F811
     """`broken` with automatic fix and retry on; the failing run is not started yet."""
     monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(True, 2))
-    monkeypatch.setattr(main, "_Threads", _JoinedThreads)
+    monkeypatch.setattr(engine, "_Threads", _JoinedThreads)
     _JoinedThreads.started = []
     monkeypatch.setattr(core, "tools", {"faketool": NeedsFixTool()})
     monkeypatch.setattr(core, "health", {"claude_code": True, "codex": False})

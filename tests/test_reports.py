@@ -8,6 +8,7 @@ import pytest
 from conftest import FakeAgent, link, uid
 
 from app import crumbs, main, planner, plans, reports
+from app import engine
 from app import core
 from app.adapters.base import RunResult
 from app.db import connect
@@ -80,7 +81,7 @@ def test_save_refuses_a_broken_file_and_leaves_it(tmp_path):
 def test_the_settings_page_says_when_the_disk_refuses(client, tmp_path, monkeypatch):
     def refuse(*args):
         raise PermissionError(13, "Access is denied")
-    monkeypatch.setattr(main, "REPORTS_FILE", tmp_path / "reports.yaml")
+    monkeypatch.setattr(core, "REPORTS_FILE", tmp_path / "reports.yaml")
     monkeypatch.setattr(reports, "save", refuse)
     answer = client.post("/settings/reports", data={"key": "style", "value": "summary"})
     assert answer.status_code == 200 and "Not saved: Access is denied" in answer.text
@@ -89,13 +90,13 @@ def test_the_settings_page_says_when_the_disk_refuses(client, tmp_path, monkeypa
 def test_the_settings_page_says_when_it_could_not_save(client, tmp_path, monkeypatch):
     path = tmp_path / "reports.yaml"
     path.write_text("style: [unclosed\n", encoding="utf-8")
-    monkeypatch.setattr(main, "REPORTS_FILE", path)
+    monkeypatch.setattr(core, "REPORTS_FILE", path)
     answer = client.post("/settings/reports", data={"key": "ask_first", "value": "when_unclear"})
     assert answer.status_code == 200 and "Not saved" in answer.text
 
 
 def test_the_settings_page_saves_both(client, config, monkeypatch):
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
     page = client.get("/settings").text
     assert 'hx-post="/settings/reports"' in page
     assert client.post("/settings/reports", data={"key": "style", "value": "summary"}).status_code == 200
@@ -160,7 +161,7 @@ class SummaryAgent(FakeAgent):
 
 @pytest.fixture
 def summary_hub(client, config, monkeypatch):
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
     monkeypatch.setattr(core, "adapters", {"claude_code": SummaryAgent(), "codex": SummaryAgent()})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     return client
@@ -181,15 +182,15 @@ def test_detailed_style_asks_for_no_summary_and_shows_the_full_page(summary_hub)
 
 def test_a_tool_run_never_gets_the_summary_layout(client, config, monkeypatch):
     reports.save("style", "summary", config)
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
     monkeypatch.setattr(core, "tools", {"faketool": object()})
     run = {"id": 1, "finished_at": "now", "command": "faketool x", "agent": "faketool",
            "stdout": AGENT_REPLY, "project_path": "nowhere", "project_id": 1, "files_changed": "[]",
            "task_status": "done", "exit_code": 0,
            "title": "Render", "follows_run_id": None}
-    monkeypatch.setattr(main, "get_run", lambda conn, run_id, **kw: run)
-    monkeypatch.setattr(main, "followed_by", lambda conn, run_id: [])
-    assert main._run_context(1)["summary"] is None
+    monkeypatch.setattr(engine, "get_run", lambda conn, run_id, **kw: run)
+    monkeypatch.setattr(engine, "followed_by", lambda conn, run_id: [])
+    assert engine._run_context(1)["summary"] is None
 
 
 def test_summary_style_asks_for_the_block_and_puts_it_on_top(summary_hub, config):
@@ -205,7 +206,7 @@ def test_summary_style_asks_for_the_block_and_puts_it_on_top(summary_hub, config
 
 def test_a_run_without_a_block_keeps_the_old_page(client, config, monkeypatch):
     reports.save("style", "summary", config)
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
     monkeypatch.setattr(core, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     send(client)
@@ -275,7 +276,7 @@ class AskingAgent(FakeAgent):
 @pytest.fixture
 def asking_hub(client, config, monkeypatch):
     AskingAgent.briefs = []
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
     monkeypatch.setattr(core, "adapters", {"claude_code": AskingAgent(), "codex": AskingAgent()})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     return client
@@ -319,7 +320,7 @@ def test_questions_then_answers_start_the_task_once_more_without_asking(asking_h
 def test_an_answer_that_could_not_start_keeps_the_form(asking_hub, config, monkeypatch):
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
-    monkeypatch.setattr(main, "_start_task", lambda *args, **kwargs: (None, {"error": "No agent is available."}))
+    monkeypatch.setattr(engine, "_start_task", lambda *args, **kwargs: (None, {"error": "No agent is available."}))
     answer = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. level 2"})
     assert "No agent is available." in answer.text
     assert 'placeholder="Answer the questions…"' in asking_hub.get("/runs/1").text
@@ -393,7 +394,7 @@ def test_an_answer_sent_again_while_it_runs_goes_to_it(asking_hub, config, setti
 def test_an_answer_whose_run_never_started_doesn_t_count(asking_hub, config, monkeypatch):
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
-    monkeypatch.setattr(main, "_schedule", lambda background, run_id, *args: main.fail_run(
+    monkeypatch.setattr(engine, "_schedule", lambda background, run_id, *args: main.fail_run(
         connect(core.settings.db_path), run_id, "no thread") or "The run could not be started (no thread)")
     assert "could not be started" in asking_hub.post(
         "/runs/1/answer", data={"project": uid(1), "answers": "1. x"}).text
@@ -439,7 +440,7 @@ class AskingPlanner(FakeAgent):
 @pytest.fixture
 def planning_hub(client, config, monkeypatch):
     AskingPlanner.briefs = []
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
     monkeypatch.setattr(core, "adapters", {"claude_code": AskingPlanner(), "codex": FakeAgent()})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     return client
@@ -536,7 +537,7 @@ class AllRounder(FakeAgent):
 def plan_hub(client, config, monkeypatch):
     AllRounder.briefs = []
     AllRounder.summary_args = None
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
     monkeypatch.setattr(core, "adapters", {"claude_code": AllRounder(), "codex": AllRounder()})
     monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
@@ -783,7 +784,7 @@ class InPlace:
 
 
 def test_answers_from_the_phone_start_the_answering_run(asking_hub, config, monkeypatch):
-    monkeypatch.setattr(main, "_Threads", InPlace)
+    monkeypatch.setattr(engine, "_Threads", InPlace)
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
     hub = main.phone_hub()

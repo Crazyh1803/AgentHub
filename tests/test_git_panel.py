@@ -5,6 +5,7 @@ import pytest
 from conftest import FakeAgent, link
 
 from app import main
+from app import engine
 from app import core
 
 HTMX = {"HX-Request": "true"}
@@ -141,7 +142,7 @@ def test_a_project_removed_before_admission_is_a_404_not_a_broken_run(client, se
     from contextlib import closing
     from app.db import connect
     make_project(client, settings)
-    planned = main._plan_task
+    planned = engine._plan_task
 
     def plan_then_removed(conn, project, form):
         result = planned(conn, project, form)
@@ -149,7 +150,7 @@ def test_a_project_removed_before_admission_is_a_404_not_a_broken_run(client, se
             other.execute("DELETE FROM projects WHERE id = 1")
             other.commit()
         return result
-    monkeypatch.setattr(main, "_plan_task", plan_then_removed)
+    monkeypatch.setattr(engine, "_plan_task", plan_then_removed)
     response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
     assert response.status_code == 404
 
@@ -160,7 +161,7 @@ def test_a_new_project_reusing_the_id_does_not_get_the_run(client, settings, mon
     from contextlib import closing
     from app.db import connect
     make_project(client, settings)
-    planned = main._plan_task
+    planned = engine._plan_task
 
     def plan_then_replaced(conn, project, form):
         result = planned(conn, project, form)
@@ -171,7 +172,7 @@ def test_a_new_project_reusing_the_id_does_not_get_the_run(client, settings, mon
                           (str(settings.projects_root / "Other"),))
             other.commit()
         return result
-    monkeypatch.setattr(main, "_plan_task", plan_then_replaced)
+    monkeypatch.setattr(engine, "_plan_task", plan_then_replaced)
     response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
     assert response.status_code == 404
     with closing(connect(settings.db_path)) as conn:
@@ -208,7 +209,7 @@ def test_the_same_folder_reimported_in_the_same_second_is_a_new_project(client, 
     from contextlib import closing
     from app.db import connect
     make_project(client, settings)
-    planned = main._plan_task
+    planned = engine._plan_task
 
     def plan_then_reimported(conn, project, form):
         result = planned(conn, project, form)
@@ -219,7 +220,7 @@ def test_the_same_folder_reimported_in_the_same_second_is_a_new_project(client, 
                           (row["name"], row["type"], row["path"], row["created_at"]))
             other.commit()
         return result
-    monkeypatch.setattr(main, "_plan_task", plan_then_reimported)
+    monkeypatch.setattr(engine, "_plan_task", plan_then_reimported)
     response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
     assert response.status_code == 404
 

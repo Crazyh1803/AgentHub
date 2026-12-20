@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app import build_targets, main
+from app import engine
 from app import core
 from app.adapters.base import make_result
 from app.build_targets import Way, read_pick
@@ -73,14 +74,14 @@ def web_project(client, settings, monkeypatch):
     def fake_start(background, project, form, **kwargs):
         started.append(form)
         return 9, {}
-    monkeypatch.setattr(main, "_start_task", fake_start)
+    monkeypatch.setattr(engine, "_start_task", fake_start)
     return started
 
 
 def test_make_it_is_a_button_that_opens_the_confirm(client, web_project, monkeypatch):
     page = client.get("/projects/1").text
     assert "/make/windows/ask" in page and "Make it a Windows app&hellip;" in page
-    monkeypatch.setattr(main, "_qwen_up", lambda: False)
+    monkeypatch.setattr(engine, "_qwen_up", lambda: False)
     panel = client.post("/projects/1/make/windows/ask").text
     assert "This uses agent tokens" in panel
     assert 'value="electron" checked' in panel and "Qwen isn&#39;t running" in panel
@@ -88,8 +89,8 @@ def test_make_it_is_a_button_that_opens_the_confirm(client, web_project, monkeyp
 
 def test_qwens_pick_is_chosen_in_the_confirm(client, web_project, monkeypatch):
     asked = []
-    monkeypatch.setattr(main, "_qwen_up", lambda: True)
-    monkeypatch.setattr(main, "_ask_qwen", lambda brief, folder: asked.append(brief) or make_result(
+    monkeypatch.setattr(engine, "_qwen_up", lambda: True)
+    monkeypatch.setattr(engine, "_ask_qwen", lambda brief, folder: asked.append(brief) or make_result(
         "ollama", datetime.now(timezone.utc), 0, "tauri - a small offline page", ""))
     panel = client.post("/projects/1/make/windows/ask").text
     assert "Qwen suggests <strong>Tauri</strong>: a small offline page" in panel

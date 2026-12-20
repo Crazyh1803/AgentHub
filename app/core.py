@@ -1,6 +1,7 @@
 """What every part of the web app shares (RV15): settings, the page
-templates, the agents and tools with their health, and the checks a run
-passes before it starts.
+templates and the page frame (header, sidebar, disk warning), the agents and
+tools with their health, usage readings, and the checks a run passes before
+it starts. Starting runs is app/engine.py's.
 
 The route modules (app/main.py, app/routes/) read these as `core.settings`,
 `core.tools` and so on, never `from app.core import settings`: Settings and
@@ -10,20 +11,23 @@ Recheck swap them for new ones, and every reader must see the new one.
 import copy
 import dataclasses
 import threading
+import time
 from contextlib import closing
 from pathlib import Path
 
 from fastapi import HTTPException, Request
+from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from app import gdrive, instance, pipeline, plans, uid_paths
+from app import backup, gdrive, hub_project, install as installer_cli, instance, pipeline, plans, quality, reports, toolfinder, uid_paths, workbench
 from app.adapters import load_adapters
 from app.assets import scan_project
 from app.db import connect
-from app.projects import get_project
+from app.projects import get_project, load_types, sidebar_projects
 from app.runs import project_is_busy
-from app.settings import ROOT, load_settings
+from app.settings import load_settings, ROOT
 from app.tools import load_tools, timeout_s
+from app.usage import read_usage, write_usage
 
 WEB_DIR = ROOT / "web"
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
@@ -36,8 +40,6 @@ adapters = load_adapters()
 health: dict[str, bool] = {}    # adapter name -> available; filled at startup
 tools = load_tools(CAPABILITIES_FILE)   # v0.3: programs the hub runs itself (app/tools/)
 tool_health: dict[str, bool] = {}   # tool name -> available; filled at startup
-
-
 WATCH_ONLY_ERROR = "This project is watch-only: make it a hub project first (on its page)."
 PROJECT_GONE = "that project is gone (deleted or moved)."
 
@@ -106,3 +108,95 @@ def rescan(project_id: int, folder: Path) -> None:
 def htmx(request: Request) -> bool:
     """A request from the hub's own page (htmx), not a cross-site form."""
     return request.headers.get("HX-Request") == "true"
+THEMES_DIR = ROOT / "themes"
+TYPES_DIR = ROOT / "types"
+ROUTING_FILE = ROOT / "config" / "routing.yaml"
+QUALITY_FILE = quality.CONFIG_FILE      # v0.4 step 6b
+REPORTS_FILE = reports.CONFIG_FILE      # R1
+THREAD_RUNS = 3     # how many earlier runs a follow-up's brief includes
+
+
+
+# Added to CSS and JS links, so a restarted hub never runs on cached files.
+ASSET_VERSION = str(int(time.time()))
+USAGE_MAX_AGE_S = 60            # how often the usage panel re-reads the CLI logs
+_usage = {"at": None, "readings": {}}
+_usage_lock = threading.Lock()
+
+
+def current_usage(force: bool = False) -> dict:
+    """The latest usage readings, re-read when older than USAGE_MAX_AGE_S.
+    Also written to <data folder>/usage/<agent>.json."""
+    with _usage_lock:
+        stale = _usage["at"] is None or time.monotonic() - _usage["at"] > USAGE_MAX_AGE_S
+        if force or stale:
+            readings = read_usage(CAPABILITIES_FILE)
+            write_usage(readings, settings.db_path.parent / "usage")
+            _usage.update(at=time.monotonic(), readings=readings)
+        return _usage["readings"]
+
+
+def hub_why_not(project) -> str | None:
+    """Hub Maintenance (M3): runs start only while its folder is still the
+    hub's own worktree on hub/maintenance. None for every other project."""
+    if project["type"] != hub_project.TYPE:
+        return None
+    return hub_project.why_not(Path(project["path"]))
+IDEAS_TYPE = "ideas"
+QWEN_DOWN_ERROR = ("Qwen isn't available: Ollama isn't running, or its model isn't installed "
+                   "(README, \"What you need\", says how to create it). Fix that and press Recheck, "
+                   "or use Give to agent (uses tokens).")
+SKETCHBOOK_TYPE = "sketchbook"
+
+
+
+# RV12: how much of a long list or text a page shows at first.
+ROWS_PAGE = 50
+
+
+def themes() -> list[str]:
+    return sorted(path.stem for path in THEMES_DIR.glob("*.css"))
+
+
+def page(request: Request, template: str, context: dict) -> HTMLResponse:
+    context["disk_low"] = disk_low()
+    context["theme"] = settings.default_theme
+    context["backup_problem"] = backup.problem()
+    context["asset_version"] = ASSET_VERSION
+    context["themes"] = themes()
+    context["close_with_browser"] = settings.close_with_browser
+    context["desktop"] = instance.is_desktop()
+    context["health"] = health
+    context["tool_health"] = tool_health
+    context["quality_positions"] = quality.POSITIONS
+    context["quality_default"] = quality.load(QUALITY_FILE).default
+    context |= sidebar_context(context.get("current_project_id"))
+    return templates.TemplateResponse(request, template, context)
+
+
+def sidebar_context(current: int | None) -> dict:
+    with closing(connect(settings.db_path)) as conn:
+        rows = sidebar_projects(conn)
+    return {"sidebar": rows, "bar": workbench.bar(rows, load_types(TYPES_DIR)),
+            "current_project_id": current,
+            "current_project_uid": next((row["uid"] for row in rows if row["id"] == current), None)}
+
+
+def inventory_file() -> Path:
+    return settings.db_path.parent / "inventory.json"
+
+
+def disk_folders() -> list[tuple[str, Path]]:
+    finder = toolfinder.load_settings()
+    return [(label, folder) for label, folder in (("ComfyUI models", finder.comfyui_models),
+                                                  ("Hub tools", finder.tools_root)) if folder]
+
+
+def disk_low() -> str:
+    """A header line when free disk where tools go is under min_free_gb."""
+    keep = toolfinder.load_settings().min_free_gb
+    for label, folder in disk_folders():
+        free = installer_cli._free_gb(folder)
+        if free is not None and free < keep:
+            return f"Disk low: {free:.0f} GB free at {label}, under the {keep:g} GB kept free."
+    return ""

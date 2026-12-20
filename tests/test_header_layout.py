@@ -66,7 +66,7 @@ def _header(client, url, *, has_subheader):
     home_link = brand.find("h1/a")
     assert home_link.get("href") == "/"
     logo = home_link.find("img[@class='header-logo']")
-    assert logo.get("src") == f"/static/icons/logo.png?v={main.ASSET_VERSION}"
+    assert logo.get("src") == f"/static/icons/logo.png?v={core.ASSET_VERSION}"
     assert logo.get("alt") == "Agent Hub"
     assert (logo.get("width"), logo.get("height")) == ("448", "500")
     assert usage.attrib == {
@@ -79,7 +79,7 @@ def _header(client, url, *, has_subheader):
 
 
 def test_persistent_header_holds_brand_usage_utility_and_disk_banner_above_layout(client, monkeypatch):
-    monkeypatch.setattr(main, "_disk_low", lambda: "Low disk space.")
+    monkeypatch.setattr(core, "disk_low", lambda: "Low disk space.")
     page_header, shell, layout = _header(client, "/", has_subheader=True)
     utility = shell[-1]
     menu = utility.find("button[@class='button quiet menu-button']")

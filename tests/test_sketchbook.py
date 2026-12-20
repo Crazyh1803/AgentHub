@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app import main, sketchbook
+from app import engine
 from app import core
 from app.adapters.base import RunResult
 from app.db import connect
@@ -15,7 +16,7 @@ from app.tools.base import ParamError, Tool, parse_params
 from conftest import link, uid
 from fastapi.testclient import TestClient
 
-TYPES = load_types(main.TYPES_DIR)
+TYPES = load_types(core.TYPES_DIR)
 
 
 class FakeComfy(Tool):
@@ -112,8 +113,8 @@ def test_rewrite_with_qwen_fills_the_prompt_and_draws_nothing(client, book, monk
         return RunResult(agent="ollama", started_at=now, finished_at=now, duration_s=0.1,
                          exit_code=0, stdout="```\nprompt=a fox in a field at night, moonlight\n```", stderr="")
 
-    monkeypatch.setattr(main, "_ask_qwen", fake_qwen)
-    monkeypatch.setattr(main, "_qwen_up", lambda: True)
+    monkeypatch.setattr(engine, "_ask_qwen", fake_qwen)
+    monkeypatch.setattr(engine, "_qwen_up", lambda: True)
     form = client.post(f"/projects/{book}/sketches/rewrite", data={
         "prompt": "make it night", "count": "1", "based_on": "sketches/pic_101.png"}).text
     assert "a fox in a field at night, moonlight</textarea>" in form

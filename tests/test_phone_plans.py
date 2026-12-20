@@ -10,6 +10,7 @@ from test_plans import (BrokenTool, hub, make_plan, plan_waiting_for_check,  # n
                         plan_waiting_for_picture_check)
 
 from app import events, main, plans
+from app import engine
 from app import core
 from app.db import connect
 from app.phone import notify
@@ -47,7 +48,7 @@ class PlanHub:
             projects=lambda: [FARM], preview_task=lambda p, f: ("claude_code", None),
             start_task=lambda p, f, a=None: (100, None), preview_plan=lambda p: ("claude_code", None),
             start_plan=lambda p, g, a=None: (200, None), status=list, recent_runs=lambda p, n: [],
-            run=lambda run_id: None, task_form=main.task_form,
+            run=lambda run_id: None, task_form=engine.task_form,
             plan_fingerprint=lambda p, plan_id: self.print,
             approve_plan=lambda p, plan_id, fp: self.calls.append(("approve", plan_id, fp)) and None,
             plan_step=lambda p, plan_id, n, action, fp: self.calls.append((action, plan_id, n, fp)) and None,

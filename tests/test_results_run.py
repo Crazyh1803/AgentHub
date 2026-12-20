@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from app import main, publish_record, social_content, social_results
+from app import engine
 from app import core
 from app.routes import social as social_routes
 from app.db import connect
@@ -172,7 +173,7 @@ def test_a_busy_project_is_tried_again_without_a_word(sent, monkeypatch):
 
 
 def test_a_results_run_is_never_handed_to_another_agent():
-    assert main._hub_only({"title": "Results check 2026-12-21"})
+    assert engine._hub_only({"title": "Results check 2026-12-21"})
 
 
 def test_a_watched_folder_is_left_alone_by_the_timer(sent, settings, client):

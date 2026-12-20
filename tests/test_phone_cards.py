@@ -7,6 +7,7 @@ from contextlib import closing
 import pytest
 
 from app import events, main, publish_record
+from app import engine
 from app import core
 from app.routes import social as social_routes
 from app.db import connect
@@ -268,7 +269,7 @@ class Now:
 
 @pytest.fixture
 def heard(monkeypatch):
-    monkeypatch.setattr(main, "_Threads", Now)
+    monkeypatch.setattr(engine, "_Threads", Now)
     found = []
     listener = lambda name, data: found.append(data) if name == "card_ready" else None      # noqa: E731
     events.subscribe(listener)
