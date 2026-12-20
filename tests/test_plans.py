@@ -2,6 +2,7 @@
 
 import json
 import re
+import threading
 from contextlib import closing
 from datetime import datetime, timezone
 from html import unescape
@@ -324,6 +325,27 @@ def hub(client, monkeypatch, tmp_path):
 def make_plan(client):
     response = client.post("/projects/1/plans", data={"description": "A farming game\nwith crops"})
     return int(response.headers["HX-Redirect"].rsplit("/", 1)[1])
+
+
+def test_a_plan_is_saved_while_a_page_reads_it(tmp_path, monkeypatch):
+    """Windows refuses to replace an open file: the plan's thread died of it,
+    and the plan stayed running (found by CI, RV4)."""
+    plans.write_plan(tmp_path, 1, {"status": "running"})
+    reading = plans.plan_path(tmp_path, 1).open(encoding="utf-8")
+    threading.Timer(0.3, reading.close).start()
+    plans.write_plan(tmp_path, 1, {"status": "done"})
+    assert plans.read_plan(tmp_path, 1) == {"status": "done"}
+
+    tries = []
+
+    def refuse(*args):
+        tries.append(args)
+        raise PermissionError("in use")
+    monkeypatch.setattr(plans.os, "replace", refuse)
+    monkeypatch.setattr(plans, "SWAP_S", 0.1)
+    with pytest.raises(PermissionError):            # not forever
+        plans.write_plan(tmp_path, 1, {"status": "draft"})
+    assert len(tries) > 1
 
 
 def test_make_plan_runs_a_cheap_agent_and_links_the_plan(hub, settings):
@@ -1362,6 +1384,7 @@ def test_an_agent_step_s_brief_carries_the_plan_s_last_two_runs(hub, settings):
 
 
 def test_a_needs_step_stops_approval_and_finds_a_tool_once_there_is_one(hub, monkeypatch):
+    monkeypatch.setattr(main.toolfinder, "machine", lambda folder: main.toolfinder.Machine(8, 16, 500))
     plan_id = make_plan(hub)
     form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation", "input_1": "", "after_1": ""}
     page = hub.post(f"/projects/1/plans/{plan_id}/save", data=form).text

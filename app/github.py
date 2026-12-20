@@ -236,7 +236,8 @@ def push(folder: Path) -> str:
         # (a fetch meanwhile wins).
         if _try(folder, "remote", "get-url", REMOTE) != url:
             raise GitError("origin points somewhere else now")
-        gitops.run(folder, "update-ref", tracking, commit, tracking_before)
+        if _try(folder, "rev-parse", "--verify", "-q", tracking) != commit:    # git 2.56 moves it itself
+            gitops.run(folder, "update-ref", tracking, commit, tracking_before)
         if first:
             gitops.run(folder, "branch", f"--set-upstream-to={REMOTE}/{branch}", branch)
     except GitError as exc:

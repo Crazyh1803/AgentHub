@@ -43,6 +43,7 @@ import hashlib
 import json
 import os
 import threading
+import time
 from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime, timezone
@@ -57,6 +58,7 @@ from app.runs import create_task, execute_run, get_run, start_run
 DRAFT, RUNNING, DONE, ATTENTION, STOPPED = "draft", "running", "done", "attention", "stopped"
 PENDING, FAILED, SKIPPED, CANCELLED = "pending", "failed", "skipped", "cancelled"
 CHECKING = "checking"               # CK1: a step waiting for Dan's check, and a plan with one
+SWAP_S = 5                          # how long a plan's save waits for a reader of the file
 FINISHED_OK = ("done", SKIPPED)     # a step that waits for these may run
 
 _active: set[int] = set()       # project ids with a plan running
@@ -116,7 +118,20 @@ def write_plan(folder: Path, plan_id: int, plan: dict) -> None:
     temp = path.with_suffix(".tmp")
     with _lock:
         temp.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
-        os.replace(temp, path)
+        _swap_in(temp, path)
+
+
+def _swap_in(temp: Path, path: Path) -> None:
+    """Windows refuses the swap while anything reads the file (a page that
+    is loading, say), only for a moment: try again for SWAP_S."""
+    deadline = time.monotonic() + SWAP_S
+    while True:
+        try:
+            return os.replace(temp, path)
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.02)
 
 
 def list_plans(folder: Path, project_id: int | None = None) -> list[tuple[int, dict]]:
