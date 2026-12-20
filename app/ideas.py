@@ -54,7 +54,7 @@ def open_ideas(threads_: list[dict], promoted_: dict) -> list[dict]:
 def threads(runs) -> list[dict]:
     """The project's runs grouped into idea threads, newest idea first.
 
-    `runs` are run rows (runs.list_runs). Each thread is {"root": run id of
+    `runs` are run rows (runs.whole_runs). Each thread is {"root": run id of
     the idea, "title", "runs": oldest first, "last": the newest run}."""
     by_id = {run["id"]: run for run in runs}
     groups: dict[int, list] = {}

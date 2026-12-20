@@ -7,7 +7,7 @@ from pathlib import Path
 from app import ideas, main
 from app.db import connect
 from app.projects import ensure_standing, load_types
-from app.runs import create_task, list_runs, start_run
+from app.runs import create_task, start_run, whole_runs
 from conftest import link, uid
 
 TYPES = load_types(main.TYPES_DIR)
@@ -63,7 +63,7 @@ def test_threads_group_follow_ups_under_their_idea(client, settings):
     other = _say(settings, project_id, "Recipe app", "meal plans", "Who is it for?")
     reply = _say(settings, project_id, "Follow-up: Fishing game", "PC", "Then Godot.", first)
     with closing(connect(settings.db_path)) as conn:
-        found = ideas.threads(list_runs(conn, project_id))
+        found = ideas.threads(whole_runs(conn, project_id))
     assert [(t["root"], [r["id"] for r in t["runs"]]) for t in found] == [
         (first, [first, reply]), (other, [other])]
 

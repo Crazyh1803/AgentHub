@@ -69,8 +69,8 @@ from app.projects import (
 )
 from app.router import AUTO, load_routing, pick_agent, pick_tool
 from app.runs import (
+    LIST_QUERY,
     QUESTIONS,
-    RUN_QUERY,
     add_note,
     answering_run,
     any_run_in_progress,
@@ -90,6 +90,7 @@ from app.runs import (
     RunError,
     start_run,
     thread_for,
+    whole_runs,
 )
 from app.usage import read_usage, write_usage
 from app.settings import (ROOT, SETTINGS_FILE, clean_hub_url, ensure_folders, load_settings,
@@ -885,14 +886,14 @@ def _ideas_context(conn, project) -> dict:
     """The Ideas page: its threads, and which became projects (name -> uid)."""
     made = ideas.promoted(Path(project["path"]))
     ids = {row["name"]: row["uid"] for row in list_projects(conn)}
-    return {"idea_threads": ideas.threads(list_runs(conn, project["id"])),
+    return {"idea_threads": ideas.threads(whole_runs(conn, project["id"])),
             "promoted": {root: (name, ids.get(name)) for root, name in made.items()},
             "qwen_up": health.get("ollama", False)}
 
 
 def _idea_or_404(conn, project_id: int, root: int):
     project = _project_or_404(conn, project_id)
-    thread = ideas.find(list_runs(conn, project_id), root)
+    thread = ideas.find(whole_runs(conn, project_id), root)
     if project["type"] != IDEAS_TYPE or thread is None:
         raise HTTPException(status_code=404, detail="Idea not found")
     return project, thread
@@ -2956,7 +2957,7 @@ def phone_hub() -> PhoneHub:
 
     def status() -> list[str]:
         with closing(connect(settings.db_path)) as conn:
-            running = conn.execute(RUN_QUERY + "WHERE runs.finished_at IS NULL ORDER BY runs.id").fetchall()
+            running = conn.execute(LIST_QUERY + "WHERE runs.finished_at IS NULL ORDER BY runs.id").fetchall()
             names = {row["id"]: row["name"] for row in list_projects(conn)}
         lines = [f"Run {r['id']} running: {r['title']} ({r['project_name']}, {r['agent']})" for r in running]
         busy = {r["project_id"] for r in running}
@@ -2966,7 +2967,7 @@ def phone_hub() -> PhoneHub:
 
     def runs(project_id: int | None, count: int) -> list[dict]:
         with closing(connect(settings.db_path)) as conn:
-            rows = recent_runs(conn, count) if project_id is None else list_runs(conn, project_id)[:count]
+            rows = recent_runs(conn, count) if project_id is None else list_runs(conn, project_id, count)
         return [dict(row) for row in rows]
 
     def run(run_id: int) -> dict | None:

@@ -764,6 +764,10 @@ agent, the reason, and who was skipped and why (for the UI and the run log).
 
 ## Tasks and runs *(added)*
 
+*(RV11, 2026-12-20)* The run lists (`list_runs()`, `recent_runs()`) read
+`LIST_QUERY`: every column they show, never the output, log, diff or task
+text. `get_run()` and `whole_runs()` (the Ideas page) read everything.
+
 `app/runs.py` holds the task and run queries and `execute_run()`. In v0.1
 sending a task creates one task and one run.
 

@@ -15,7 +15,9 @@ from app.runs import (
     get_run,
     list_runs,
     project_is_busy,
+    recent_runs,
     start_run,
+    whole_runs,
 )
 from app.settings import ROOT
 
@@ -130,6 +132,17 @@ def test_runs_are_listed_newest_first_with_their_task(conn, settings, folder):
     execute_run(settings.db_path, new_run(conn, "First"), FakeAgent(), "b", folder)
     execute_run(settings.db_path, new_run(conn, "Second"), FakeAgent(), "b", folder)
     assert [run["title"] for run in list_runs(conn, 1)] == ["Second", "First"]
+    assert [run["title"] for run in list_runs(conn, 1, 1)] == ["Second"]
+
+
+def test_the_run_lists_leave_the_big_text_out(conn, settings, folder):
+    """RV11: a list reads what it shows, so a long history stays quick."""
+    execute_run(settings.db_path, new_run(conn, "First"), FakeAgent(), "b", folder)
+    big = {"stdout", "stderr", "diff", "description"}
+    for (row,) in (list_runs(conn, 1), recent_runs(conn)):
+        assert not big & set(row.keys())
+    (whole,) = whole_runs(conn, 1)
+    assert big < set(whole.keys())
 
 
 def test_thread_for_walks_back_through_follow_ups(conn, folder):

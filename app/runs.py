@@ -75,20 +75,32 @@ JOIN projects ON projects.id = tasks.project_id
 """
 
 
+# What the run lists show (RV11): not the output, the log, the diff or the
+# task's text, which are nearly all of the database.
+LIST_QUERY = RUN_QUERY.replace("runs.*, tasks.title, tasks.description,", """runs.id, runs.task_id, runs.agent, runs.model,
+       runs.started_at, runs.finished_at, runs.duration_s, runs.exit_code, runs.command, runs.files_changed,
+       runs.tokens_in, runs.tokens_out, runs.tokens_cached, runs.accepted, runs.accept_reason, tasks.title,""")
+
+
 def get_run(conn: sqlite3.Connection, run_id: int) -> sqlite3.Row | None:
     return conn.execute(RUN_QUERY + "WHERE runs.id = ?", (run_id,)).fetchone()
 
 
 def recent_runs(conn: sqlite3.Connection, limit: int = 10) -> list[sqlite3.Row]:
-    """The latest runs across every project, newest first."""
-    return conn.execute(RUN_QUERY + "ORDER BY runs.id DESC LIMIT ?", (limit,)).fetchall()
+    """The latest runs across every project, newest first, as LIST_QUERY has them."""
+    return conn.execute(LIST_QUERY + "ORDER BY runs.id DESC LIMIT ?", (limit,)).fetchall()
 
 
-def list_runs(conn: sqlite3.Connection, project_id: int) -> list[sqlite3.Row]:
-    """The project's runs, newest first."""
+def list_runs(conn: sqlite3.Connection, project_id: int, limit: int = -1) -> list[sqlite3.Row]:
+    """The project's runs, newest first, as LIST_QUERY has them."""
     return conn.execute(
-        RUN_QUERY + "WHERE tasks.project_id = ? ORDER BY runs.id DESC", (project_id,)
+        LIST_QUERY + "WHERE tasks.project_id = ? ORDER BY runs.id DESC LIMIT ?", (project_id, limit)
     ).fetchall()
+
+
+def whole_runs(conn: sqlite3.Connection, project_id: int) -> list[sqlite3.Row]:
+    """list_runs() with everything: for the Ideas page, which shows the replies."""
+    return conn.execute(RUN_QUERY + "WHERE tasks.project_id = ? ORDER BY runs.id DESC", (project_id,)).fetchall()
 
 
 def retried_as(conn: sqlite3.Connection, run) -> sqlite3.Row | None:
