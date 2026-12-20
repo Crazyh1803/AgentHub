@@ -130,6 +130,14 @@ def test_the_guard_refuses_work_on_a_watched_folder_but_not_the_board(client, se
     assert snapshot(folder) == before
 
 
+def test_the_guard_sees_every_feature_route():
+    """RV15: a route moved to app/routes/ is in the list the guard walks."""
+    from app.routes import social as social_routes
+    flat = {(route.path, frozenset(route.methods)) for route in main.app.routes if hasattr(route, "methods")}
+    moved = [(route.path, frozenset(route.methods)) for module in (social_routes,) for route in module.router.routes]
+    assert moved and all(route in flat for route in moved)
+
+
 def test_planner_and_tasks_refuse_a_watched_project_from_the_phone_too(client, settings, tmp_path):
     project, _ = watched(settings, tmp_path)
     with closing(connect(settings.db_path)) as conn:
