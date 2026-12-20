@@ -23,7 +23,7 @@ from app.log import log
 from app.packer import budget_for, build_brief, OUTPUT_RULES
 from app.projects import get_project, load_types
 from app.router import AUTO, load_routing, pick_agent, pick_tool
-from app.runs import add_note, answering_run, create_task, execute_run, fail_run, followed_by, get_run, QUESTIONS, retried_as, start_run, thread_for
+from app.runs import add_note, answering_run, create_task, execute_run, fail_run, followed_by, get_run, QUESTIONS, retried_as, start_run, thread_for, was_cut_off
 from app.tools import can_drive, help_text, timeout_s, tool_guides
 from app.tools.base import ParamError, parse_params
 
@@ -485,7 +485,8 @@ def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False)
         next_runs = followed_by(conn, run_id) if run is not None else []
         answered_by = answering_run(conn, run_id) if run is not None and run["task_status"] == QUESTIONS else None
         limited = run is not None and _limited(run)
-        retried = retried_as(conn, run) if limited else None
+        cut_off = run is not None and was_cut_off(run)
+        retried = retried_as(conn, run) if limited or cut_off else None
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     try:
@@ -521,6 +522,9 @@ def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False)
         "retried": retried,
         "retry_agents": _retry_agents(run["agent"]) if limited and retried is None and not _hub_only(run) else [],
         "hub_only": _hub_only(run),
+        # RV17: cut off by a stop of the hub. Offered again by hand, never restarted by itself.
+        "cut_off": cut_off,
+        "run_again": cut_off and retried is None and _plain_task(run),
         "plan_id": run_id if plans.plan_path(Path(run["project_path"]), run_id).is_file() else None,
         # Keep polling after this run ends while its pipeline starts the next step.
         "pipeline_running": pipeline.is_active(run["project_id"]),
@@ -828,6 +832,21 @@ def _limited(run) -> bool:
 
 
 HUB_ONLY_TITLES = ("Trend brief ", "Scripts from ", "Rewrite script ", "Make content ", "Results check ")
+
+
+NOT_PLAIN_TITLES = ("Plan: ", "Look for a free tool: ")
+
+
+def _plain_task(run) -> bool:
+    """A task sent from the task form (or the phone), which the same form can
+    send again: not a planner run, a plan's step or summary, or a run only the
+    hub can redo."""
+    title = run["title"] or ""
+    if _hub_only(run) or title.startswith(NOT_PLAIN_TITLES) or (title.startswith("Plan ") and title.endswith(": summary")):
+        return False
+    steps = (step for _, plan in plans.list_plans(Path(run["project_path"]), run["project_id"])
+             for step in plan.get("steps", []))
+    return not any(step.get("run_id") == run["id"] for step in steps)
 
 
 def _hub_only(run) -> bool:
