@@ -1788,6 +1788,11 @@ form.git-new {
   font-size: 0.85em;
 }
 
+/* Settings > Backups: a long folder path wraps instead of pushing the page wide. */
+#backups code {
+  overflow-wrap: anywhere;
+}
+
 /* Phones (PA3): one column, content first, the projects list behind the
    header's menu button, and wide things scroll in their own box instead of
    the page. Layout only: colours still come from the theme. */

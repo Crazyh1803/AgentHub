@@ -202,6 +202,15 @@ def no_phone_bot(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def no_real_backups(monkeypatch, tmp_path_factory):
+    """Backups in tests never hold Dan's local files or go to his folder (RV2)."""
+    from app import backup
+    monkeypatch.setattr(backup, "CONFIG_DIR", tmp_path_factory.mktemp("backup-config"))
+    monkeypatch.setattr(backup, "load_config", lambda *a: (None, backup.KEEP))
+    monkeypatch.setattr(backup, "_problem", "")
+
+
+@pytest.fixture(autouse=True)
 def no_keep_awake(monkeypatch):
     """The hub's lifespan never asks the test machine to stay awake (PA7);
     tests/test_keep_awake.py calls app.keep_awake itself."""

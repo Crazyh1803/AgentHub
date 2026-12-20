@@ -4,6 +4,7 @@ import copy
 import inspect
 from html import escape
 import dataclasses
+import functools
 import json
 import os
 import re
@@ -34,7 +35,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_results, social_slots, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
+from app import access, autoclose, backup, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_results, social_slots, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
 from app import uid_paths, watch, workbench
@@ -206,10 +207,20 @@ def _prepare_standing(project_type: dict, folder: Path) -> None:
         hub_project.prepare(folder)
 
 
+start_problem = ""      # why the hub refused to start, in words; "" otherwise
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_folders(settings)
     instance.lock_database(settings.db_path)     # before failing "unfinished" runs
+    global start_problem
+    try:
+        backup.before_start(settings.db_path)    # RV2: before new code changes the database
+    except backup.BackupError as exc:
+        start_problem = str(exc)                # for the desktop window's message
+        instance.unlock_database()
+        raise
     with closing(connect(settings.db_path)) as conn:
         init_db(conn)
         fail_unfinished_runs(conn)
@@ -232,6 +243,7 @@ async def lifespan(app: FastAPI):
         quota_listener = claude_quota.listener(CAPABILITIES_FILE, _reread_usage)
         events.subscribe(quota_listener)
         hub_tests.start()           # M4a: the hub's tests may run (button only)
+        stop_backups = backup.start(settings.db_path)       # RV2: once a day
         stop_calendar = threading.Event()   # SP4: the social projects' weekly runs
         threading.Thread(target=_calendar_loop, args=(stop_calendar,), daemon=True).start()
         claude_quota.in_background(CAPABILITIES_FILE, _reread_usage)
@@ -240,6 +252,7 @@ async def lifespan(app: FastAPI):
         finally:
             events.unsubscribe(quota_listener)
             stop_calendar.set()
+            stop_backups()
             hub_tests.stop()        # ends a running suite with everything it started
             stop_crumbs()
             if stop_phone:
@@ -3685,6 +3698,7 @@ def recheck_health(request: Request) -> HTMLResponse:
 
 
 SETTINGS_TABS = {"general": "General", "agents": "Agents and tools", "tools": "Tools & disk",
+                 "backups": "Backups",
                  "project": "This project"}
 
 
@@ -3708,12 +3722,45 @@ def settings_page(request: Request, tab: str = "general", project: str = "",
                     "gdrive_client_file": drive().client_file, "gdrive_folder": drive().folder}
     if tab == "tools":
         context |= _inventory_context()
+    if tab == "backups":
+        context |= _backups_context()
     if tab == "general":
         context |= _scan_roots_context() | {"reports": reports.load(REPORTS_FILE)}
     if tab == "project" and not row["watch_only"]:
         context |= _agent_tools_context(row)
         context["standing"] = is_standing(load_types(TYPES_DIR).get(row["type"]))
     return _page(request, "settings.html", context)
+
+
+# --- Backups (RV2, app/backup.py) -------------------------------------------------
+
+def _backups_context(error: str = "", notice: str = "") -> dict:
+    return {"backups": backup.backups(settings.db_path), "backup_folder": backup.folder_for(settings.db_path),
+            "backup_keep": backup.load_config()[1], "last_restore": backup.last_restore(settings.db_path),
+            "backup_error": error, "backup_notice": notice}
+
+
+@app.post("/settings/backups/make", response_class=HTMLResponse)
+def make_backup(request: Request) -> HTMLResponse:
+    try:
+        made = backup.make(settings.db_path, "manual")
+        context = _backups_context(notice=f"Backed up ({made.mb}).")
+    except backup.BackupError as exc:
+        context = _backups_context(error=str(exc))
+    return templates.TemplateResponse(request, "_backups.html", context)
+
+
+@app.post("/settings/backups/restore", response_class=HTMLResponse)
+def restore_backup(request: Request, name: str = Form(""), with_settings: str = Form("")) -> HTMLResponse:
+    """Stop the hub, put the backup in place, start it again (app/restart.py);
+    refused during work, like a restart."""
+    if not _htmx(request):
+        raise HTTPException(status_code=403, detail="Use the Restore button.")
+    try:
+        chosen = backup.find(settings.db_path, name)
+    except backup.BackupError as exc:
+        return HTMLResponse(escape(str(exc)))
+    return _restart(request, backup.restore_command(settings.db_path, chosen.path, with_settings == "1", restart.command()))
 
 
 # --- Google Drive (S3 step M1, Dan 2026-12-02) ----------------------------------
@@ -3909,6 +3956,12 @@ def hub_restart(request: Request, expect: str = Form("")) -> HTMLResponse:
         if now != expect:
             return HTMLResponse("The hub's code changed after the update, so it didn't restart. "
                                 "Look again before restarting.")
+    return _restart(request)
+
+
+def _restart(request: Request, again: list[str] | None = None) -> HTMLResponse:
+    """Stop when nothing runs; the helper then runs `again` (None: the
+    command this hub was started with)."""
     if not instance.claim("restart"):           # from now on no new runs start
         return HTMLResponse("Agent Hub is already stopping or restarting.")
     try:
@@ -3920,18 +3973,19 @@ def hub_restart(request: Request, expect: str = Form("")) -> HTMLResponse:
         instance.release("restart")
         return HTMLResponse("Something is running (a run, plan, pipeline, the hub's tests or a git action). "
                             "Restart when it has finished.")
-    threading.Timer(0.3, _restart_if_idle).start()      # answer first, then stop
+    stop = functools.partial(_restart_if_idle, again) if again else _restart_if_idle
+    threading.Timer(0.3, stop).start()      # answer first, then stop
     return templates.TemplateResponse(request, "_restarting.html", {"pid": os.getpid()})
 
 
-def _restart_if_idle() -> None:
+def _restart_if_idle(again: list[str] | None = None) -> None:
     """Like _quit_if_idle(), with the helper started just before the stop."""
     try:
         if idle_after_starts(timeout_s=10) and not _hub_working():
             port = int(os.environ.get("HUB_PORT", "8000"))
             host = os.environ.get("HUB_HOST", "127.0.0.1")
             host = "127.0.0.1" if host in ("0.0.0.0", "") else host       # where to look, not where to bind
-            restart.start_helper(os.getpid(), host, port, restart.command(),
+            restart.start_helper(os.getpid(), host, port, again or restart.command(),
                                  settings.db_path.parent / "hub-restart.log")
             instance.request_quit()
             return
@@ -4010,6 +4064,7 @@ def _busy(conn, project_id: int) -> bool:
 def _page(request: Request, template: str, context: dict) -> HTMLResponse:
     context["disk_low"] = _disk_low()
     context["theme"] = settings.default_theme
+    context["backup_problem"] = backup.problem()
     context["asset_version"] = ASSET_VERSION
     context["themes"] = _themes()
     context["close_with_browser"] = settings.close_with_browser

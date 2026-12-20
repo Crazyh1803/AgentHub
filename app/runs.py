@@ -14,7 +14,7 @@ from pathlib import Path
 
 from app import events, reports, state
 from app.adapters.base import Adapter, RunResult
-from app.db import connect
+from app.db import NEXT_RUN_ID, connect
 from app.heavy_lock import run_with_lock
 from app.packer import fenced
 from app.settings import ROOT
@@ -53,7 +53,8 @@ def start_run(conn: sqlite3.Connection, task_id: int, agent: str, model: str | N
     `may_ask`: its brief lets it ask questions first (R3); `answers`: the run
     whose questions it answers."""
     cursor = conn.execute(
-        "INSERT INTO runs (task_id, agent, model, started_at, may_ask, answers) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO runs (id, task_id, agent, model, started_at, may_ask, answers) "
+        f"VALUES ({NEXT_RUN_ID}, ?, ?, ?, ?, ?, ?)",
         (task_id, agent, model, _now(), int(may_ask), answers),
     )
     conn.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (task_id,))

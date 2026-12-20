@@ -31,9 +31,9 @@ def add_task(conn, project_id, type="code"):
     return cur.lastrowid
 
 
-def test_init_creates_the_four_tables(conn):
+def test_init_creates_the_tables(conn):
     rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-    assert {row["name"] for row in rows} == {"projects", "tasks", "runs", "assets"}
+    assert {row["name"] for row in rows} == {"projects", "tasks", "runs", "assets", "id_floor"}
 
 
 def test_init_is_safe_to_run_twice(conn):

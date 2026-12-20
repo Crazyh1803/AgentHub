@@ -113,6 +113,12 @@ def lock_database(db_path) -> None:
     _held.append(lock)
 
 
+def unlock_database() -> None:
+    """Let go of the lock taken last: a restore (app/backup.py) is done with
+    the database and starts the hub, which takes it itself."""
+    _held.pop().close()
+
+
 def wait_for_posts(timeout_s: float) -> bool:
     """True once no POST request is in flight; False after the timeout."""
     with _posts:

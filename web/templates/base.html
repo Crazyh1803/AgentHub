@@ -44,6 +44,7 @@
       </div>
     </header>
     {% if disk_low %}<p class="disk-low-banner" role="status">{{ disk_low }} <a href="/settings?tab=tools">Tools &amp; disk</a></p>{% endif %}
+    {% if backup_problem %}<p class="disk-low-banner" role="status">The last automatic backup failed. {{ backup_problem }} <a href="/settings?tab=backups">Backups</a></p>{% endif %}
   </div>
   <div class="layout">
     {% include "_sidebar.html" %}
