@@ -1,4 +1,6 @@
-"""A social project's routes: the content board, trend briefs, scripts, the weekly timeline, results, create and preview, and the schedule run (social pipeline SP1-SP8, S3)."""
+"""A social project's routes (social pipeline SP1-SP8, S3): the content board,
+trend briefs, scripts, the weekly timeline, results, create and preview, and
+the schedule run."""
 
 import contextlib
 import copy
@@ -7,10 +9,12 @@ import tempfile
 import threading
 from contextlib import closing
 from datetime import datetime, timezone
+from pathlib import Path
+
 from fastapi import APIRouter
 from fastapi import BackgroundTasks, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
-from pathlib import Path
+
 from app import core
 from app import events
 from app import gdrive, publish_record, social_calendar, social_content, social_create, social_post, social_results, social_slots, social_scripts, social_trends, social_schedule

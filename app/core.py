@@ -13,7 +13,7 @@ import threading
 from contextlib import closing
 from pathlib import Path
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.templating import Jinja2Templates
 
 from app import gdrive, instance, pipeline, plans, uid_paths
@@ -28,18 +28,13 @@ from app.tools import load_tools, timeout_s
 WEB_DIR = ROOT / "web"
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
 
-
 settings = load_settings()
 if instance.is_desktop():     # closing its window stops the hub (app/desktop.py)
     settings = dataclasses.replace(settings, close_with_browser=False)
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 adapters = load_adapters()
-
-
 health: dict[str, bool] = {}    # adapter name -> available; filled at startup
 tools = load_tools(CAPABILITIES_FILE)   # v0.3: programs the hub runs itself (app/tools/)
-
-
 tool_health: dict[str, bool] = {}   # tool name -> available; filled at startup
 
 
@@ -65,8 +60,6 @@ def drive() -> gdrive.Drive:
 # before the next may check (GH1). Held only for that quick step, never
 # through a run or a git command, so async routes never wait long on it.
 admission = threading.Lock()
-
-
 claimed: set[int] = set()         # project ids held by a Git panel action or a removal
 BUSY_ERROR = "This project already has a run in progress. Wait for it to finish."
 
@@ -108,3 +101,8 @@ def rescan(project_id: int, folder: Path) -> None:
     with closing(connect(settings.db_path)) as conn:
         if folder.is_dir():
             scan_project(conn, project_id, folder)
+
+
+def htmx(request: Request) -> bool:
+    """A request from the hub's own page (htmx), not a cross-site form."""
+    return request.headers.get("HX-Request") == "true"

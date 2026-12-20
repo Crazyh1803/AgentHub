@@ -32,8 +32,9 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import core
+from app.routes import git
 from app.routes import social
-from app import access, autoclose, backup, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
+from app import access, autoclose, backup, gdrive, github, gitops, ideas, launch, publish_record, sketchbook, social_post, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
 from app import diagnostics, log as hub_log, stopping, tokens, uid_paths, value, watch, workbench
@@ -289,6 +290,7 @@ async def _running(app: FastAPI):
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
+app.include_router(git.router)
 app.include_router(social.router)
 app.add_middleware(watch.Guard, db_path=lambda: core.settings.db_path,   # W5: watched folders stay untouched
                    routes=lambda: app.routes)
@@ -764,7 +766,7 @@ def add_existing_folder(
 def _github_needs_htmx(request: Request, make_github: str) -> None:
     """Publishing to GitHub comes only from the hub's own forms (htmx), never
     a cross-site form post, the same rule as the Git panel's actions."""
-    if make_github and not _htmx(request):
+    if make_github and not core.htmx(request):
         raise HTTPException(status_code=403, detail="Use the hub's own form to create a GitHub repo.")
 
 
@@ -1873,7 +1875,7 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
     form = {key: str(value) for key, value in (await request.form()).items()}
     with closing(connect(core.settings.db_path)) as conn:
         project = core.project_or_404(conn, project_id)
-    error = plan_step(background, project, plan_id, number, action, form, _htmx(request))
+    error = plan_step(background, project, plan_id, number, action, form, core.htmx(request))
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
     return core.templates.TemplateResponse(request, "_plan.html", context)
 
@@ -1974,7 +1976,7 @@ def research_for_plan(request: Request, background: BackgroundTasks, project_id:
     what a `needs tool` step needs, and its proposals go to the notes."""
     with closing(connect(core.settings.db_path)) as conn:
         project = core.project_or_404(conn, project_id)
-    if not _htmx(request):      # only the plan page's button, not a cross-site form
+    if not core.htmx(request):      # only the plan page's button, not a cross-site form
         raise HTTPException(status_code=403, detail="Start it from the plan page")
     plan = _plan_or_404(project, plan_id)
     capability = _research_offers(plan).get(number) if plan["status"] == plans.DRAFT else None
@@ -1995,7 +1997,7 @@ def accept_proposal(request: Request, project_id: int, plan_id: int, key: str) -
     again, so its Install button can show."""
     with closing(connect(core.settings.db_path)) as conn:
         project = core.project_or_404(conn, project_id)
-    if not _htmx(request):
+    if not core.htmx(request):
         raise HTTPException(status_code=403, detail="Accept it from the plan page")
     plan = _plan_or_404(project, plan_id)
     found = next((p for offers in _proposal_offers(project, plan).values() for p in offers
@@ -2038,7 +2040,7 @@ def _set_declined(request: Request, project_id: int, plan_id: int, choice: str, 
     takes that back. Draft plans only, from the plan page."""
     with closing(connect(core.settings.db_path)) as conn:
         project = core.project_or_404(conn, project_id)
-    if not _htmx(request):
+    if not core.htmx(request):
         raise HTTPException(status_code=403, detail="Choose it on the plan page")
     _plan_or_404(project, plan_id)
     error = plans.set_declined(Path(project["path"]), plan_id, project_id, capability, choice == "decline")
@@ -2051,7 +2053,7 @@ def run_plan(request: Request, background: BackgroundTasks, project_id: int, pla
     """Approve a draft plan and run it (v0.4 step 5)."""
     with closing(connect(core.settings.db_path)) as conn:
         project = core.project_or_404(conn, project_id)
-    error = approve_plan(background, project, plan_id, _htmx(request))
+    error = approve_plan(background, project, plan_id, core.htmx(request))
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
     return core.templates.TemplateResponse(request, "_plan.html", context)
 
@@ -2117,7 +2119,7 @@ def carry_on_plan(request: Request, background: BackgroundTasks, project_id: int
     if not plans.can_carry_on(plan):
         error = "Nothing in this plan can run now."
     else:
-        error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request),
+        error = _start_plan(background, project, plan_id, plan, htmx=core.htmx(request),
                             read_as=plans.fingerprint(plan))
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
     return core.templates.TemplateResponse(request, "_plan.html", context)
@@ -2361,158 +2363,6 @@ def remove_project(request: Request, project_id: int, delete_folder: str = Form(
     return Response(headers={"HX-Redirect": "/"})
 
 
-# --- Git panel (GH1, Dan 2026-12-04) --------------------------------------------
-
-@app.get("/projects/{project_id}/git", response_class=HTMLResponse)
-def git_panel(request: Request, project_id: int) -> HTMLResponse:
-    return _git_action(request, project_id, None, None)
-
-
-@app.post("/projects/{project_id}/git/branch", response_class=HTMLResponse)
-def git_new_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
-    return _git_action(request, project_id, lambda folder: gitops.create_branch(folder, name),
-                       f"Created and switched to {name.strip()}.", hub_locked=True)
-
-
-@app.post("/projects/{project_id}/git/switch", response_class=HTMLResponse)
-def git_switch(request: Request, project_id: int, name: str = Form(""),
-               save: str = Form(""), from_branch: str = Form("", alias="from")) -> HTMLResponse:
-    """With `save`, `from` is the branch the confirm named: the save only
-    happens on that one."""
-    return _git_action(request, project_id,
-                       lambda folder: gitops.switch_branch(folder, name, save_first=bool(save),
-                                                           expected_from=from_branch or None),
-                       f"Switched to {name}.", hub_locked=True)
-
-
-@app.post("/projects/{project_id}/git/delete", response_class=HTMLResponse)
-def git_delete_branch(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
-    return _git_action(request, project_id, lambda folder: gitops.delete_branch(folder, name),
-                       f"Deleted {name}.", hub_locked=True)
-
-
-@app.post("/projects/{project_id}/git/merge", response_class=HTMLResponse)
-def git_merge(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
-    """GH2: merge a branch into the default one; a conflict is undone and listed."""
-    return _git_action(request, project_id, lambda folder: gitops.merge_into_default(folder, name),
-                       f"Merged {name} into the default branch, which is checked out now.",
-                       hub_locked=True)
-
-
-@app.post("/projects/{project_id}/git/push", response_class=HTMLResponse)
-def git_push(request: Request, project_id: int) -> HTMLResponse:
-    """GH3: push the checked-out branch to GitHub (only ever a fast-forward)."""
-    return _git_action(request, project_id, github.push, None)
-
-
-@app.post("/projects/{project_id}/git/pull", response_class=HTMLResponse)
-def git_pull(request: Request, project_id: int) -> HTMLResponse:
-    """GH3: a fast-forward pull; if both sides moved, the panel offers a merge."""
-    return _git_action(request, project_id, github.pull, None)
-
-
-@app.post("/projects/{project_id}/git/merge-remote", response_class=HTMLResponse)
-def git_merge_remote(request: Request, project_id: int) -> HTMLResponse:
-    return _git_action(request, project_id, github.merge_remote, None)
-
-
-@app.post("/projects/{project_id}/git/github/create", response_class=HTMLResponse)
-def github_create(request: Request, project_id: int, name: str = Form(""),
-                  public: str = Form("")) -> HTMLResponse:
-    """GH3: make a GitHub repo (private unless Public is ticked), link it, push."""
-    return _git_action(request, project_id,
-                       lambda folder: "Made the GitHub repo " + github.create_repo(
-                           folder, name, public=bool(public)) + " and pushed this branch.", None,
-                       hub_locked=True)
-
-
-@app.post("/projects/{project_id}/git/github/link", response_class=HTMLResponse)
-def github_link(request: Request, project_id: int, url: str = Form("")) -> HTMLResponse:
-    return _git_action(request, project_id, lambda folder: github.link(folder, url),
-                       "Linked. Push to send this branch to it.", hub_locked=True)
-
-
-@app.get("/settings/github", response_class=HTMLResponse)
-def github_settings(request: Request) -> HTMLResponse:
-    """The GitHub line of Settings; loaded after the page, since gh asks GitHub."""
-    return core.templates.TemplateResponse(request, "_github_settings.html",
-                                      {"gh": github.cli_status(), "github_config": github.config()})
-
-
-@app.get("/projects/{project_id}/git/prs", response_class=HTMLResponse)
-def git_pulls(request: Request, project_id: int) -> HTMLResponse:
-    """GH5: the Pull requests part of the Git panel; asks GitHub, so it is
-    loaded on its own, after the panel."""
-    return _git_action(request, project_id, None, None, view="pulls")
-
-
-@app.post("/projects/{project_id}/git/prs/open", response_class=HTMLResponse)
-def git_open_pull(request: Request, project_id: int, name: str = Form("")) -> HTMLResponse:
-    return _git_action(request, project_id,
-                       lambda folder: f"Opened a pull request: {pulls.open_pr(folder, name)}",
-                       None, view="pulls")
-
-
-@app.post("/projects/{project_id}/git/prs/delete-branch", response_class=HTMLResponse)
-def git_delete_remote_branch(request: Request, project_id: int, name: str = Form(""),
-                             number: int = Form(0), oid: str = Form("")) -> HTMLResponse:
-    """GH5: delete a branch on GitHub whose pull request was merged, as the
-    list showed it (pull request number and commit)."""
-    return _git_action(request, project_id,
-                       lambda folder: pulls.delete_remote_branch(folder, name, number, oid),
-                       f"Deleted {name} on GitHub. Your local branch is untouched.", view="pulls")
-
-
-def _git_action(request: Request, project_id: int, action, notice: str | None,
-                view: str = "git", hub_locked: bool = False) -> HTMLResponse:
-    """Do `action(folder)` unless the project is busy, show `notice` (or,
-    with no `notice`, the message `action` returns), then draw the panel.
-    Runs commit to the checked-out branch, so the branch never moves while
-    one is in progress. Actions come only from the
-    panel's own htmx buttons, never a cross-site form."""
-    if action is not None and not _htmx(request):
-        raise HTTPException(status_code=403, detail="Use the Git panel's buttons.")
-    # Read, check and claim in one step under the lock; while claimed,
-    # _busy() is true, so no run starts and the project isn't removed.
-    with core.admission, closing(connect(core.settings.db_path)) as conn:
-        project = core.project_or_404(conn, project_id)
-        context = {"project": project, "error": None, "notice": None, "git": None, "conflicts": [],
-                   "remote": None,
-                   "busy": core.busy(conn, project_id)}
-        # M3: Hub Maintenance stays on hub/maintenance, and its remotes are the hub's own.
-        locked = hub_locked and project["type"] == hub_project.TYPE
-        claimed = action is not None and not context["busy"] and not locked
-        if claimed:
-            core.claimed.add(project_id)
-    folder = Path(project["path"])
-    if locked:
-        context["error"] = hub_project.BRANCH_LOCKED
-    elif action is not None and not claimed:
-        context["error"] = "A run, plan, pipeline or git action is in progress. Wait for it to finish."
-    elif claimed:
-        try:
-            result = action(folder)
-            context["notice"] = notice if notice is not None else result
-        except gitops.GitError as exc:
-            context["error"] = str(exc)
-            context["conflicts"] = getattr(exc, "files", [])     # a merge conflict (GH2)
-        finally:
-            with core.admission:
-                core.claimed.discard(project_id)
-    try:
-        context["git"] = gitops.status(folder)
-        if view == "pulls":     # GH5: the Pull requests section alone
-            context["pulls"] = pulls.list_prs(folder)
-            return core.templates.TemplateResponse(request, "_pulls.html", context)
-        context["remote"] = github.remote_state(folder)
-        context["repo_name"] = github.suggested_name(folder)
-        context["github_public"] = github.config()["public"]
-    except gitops.GitError as exc:
-        context["error"] = context["error"] or f"Could not read git for this folder: {exc}"
-    return core.templates.TemplateResponse(request, "_pulls.html" if view == "pulls" else "_git.html",
-                                      context)
-
-
 @app.get("/manifest.webmanifest")
 def web_manifest() -> FileResponse:
     """The home-screen manifest (PA3), with the type browsers expect."""
@@ -2658,7 +2508,7 @@ def make_backup(request: Request) -> HTMLResponse:
 def restore_backup(request: Request, name: str = Form(""), with_settings: str = Form("")) -> HTMLResponse:
     """Stop the hub, put the backup in place, start it again (app/restart.py);
     refused during work, like a restart."""
-    if not _htmx(request):
+    if not core.htmx(request):
         raise HTTPException(status_code=403, detail="Use the Restore button.")
     try:
         chosen = backup.find(core.settings.db_path, name)
@@ -2836,7 +2686,7 @@ def hub_restart(request: Request, expect: str = Form("")) -> HTMLResponse:
     it again the way it was started. Never on its own, never during work.
     `expect`: the commit the update just made; after an update the restart
     happens only if the hub's checkout is still exactly there."""
-    if not _htmx(request):
+    if not core.htmx(request):
         raise HTTPException(status_code=403, detail="Use the Restart hub button.")
     if expect:
         try:
@@ -3690,7 +3540,7 @@ def hub_merge_test(request: Request, background: BackgroundTasks, project_id: in
     """Test the changes, from the update panel: the same suite as the run
     page's button, noted on Hub Maintenance's latest finished run, and only
     on the commit the panel showed (`commit`)."""
-    if not _htmx(request):
+    if not core.htmx(request):
         raise HTTPException(status_code=403, detail="Use the panel's buttons.")
     with closing(connect(core.settings.db_path)) as conn:
         project = core.project_or_404(conn, project_id)
@@ -3713,7 +3563,7 @@ def _hub_merge_action(request: Request, project_id: int, action: str | None,
     runs anywhere, and holds the admission lock so nothing starts meanwhile.
     Bringing in only touches Hub Maintenance's worktree: it waits for that
     project alone. Actions come only from the panel's htmx buttons."""
-    if action is not None and not _htmx(request):
+    if action is not None and not core.htmx(request):
         raise HTTPException(status_code=403, detail="Use the panel's buttons.")
     context = {"error": problem, "notice": None, "merge": None, "running": None, "merged": False}
     with core.admission, closing(connect(core.settings.db_path)) as conn:
@@ -4326,11 +4176,6 @@ def _rows_from_form(form: dict) -> list[dict]:
             "delete": bool(form.get(f"delete_{key}")),
         })
     return rows
-
-
-def _htmx(request: Request) -> bool:
-    """A request from the hub's own page (htmx), not a cross-site form."""
-    return request.headers.get("HX-Request") == "true"
 
 
 def _answer_check(background, project, plan_id: int, step: dict, action: str, form: dict,
