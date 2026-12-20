@@ -187,6 +187,15 @@ def add_note(conn: sqlite3.Connection, run_id: int, note: str) -> None:
     conn.commit()
 
 
+def judge(conn: sqlite3.Connection, run_id: int, accepted: bool | None, reason: str = "") -> None:
+    """RV8: keep what Dan says of a result; None takes it back. A record
+    only: it undoes and starts nothing."""
+    reason = " ".join(reason.split())[:REASON_LIMIT] if accepted is not None else ""
+    conn.execute("UPDATE runs SET accepted = ?, accept_reason = ? WHERE id = ?",
+                 (None if accepted is None else int(accepted), reason or None, run_id))
+    conn.commit()
+
+
 def fail_unfinished_runs(conn: sqlite3.Connection) -> int:
     """At startup: a run with no end time was cut off when the hub stopped."""
     cursor = conn.execute(
@@ -283,6 +292,7 @@ def _do(run_id: int, adapter: Adapter, brief: str, folder: Path) -> RunResult:
 
 
 INDEX_LOCK_WAIT_S = 10
+REASON_LIMIT = 500          # characters of why a result was accepted or rejected
 
 
 def _free_index(git: str, folder: Path, since: float) -> None:

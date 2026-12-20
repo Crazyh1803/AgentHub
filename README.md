@@ -211,6 +211,9 @@ board). Create and Schedule stay buttons in the hub.
    the run ends. **Stop** ends it early, with everything it started; what it
    changed so far is kept. It then shows the output, the files changed, the diff and
    the brief that was sent.
+6. **Accept** or **Reject** the result, with a reason if you like. This is only
+   a record, shown in the run lists: the changes stay either way. **Change**
+   takes it back.
 
 Every run is two git commits in the project: `hub: snapshot before run <id>`
 (your work so far plus the brief) and `hub: run <id> - <title>` (what the

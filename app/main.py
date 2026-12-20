@@ -69,23 +69,24 @@ from app.projects import (
 from app.router import AUTO, load_routing, pick_agent, pick_tool
 from app.runs import (
     QUESTIONS,
+    RUN_QUERY,
     add_note,
     answering_run,
     any_run_in_progress,
+    commit_paths,
     create_task,
     execute_run,
-    run_in_progress,
-    followed_by,
     fail_run,
     fail_unfinished_runs,
+    followed_by,
     get_run,
+    judge,
     list_runs,
     project_is_busy,
     recent_runs,
-    RUN_QUERY,
-    RunError,
-    commit_paths,
     retried_as,
+    run_in_progress,
+    RunError,
     start_run,
     thread_for,
 )
@@ -3406,6 +3407,29 @@ def stop_run(request: Request, run_id: int, project: str = Form("")) -> HTMLResp
     return run_status(request, run_id)
 
 
+@app.post("/runs/{run_id}/judge", response_class=HTMLResponse)
+def judge_run(request: Request, run_id: int, verdict: str = Form(""), reason: str = Form(""),
+              project: str = Form("")) -> HTMLResponse:
+    """RV8: Accept or Reject on a result, with why if Dan says; `clear` takes
+    it back. `project` is the page's project uid. Returns that part alone."""
+    words = {"accept": True, "reject": False, "clear": None}
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        if verdict in words and _can_judge(run) and run["project_uid"] == project:
+            judge(conn, run_id, words[verdict], reason)
+            run = get_run(conn, run_id)
+    return templates.TemplateResponse(request, "_judge.html", {"run": run, "can_judge": _can_judge(run)})
+
+
+def _can_judge(run) -> bool:
+    """A result to say something of: a run that did its work. A failed or
+    stopped one says so itself; questions and a captured idea are no result."""
+    return (run["finished_at"] is not None and run["exit_code"] == 0 and run["task_status"] != QUESTIONS
+            and run["agent"] != ideas.NOTE_AGENT)
+
+
 @app.post("/projects/{project_id}/rescan", response_class=HTMLResponse)
 def rescan(request: Request, project_id: int) -> HTMLResponse:
     """Rescan the project folder, then return the assets section for htmx."""
@@ -4502,6 +4526,7 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
         "is_tool": is_tool,
         "stopping": stopping.asked(run_id),
         "in_plan": plans.is_active(run["project_id"]),
+        "can_judge": _can_judge(run),
         "sends": run["title"].startswith("Schedule ") and run["title"].endswith(" in Metricool"),
         "files_changed": json.loads(run["files_changed"] or "[]"),
         "next_runs": next_runs,

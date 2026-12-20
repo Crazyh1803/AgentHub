@@ -53,6 +53,7 @@
       <button type="submit">Stop</button>
     </form>
     {% endif %}
+    {% if not pipeline_running %}{% include "_judge.html" %}{% endif %}
     {% if limited %}
     <div class="limit-retry">
       <p class="error" role="alert">{{ run.agent }} hit its usage limit, so this task did not run.

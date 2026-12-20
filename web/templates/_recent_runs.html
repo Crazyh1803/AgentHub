@@ -14,7 +14,7 @@
         <td><a href="/projects/{{ run.project_uid }}">{{ run.project_name }}</a></td>
         <td>{% if run.follows_run_id %}<span class="muted" title="Follows run #{{ run.follows_run_id }}">↳ #{{ run.follows_run_id }}</span> {% endif %}{{ run.title }}</td>
         <td>{{ run.agent }}{% if run.model %} <span class="muted">· {{ run.model }}</span>{% endif %}</td>
-        <td>{% include "_run_status.html" %}</td>
+        <td>{% include "_run_status.html" %}{% if run.accepted is not none %} <span class="muted"{% if run.accept_reason %} title="{{ run.accept_reason }}"{% endif %}>· {{ "accepted" if run.accepted else "rejected" }}</span>{% endif %}</td>
         <td class="muted nowrap">{{ run.started_at|local_time }}</td>
         <td class="muted">{% if run.duration_s is not none %}{{ run.duration_s|round(1) }} s{% endif %}</td>
         {% set spent = run|run_tokens %}<td class="muted nowrap"{% if spent %} title="{{ spent }}"{% endif %}>{% if spent.startswith("unknown") %}unknown{% elif spent %}{{ run.tokens_in|short_tokens }} / {{ run.tokens_out|short_tokens }}{% endif %}</td>
