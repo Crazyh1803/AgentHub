@@ -1,0 +1,50 @@
+# RV4: the full test suite on Windows, for every pull request and on main.
+# Six parts at once (tests/split.py). "tests" is the one check to require.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  part:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false        # one run shows every failure
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - name: Keep LF line endings, as on the laptop
+        run: git config --global core.autocrlf input
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Run part ${{ matrix.part }} of 6
+        run: python -m pytest -q --durations=10 --shard ${{ matrix.part }}/6
+        env:
+          PYTHONUTF8: "1"
+          TEMP: ${{ runner.temp }}      # the runner's own TEMP is a short 8.3 path
+          TMP: ${{ runner.temp }}
+
+  tests:
+    needs: part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.part.result }}" = success

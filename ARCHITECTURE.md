@@ -218,6 +218,8 @@ agent-hub/
     plan.js          # (added, v0.4 W4) the plan table's rows that open in place
     copy.js          # (added, 2026-12-15) hover "Copy" button on output blocks (pre, .idea-reply, .copyable)
   tests/             # (added) pytest tests, one file per core module
+    split.py         # (added, RV4, 2026-12-20) which tests are slow (by fixture), and `--shard 2/6`: one part of a full run
+  .github/workflows/tests.yml  # (added, RV4) the full suite on Windows for every pull request and on main, in six parts
 ```
 
 *(added)* How the frontend is served: `app/main.py` renders

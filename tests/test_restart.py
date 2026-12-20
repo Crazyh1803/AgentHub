@@ -14,6 +14,18 @@ from app import instance, main, restart
 from app.db import connect
 
 
+@pytest.fixture
+def can_leave_the_job():
+    """GitHub's test machines run everything in a process job that nothing
+    may leave, so the hub's helper rightly refuses to start there."""
+    if sys.platform != "win32":
+        return
+    try:
+        subprocess.run([sys.executable, "-c", ""], creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB, timeout=60)
+    except PermissionError:
+        pytest.skip("this machine's process job can't be left")
+
+
 def sleeper(seconds: float) -> subprocess.Popen:
     """A stand-in for the old hub, reaped as soon as it ends (no zombie for
     the helper to wait on, off Windows)."""
@@ -85,7 +97,7 @@ def test_a_port_still_in_use_means_nothing_starts(tmp_path, monkeypatch):
     assert "stayed in use" in (tmp_path / "log").read_text(encoding="utf-8")
 
 
-def test_a_helper_started_from_the_hub_outlives_it_and_restarts(tmp_path):
+def test_a_helper_started_from_the_hub_outlives_it_and_restarts(can_leave_the_job, tmp_path):
     old = sleeper(2)
     marker = tmp_path / "started.txt"
     restart.start_helper(old.pid, "127.0.0.1", free_port(), marker_command(marker), tmp_path / "log")
@@ -178,7 +190,7 @@ def test_the_panel_offers_restart_only_when_the_branch_moved_on(hub_client, sett
     assert "Restart the hub</button>" in page and "still running its old code" in page
 
 
-def test_a_helper_that_never_gets_ready_stops_nothing(tmp_path, monkeypatch):
+def test_a_helper_that_never_gets_ready_stops_nothing(can_leave_the_job, tmp_path, monkeypatch):
     monkeypatch.setattr(restart, "ROOT", tmp_path)          # no app/ there: `-m app.restart` fails
     old = sleeper(30)
     try:
@@ -220,7 +232,7 @@ def test_a_refused_restart_answers_beside_the_button(hub_client, settings, monke
     assert 'hx-target="#restart-status"' in page and 'id="restart-status"' in page
 
 
-def test_a_silent_helper_is_ended_and_the_hub_stops_nothing(tmp_path, monkeypatch):
+def test_a_silent_helper_is_ended_and_the_hub_stops_nothing(can_leave_the_job, tmp_path, monkeypatch):
     fake = tmp_path / "fakeroot"
     (fake / "app").mkdir(parents=True)
     (fake / "app" / "__init__.py").write_text("", encoding="utf-8")
@@ -234,10 +246,23 @@ def test_a_silent_helper_is_ended_and_the_hub_stops_nothing(tmp_path, monkeypatc
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows process access")
-def test_a_hub_it_may_not_watch_means_no_ready_and_no_start(tmp_path, capsys):
+def test_windows_system_process_may_not_be_watched():
+    try:
+        held = restart.watch(4)
+    except OSError as exc:
+        assert "refused" in str(exc)
+        return
+    restart.wait_for_exit(held, 0)      # lets go of it
+    pytest.skip("this account may watch every process")     # GitHub's test machines
+
+
+def test_a_hub_it_may_not_watch_means_no_ready_and_no_start(tmp_path, capsys, monkeypatch):
+    def refuse(pid):
+        raise OSError("Windows refused")
+    monkeypatch.setattr(restart, "watch", refuse)
     marker = tmp_path / "started.txt"
     code = restart.main(["4", "127.0.0.1", str(free_port()), str(tmp_path / "log"), "--",
-                         *marker_command(marker)])          # 4: Windows' System process
+                         *marker_command(marker)])
     assert code == 1 and not marker.exists()
     assert restart.READY not in capsys.readouterr().out
     assert "can't watch" in (tmp_path / "log").read_text(encoding="utf-8")

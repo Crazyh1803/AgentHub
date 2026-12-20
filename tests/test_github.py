@@ -132,6 +132,22 @@ def test_first_push_sets_upstream_and_state_follows(linked, hub):
     assert github.remote_state(linked)["ahead"] == 0
 
 
+def test_a_git_that_moves_origins_branch_itself_is_no_problem(linked, monkeypatch):
+    """git 2.56 does, also for a push to origin's URL (found by CI, RV4)."""
+    real = gitops.run
+
+    def run(folder, *args, **kwargs):
+        out = real(folder, *args, **kwargs)
+        if args[:1] == ("push",):
+            real(folder, "update-ref", "refs/remotes/origin/main", "main")
+        return out
+    monkeypatch.setattr(gitops, "run", run)
+    assert github.push(linked) == "Pushed main to GitHub."
+    assert git(linked, "rev-parse", "--abbrev-ref", "main@{upstream}") == "origin/main"
+    commit(linked, "b.txt", "two\n")
+    assert github.push(linked) == "Pushed main to GitHub."
+
+
 def test_push_refuses_a_tracked_secret(linked, hub):
     commit(linked, ".env", "TOKEN=x\n")
     with pytest.raises(GitHubError, match=r"\.env.*git rm --cached"):
