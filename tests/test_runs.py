@@ -213,3 +213,18 @@ def test_a_huge_diff_is_cut_and_says_where_the_rest_is(conn, settings, folder, m
     assert run["diff"].index("\n\n[Agent Hub") < 121 and json.loads(run["files_changed"])
     assert runs._cut_diff("x" * 120, 1) == "x" * 120
     assert runs._cut_diff("x" * 121, 1).startswith("x" * 120 + "\n[Agent Hub")
+
+
+def test_a_huge_diff_stays_whole_when_git_could_not_keep_it(conn, settings, folder, monkeypatch):
+    monkeypatch.setattr(runs, "DIFF_LIMIT", 120)
+    real = runs._commit
+
+    def refuse(git, where, message):
+        if message.startswith("hub: run "):
+            raise runs.RunError("no commit")
+        return real(git, where, message)
+    monkeypatch.setattr(runs, "_commit", refuse)
+    run_id = new_run(conn, "Big")
+    execute_run(settings.db_path, run_id, FakeAgent(), "b", folder)
+    run = get_run(conn, run_id)
+    assert run["exit_code"] == EXIT_HUB_ERROR and len(run["diff"]) > 120 and "cut this diff" not in run["diff"]

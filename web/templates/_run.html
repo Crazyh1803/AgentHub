@@ -160,7 +160,7 @@
   </section>
 
   {# RV12: the long texts are read when the details are opened. #}
-  <div hx-get="/runs/{{ run.id }}/record" hx-trigger="intersect once, again" hx-swap="outerHTML">
+  <div hx-get="/runs/{{ run.id }}/record" hx-trigger="intersect once, again" hx-request='{"timeout": 30000}' hx-swap="outerHTML">
     <section class="panel"><p class="muted">Reading the record...</p></section>
   </div>
   </details>

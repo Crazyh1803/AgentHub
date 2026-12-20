@@ -100,6 +100,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.create_function("pack", 1, pack, deterministic=True)
     conn.create_function("unpack", 1, unpack, deterministic=True)
     return conn
 

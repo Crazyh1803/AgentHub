@@ -3,6 +3,7 @@
 See ARCHITECTURE.md, "Tasks and runs" and decision 11.
 """
 
+import dataclasses
 import json
 import os
 import shutil
@@ -213,8 +214,9 @@ def fail_run(conn: sqlite3.Connection, run_id: int, reason: str) -> None:
 
 def add_note(conn: sqlite3.Connection, run_id: int, note: str) -> None:
     """Add a line to a finished run's stderr, shown on its page."""
-    row = conn.execute("SELECT unpack(stderr) FROM run_texts WHERE run_id = ?", (run_id,)).fetchone()
-    save_texts(conn, run_id, stderr=f"{row[0] or '' if row else ''}\n{note}".strip())
+    conn.execute("INSERT OR IGNORE INTO run_texts (run_id) VALUES (?)", (run_id,))
+    conn.execute("UPDATE run_texts SET stderr = pack(trim(coalesce(unpack(stderr), '') || char(10) || ?, char(10) || ' ')) "
+                 "WHERE run_id = ?", (note, run_id))        # one statement: two notes at once both stay
     conn.commit()
 
 
@@ -279,13 +281,14 @@ def execute_run(
                                "diff", "--cached", base)
             names = _git(git, folder, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", base)
             result.files_changed = names.splitlines()
-            result.diff = _cut_diff(result.diff, run_id)
             _check_asked(run, result)       # before the report and STATE.md record it
-            report = run_markdown(run, result, brief_path, route_note)
+            cut = _cut_diff(result.diff, run_id)
+            report = run_markdown(run, dataclasses.replace(result, diff=cut), brief_path, route_note)
             (folder / "runs" / f"{run_id}.md").write_text(report, encoding="utf-8")
             _update_state(conn, run, result, folder)
             _stage(git, folder)
             _commit(git, folder, f"hub: run {run_id} - {run['title']}")
+            result.diff = cut       # only now has git all of it
         except Exception as exc:        # never leave a run unfinished: the hub failed
             if result is None:
                 now = datetime.now(timezone.utc)

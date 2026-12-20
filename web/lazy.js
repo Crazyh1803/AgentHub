@@ -14,11 +14,12 @@
     button.textContent = "Try again";
     button.addEventListener("click", function () {
       button.disabled = true;
-      htmx.trigger(part, "again");
+      part.dispatchEvent(new CustomEvent("again"));     // not bubbling: the folders around it stay
     });
     line.append(button);
     part.replaceChildren(line);
   }
   document.addEventListener("htmx:responseError", failed);
   document.addEventListener("htmx:sendError", failed);
+  document.addEventListener("htmx:timeout", failed);
 })();
