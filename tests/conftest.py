@@ -30,6 +30,27 @@ from app.adapters.base import Adapter, RunResult
 from app.db import connect, init_db
 from app.settings import Settings
 from app.tools.base import Tool
+from tests import split
+
+
+def pytest_addoption(parser):
+    parser.addoption("--shard", default="", metavar="PART/PARTS",
+                     help="run one of several equal parts of the tests, e.g. 2/6 (tests/split.py)")
+
+
+def pytest_collection_modifyitems(config, items):
+    """Mark the slow tests (`-m "not slow"` leaves them out), and keep one part if asked."""
+    for item in items:
+        if split.is_slow(item.fixturenames):
+            item.add_marker("slow")
+    if config.getoption("--shard"):
+        try:
+            part, parts = split.parse(config.getoption("--shard"))
+        except ValueError as exc:
+            raise pytest.UsageError(str(exc)) from exc
+        kept = split.shard(items, part, parts)
+        config.hook.pytest_deselected(items=[item for item in items if item not in set(kept)])
+        items[:] = kept
 
 
 class FakeAgent(Adapter):

@@ -59,6 +59,7 @@ MAKE_MONKEY = (
 )
 
 
+@pytest.mark.slow
 def test_real_blender_reports_previews_and_exports(project):
     """Uses Blender as set in config/capabilities.yaml; skipped without it."""
     tool = load_tools(ROOT / "config" / "capabilities.yaml")["blender"]
