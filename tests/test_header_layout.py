@@ -167,7 +167,10 @@ def test_project_page_puts_title_bar_in_subheader(client, settings, monkeypatch,
 
 def test_usage_fragment_and_gauges_hooks_stay_intact(client):
     panel = client.get("/usage").text
-    assert '<div id="usage" class="usage" hx-get="/usage" hx-trigger="every 60s" hx-swap="outerHTML">' in panel
+    assert '<div id="usage" class="usage" hx-get="/usage" hx-trigger="every 60s" hx-swap="outerHTML"' in panel
+    # RV10: the minute's reload gives way to a Refresh that is still asking.
+    assert 'hx-trigger="every 60s" hx-swap="outerHTML" hx-sync="this:abort">' in panel
+    assert panel.count('hx-post="/usage/refresh"') == panel.count('hx-sync="#usage:drop"') >= 1
     assert 'class="usage-data"' in panel
     assert 'hx-post="/usage/refresh" hx-target="#usage" hx-swap="outerHTML"' in panel
 
