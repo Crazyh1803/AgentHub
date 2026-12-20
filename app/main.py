@@ -233,6 +233,15 @@ start_problem = ""      # why the hub refused to start, in words; "" otherwise
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        async with _running(app):
+            yield
+    finally:
+        hub_log.stop()      # also after a start that failed
+
+
+@asynccontextmanager
+async def _running(app: FastAPI):
     ensure_folders(settings)
     instance.lock_database(settings.db_path)     # before failing "unfinished" runs
     global start_problem
@@ -288,7 +297,6 @@ async def lifespan(app: FastAPI):
         if stop_awake:
             stop_awake()
         log.info("stopped")
-        hub_log.stop()
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
@@ -3864,7 +3872,7 @@ def settings_page(request: Request, tab: str = "general", project: str = "",
     if tab == "backups":
         context |= _backups_context()
     if tab == "diagnostics":
-        context["report"] = _diagnostics()
+        context |= {"report": _diagnostics(), "log_file": hub_log.path_for(settings.db_path)}
     if tab == "general":
         context |= _scan_roots_context() | {"reports": reports.load(REPORTS_FILE)}
     if tab == "project" and not row["watch_only"]:

@@ -65,8 +65,8 @@ report the close, close the command window.
 After changing the hub's code, `config/settings.yaml` or `config/settings.local.yaml`, stop and start it
 again; a running hub does not pick up changes. The window's server messages
 are in `data/hub.log`. The hub's own log, with times and run numbers, is
-`data/logs/agent-hub.log`; **Settings > Diagnostics** shows its last lines with
-the state of the hub, and **Copy report** copies it for a bug report.
+`data/logs/agent-hub.log`; **Settings > Diagnostics** sums up the state of the
+hub, and **Copy report** copies that for a bug report, without names or messages.
 
 To use another port, set `HUB_PORT` before starting `run.bat` or `run-browser.bat`.
 

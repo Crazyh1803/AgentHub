@@ -98,7 +98,7 @@
 {% elif tab == "diagnostics" %}
 <section id="diagnostics" class="panel">
   <h2>Diagnostics</h2>
-  <p class="muted">How the hub is doing, for a bug report. It names runs by number and leaves out project names, tasks and outputs; what looks like a password or key, your user name and network addresses are hidden. Read it before you post it anywhere.</p>
+  <p class="muted">How the hub is doing, for a bug report. It names runs by number and leaves out project names, tasks, outputs and what the log's messages say. Those are in <code>{{ log_file }}</code>, on this computer.</p>
   <p><button type="button" data-copy="#diagnostics-report">Copy report</button> <a class="button quiet" href="/settings?tab=diagnostics">Refresh</a></p>
   <pre class="block" id="diagnostics-report">{{ report }}</pre>
 </section>

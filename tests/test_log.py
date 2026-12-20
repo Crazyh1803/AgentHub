@@ -19,7 +19,7 @@ def logged(tmp_path):
     """(database path, the log file's text now)"""
     db = tmp_path / "data" / "hub.db"
     hub_log.start(db)
-    yield db, lambda: (hub_log.folder_for(db) / hub_log.FILE).read_text(encoding="utf-8")
+    yield db, lambda: hub_log.path_for(db).read_text(encoding="utf-8")
     hub_log.stop()
 
 
@@ -30,7 +30,7 @@ def test_a_message_goes_to_the_console_and_the_file_with_its_run(logged, capsys)
     log.info("quiet")
     assert capsys.readouterr().err == "Agent Hub: half é done: 100%\n"
     first, second = text().splitlines()
-    assert first.endswith(" WARNING [run 12] half é done: 100%") and second.endswith(" INFO quiet")
+    assert first.endswith(" [run 12] half é done: 100%") and second.endswith(" quiet") and " INFO test_log:" in second
 
 
 def test_a_failed_page_and_a_modules_own_logger_are_in_the_file(logged):
@@ -49,7 +49,7 @@ def test_the_file_rotates_and_the_tail_reads_across(tmp_path, monkeypatch):
             log.info(f"line {n}")
     finally:
         hub_log.stop()
-    assert len(list(hub_log.folder_for(db).iterdir())) == 3
+    assert len(list(hub_log.path_for(db).parent.iterdir())) == 3
     assert [line.rsplit(" ", 1)[1] for line in hub_log.tail(db, 7)] == [str(n) for n in range(33, 40)]
     assert hub_log.tail(tmp_path / "none" / "hub.db", 5) == []
 
@@ -78,29 +78,46 @@ def test_a_run_logs_its_start_and_end_and_a_hub_failure_its_traceback(client, se
         raise ValueError("a bug")
     monkeypatch.setattr("app.runs._stage", broken)
     number = run("Another")
-    assert f"ERROR [run {number}] the hub's own part" in logged[1]() and "ValueError: a bug" in logged[1]()
+    assert f"[run {number}] the hub's own part" in logged[1]() and "ValueError: a bug" in logged[1]()
 
 
-def test_the_diagnostics_page_reports_without_names_secrets_or_addresses(client, settings, logged, monkeypatch):
-    client.post("/projects", data={"name": "Secret Farm", "type": "game"})
+def test_the_report_to_copy_holds_no_names_messages_or_secrets(client, settings, logged, monkeypatch):
+    """The repository is public: only listed fields, whatever a message quotes."""
+    client.post("/projects", data={"name": "Token", "type": "game"})
     with closing(connect(settings.db_path)) as conn:
         run_id = start_run(conn, create_task(conn, 1, "Private task", "", "code", "codex"), "codex")
         conn.execute("UPDATE runs SET exit_code = 3, finished_at = 'then' WHERE id = ?", (run_id,))
         conn.commit()
-    log.warning(f"secret farm: can't open {Path.home()}\\x.txt on my-pc.tail12.ts.net (100.101.1.2) token=abc123def")
-    # The client's hub has its database elsewhere than this log.
-    monkeypatch.setattr(diagnostics.log, "folder_for", lambda db: hub_log.Path(logged[0]).parent / "logs")
+    log.warning(f"Token=hunter2 {Path.home()} my-pc.tail12.ts.net\nPrivate line two")
+
+    def broken(*args):
+        raise ValueError("git said: Private task, hunter2\nError: hunter2")
+    monkeypatch.setattr("app.runs._stage", broken)
+    with closing(connect(settings.db_path)) as conn:
+        failed = start_run(conn, create_task(conn, 1, "Private too", "", "code", "codex"), "codex")
+    execute_run(settings.db_path, failed, FakeAgent(), "b", settings.projects_root / "Token")
+    monkeypatch.setattr(diagnostics.log, "path_for", lambda db, path=hub_log.path_for(logged[0]): path)
     page = client.get("/settings?tab=diagnostics").text
-    assert 'data-copy="#diagnostics-report"' in page and f"run {run_id}: codex, exit code 3, then" in page
     report = page.split('id="diagnostics-report">', 1)[1].split("</pre>", 1)[0]
-    assert "[project]: can" in report and "~\\x.txt" in report
-    for hidden in ("Secret Farm", "secret farm", "Private task", str(Path.home()), "ts.net", "100.101", "abc123def"):
+    assert f"run {run_id}: codex, exit code 3, then" in report and 'data-copy="#diagnostics-report"' in page
+    assert "ERROR runs:" in report and f"[run {failed}] the hub&#39;s own part of the run failed" in report
+    assert "runs.py:" in report and "\n  ValueError\n" in report and "(message in the log)" in report
+    for hidden in ("Token", "hunter2", "Private", Path.home().name, "ts.net", "git said"):
         assert hidden not in report
+
+
+def test_a_start_that_fails_closes_the_log(client, settings, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("no health")
+    monkeypatch.setattr(main, "check_health", broken)
+    with pytest.raises(RuntimeError), TestClient(main.app):
+        pass
+    assert hub_log._file is None and not logging.getLogger("app").handlers
 
 
 def test_the_hub_logs_from_its_start_to_its_stop(client, settings):
     with TestClient(main.app):
         pass
-    text = (hub_log.folder_for(settings.db_path) / hub_log.FILE).read_text(encoding="utf-8")
-    assert " INFO started: " in text and text.rstrip().endswith("INFO stopped")
+    text = hub_log.path_for(settings.db_path).read_text(encoding="utf-8")
+    assert " INFO main:" in text and "started: " in text and text.rstrip().endswith(" stopped")
     assert hub_log._file is None

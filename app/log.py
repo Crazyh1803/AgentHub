@@ -1,8 +1,9 @@
 """The hub's own log (RV14, 2026-12-20): `log.warning("...")` in any module.
 
 Messages go to the console, as "Agent Hub: ...", and once the hub has its
-database to `<data folder>/logs/agent-hub.log`, with the time, the level and
-the run they are about ([run 12]); five older files of 1 MB are kept. What
+database to `<data folder>/logs/agent-hub.log` (hub.db's; each database has
+its own), with the time, the level, the place in the code and the run they
+are about ([run 12]); five older files of 1 MB are kept. What
 the web server says of a page that failed goes there too. Project names,
 tasks and outputs stay out of it: a run is named by its number.
 """
@@ -14,7 +15,6 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 
-FILE = "agent-hub.log"
 MAX_BYTES = 1_000_000
 KEEP = 5
 # Whose messages go to the file: the hub's, its modules' own loggers, and the
@@ -66,8 +66,8 @@ def about_run(run_id: int):
         _run.reset(token)
 
 
-def folder_for(db_path: Path) -> Path:
-    return db_path.parent / "logs"
+def path_for(db_path: Path) -> Path:
+    return db_path.parent / "logs" / f"agent-{db_path.stem}.log"
 
 
 def start(db_path: Path) -> None:
@@ -76,13 +76,13 @@ def start(db_path: Path) -> None:
     global _file
     stop()
     try:
-        folder_for(db_path).mkdir(parents=True, exist_ok=True)
+        path_for(db_path).parent.mkdir(parents=True, exist_ok=True)
         _file = logging.handlers.RotatingFileHandler(
-            folder_for(db_path) / FILE, maxBytes=MAX_BYTES, backupCount=KEEP, encoding="utf-8", errors="replace")
+            path_for(db_path), maxBytes=MAX_BYTES, backupCount=KEEP, encoding="utf-8", errors="replace")
     except OSError as exc:
         log.warning(f"no log file: {exc}")
         return
-    _file.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(run)s%(message)s", "%Y-%m-%d %H:%M:%S"))
+    _file.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(module)s:%(lineno)d %(run)s%(message)s", "%Y-%m-%d %H:%M:%S"))
     _file.addFilter(_RunFilter())
     for name in LOGGERS:
         logging.getLogger(name).addHandler(_file)
@@ -101,12 +101,19 @@ def tail(db_path: Path, lines: int) -> list[str]:
     """The newest lines of the log, oldest first, also from the file before
     when this one was just begun."""
     found: list[str] = []
-    for name in (FILE, f"{FILE}.1"):
-        try:
-            text = (folder_for(db_path) / name).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            break
-        found = text.splitlines()[-(lines - len(found)):] + found
-        if len(found) >= lines:
-            break
+    newest, handler = path_for(db_path), _file
+    if handler is not None:
+        handler.acquire()           # no new file between the two reads
+    try:
+        for path in (newest, newest.with_name(f"{newest.name}.1")):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                break
+            found = text.splitlines()[-(lines - len(found)):] + found
+            if len(found) >= lines:
+                break
+    finally:
+        if handler is not None:
+            handler.release()
     return found

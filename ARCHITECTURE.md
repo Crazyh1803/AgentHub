@@ -790,9 +790,9 @@ holds its database, 1 MB a file with five older ones kept. `execute_run()`
 runs inside `about_run(id)`, so each line logged there carries `[run 12]`.
 `uvicorn.error` goes to the file too: the traceback of a page that failed.
 Name runs by number in a message, not by title. Settings > Diagnostics
-(`app/diagnostics.py`) shows a report for a bug report with the log's last
-lines; `hide()` takes out project names, secrets (`reports.redact()`), the
-user's folder and network addresses. The desktop's `hub.log` stays as it was:
+(`app/diagnostics.py`) shows a report that is safe to post: counts, failed
+runs by number, and of the log's last lines only when, where in the code and
+which error (`safe_lines()`), never a message, which may quote anything. The desktop's `hub.log` stays as it was:
 everything its console would show.
 
 ## Tasks and runs *(added)*
