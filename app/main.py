@@ -10,10 +10,8 @@ import os
 import re
 import subprocess
 import sqlite3
-import sys
 import tempfile
 import threading
-import traceback
 import time
 import urllib.parse
 import contextlib
@@ -39,7 +37,7 @@ from fastapi.templating import Jinja2Templates
 from app import access, autoclose, backup, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_results, social_slots, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
-from app import stopping, tokens, uid_paths, value, watch, workbench
+from app import diagnostics, log as hub_log, stopping, tokens, uid_paths, value, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -51,6 +49,7 @@ from app.adapters import check_health, load_adapters, model_choices, run_model, 
 from app.assets import UploadError, asset_folder, asset_tree, count_assets, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, NewerDatabase, connect, init_db
 from app.heavy_lock import run_with_lock
+from app.log import log
 from app.packer import OUTPUT_RULES, budget_for, build_brief
 from app.projects import (
     ProjectError,
@@ -216,7 +215,7 @@ def _check_hub_projects(conn) -> None:
         except ProjectError as exc:
             why = str(exc)
         if why:
-            print(f"Agent Hub: {why}", file=sys.stderr)
+            log.warning(f"{why}")
 
 
 def _prepare_standing(project_type: dict, folder: Path) -> None:
@@ -253,9 +252,10 @@ async def lifespan(app: FastAPI):
         fail_unfinished_runs(conn)
         # Ideas, Sketchbook and Hub Maintenance always exist (Dan, 2026-12-02; M3).
         for problem in ensure_standing(conn, settings.projects_root, load_types(TYPES_DIR), _prepare_standing):
-            print(f"Agent Hub: could not create a standing project: {problem}", file=sys.stderr)
+            log.warning(f"could not create a standing project: {problem}")
         _check_hub_projects(conn)
-    instance.code_version()      # the checkout this hub started from
+    hub_log.start(settings.db_path)
+    log.info(f"started: {instance.code_version() or 'code version unknown'}")      # the checkout this hub started from
     health.update(check_health(adapters, CAPABILITIES_FILE))
     tool_health.update(check_tools(tools))
     threading.Thread(target=toolfinder.warm, daemon=True).start()   # nvidia-smi, off the request path
@@ -287,6 +287,8 @@ async def lifespan(app: FastAPI):
     finally:            # never left holding sleep off
         if stop_awake:
             stop_awake()
+        log.info("stopped")
+        hub_log.stop()
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
@@ -1259,10 +1261,10 @@ def _announce_card(project_id: int, folder: Path, name: str, problem: str = "") 
                 break
             data = again
         else:
-            print(f"Agent Hub: no message for {name}: it keeps changing", file=sys.stderr)
+            log.warning(f"no message for {name}: it keeps changing")
             return
     except (OSError, ValueError) as exc:        # the card is on the board either way
-        print(f"Agent Hub: no message for {name}: {exc}", file=sys.stderr)
+        log.warning(f"no message for {name}: {exc}")
         return
     if data is not None:
         events.emit("card_ready", **data, problem=problem)
@@ -1695,8 +1697,8 @@ def _calendar_loop(stop: threading.Event) -> None:
     while not stop.wait(60):
         try:
             _calendar_tick(datetime.now())
-        except Exception:                       # never let the timer die; say why in the console
-            traceback.print_exc()
+        except Exception:                       # never let the timer die
+            log.exception("the calendar check failed")
 
 
 def _calendar_context(project) -> dict:
@@ -3835,7 +3837,7 @@ def recheck_health(request: Request) -> HTMLResponse:
 
 
 SETTINGS_TABS = {"general": "General", "agents": "Agents and tools", "tools": "Tools & disk",
-                 "backups": "Backups",
+                 "backups": "Backups", "diagnostics": "Diagnostics",
                  "project": "This project"}
 
 
@@ -3861,12 +3863,23 @@ def settings_page(request: Request, tab: str = "general", project: str = "",
         context |= _inventory_context()
     if tab == "backups":
         context |= _backups_context()
+    if tab == "diagnostics":
+        context["report"] = _diagnostics()
     if tab == "general":
         context |= _scan_roots_context() | {"reports": reports.load(REPORTS_FILE)}
     if tab == "project" and not row["watch_only"]:
         context |= _agent_tools_context(row)
         context["standing"] = is_standing(load_types(TYPES_DIR).get(row["type"]))
     return _page(request, "settings.html", context)
+
+
+def _diagnostics() -> str:
+    """RV14 (app/diagnostics.py)."""
+    newest = next(iter(backup.backups(settings.db_path)), None)
+    with closing(connect(settings.db_path)) as conn:
+        return diagnostics.report(
+            conn, settings.db_path, instance.code_version(), dict(health), dict(tool_health),
+            f"{newest.made:%Y-%m-%d %H:%M} ({newest.label}, {newest.mb})" if newest else "")
 
 
 # --- Backups (RV2, app/backup.py) -------------------------------------------------
@@ -4126,9 +4139,9 @@ def _restart_if_idle(again: list[str] | None = None) -> None:
                                  settings.db_path.parent / "hub-restart.log")
             instance.request_quit()
             return
-        print("Agent Hub: not restarting: something started meanwhile.", file=sys.stderr)
+        log.warning("not restarting: something started meanwhile.")
     except Exception as exc:        # noqa: BLE001 (a timer thread: report, don't stay half-stopped)
-        print(f"Agent Hub: could not restart: {exc}", file=sys.stderr)
+        log.warning(f"could not restart: {exc}")
     instance.release("restart")
 
 
@@ -4140,7 +4153,7 @@ def _quit_if_idle() -> None:
             instance.request_quit()
             return
     except Exception as exc:        # noqa: BLE001 (a timer thread: report, don't stay half-stopped)
-        print(f"Agent Hub: could not stop: {exc}", file=sys.stderr)
+        log.warning(f"could not stop: {exc}")
     instance.cancel_quit()
 
 
@@ -4890,7 +4903,7 @@ def _auto_fix(run_id: int) -> None:
             with closing(connect(settings.db_path)) as conn:
                 add_note(conn, run_id, f"Automatic fix and retry didn't start: {error}")
     except Exception as exc:
-        print(f"Agent Hub: automatic fix of run {run_id} failed: {exc}", file=sys.stderr)
+        log.warning(f"automatic fix of run {run_id} failed: {exc}")
 
 
 @app.post("/runs/{run_id}/hub-tests", response_class=HTMLResponse)
@@ -5139,7 +5152,7 @@ def _fix_plan_step(project, run_id: int, still_running, announce: bool) -> tuple
                 return None, fixers
             run_id = retry_id
     except Exception as exc:
-        print(f"Agent Hub: fixing plan step run {run_id} failed: {exc}", file=sys.stderr)
+        log.warning(f"fixing plan step run {run_id} failed: {exc}")
         return None, fixers
 
 
@@ -5686,7 +5699,7 @@ def _judge_at_check(project_id: int, run_id: int, accepted: bool, reason: str) -
                     and run["accepted"] != int(accepted)):
                 judge(conn, run_id, accepted, reason, run["accepted"])
     except sqlite3.Error as exc:
-        print(f"Agent Hub: the answer at the check was not kept on run {run_id}: {exc}", file=sys.stderr)
+        log.warning(f"the answer at the check was not kept on run {run_id}: {exc}")
 
 
 def check_choices(project, run_id: int) -> list:
@@ -5808,7 +5821,7 @@ def _summarize_plan(project, folder: Path, plan_id: int, plan: dict) -> int | No
                     f"sums up plan {plan_id}, read-only; {route.reason}", announce=False)
         return run_id
     except Exception as exc:    # a summary is a nicety: never let it stop the plan settling
-        print(f"Agent Hub: plan {plan_id}'s summary failed: {exc}", file=sys.stderr)
+        log.warning(f"plan {plan_id}'s summary failed: {exc}")
         if run_id is not None:      # recorded but never finished: don't leave the project busy
             try:
                 with closing(connect(settings.db_path)) as conn:
@@ -6194,7 +6207,7 @@ def _scan_loop() -> None:
         try:
             _scan_if_stale()
         except Exception as exc:     # a scan must never stop the hub; try again later
-            print(f"Agent Hub: the Tools & disk scan failed: {exc}", file=sys.stderr)
+            log.warning(f"the Tools & disk scan failed: {exc}")
         time.sleep(600)
 
 

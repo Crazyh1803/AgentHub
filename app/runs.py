@@ -18,6 +18,7 @@ from app import events, reports, state, stopping, tokens
 from app.adapters.base import EXIT_TIMED_OUT, Adapter, RunResult, make_result
 from app.db import NEXT_RUN_ID, connect, save_texts
 from app.heavy_lock import run_with_lock
+from app.log import about_run, log
 from app.packer import fenced
 from app.settings import ROOT
 from app.procs import NO_WINDOW, is_running
@@ -253,8 +254,9 @@ def execute_run(
     Then a `run_finished` event (app/events.py), unless `announce` is False
     (a plan's steps: the plan announces itself when it settles).
     """
-    with closing(connect(db_path)) as conn:
+    with closing(connect(db_path)) as conn, about_run(run_id):
         run = get_run(conn, run_id)
+        log.info(f"started: {run['agent']}")
         brief_path = f"runs/{run_id}-brief.md"
         result = None
         try:
@@ -293,6 +295,7 @@ def execute_run(
                 )
             # Not RunError or OSError: a bug in the hub (a tool raising, say). Its
             # traceback goes on the run, for Report to Hub Maintenance (M5).
+            log.exception("the hub's own part of the run failed")
             detail = str(exc) if isinstance(exc, (RunError, OSError)) else traceback.format_exc().strip()
             own = (f" (the run itself exited {result.exit_code})"
                    if result.exit_code not in (0, None, EXIT_HUB_ERROR) else "")
@@ -301,6 +304,8 @@ def execute_run(
             result.exit_code = EXIT_HUB_ERROR
             _reconcile(conn, run, result, folder, brief_path, route_note)
         _save_result(conn, run, result, brief_path)
+        log.info(f"ended: exit code {result.exit_code} after {result.duration_s:.0f} s, "
+                 f"{len(result.files_changed)} files changed")
         if stopping.asked(run_id) and result.exit_code != stopping.EXIT_STOPPED:
             add_note(conn, run_id, "Stop came when it had already finished; nothing that follows it starts.")
         if announce:

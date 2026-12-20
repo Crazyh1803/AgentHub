@@ -27,7 +27,6 @@ import hashlib
 import json
 import queue
 import shutil
-import sys
 import tempfile
 import threading
 import time
@@ -35,6 +34,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from app import outputs, reports
+from app.log import log
 from app.phone import cards
 from app.phone.links import plan_link, run_link
 from app.plans import DRAFT, fingerprint, plan_path, read_plan
@@ -250,7 +250,7 @@ class Notifier:
         try:
             self._queue.put_nowait(item)
         except queue.Full:
-            print("Agent Hub: Telegram: too many messages waiting; one was dropped", file=sys.stderr)
+            log.warning("Telegram: too many messages waiting; one was dropped")
 
     def start(self) -> None:
         threading.Thread(target=self._loop, daemon=True, name="telegram-send").start()
@@ -269,7 +269,7 @@ class Notifier:
                 try:
                     self._deliver(item)
                 except Exception as exc:         # the sender never dies
-                    print(f"Agent Hub: Telegram: sending failed ({type(exc).__name__})", file=sys.stderr)
+                    log.warning(f"Telegram: sending failed ({type(exc).__name__})")
 
     def send_waiting(self) -> None:
         """Send everything queued now (tests)."""
@@ -324,7 +324,7 @@ class Notifier:
                         return self._client.send_video(self._chat_id, copy)
                     return self._client.send_photo(self._chat_id, copy, caption=caption)
                 except (TelegramError, OSError) as exc:
-                    print(f"Agent Hub: Telegram: {name} wasn't sent ({exc})", file=sys.stderr)
+                    log.warning(f"Telegram: {name} wasn't sent ({exc})")
                     if attempt == 0 and not getattr(exc, "permanent", False):
                         time.sleep(getattr(exc, "retry_after", None) or self._retry_s)
                     else:
@@ -348,7 +348,7 @@ class Notifier:
                 if token and photo_id and self._bind:     # a reply to a picture answers the check too
                     self._bind(photo_id, token)
             except (TelegramError, OSError) as exc:
-                print(f"Agent Hub: Telegram: a picture wasn't sent ({exc})", file=sys.stderr)
+                log.warning(f"Telegram: a picture wasn't sent ({exc})")
 
     def _send(self, text: str, buttons, token: str | None) -> bool:
         """Send, once more after a failure; True if it went out."""
@@ -362,7 +362,7 @@ class Notifier:
                     self._client.send(self._chat_id, text)
                 return True
             except TelegramError as exc:        # its text never holds the token
-                print(f"Agent Hub: Telegram: {exc}", file=sys.stderr)
+                log.warning(f"Telegram: {exc}")
                 if attempt == 0 and not exc.permanent:
                     time.sleep(exc.retry_after or self._retry_s)     # Telegram's wait in full
                 else:

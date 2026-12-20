@@ -36,7 +36,6 @@ never confused with a new one that got its id.
 
 import re
 import secrets
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -44,6 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app import reports
+from app.log import log
 from app.phone import commands
 from app.phone.commands import Command, Hub, Project
 from app.phone.links import plan_link, project_link, run_link
@@ -129,7 +129,7 @@ class Chat:
                 return
             self._dispatch(commands.parse(msg.get("text") or "", reply_to))
         except Exception as exc:        # a bug never kills the poller; the chat hears of it
-            print(f"Agent Hub: Telegram: a command failed ({type(exc).__name__}: {exc})", file=sys.stderr)
+            log.warning(f"Telegram: a command failed ({type(exc).__name__}: {exc})")
             self._say(f"That didn't work: {type(exc).__name__}. The hub's log has more.")
 
     def _typed_answer(self, text: str, question: int | None = None) -> bool:
@@ -374,7 +374,7 @@ class Chat:
         try:
             notice = self._press(kind, token, extra, message_id)
         except Exception as exc:
-            print(f"Agent Hub: Telegram: a button failed ({type(exc).__name__}: {exc})", file=sys.stderr)
+            log.warning(f"Telegram: a button failed ({type(exc).__name__}: {exc})")
             notice = "That didn't work. The hub's log has more."
         self._client.answer(callback.get("id", ""), notice)
 

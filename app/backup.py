@@ -43,6 +43,7 @@ import yaml
 
 from app import instance, restart
 from app.db import ID_FLOOR, needs_migration, raise_floor
+from app.log import log
 from app.settings import ROOT, SETTINGS_FILE, load_settings, read_config
 
 CONFIG_DIR = ROOT / "config"
@@ -225,7 +226,7 @@ def _prune(db_path: Path) -> None:
             try:
                 old.path.unlink()
             except OSError as exc:      # open elsewhere: next time
-                print(f"Agent Hub: could not remove an old backup: {exc}", file=sys.stderr)
+                log.warning(f"could not remove an old backup: {exc}")
 
 
 def _opens(backup: Backup) -> bool:
@@ -263,7 +264,7 @@ def _try(db_path: Path, kind: str) -> None:
         _problem = ""
     except Exception as exc:        # noqa: BLE001 (a backup must never stop the hub)
         _problem = str(exc) or type(exc).__name__
-        print(f"Agent Hub: {kind} backup failed: {_problem}", file=sys.stderr)
+        log.warning(f"{kind} backup failed: {_problem}")
 
 
 def before_start(db_path: Path) -> None:
@@ -286,7 +287,7 @@ def before_start(db_path: Path) -> None:
             make(db_path, "upgrade", folder=_default_folder(db_path))
         except BackupError as again:
             raise BackupError(_NO_START.format(again)) from again
-        print(f"Agent Hub: backed up beside the database instead. {exc}", file=sys.stderr)
+        log.warning(f"backed up beside the database instead. {exc}")
 
 
 def _will_migrate(db_path: Path) -> bool:
@@ -331,7 +332,7 @@ def start(db_path: Path) -> Callable[[], None]:
                 if daily_due(db_path, datetime.now()):
                     _try(db_path, "daily")
             except Exception as exc:        # noqa: BLE001 (never let the timer die)
-                print(f"Agent Hub: the backup timer failed: {exc}", file=sys.stderr)
+                log.warning(f"the backup timer failed: {exc}")
             stop.wait(CHECK_EVERY_S)
 
     threading.Thread(target=loop, name="hub-backups", daemon=True).start()

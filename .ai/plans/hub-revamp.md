@@ -112,7 +112,7 @@ Goal: size of history no longer affects speed.
 - [x] RV11 (S). Run lists read only the columns they show.
 - [x] RV12 (M). Tabs, logs, diffs and asset folders load when opened. Long lists are paged.
 - [x] RV13 (M). Numbered migrations, each taking a backup first. Move output and diffs to their own table or compressed files; limit oversized diffs, with a note of what was cut.
-- [ ] RV14 (S). Real logging with run ids, rotating files, and a Diagnostics page with "Copy report".
+- [x] RV14 (S). Real logging with run ids, rotating files, and a Diagnostics page with "Copy report".
 
 **Done when:** the Gagaball page is under 150 KB and 2,000 elements at first load,
 and the database is under 30 MB with no history lost.

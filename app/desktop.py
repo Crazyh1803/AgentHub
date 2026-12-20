@@ -22,6 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from app import instance
+from app.log import log
 
 HOST = "127.0.0.1"      # never another interface: the hub has no login
 PORT_TEXT = os.environ.get("HUB_PORT", "8000")
@@ -581,8 +582,7 @@ def main() -> int:
     if end_children_with_hub():         # before anything is started
         _browser_outside_job()
     else:
-        print("Agent Hub: could not tie agent processes to the hub; they may outlive it.",
-              file=sys.stderr)
+        log.warning("could not tie agent processes to the hub; they may outlive it.")
 
     import uvicorn
     from app import main as hub

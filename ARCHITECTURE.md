@@ -62,6 +62,8 @@ agent-hub/
     procs.py         # (added) NO_WINDOW: console programs start without a window;
                      #   ProcessTree: a timeout stops the child and all it started
     router.py        # reads routing.yaml, picks the agent for a task
+    log.py           # (added, RV14) the hub's own log, with run numbers, in <data folder>/logs
+    diagnostics.py   # (added, RV14) Settings > Diagnostics: a report to copy
     limits.py        # (added, v0.4) agents resting after an "out of usage" reply; in memory
     state.py         # (added, v0.4) STATE.md: the template and the hub's Recent runs section
     tool_rewrite.py  # (added, v0.4) Qwen turns plain words into a tool's name=value parameters
@@ -778,6 +780,20 @@ agent, the reason, and who was skipped and why (for the UI and the run log).
   title and description (`runs.retried_as()`: a retry, or a plan step
   re-routed), the page links to it instead. A follow-up of a run whose
   agent is resting starts with the agent set to auto and says why.
+
+## Log and Diagnostics *(RV14, 2026-12-20)*
+
+A module says something with `from app.log import log` and
+`log.warning("...")`: to the console as "Agent Hub: ..." (warnings and worse)
+and to `<data folder>/logs/agent-hub.log`, opened by the lifespan once the hub
+holds its database, 1 MB a file with five older ones kept. `execute_run()`
+runs inside `about_run(id)`, so each line logged there carries `[run 12]`.
+`uvicorn.error` goes to the file too: the traceback of a page that failed.
+Name runs by number in a message, not by title. Settings > Diagnostics
+(`app/diagnostics.py`) shows a report for a bug report with the log's last
+lines; `hide()` takes out project names, secrets (`reports.redact()`), the
+user's folder and network addresses. The desktop's `hub.log` stays as it was:
+everything its console would show.
 
 ## Tasks and runs *(added)*
 

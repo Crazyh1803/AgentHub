@@ -1,11 +1,12 @@
 """SQLite schema + connection. Queries are added by the steps that need them."""
 
 import sqlite3
-import sys
 import zlib
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+
+from app.log import log
 
 TASK_TYPES = ("code", "review", "docs", "other")
 
@@ -261,4 +262,4 @@ def _give_room_back(conn: sqlite3.Connection) -> None:
     try:
         conn.execute("VACUUM")
     except sqlite3.OperationalError as exc:
-        print(f"Agent Hub: the database file could not be made smaller: {exc}", file=sys.stderr)
+        log.warning(f"the database file could not be made smaller: {exc}")

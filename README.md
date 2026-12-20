@@ -64,7 +64,9 @@ report the close, close the command window.
 
 After changing the hub's code, `config/settings.yaml` or `config/settings.local.yaml`, stop and start it
 again; a running hub does not pick up changes. The window's server messages
-are in `data/hub.log`.
+are in `data/hub.log`. The hub's own log, with times and run numbers, is
+`data/logs/agent-hub.log`; **Settings > Diagnostics** shows its last lines with
+the state of the hub, and **Copy report** copies it for a bug report.
 
 To use another port, set `HUB_PORT` before starting `run.bat` or `run-browser.bat`.
 
@@ -326,9 +328,10 @@ If a newer `main` gives trouble, close the hub and go back to a version:
 git switch --detach v0.4.0
 ```
 
-Start the hub as usual. If its history is the trouble, also restore the
-"Before new hub code" backup in **Settings > Backups**. `git switch main`
-brings you back to the newest code.
+`v0.4.0` can't read a database that newer code has updated (2026-12-20: the
+runs' texts moved), so first restore the "Before new hub code" backup made
+before that update, by hand with the hub closed (Backups, below). Then start
+the hub as usual. `git switch main` brings you back to the newest code.
 
 ## Hub Maintenance: changing the hub itself
 

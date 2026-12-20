@@ -22,6 +22,7 @@ import time
 from collections.abc import Callable
 
 from app import events
+from app.log import log
 
 PLUGGED_IN, OFF = "plugged_in", "off"
 MODES = (PLUGGED_IN, OFF)
@@ -82,14 +83,13 @@ class KeepAwake:
         try:
             want = self._mode == PLUGGED_IN and self._busy() and self._power.plugged_in()
         except Exception as exc:        # a failed check never keeps the laptop up
-            print(f"Agent Hub: keep-awake check failed ({type(exc).__name__})", file=sys.stderr)
+            log.warning(f"keep-awake check failed ({type(exc).__name__})")
             want = False
         if want != self.held:
             if self._power.hold(want):
                 self.held = want
             else:       # tried again at the next check
-                print(f"Agent Hub: Windows refused to {'hold off' if want else 'allow'} sleep",
-                      file=sys.stderr)
+                log.warning(f"Windows refused to {'hold off' if want else 'allow'} sleep")
         return self.held
 
     def nudge(self, event: str = "", data: dict | None = None) -> None:
@@ -119,7 +119,7 @@ class KeepAwake:
 def start(mode: str, busy: Callable[[], bool], power=None) -> Callable[[], None] | None:
     """Start the watcher unless `mode` is off; a function that stops it."""
     if mode not in MODES:
-        print(f"Agent Hub: keep_awake {mode!r} is not plugged_in or off; using off", file=sys.stderr)
+        log.warning(f"keep_awake {mode!r} is not plugged_in or off; using off")
         return None
     if mode == OFF:
         return None
