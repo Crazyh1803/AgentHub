@@ -1,0 +1,36 @@
+{# Settings > Backups (RV2, app/backup.py). Back up now swaps this section; Restore restarts the hub. #}
+<section id="backups" class="panel">
+  <h2>Backups</h2>
+  <p class="muted">The hub's history (projects, tasks, runs) and your own settings, copied once a day and before new hub code starts. The newest {{ backup_keep }} daily ones are kept, and the newest {{ backup_keep }} others. Your projects' own files are not in them.</p>
+  <p class="muted">They are in <code>{{ backup_folder }}</code>. They hold your Telegram token and phone address, so don't share them. Set another drive with <code>backups: folder:</code> in <code>config/settings.local.yaml</code> to survive a disk failure too.</p>
+  {% if last_restore %}<p class="{{ "muted" if last_restore.ok else "error" }}" role="status">Last restore ({{ last_restore.when|replace("T", " ") }}): {{ last_restore.message }}</p>{% endif %}
+  {% if backup_error %}<p class="error" role="alert">{{ backup_error }}</p>{% endif %}
+  {% if backup_notice %}<p role="status">{{ backup_notice }}</p>{% endif %}
+  <p><button type="button" hx-post="/settings/backups/make" hx-target="#backups" hx-swap="outerHTML" hx-disabled-elt="this">Back up now</button></p>
+  <div id="restore-status" role="status"></div>
+  {% if backups %}
+  <table>
+    <thead><tr><th>Made</th><th>Why</th><th>Size</th><th>Restore</th></tr></thead>
+    <tbody>
+      {% for b in backups %}
+      {% set when = b.made.strftime("%Y-%m-%d %H:%M") %}
+      <tr>
+        <td>{{ when }}</td>
+        <td>{{ b.label }}</td>
+        <td>{{ b.mb }}</td>
+        <td>
+          <form class="inline" hx-post="/settings/backups/restore" hx-target="#restore-status" hx-swap="innerHTML" hx-disabled-elt="find button"
+                hx-confirm="Go back to {{ when }}? The hub restarts. Projects, tasks and runs recorded since then leave its history; a backup of now is made first. Project files are not changed.">
+            <input type="hidden" name="name" value="{{ b.path.name }}">
+            <label class="inline"><input type="checkbox" name="with_settings" value="1"> settings too</label>
+            <button type="submit" class="quiet" aria-label="Restore the backup of {{ when }}">Restore</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No backups yet.</p>
+  {% endif %}
+</section>

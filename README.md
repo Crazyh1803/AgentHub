@@ -394,6 +394,34 @@ defaults back, staged or not, with
 A new theme is one CSS file in `themes/` that sets the variables listed in
 `ARCHITECTURE.md`. A new project type is one YAML file in `types/`.
 
+### Backups
+
+The hub copies its history (projects, tasks and runs) and your `.local`
+settings files once a day, and before it starts with new code. **Settings >
+Backups** lists them, makes one now, and restores one: the hub backs up the
+present state, goes back and restarts. Runs recorded since that backup leave
+the hub's history; your projects' own files are never changed and are not in
+the backups.
+
+The newest 14 daily backups and 14 others are kept, in `data/backups`. To
+survive a disk failure too, name a folder on another drive in
+`config/settings.local.yaml`. The files hold your Telegram token, so don't
+put them anywhere shared.
+
+```yaml
+backups:
+  folder: "D:/AgentHubBackups"
+```
+
+If the hub can't start, close it and restore by hand, in the hub's folder:
+
+```
+.venv\Scripts\python -m app.backup list
+.venv\Scripts\python -m app.backup restore 2026-12-20_090000_daily.zip
+```
+
+Add `--with-settings` to bring back the settings files too.
+
 ### Claude's real quota in the usage gauges
 
 Claude Code doesn't log its quota, but it hands it to its status line. To

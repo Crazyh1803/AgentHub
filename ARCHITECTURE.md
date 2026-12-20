@@ -84,6 +84,7 @@ agent-hub/
     hub_tests.py     # (added, M4a, 2026-12-13) the hub's tests for Hub Maintenance, on a button
     hub_merge.py     # (added, M4b, 2026-12-13) Merge into the hub: only tested code, only when asked
     restart.py       # (added, M4c, 2026-12-13) Restart hub: a helper starts the hub again once it has stopped
+    backup.py        # (added, RV2, 2026-12-20) backups of hub.db and config/*.local.yaml: daily, before new code, restore
     hub_report.py    # (added, M5, 2026-12-13) Report to Hub Maintenance: a hub-side failure, written up as a task
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
@@ -310,6 +311,26 @@ show them in the computer's local time (the `local_time` template filter).
 (the run whose questions this run answers, written in the run's own insert,
 indexed as `runs_answers`); a task's status may be `questions`.
 
+**Backups and restore** *(RV2, 2026-12-20, `app/backup.py`)*. One zip per
+backup in `<data folder>/backups` (`backups.folder` in settings): `hub.db`
+through SQLite's backup call, `config/*.local.yaml`, `manifest.json` with the
+code it was made under. Made by `before_start()` in the lifespan, before
+`init_db()`, when the hub's commit isn't the newest backup's; by a daily
+timer; before a restore; and by Settings > Backups (`POST
+/settings/backups/make`). Each is checked (`quick_check`, the zip's sums)
+before it counts, and only then are older ones removed: the newest `keep`
+daily ones stay and as many others. A failed automatic backup shows on every page.
+
+Restore never swaps the file under a running hub: `POST
+/settings/backups/restore` stops it as Restart hub does, and the restart
+helper runs `python -m app.backup restore FILE --then <the hub's command>`.
+That takes the database's lock, checks the backup, backs up the current state
+(a damaged database is moved aside instead), swaps the file, and starts the
+hub whether it worked or not; `last-restore.json` tells the page which.
+`id_floor` then holds the highest run number ever used, and every insert into
+`runs` takes its id from `db.NEXT_RUN_ID`: run numbers name files in the
+projects' folders, so none may be used twice.
+
 Deleting a project (`POST /projects/<id>/delete`, `delete_project()`)
 removes its row, and the foreign keys remove its tasks, runs and assets. The
 folder stays on disk unless the "also delete the folder" box is ticked, and
@@ -321,6 +342,7 @@ run in progress cannot be deleted.
 | `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`; since 2026-12-09 also written by `app/crumbs.py` after each run or plan), `check_days` (W3: check-in interval in days, NULL: none), `checked_at` (W3: last check, UTC), `watch_only` (W5: 0/1, a folder the hub only watches) |
 | `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
 | `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `command` (tool runs: the command line the hub ran; NULL for agents) |
+| `id_floor` | `runs` (RV2: the highest run number used before a restore; empty until the first one) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
 
 A run row is inserted when the run starts, so its id exists for the snapshot

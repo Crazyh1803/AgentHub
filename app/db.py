@@ -60,7 +60,17 @@ CREATE TABLE IF NOT EXISTS assets (
     tags        TEXT NOT NULL DEFAULT '',   -- comma-separated
     UNIQUE (project_id, path)
 );
+
+-- After a restore (app/backup.py): the highest run number ever used.
+CREATE TABLE IF NOT EXISTS id_floor (
+    runs        INTEGER NOT NULL
+);
 """
+
+# The `id` of a new run, inside an INSERT. Numbers name files in the projects'
+# folders (runs/<id>.md), so one used before a restore is never used again.
+NEXT_RUN_ID = ("(SELECT max(coalesce((SELECT max(id) FROM runs), 0), "
+               "coalesce((SELECT max(runs) FROM id_floor), 0)) + 1)")
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
