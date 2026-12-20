@@ -1,5 +1,6 @@
 """RV9: the Value page, and a check's answer as Accept / Reject."""
 
+import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 
@@ -7,6 +8,7 @@ import pytest
 
 from app import db, main, value
 
+AGENTS = {"codex", "claude_code", "gemini", "ollama"}
 NOW = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
 
 
@@ -21,10 +23,11 @@ def conn(tmp_path):
 
 
 def add(conn, agent="codex", project=1, title=None, text="", code=0, tokens=None, accepted=None, day="2026-12-19",
-        status="done", command=None, finished=True):
+        status="done", command=None, finished=True, follows=None):
     number = conn.execute("SELECT count(*) + 1 FROM runs").fetchone()[0]
-    conn.execute("INSERT INTO tasks (id, project_id, title, description, type, status, created_at) "
-                 "VALUES (?, ?, ?, ?, 'code', ?, 'x')", (number, project, title or f"Task {number}", text, status))
+    conn.execute("INSERT INTO tasks (id, project_id, title, description, type, status, created_at, "
+                 "follows_run_id) VALUES (?, ?, ?, ?, 'code', ?, 'x', ?)",
+                 (number, project, title or f"Task {number}", text, status, follows))
     conn.execute("INSERT INTO runs (id, task_id, agent, started_at, finished_at, exit_code, tokens_in, tokens_out, "
                  "accepted, command) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                  (number, number, agent, f"{day}T10:00:00+00:00", "x" if finished else None, code,
@@ -32,7 +35,7 @@ def add(conn, agent="codex", project=1, title=None, text="", code=0, tokens=None
 
 
 def report(conn, days=30):
-    return value.report(conn, days, {"blender"}, NOW)
+    return value.report(conn, AGENTS, days, NOW)
 
 
 def test_tokens_per_accepted_result_counts_the_rejected_ones_too(conn):
@@ -79,6 +82,19 @@ def test_redone_is_the_same_work_run_again(conn):
     assert {row.name: row.redone for row in result.agents} == {"codex": 2, "claude_code": 0}
 
 
+def test_a_redone_plan_step_is_known_by_its_last_try_after_renumbering(conn):
+    add(conn, title="Plan 5, step 2: Icons")
+    add(conn, title="Plan 5, step 1: Icons", follows=1)
+    add(conn, title="Plan 5, step 2: Colours", follows=2)       # the next step, not a redo
+    assert report(conn).total.redone == 1
+
+
+def test_the_same_reply_twice_is_no_redo(conn):
+    add(conn, title="Follow-up: Game", text="go on")
+    add(conn, title="Follow-up: Game", text="go on", follows=1)
+    assert report(conn).total.redone == 0
+
+
 def test_a_redo_outside_the_period_still_counts_only_the_periods_runs(conn):
     add(conn, title="Old", day="2026-11-01")
     add(conn, title="Old")
@@ -88,7 +104,8 @@ def test_a_redo_outside_the_period_still_counts_only_the_periods_runs(conn):
 
 def test_tools_ideas_and_unfinished_runs_are_left_out_and_local_is_no_unknown(conn):
     add(conn, agent="blender")
-    add(conn, agent="old_tool", command="old_tool x")
+    add(conn, agent="codex", command="an old tool of that name")
+    add(conn, agent="social_create", code=1)        # the hub's own tool, failed before it had a command
     add(conn, agent="note")
     add(conn, finished=False, code=None)
     add(conn, agent="ollama")
@@ -114,12 +131,12 @@ def test_the_page(client, settings):
         add(conn, day=today)
         conn.commit()
     page = client.get("/value").text
-    assert "12k" in page and "+ 1 unknown" in page and "1 accepted, 0 rejected" in page and "MyGame</a>" in page
+    assert "12k+" in page and "1 run has no count" in page and "1 accepted, 0 rejected" in page and "MyGame</a>" in page
     assert 'href="/value?days=30" class="current"' in client.get("/value?days=12").text      # not a period
     assert 'href="/value"' in client.get("/").text
 
 
-def test_an_answer_at_a_check_is_his_word_on_the_run(client, settings):
+def test_an_answer_at_a_check_is_his_word_on_the_run(client, settings, monkeypatch, capsys):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
 
     def said():
@@ -129,15 +146,24 @@ def test_an_answer_at_a_check_is_his_word_on_the_run(client, settings):
     with closing(db.connect(settings.db_path)) as conn:
         add(conn)
         conn.commit()
-    main._judge_at_check(1, False, "too dark")
+    main._judge_at_check(1, 1, False, "too dark")
     assert said() == (0, "too dark")
     client.post("/runs/1/judge", data={"verdict": "clear", "seen": "0", "project": uid(settings)})
     client.post("/runs/1/judge", data={"verdict": "accept", "reason": "lovely", "project": uid(settings)})
-    main._judge_at_check(1, True, "")
+    main._judge_at_check(1, 1, True, "")
     assert said() == (1, "lovely")          # his own reason stays
-    main._judge_at_check(1, False, "changed my mind")
+    main._judge_at_check(1, 1, False, "changed my mind")
     assert said() == (0, "changed my mind")
-    main._judge_at_check(99, True, "")      # a run that is gone
+    main._judge_at_check(1, 99, True, "")      # a run that is gone
+    main._judge_at_check(2, 1, True, "")    # another project's plan names it
+    assert said() == (0, "changed my mind")
+
+    def locked(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(main, "judge", locked)
+    main._judge_at_check(1, 1, True, "")       # the plan goes on all the same
+    assert "not kept on run 1: database is locked" in capsys.readouterr().err
 
 
 def uid(settings):

@@ -249,6 +249,10 @@ th {
   font-weight: normal;
 }
 
+.value-total {
+  margin-top: 1rem;
+}
+
 .table-scroll {
   overflow-x: auto;
 }
@@ -259,9 +263,19 @@ table.numbers {
 
 table.numbers th:not(:first-child),
 table.numbers td:not(:first-child) {
-  padding-left: 0.75rem;
+  padding-left: 0.5rem;
+  padding-right: 0;
   text-align: right;
+  vertical-align: bottom;
+}
+
+table.numbers td:not(:first-child) {
   white-space: nowrap;
+}
+
+table.numbers td:first-child {
+  min-width: 7rem;
+  overflow-wrap: anywhere;
 }
 
 td code {

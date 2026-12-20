@@ -3,12 +3,12 @@
 {% block content %}
 {# RV9: what the tokens bought (app/value.py). Says what it doesn't know. #}
 {% macro share(count, pct) %}{{ count }}{% if count and pct is not none %} <span class="muted">({{ pct }}%)</span>{% endif %}{% endmacro %}
-{% macro spent(row) %}{% if row.counted %}{{ row.tokens|short_tokens }}{% if row.unknown %} <span class="muted">+ {{ row.unknown }} unknown</span>{% endif %}{% elif row.unknown %}<span class="muted">unknown</span>{% else %}<span class="muted">none paid</span>{% endif %}{% endmacro %}
+{% macro spent(row) %}{% if row.counted %}{% if row.unknown %}<span title="{{ row.unknown }} of {{ row.runs }} runs have no count">{{ row.tokens|short_tokens }}+</span>{% else %}{{ row.tokens|short_tokens }}{% endif %}{% elif row.unknown %}<span class="muted">unknown</span>{% else %}<span class="muted">none paid</span>{% endif %}{% endmacro %}
 {% macro table(rows, first) %}
 <div class="table-scroll" tabindex="0" role="region" aria-label="Value per {{ first|lower }}">
   <table class="numbers">
     <thead>
-      <tr><th>{{ first }}</th><th>Runs</th><th>Tokens</th><th>Accepted</th><th>Rejected</th><th>Tokens per accepted</th><th>Failed</th><th>Redone</th></tr>
+      <tr><th>{{ first }}</th><th>Runs</th><th>Tokens</th><th>Accepted</th><th>Per accepted</th><th>Failed</th><th>Redone</th></tr>
     </thead>
     <tbody>
       {% for row in rows %}
@@ -16,8 +16,7 @@
         <td>{% if row.uid %}<a href="/projects/{{ row.uid }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}</td>
         <td>{{ row.runs }}</td>
         <td>{{ spent(row) }}</td>
-        <td>{{ row.accepted }}</td>
-        <td>{{ row.rejected }}</td>
+        <td>{% if row.judged %}{{ row.accepted }} <span class="muted">of {{ row.judged }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
         <td>{% if row.per_accepted is not none %}{{ row.per_accepted|short_tokens }}{% else %}<span class="muted">—</span>{% endif %}</td>
         <td>{{ share(row.failed, row.failed_pct) }}</td>
         <td>{{ share(row.redone, row.redone_pct) }}</td>
@@ -36,8 +35,8 @@
   </nav>
   {% set all = report.total %}
   {% if all.runs %}
-  <dl>
-    <dt>Tokens</dt><dd>{{ spent(all) }}</dd>
+  <dl class="value-total">
+    <dt>Tokens</dt><dd>{{ spent(all) }}{% if all.unknown %} <span class="muted">· {{ all.unknown }} run{{ "s have" if all.unknown > 1 else " has" }} no count</span>{% endif %}</dd>
     <dt>Results</dt><dd>{{ all.worked }} <span class="muted">from {{ all.runs }} agent runs</span></dd>
     <dt>Your word</dt><dd>{{ all.accepted }} accepted, {{ all.rejected }} rejected <span class="muted">· {{ all.worked - all.judged }} not judged</span></dd>
     <dt>Per accepted</dt><dd>{% if all.per_accepted is not none %}{{ all.per_accepted|short_tokens }} tokens{% else %}<span class="muted">unknown: no accepted result with a token count yet</span>{% endif %}</dd>
@@ -60,9 +59,9 @@
 <details class="panel">
   <summary>How this is counted</summary>
   <ul>
-    <li><strong>Tokens</strong>: everything read and written, cached parts too. Claude and Codex runs from before 20 December 2026 have no count. An agent on this PC's own model spends none.</li>
-    <li><strong>Accepted, Rejected</strong>: your answer on a run's page, or at a plan's check.</li>
-    <li><strong>Tokens per accepted</strong>: the tokens of the runs you judged, rejected ones included, shared over the accepted ones. Judge more results and it tells more.</li>
+    <li><strong>Tokens</strong>: everything read and written, cached parts too. A + means some runs have no count, so it was more. Claude and Codex runs from before 20 December 2026 have no count. An agent on this PC's own model spends none.</li>
+    <li><strong>Accepted</strong>: of the results you judged, on a run's page or at a plan's check.</li>
+    <li><strong>Per accepted</strong>: the tokens of the runs you judged, rejected ones included, shared over the accepted ones. Judge more results and it tells more.</li>
     <li><strong>Failed</strong>: of the runs that gave a result or failed. Ones you stopped, or that asked questions, are left out.</li>
     <li><strong>Redone</strong>: it gave a result, but the same task or plan step ran again later. A reply doesn't count: it may be new work.</li>
     <li>Tools the hub runs itself are not here: they spend no tokens.</li>

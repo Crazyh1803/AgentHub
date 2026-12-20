@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -3733,7 +3734,7 @@ def value_page(request: Request, days: int = value.DEFAULT_DAYS) -> HTMLResponse
     if days not in value.PERIODS:
         days = value.DEFAULT_DAYS
     with closing(connect(settings.db_path)) as conn:
-        report = value.report(conn, days, tools)
+        report = value.report(conn, adapters, days)
     return _page(request, "value.html", {"report": report, "days": days, "periods": value.PERIODS})
 
 
@@ -5558,7 +5559,7 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
     error, plan = plans.answer_check(Path(project["path"]), plan_id, project["id"], step["number"],
                                      int(seen), change, new_input, picked)
     if not error:
-        _judge_at_check(int(seen), action != "change", change or "")
+        _judge_at_check(project["id"], int(seen), action != "change", change or "")
     if error or plan["status"] == plans.RUNNING:
         return error
     draft = plan["status"] == plans.DRAFT
@@ -5573,13 +5574,19 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
     return f"Your answer is saved, but the step didn't start: {error} {then}"
 
 
-def _judge_at_check(run_id: int, accepted: bool, reason: str) -> None:
+def _judge_at_check(project_id: int, run_id: int, accepted: bool, reason: str) -> None:
     """RV9: his answer at a check is his word on that run too (RV8). One he
-    gave on the run's page stays, reason and all, unless this one differs."""
-    with closing(connect(settings.db_path)) as conn:
-        run = get_run(conn, run_id)
-        if run is not None and _can_judge(run) and run["accepted"] != int(accepted):
-            judge(conn, run_id, accepted, reason, run["accepted"])
+    gave on the run's page stays, reason and all, unless this one differs.
+    The plan goes on even if this can't be saved: the run's page has the
+    buttons."""
+    try:
+        with closing(connect(settings.db_path)) as conn:
+            run = get_run(conn, run_id)
+            if (run is not None and run["project_id"] == project_id and _can_judge(run)
+                    and run["accepted"] != int(accepted)):
+                judge(conn, run_id, accepted, reason, run["accepted"])
+    except sqlite3.Error as exc:
+        print(f"Agent Hub: the answer at the check was not kept on run {run_id}: {exc}", file=sys.stderr)
 
 
 def check_choices(project, run_id: int) -> list:

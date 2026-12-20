@@ -596,7 +596,7 @@ class RunResult:
   accepted result is the tokens of the judged runs over the accepted ones;
   runs without counts are left out of both and shown as unknown. Redone: a
   run that worked, with a later run of the same task (title and description)
-  or plan step (title) in its project.
+  or plan step in its project; a reply is never one.
 - **Tokens** *(RV6, 2026-12-20)*. Claude Code and Codex answer in JSON
   (`output_args`, apart from `run_args` because research and the social runs
   swap those). The adapter turns it back into the reply, so plans, questions
