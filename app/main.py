@@ -290,8 +290,10 @@ async def _running(app: FastAPI):
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
-app.include_router(git.router)
-app.include_router(social.router)
+# Each feature's routes join the app's own list (not include_router, which
+# nests them): the watch guard walks that list (app/watch.py).
+for _feature in (git, social):
+    app.router.routes.extend(_feature.router.routes)
 app.add_middleware(watch.Guard, db_path=lambda: core.settings.db_path,   # W5: watched folders stay untouched
                    routes=lambda: app.routes)
 app.add_middleware(uid_paths.UidPaths, db_path=lambda: core.settings.db_path)   # links name the uid; outside the guard
