@@ -4,6 +4,7 @@ from contextlib import closing
 import pytest
 
 from app import main, workbench
+from app.routes import project_pages as project_pages_routes
 from app import core
 from app.db import connect, init_db
 from conftest import link, uid
@@ -227,7 +228,7 @@ def test_squirrel_bar_errors_keep_the_text(client, settings):
 
 
 def test_parking_lot_shows_the_newest_ideas_and_links_to_the_rest(client, settings, monkeypatch):
-    monkeypatch.setattr(main, "PARKING_IDEAS", 2)
+    monkeypatch.setattr(project_pages_routes, "PARKING_IDEAS", 2)
     project = ideas_project(settings)
     for n in range(3):
         client.post("/squirrel", data={"text": f"Idea {n}"})

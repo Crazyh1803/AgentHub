@@ -61,6 +61,7 @@ agent-hub/
       make.py        # Make it (Android, Windows), Play, the printer, the agent-tools switch
       hub_settings.py # the Settings page, Tools & disk, Diagnostics, usage, value, window, quit, restart
       planning.py    # plans and the pipeline: make, edit, run, checks, answers, installs, research, summary
+      project_pages.py # the home page, board, sidebar, a project's page and folder, make/import/remove projects
     settings.py      # (added) loads config/settings.yaml, creates missing folders
     db.py            # SQLite schema + connection; queries live in the module that uses them
     projects.py      # (added) loads types/*.yaml, creates and lists projects

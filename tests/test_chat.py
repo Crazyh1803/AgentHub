@@ -8,6 +8,7 @@ from test_reports import (ASKING_REPLY, AskingAgent, asking_hub, config, make_pl
                           run_plan, send, summary_hub)
 
 from app import chat, main, reports
+from app.routes import project_pages as project_pages_routes
 from app.routes import planning as planning_routes
 from app import core
 from app.db import connect
@@ -87,7 +88,7 @@ def test_a_run_still_going_has_no_bar_and_takes_no_reply(summary_hub):
 def test_a_resting_agent_leaves_the_follow_up_to_routing(summary_hub, monkeypatch):
     send(summary_hub)
     later = datetime.now(timezone.utc) + timedelta(hours=1)
-    monkeypatch.setattr(main.limits, "resting", lambda: {"claude_code": later})
+    monkeypatch.setattr(project_pages_routes.limits, "resting", lambda: {"claude_code": later})
     answer = reply(summary_hub, 1, "again")      # routing passes the resting agent over
     assert "usage limit" in answer.text and run_row(2) is None
 

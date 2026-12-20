@@ -5,6 +5,7 @@ import pytest
 from conftest import FakeAgent, link
 
 from app import main
+from app.routes import project_pages as project_pages_routes
 from app import engine
 from app import core
 
@@ -102,7 +103,7 @@ def test_a_task_is_refused_while_a_git_action_holds_the_branch(client, settings,
     def slow_create(folder, name):
         inside.set()
         release.wait(5)
-    monkeypatch.setattr(main.gitops, "create_branch", slow_create)
+    monkeypatch.setattr(project_pages_routes.gitops, "create_branch", slow_create)
 
     git_thread = threading.Thread(
         target=lambda: client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "x"}))
@@ -188,7 +189,7 @@ def test_a_removal_never_takes_a_new_project_that_reused_the_id(client, settings
     make_project(client, settings)
     replacement = settings.projects_root / "Other"
     replacement.mkdir()
-    real_is_standing = main.is_standing
+    real_is_standing = project_pages_routes.is_standing
 
     def replaced_meanwhile(project_type):
         with closing(connect(settings.db_path)) as other:
@@ -198,7 +199,7 @@ def test_a_removal_never_takes_a_new_project_that_reused_the_id(client, settings
                           (str(replacement),))
             other.commit()
         return real_is_standing(project_type)
-    monkeypatch.setattr(main, "is_standing", replaced_meanwhile)
+    monkeypatch.setattr(project_pages_routes, "is_standing", replaced_meanwhile)
     response = client.post("/projects/1/delete", data={"delete_folder": "1"})
     assert response.status_code == 404
     assert replacement.is_dir()
