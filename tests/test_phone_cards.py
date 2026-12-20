@@ -8,7 +8,7 @@ import pytest
 
 from app import events, main, publish_record
 from app import core
-from app.routes import social
+from app.routes import social as social_routes
 from app.db import connect
 from app.phone import cards, notify
 from app.phone.bot import load_config
@@ -321,7 +321,7 @@ def test_change_rewrites_the_script_and_announces_it_again(client, social, setti
 def test_a_busy_or_replaced_project_is_refused(client, social, settings, heard):  # noqa: F811
     project_id, _ = social
     client.post(f"/projects/{project_id}/scripts")
-    with social._holding(project_id):
+    with social_routes._holding(project_id):
         assert answer(settings, project_id, heard[0], "change", "x") == core.BUSY_ERROR
     gone = Project(project_id, "Social", "another-uid", "C:/elsewhere")
     data = heard[0]
