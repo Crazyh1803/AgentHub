@@ -23,6 +23,21 @@ NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 TREE_FLAGS = 0x00000004 if sys.platform == "win32" else 0     # CREATE_SUSPENDED
 
 
+def is_running(program: str) -> bool:
+    """Whether any process of this name ("git") runs on this PC; True if
+    that can't be told."""
+    windows = sys.platform == "win32"
+    args = ["tasklist", "/NH", "/FI", f"IMAGENAME eq {program}.exe"] if windows else ["pgrep", "-x", program]
+    try:
+        done = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=10,
+                              creationflags=NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    if windows:
+        return done.returncode != 0 or f"{program}.exe" in done.stdout.lower()
+    return done.returncode != 1     # 1: none
+
+
 def tree_options() -> dict:
     """Popen options that put the child where `ProcessTree` can reach its
     whole tree: off Windows, a session (process group) of its own. Pass

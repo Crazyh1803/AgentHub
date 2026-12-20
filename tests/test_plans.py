@@ -462,6 +462,65 @@ def test_a_failed_step_holds_its_dependants_and_the_rest_keep_going(hub, monkeyp
     assert plan["status"] == "done"
 
 
+class StoppedTool(FakeTool):
+    """Dan presses Stop now on the plan page while it runs (RV7)."""
+    page, press = "", None
+
+    def run(self, text, workdir):
+        type(self).press()
+        return super().run(text, workdir)       # its program: never started
+
+
+def stop_now(hub, plan_id):
+    """What the plan page's Stop now button sends; keeps the page it was on."""
+    def press():
+        StoppedTool.page = hub.get(f"/projects/1/plans/{plan_id}/status").text
+        run_id = int(StoppedTool.page.split('hx-post="/runs/')[1].split("/stop")[0])
+        hub.post(f"/runs/{run_id}/stop", data={"project": project_uid()})
+    return staticmethod(press)
+
+
+def project_uid():
+    with closing(connect(main.settings.db_path)) as conn:
+        return conn.execute("SELECT uid FROM projects WHERE id = 1").fetchone()["uid"]
+
+
+@pytest.mark.parametrize("style", ["detailed", "summary"])
+def test_stopping_a_step_pauses_the_plan_until_dan_goes_on(hub, monkeypatch, settings, style, tmp_path):
+    """No other step, automatic fix or summary starts after Stop now."""
+    from app import fixretry, reports
+    monkeypatch.setattr(main, "REPORTS_FILE", tmp_path / "reports.yaml")
+    reports.save("style", style, tmp_path / "reports.yaml")
+    summaries = []
+    monkeypatch.setattr(main, "_summarize_plan", lambda *args: summaries.append(args))
+    monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(auto=True))
+    monkeypatch.setattr(main, "tools", {"faketool": StoppedTool()})
+    plan_id = make_plan(hub)
+    monkeypatch.setattr(StoppedTool, "press", stop_now(hub, plan_id))
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    assert "Stop now" in StoppedTool.page
+    assert plan["status"] == "attention" and not plans.is_active(1) and not plans._paused
+    assert [s["status"] for s in plan["steps"]] == ["failed", "pending", "pending", "pending"]
+    assert plan["steps"][0]["note"] == f"you stopped it (run #{plan['steps'][0]['run_id']})"
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT count(*) AS n FROM runs").fetchone()["n"] == 2      # the planner's and the step's
+    page = hub.get(f"/projects/1/plans/{plan_id}").text
+    assert "Carry on" in page and "Retry step 1" in page and "Stop now" not in page
+    assert "you stopped a step" in page and "a step failed" not in page and summaries == []
+
+    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
+    hub.post(f"/projects/1/plans/{plan_id}/carry-on")
+    assert [s["status"] for s in plans.read_plan(folder, plan_id, 1)["steps"]] == ["failed", "done", "pending", "pending"]
+    assert len(summaries) == 1          # it settled by itself this time
+
+
+def test_a_stop_pauses_nothing_without_a_running_plan():
+    assert plans.stop_run(987_654, 900_001, lambda: True)
+    assert not plans._is_paused(987_654)
+
+
 @pytest.fixture
 def plan_waiting_for_check(hub, monkeypatch, settings):
     monkeypatch.setattr(Planner, "answer", json.dumps([

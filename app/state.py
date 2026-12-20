@@ -13,6 +13,8 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from app.stopping import EXIT_STOPPED
+
 FILE = "STATE.md"
 RECENT = "## Recent runs"
 RECENT_RUNS = 8         # how many runs the hub lists
@@ -61,7 +63,7 @@ def run_line(run: Mapping) -> str:
     if isinstance(files, str):
         files = json.loads(files or "[]")
     files = [f for f in files or [] if not f.startswith("runs/") and f != FILE]
-    status = "done" if run["exit_code"] == 0 else "failed"
+    status = "done" if run["exit_code"] == 0 else "stopped" if run["exit_code"] == EXIT_STOPPED else "failed"
     line = f"- #{run['id']} {run['title']}: {run['agent']}, {status}"
     if files:
         named = ", ".join(files[:FILES_PER_RUN])

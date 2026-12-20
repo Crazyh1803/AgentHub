@@ -5,6 +5,7 @@ without them says "unknown" and why, never 0: a missing count is not a free run.
 """
 
 from app.adapters.base import EXIT_NOT_FOUND, EXIT_TIMED_OUT
+from app.stopping import EXIT_STOPPED
 
 LOCAL_AGENTS = ("ollama",)      # their model runs on this PC
 
@@ -28,6 +29,8 @@ def why_unknown(agent: str, exit_code: int | None) -> str:
         return "the agent didn't start"
     if exit_code == EXIT_TIMED_OUT:
         return "stopped at its time limit, before the agent reported them"
+    if exit_code == EXIT_STOPPED:
+        return "stopped before the agent reported them"
     if exit_code != 0:
         return "the run failed before the agent reported them"
     return "the agent's reply came without them"

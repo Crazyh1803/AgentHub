@@ -47,6 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.settings import ROOT
+from app import stopping
 from app.adapters.base import EXIT_NOT_FOUND, EXIT_TIMED_OUT, RunResult, make_result
 from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, number_param, parse_params
 
@@ -56,6 +57,7 @@ LOAD_IMAGE = "LoadImage"
 MAX_COUNT = 16
 MODEL_INPUTS = ("ckpt_name", "unet_name")
 OUTPUT_KEYS = ("images", "gifs", "videos")     # where save nodes list their files in /history
+CANCEL_WAIT_S = 10      # after a stop: how long to see that ComfyUI let go of the job
 EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mov")
 
 
@@ -112,6 +114,9 @@ class ComfyUI(Tool):
                 result.command = "\n".join(_describe(self.url, job, seed) for seed in job["seeds"])
                 return result
         for seed in job["seeds"]:
+            if stopping.asked():
+                exit_code, error = stopping.EXIT_STOPPED, "Stopped: the images above were made before that."
+                break
             try:
                 saved = self._generate(job, seed, out, workdir)
             except _Failed as exc:
@@ -223,8 +228,17 @@ class ComfyUI(Tool):
 
     def _wait(self, prompt_id: str) -> dict:
         deadline = time.monotonic() + self.run_timeout_s
-        while time.monotonic() < deadline:
-            entry = self._get_json(f"/history/{prompt_id}").get(prompt_id)
+        while True:
+            if stopping.asked():
+                raise _Failed(self._cancel(prompt_id), stopping.EXIT_STOPPED)
+            if time.monotonic() >= deadline:
+                break
+            try:
+                entry = self._get_json(f"/history/{prompt_id}").get(prompt_id)
+            except _Failed:
+                if stopping.asked():
+                    continue            # still cancel it, or say that it can't be
+                raise
             if entry:
                 status = entry.get("status") or {}
                 if status.get("status_str") == "error":
@@ -235,11 +249,41 @@ class ComfyUI(Tool):
         raise _Failed(f"Timed out after {self.run_timeout_s / 60:g} minutes waiting for ComfyUI "
                       f"(prompt {prompt_id} may still be running there)", EXIT_TIMED_OUT)
 
+    def _cancel(self, prompt_id: str) -> str:
+        """Take the job off ComfyUI's queue, or interrupt it if it is the one
+        running: never someone else's. What to say about it."""
+        left = f"Stopped, but ComfyUI may still be working on prompt {prompt_id}"
+        try:
+            self._open(self._request("/queue", {"delete": [prompt_id]}))
+            if self._is_running(prompt_id):
+                if not self._interrupts_one():
+                    return f"{left}: this version can only interrupt whatever is running, so the hub left it."
+                self._open(self._request("/interrupt", {"prompt_id": prompt_id}))
+                deadline = time.monotonic() + CANCEL_WAIT_S
+                while self._is_running(prompt_id):
+                    if time.monotonic() >= deadline:
+                        return f"{left}: it was told to stop and will after its current step."
+                    time.sleep(self.poll_s)
+        except (_Failed, ValueError, TypeError, AttributeError) as exc:
+            return f"{left}: {exc}"
+        return "Stopped: the hub cancelled the job in ComfyUI."
+
+    def _is_running(self, prompt_id: str) -> bool:
+        return any(prompt_id in job for job in self._get_json("/queue").get("queue_running") or [])
+
+    def _interrupts_one(self) -> bool:
+        """/interrupt takes a prompt_id since ComfyUI 0.3.57; before that it
+        ends whichever job runs, maybe another program's."""
+        version = str((self._get_json("/system_stats").get("system") or {}).get("comfyui_version") or "")
+        numbers = re.findall(r"\d+", version)[:3]
+        return len(numbers) == 3 and tuple(map(int, numbers)) >= (0, 3, 57)
+
     def _post(self, path: str, body: dict) -> dict:
+        return json.loads(self._open(self._request(path, body)))
+
+    def _request(self, path: str, body: dict) -> urllib.request.Request:
         data = json.dumps(body).encode("utf-8")
-        request = urllib.request.Request(f"{self.url}{path}", data=data,
-                                         headers={"Content-Type": "application/json"})
-        return json.loads(self._open(request))
+        return urllib.request.Request(f"{self.url}{path}", data=data, headers={"Content-Type": "application/json"})
 
     def _get_json(self, path: str) -> dict:
         return json.loads(self._open(f"{self.url}{path}") or b"{}")

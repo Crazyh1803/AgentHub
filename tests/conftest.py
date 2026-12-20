@@ -101,6 +101,15 @@ def private_heavy_lock(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_run_asked_to_stop():
+    """Each test's database numbers its runs from 1 again (RV7)."""
+    from app import stopping
+    stopping._asked.clear()
+    yield
+    stopping._asked.clear()
+
+
+@pytest.fixture(autouse=True)
 def no_claude_quota_asks(monkeypatch):
     """Tests never run the real `claude -p /usage` (Refresh, startup, after runs)."""
     from app import claude_quota

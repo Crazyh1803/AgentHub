@@ -38,7 +38,7 @@ from fastapi.templating import Jinja2Templates
 from app import access, autoclose, backup, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_results, social_slots, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
-from app import tokens, uid_paths, watch, workbench
+from app import stopping, tokens, uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -74,6 +74,7 @@ from app.runs import (
     any_run_in_progress,
     create_task,
     execute_run,
+    run_in_progress,
     followed_by,
     fail_run,
     fail_unfinished_runs,
@@ -1195,7 +1196,7 @@ def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, co
             elif run["exit_code"] == 0:
                 add_note(conn, run_id, "hub: no brief between TRENDS-START and TRENDS-END, so nothing was saved")
     _rescan(project_id, folder)
-    if then_scripts_for and saved:
+    if then_scripts_for and saved and not stopping.asked(run_id):
         _chain_scripts(project_id, then_scripts_for, folder, run_id, saved)
 
 
@@ -3387,6 +3388,24 @@ def run_status(request: Request, run_id: int) -> HTMLResponse:
     return templates.TemplateResponse(request, "_run.html", _run_context(run_id))
 
 
+@app.post("/runs/{run_id}/stop", response_class=HTMLResponse)
+def stop_run(request: Request, run_id: int, project: str = Form("")) -> HTMLResponse:
+    """RV7: end a run's program and everything it started; what it changed
+    so far is committed as the run's. In a plan, nothing after it starts.
+    `project` is the page's project uid. The section polls until it ended."""
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+
+    def going() -> bool:
+        with closing(connect(settings.db_path)) as conn:
+            now = get_run(conn, run_id)
+        return now is not None and now["finished_at"] is None
+
+    if run is not None and run["project_uid"] == project:
+        plans.stop_run(run["project_id"], run_id, going)
+    return run_status(request, run_id)
+
+
 @app.post("/projects/{project_id}/rescan", response_class=HTMLResponse)
 def rescan(request: Request, project_id: int) -> HTMLResponse:
     """Rescan the project folder, then return the assets section for htmx."""
@@ -4481,6 +4500,9 @@ def _run_context(run_id: int, with_thread: bool = True) -> dict:
         "run": run,
         "brief": brief,
         "is_tool": is_tool,
+        "stopping": stopping.asked(run_id),
+        "in_plan": plans.is_active(run["project_id"]),
+        "sends": run["title"].startswith("Schedule ") and run["title"].endswith(" in Metricool"),
         "files_changed": json.loads(run["files_changed"] or "[]"),
         "next_runs": next_runs,
         # Out of usage: send the same task to another agent (Dan, 2026-12-01).
@@ -4702,7 +4724,7 @@ def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str 
             with closing(connect(settings.db_path)) as conn:
                 done = get_run(conn, fix_id)
                 current = get_project(conn, row["id"])
-            if not fixretry.should_retry(done) or fixretry.signs(tool, params):
+            if not fixretry.should_retry(done) or fixretry.signs(tool, params) or stopping.asked(fix_id):
                 return
             if current is None or current["uid"] != row["uid"]:
                 return
@@ -4729,7 +4751,7 @@ def _auto_fix(run_id: int) -> None:
     try:
         with closing(connect(settings.db_path)) as conn:
             run = get_run(conn, run_id)
-        if run is None or run["exit_code"] in (0, None) or not _is_tool(run):
+        if run is None or run["exit_code"] in (0, None) or not _is_tool(run) or stopping.asked(run_id):
             return
         if plans.is_active(run["project_id"]):      # a plan fixes its own steps (_fix_plan_step)
             return
@@ -5832,6 +5854,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
     costs = {}
     with closing(connect(settings.db_path)) as conn:
         given = _plan_agents(conn, plan)
+        going = run_in_progress(conn, project["id"]) if plans.is_active(project["id"]) else None
     for step in plan["steps"]:
         if step["worker"] == planner.NO_WORKER:
             if step.get("needs") and _fails_with_advice(plan, step):
@@ -5903,6 +5926,9 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "reply_to": reply_to,
         "reply_next": reply_next,
         "step_running": _step_running(plan),
+        "going": going,         # RV7: the run Stop ends now: the step's, its fix's or the summary's
+        "stopping": going is not None and stopping.asked(going),
+        "you_stopped": plans.was_stopped(plan),
         "carry_on": plans.can_carry_on(plan) and not plans.is_active(project["id"]),     # CK3
     }
 

@@ -13,6 +13,8 @@ import re
 import threading
 from datetime import datetime, timedelta, timezone
 
+from app.stopping import EXIT_STOPPED
+
 DEFAULT_REST_MINUTES = 60
 
 # What the CLIs print when the quota is gone. Lowercase; matched anywhere.
@@ -34,7 +36,7 @@ _lock = threading.Lock()
 
 def hit_limit(exit_code: int | None, *outputs: str | None) -> bool:
     """True if a failed run's output says the agent is out of quota."""
-    if exit_code == 0:
+    if exit_code in (0, EXIT_STOPPED):       # a stopped run may quote anything
         return False
     return any(text and _PATTERN.search(text[-4000:]) for text in outputs)
 

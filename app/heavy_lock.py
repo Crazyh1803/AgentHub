@@ -36,6 +36,7 @@ from typing import Callable
 
 import yaml
 
+from app import stopping
 from app.adapters.base import RunResult, make_result
 from app.settings import SETTINGS_FILE, read_config
 from app.tools.base import Tool
@@ -78,6 +79,10 @@ class LockTimeout(Exception):
     """The lock stayed held for longer than the configured wait."""
 
 
+class LockStopped(Exception):
+    """The run waiting for the lock was asked to stop (RV7)."""
+
+
 class HeavyLock:
     """`with HeavyLock("comfy", config):` holds the lock for the block."""
 
@@ -93,6 +98,8 @@ class HeavyLock:
         self.config.lock_dir.mkdir(parents=True, exist_ok=True)
         start = self.clock()
         while True:
+            if stopping.asked():
+                raise LockStopped
             try:
                 self.dir.mkdir()
                 break
@@ -144,13 +151,15 @@ def run_with_lock(runner, text: str, workdir: Path, config: LockConfig | None = 
     started = datetime.now(timezone.utc)
     try:
         with lock:
+            if stopping.asked():        # while it took the lock
+                raise LockStopped
             free_others(job, config)
             result = runner.run(text, workdir)
-    except LockTimeout as exc:
-        minutes = round(config.wait_s / 60)
-        result = make_result(getattr(runner, "name", job), started, EXIT_LOCK_TIMEOUT, "",
-                             f"Gave up after {minutes} min waiting for the local GPU lock "
-                             f"(held by: {exc}). Not run.")
+    except (LockTimeout, LockStopped) as exc:
+        code, why = (stopping.EXIT_STOPPED, "Stopped while waiting for the local GPU lock.") if isinstance(
+            exc, LockStopped) else (EXIT_LOCK_TIMEOUT, f"Gave up after {round(config.wait_s / 60)} min waiting "
+                                                       f"for the local GPU lock (held by: {exc}).")
+        result = make_result(getattr(runner, "name", job), started, code, "", f"{why} Not run.")
         if isinstance(runner, Tool):
             result.command = f"{runner.executable} (not run: the local GPU lock stayed busy)"
         return result

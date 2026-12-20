@@ -24,7 +24,7 @@
           {% for name, text in t.summary.items() %}<dt>{{ name }}</dt><dd>{{ text or "nothing said" }}</dd>{% endfor %}
         </dl>
         {% else %}
-        {% if t.failed %}<p class="failed">Failed (exit code {{ t.run.exit_code }}).</p>{% endif %}
+        {% if t.failed %}<p class="failed">{% if t.run.exit_code == 130 %}Stopped.{% else %}Failed (exit code {{ t.run.exit_code }}).{% endif %}</p>{% endif %}
         <pre class="chat-output">{{ t.output or "(no output)" }}</pre>
         {% endif %}
         {% if t.pictures %}
@@ -44,6 +44,15 @@
       </li>
       {% endfor %}
     </ol>
+    {% if run.finished_at is none and stopping %}
+    <p class="muted" role="status">Stopping…</p>
+    {% elif run.finished_at is none %}
+    <form hx-post="/runs/{{ run.id }}/stop" hx-target="#run" hx-swap="outerHTML" hx-disabled-elt="find button"
+      hx-confirm="Stop this run? {% if in_plan %}Its plan pauses too. {% endif %}What it changed so far is kept as one commit.{% if sends %} Posts it already sent stay in Metricool: check there.{% endif %}">
+      <input type="hidden" name="project" value="{{ run.project_uid }}">
+      <button type="submit">Stop</button>
+    </form>
+    {% endif %}
     {% if limited %}
     <div class="limit-retry">
       <p class="error" role="alert">{{ run.agent }} hit its usage limit, so this task did not run.

@@ -12,6 +12,14 @@
 </label>
 {% endif %}
 {% endmacro %}
+{% macro stop_now() %}
+{# RV7: the run going now (a step's, its fix's or the summary's). The plan's own poll shows how it ends. #}
+{% if stopping %}<p class="muted" role="status">Stopping…</p>
+{% elif going %}
+<p><button type="button" hx-post="/runs/{{ going }}/stop" hx-vals='{"project": "{{ project.uid }}"}' hx-swap="none" hx-disabled-elt="this"
+   hx-confirm="Stop run #{{ going }} now? The plan pauses too. What the run changed so far is kept as one commit.">Stop now</button></p>
+{% endif %}
+{% endmacro %}
 {# A plan (v0.4): one table, a draft or running (W4). ▸ opens a row in place:
    to edit it in a draft, to read its input once approved. #}
 {% set running = plan.status == "running" %}
@@ -35,10 +43,12 @@
       <p>Here is the plan: {{ kept|length }} step{{ "s" if kept|length != 1 }}. Check them below, then approve it.</p>
       {% elif running or step_running %}
       <p class="muted">{{ "stopping: the last step is finishing…" if plan.status == "stopped" else "working…" }} {{ kept|selectattr("status", "equalto", "done")|list|length }} of {{ kept|length }} steps done</p>
+      {{ stop_now() }}
       {% elif summarizing %}
       <p class="muted">writing its summary…</p>
+      {{ stop_now() }}
       {% else %}
-      <p>{% if plan.status == "done" %}Every step is done.{% elif plan.status == "attention" %}It needs you: a step failed or could not run.{% elif plan.status == "checking" %}It needs your check: look at what the step made, then say Looks good or what to change.{% else %}The plan was stopped.{% endif %}</p>
+      <p>{% if plan.status == "done" %}Every step is done.{% elif plan.status == "attention" and you_stopped %}Paused: you stopped a step. Retry it, or let the rest carry on.{% elif plan.status == "attention" %}It needs you: a step failed or could not run.{% elif plan.status == "checking" %}It needs your check: look at what the step made, then say Looks good or what to change.{% else %}The plan was stopped.{% endif %}</p>
       <ul class="chat-steps">
         {% for step in kept %}
         <li>Step {{ step.number }}: {{ step.title }} · {% if step.status == "failed" %}<span class="failed">failed</span>{% elif step.status == "checking" %}<strong>waiting for your check</strong>{% else %}{{ step.status }}{% endif %}{% if step.run_id %} · <a href="/runs/{{ step.run_id }}">run #{{ step.run_id }}</a>{% endif %}</li>
@@ -69,7 +79,7 @@
   <h2>Plan #{{ plan_id }}: {{ plan|plan_summary }}</h2>
   <p class="plan-status">
     {% if summarizing %}<span class="muted">writing its summary…</span> {% endif %}
-    {% if plan.status == "attention" %}<span class="failed">needs attention: a step failed</span>{% elif plan.status == "checking" %}<strong>waiting for your check</strong>{% elif running and plan.single %}draft, running step {{ plan.single }}…{% elif running %}running…{% else %}{{ plan.status }}{% endif %}
+    {% if plan.status == "attention" %}<span class="failed">{{ "paused: you stopped a step" if you_stopped else "needs attention: a step failed" }}</span>{% elif plan.status == "checking" %}<strong>waiting for your check</strong>{% elif running and plan.single %}draft, running step {{ plan.single }}…{% elif running %}running…{% else %}{{ plan.status }}{% endif %}
     <span class="muted">· <a href="/projects/{{ project.uid }}">{{ project.name }}</a></span>
   </p>
   <details id="plan-details">

@@ -21,6 +21,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from app import stopping
 from app.db import connect
 from app.router import pick_tool
 from app.runs import create_task, execute_run, get_run, start_run
@@ -96,7 +97,7 @@ def finish(db_path: Path, project_id: int, folder: Path, title: str, steps: list
             if index == len(steps) - 1:
                 break
             with closing(connect(db_path)) as conn:
-                if get_run(conn, run_id)["exit_code"] != 0:
+                if get_run(conn, run_id)["exit_code"] != 0 or stopping.asked(run_id):
                     break
                 run_id = _new_run(conn, project_id, title, steps, index + 1, run_id)
     finally:
