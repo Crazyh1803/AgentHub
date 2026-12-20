@@ -1788,6 +1788,11 @@ form.git-new {
   font-size: 0.85em;
 }
 
+/* Settings > Backups: a long folder path wraps instead of pushing the page wide. */
+#backups code {
+  overflow-wrap: anywhere;
+}
+
 /* Phones (PA3): one column, content first, the projects list behind the
    header's menu button, and wide things scroll in their own box instead of
    the page. Layout only: colours still come from the theme. */
@@ -2003,8 +2008,3 @@ form.git-new {
 .board-month { margin: 0 0 0.5rem; font-size: 0.85rem; }
 .board-time label { display: flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; }
 .board-time select { min-width: 0; }
-
-/* Settings > Backups: a long folder path wraps instead of pushing the page wide. */
-#backups code {
-  overflow-wrap: anywhere;
-}
