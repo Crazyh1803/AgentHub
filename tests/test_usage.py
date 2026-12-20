@@ -225,10 +225,10 @@ def test_the_strip_says_what_has_no_reading_with_a_refresh(client, monkeypatch):
     from app import main, usage
 
     reading = usage.Usage("claude_code", "measured", [usage.Window("5h"), usage.Window("week", 0.08)],
-                          unread=["5h"], unread_since=datetime.now(timezone.utc).isoformat())
+                          unread=["5h"], unread_since="2026-11-23T09:14:00+00:00")
     monkeypatch.setattr(main, "current_usage", lambda force=False: {"claude_code": reading})
     page = client.get("/usage").text
-    assert f"5h: no reading since {datetime.now():%H}:" in page and "no limit known" not in page
+    assert f"5h: no reading since {main.short_time(reading.unread_since)}<" in page and "no limit known" not in page
     assert 'aria-label="Refresh the claude_code reading"' in page
     assert '"unread": ["5h"]' in page               # for the gauge styles
     reading.unread, reading.unread_since = [], None
