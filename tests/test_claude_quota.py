@@ -2,7 +2,7 @@
 
 import json
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -155,6 +155,26 @@ def test_a_window_left_out_keeps_its_unexpired_reading(tmp_path, monkeypatch):
     claude_quota.ask("claude", snap, NOW, run=fake_run(only_session))
     saved = json.loads(snap.read_text(encoding="utf-8"))["rate_limits"]
     assert saved["five_hour"]["used_percentage"] == 30.0 and saved["seven_day"]["used_percentage"] == 60
+
+
+def test_each_window_keeps_when_it_was_read_also_once_it_has_reset(tmp_path, monkeypatch):
+    """RV10: "no reading since ..." stays true after a reply that left a window out."""
+    monkeypatch.setattr(claude_quota.shutil, "which", lambda name: "claude")
+    snap = tmp_path / "snap.json"
+    first = "2026-12-01T08:00:00+00:00"
+    snap.write_text(json.dumps({"saved_at": first, "rate_limits": {
+        "seven_day": {"used_percentage": 60, "resets_at": int(NOW.timestamp()) - 60}, "odd": None}}), encoding="utf-8")
+    only_session = FREE | {"result": "Current session: 30% used \u00b7 resets 5pm (UTC)"}
+    for minutes in (0, 5):
+        claude_quota.ask("claude", snap, NOW + timedelta(minutes=minutes), run=fake_run(only_session))
+    saved = json.loads(snap.read_text(encoding="utf-8"))
+    assert saved["rate_limits"]["seven_day"]["read_at"] == first != saved["saved_at"]
+    assert saved["rate_limits"]["five_hour"]["read_at"] == saved["saved_at"]
+    caps = tmp_path / "caps.yaml"
+    caps.write_text(f"claude_code:\n  usage:\n    reader: claude_logs\n    logs: {tmp_path / 'none'}\n"
+                    f"    snapshot: {snap}\n", encoding="utf-8")
+    usage = read_usage(caps, NOW + timedelta(minutes=5))["claude_code"]
+    assert (usage.unread, usage.unread_since) == (["week"], first)
 
 
 def test_a_reply_from_a_model_stops_asking_until_restart(tmp_path, monkeypatch):

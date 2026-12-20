@@ -186,6 +186,66 @@ def test_a_stale_snapshot_window_keeps_the_estimate_and_a_fresh_one_is_measured(
     assert usage.note.startswith("5h: the reading from x") and "Quota as of x" in usage.note
 
 
+def claude_unread(tmp_path, snapshot, limits=""):
+    usage = read_usage(snapshot_config(tmp_path, snapshot, limits), NOW)["claude_code"]
+    return usage.unread, usage.unread_since
+
+
+def test_windows_without_a_current_reading_are_named_with_the_last_one(tmp_path):
+    """RV10: also while the other window's percent is current."""
+    past, future = NOW - timedelta(minutes=1), NOW + timedelta(days=3)
+
+    def reading(**resets):
+        return {"saved_at": "2026-11-23T09:14:00+00:00", "rate_limits": {
+            slot: {"used_percentage": 5, "resets_at": int(at.timestamp())} for slot, at in resets.items()}}
+
+    since = "2026-11-23T09:14:00+00:00"
+    assert claude_unread(tmp_path, reading(five_hour=past, seven_day=future)) == (["5h"], since)
+    assert claude_unread(tmp_path, reading(five_hour=past, seven_day=past)) == (["5h", "week"], since)
+    assert claude_unread(tmp_path, reading(five_hour=future, seven_day=future)) == ([], None)
+    assert claude_unread(tmp_path, reading(seven_day=future)) == (["5h"], None)            # the reply left it out
+    assert claude_unread(tmp_path, reading(five_hour=past)) == (["5h", "week"], None)      # not the same for both
+    assert claude_unread(tmp_path, None) == (["5h", "week"], None)
+    for odd in (1766000000, "x", None, ["2026"]):
+        assert claude_unread(tmp_path, reading(five_hour=past, seven_day=past) | {"saved_at": odd}) == (
+            ["5h", "week"], None)
+    later = reading(five_hour=past, seven_day=future) | {"saved_at": "2026-11-23T11:00:00+00:00"}
+    later["rate_limits"]["five_hour"]["read_at"] = since         # the later reply left it out
+    assert claude_unread(tmp_path, later) == (["5h"], since)
+    estimated = "    limits:\n      5h: 1000\n"
+    assert claude_unread(tmp_path, reading(five_hour=past, seven_day=future), estimated) == ([], None)
+
+
+def test_without_a_snapshot_set_up_nothing_is_called_unread(tmp_path):
+    usage = read_usage(config(tmp_path), NOW)
+    assert usage["claude_code"].unread == usage["codex"].unread == []
+
+
+def test_the_strip_says_what_has_no_reading_with_a_refresh(client, monkeypatch):
+    from app import main, usage
+
+    reading = usage.Usage("claude_code", "measured", [usage.Window("5h"), usage.Window("week", 0.08)],
+                          unread=["5h"], unread_since="2026-11-23T09:14:00+00:00")
+    monkeypatch.setattr(main, "current_usage", lambda force=False: {"claude_code": reading})
+    page = client.get("/usage").text
+    assert f"5h: no reading since {main.short_time(reading.unread_since)}<" in page and "no limit known" not in page
+    assert 'aria-label="Refresh the claude_code reading"' in page
+    assert '"unread": ["5h"]' in page               # for the gauge styles
+    reading.unread, reading.unread_since = [], None
+    assert "no reading" not in client.get("/usage").text
+
+
+def test_short_time():
+    from app.main import short_time
+
+    now = datetime.now().astimezone().replace(hour=15, minute=14, second=9)
+    assert short_time(now.isoformat()) == "15:14"
+    two_days = now - timedelta(days=2)
+    assert short_time(two_days.isoformat()) == f"{two_days:%a} 15:14"
+    assert short_time((now - timedelta(days=30)).isoformat()).startswith("20")
+    assert short_time("x") == "x" and short_time(None) == ""
+
+
 def test_a_snapshot_reset_that_is_missing_or_unreadable_is_unknown(tmp_path):
     for reset in (None, "not a time", 10**20):
         reading = {"used_percentage": 30} | ({} if reset is None else {"resets_at": reset})

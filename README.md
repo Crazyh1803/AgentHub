@@ -213,7 +213,13 @@ board). Create and Schedule stay buttons in the hub.
    the brief that was sent.
 6. **Accept** or **Reject** the result, with a reason if you like. This is only
    a record, shown in the run lists: the changes stay either way. **Change**
-   takes it back.
+   takes it back. In a plan, your answer at a check counts the same: **Looks
+   good** accepts that run, **Change it** rejects it with your notes.
+
+**Value** (the link above the run lists) shows what your tokens bought, per
+project and per agent: accepted results, tokens for each, and how often work
+failed or was redone. It is only as good as your answers, so judge results
+as you go. "Unknown" means the agent gave no token count.
 
 Every run is two git commits in the project: `hub: snapshot before run <id>`
 (your work so far plus the brief) and `hub: run <id> - <title>` (what the
@@ -467,6 +473,11 @@ The status bar then shows `5h 34% | 7d 12%`, and each update saves the quota
 to `~/.claude/usage_snapshot.json` (`usage.snapshot` in
 `config/capabilities.yaml`). It only updates while an interactive Claude Code
 session is open; the gauge says how old the reading is. No tokens are used.
+
+The hub also asks Claude Code itself (free) when it starts, after each Claude
+run and when you press **Refresh**. When a window resets, its last percent no
+longer counts: the gauge then says **no reading since 15:14** until the next
+ask. Press the **Refresh** beside it to ask now.
 
 ### Google Drive, for social post media
 

@@ -77,6 +77,8 @@
         const left = 1 - fuel.pct_used;
         const resets = fuel.resets_at ? "resets " + fmt.clock(fuel.resets_at) : "";
         row.appendChild(gauge("fuel " + fuel.name, ring(left, usage.near_limit), Math.round(left * 100) + "% left", resets));
+      } else if (fuel && fmt.unread(usage, fuel.name)) {
+        row.appendChild(gauge("fuel " + fuel.name, ring(null), "no reading"));
       } else if (fuel) {
         row.appendChild(gauge("fuel " + fuel.name, ring(null), fmt.tokens(fuel.tokens_used), "no limit known"));
       }

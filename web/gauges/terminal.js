@@ -29,6 +29,8 @@
         const resets = fuel.resets_at ? "  reset " + fmt.clock(fuel.resets_at) : "";
         el.appendChild(line("FUEL", bar(left) + " " + Math.round(left * 100) + "% " + fuel.name + resets,
           usage.near_limit ? "term-hot" : ""));
+      } else if (fuel && fmt.unread(usage, fuel.name)) {
+        el.appendChild(line("FUEL", "no reading  " + fuel.name));
       } else if (fuel) {
         el.appendChild(line("FUEL", "[" + "?".repeat(WIDTH) + "] " + fmt.tokens(fuel.tokens_used) + " tok " + fuel.name + "  no limit set"));
       }

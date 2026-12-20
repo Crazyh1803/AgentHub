@@ -55,6 +55,10 @@ class Usage:
     peak_rate_per_hour: int = 0         # the busiest hour of the last 7 days (speedometer scale)
     updated: str = ""
     note: str = ""                      # why something is unknown
+    # RV10, Claude only: the windows without a real reading or an estimate, and
+    # when they last had one (None: not known, or not the same for them all).
+    unread: list[str] = field(default_factory=list)
+    unread_since: str | None = None
 
     # The spec's single-window fields, taken from the fullest window.
     @property
@@ -190,7 +194,10 @@ def read_claude(agent: str, config: dict, now: datetime) -> Usage:
     if not root.is_dir():
         usage.note = f"No Claude Code logs at {root}."
     if config.get("snapshot"):
-        _apply_snapshot(usage, Path(config["snapshot"]).expanduser(), now)
+        since = _apply_snapshot(usage, Path(config["snapshot"]).expanduser(), now)
+        usage.unread = [window.name for window in usage.windows if window.pct_used is None]
+        times = {since.get(name) for name in usage.unread}
+        usage.unread_since = times.pop() if len(times) == 1 else None
     return usage
 
 
@@ -207,15 +214,16 @@ def _reset_time(value) -> datetime | None:
     return _time(value)
 
 
-def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> None:
+def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> dict[str, str | None]:
     """Claude's real quota, saved by the status-line tap. It replaces the
-    estimate for each window it covers; tokens still come from the logs."""
+    estimate for each window it covers; tokens still come from the logs.
+    Returns the windows whose reading is out of date, and when it was taken."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return
+        return {}
     if not isinstance(data, dict):
-        return
+        return {}
     limits = data.get("rate_limits")
     if not isinstance(limits, dict):
         if data.get("error"):
@@ -223,8 +231,8 @@ def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> None:
         elif data.get("fields"):
             usage.note = ("Claude Code's status line sent no rate_limits (it sent: "
                           f"{', '.join(map(str, data['fields']))}).")
-        return
-    found, stale = False, []
+        return {}
+    found, stale = False, {}        # stale: window -> when it was read
     for slot, name in STATUSLINE_WINDOWS:
         reading = limits.get(slot)
         percent = reading.get("used_percentage") if isinstance(reading, dict) else None
@@ -235,7 +243,7 @@ def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> None:
             # The window reset after this reading (or its reset can't be read, so
             # its age can't be told), and nothing has said how much was used
             # since: unknown (or the estimate), never a healthy 0%.
-            stale.append(name)
+            stale[name] = _iso(_time(reading.get("read_at", data.get("saved_at"))))
             continue
         window = next(w for w in usage.windows if w.name == name)
         window.resets_at = _iso(resets_at)
@@ -250,6 +258,7 @@ def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> None:
         usage.note = (f"{' and '.join(stale)}: the reading from {data.get('saved_at')} ({source}) "
                       "is out of date (that window has reset since), so it isn't used. Press "
                       "Refresh to ask Claude Code again." + (" " + usage.note if found else ""))
+    return stale
 
 
 # ---------------------------------------------------------------- Codex

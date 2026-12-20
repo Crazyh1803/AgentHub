@@ -249,6 +249,35 @@ th {
   font-weight: normal;
 }
 
+.value-total {
+  margin-top: 1rem;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+table.numbers {
+  font-variant-numeric: tabular-nums;
+}
+
+table.numbers th:not(:first-child),
+table.numbers td:not(:first-child) {
+  padding-left: 0.5rem;
+  padding-right: 0;
+  text-align: right;
+  vertical-align: bottom;
+}
+
+table.numbers td:not(:first-child) {
+  white-space: nowrap;
+}
+
+table.numbers td:first-child {
+  min-width: 7rem;
+  overflow-wrap: anywhere;
+}
+
 td code {
   overflow-wrap: anywhere;
 }
@@ -470,6 +499,17 @@ table.files td {
 }
 
 /* Gauges drawn by web/gauges/ (the theme picks them with --gauge-style). */
+.usage-unread {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+
+.usage-unread button {
+  padding: 0.1rem 0.6rem;
+}
+
 .gauge-head {
   display: flex;
   gap: 0.5rem;
