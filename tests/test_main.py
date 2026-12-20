@@ -10,6 +10,7 @@ from conftest import FakeAgent, FakeTool, link, uid
 from app import main
 from app.adapters.base import RunResult
 from app.db import connect
+from app.settings import read_config
 
 
 def test_index_serves_page_with_comfy_theme(client):
@@ -233,7 +234,8 @@ def test_settings_offer_every_theme(client):
 def test_picking_a_theme_saves_it_and_later_pages_use_it(client):
     assert client.post("/settings/theme", data={"theme": "hackers"}).status_code == 204
     assert "/themes/hackers.css" in client.get("/").text
-    assert main.SETTINGS_FILE.read_text(encoding="utf-8") == "default_theme: hackers   # keep me\n"
+    assert read_config(main.SETTINGS_FILE)["default_theme"] == "hackers"
+    assert main.SETTINGS_FILE.read_text(encoding="utf-8") == "default_theme: comfy   # keep me\n"    # RV1
 
 
 def test_an_unknown_theme_is_refused(client):
@@ -760,10 +762,9 @@ def test_the_project_page_leaves_agent_tools_and_delete_to_settings(client):
 def test_close_with_browser_is_saved_for_the_next_start(client):
     response = client.post("/settings/close-with-browser", data={"on": "0"})
     assert "takes effect when the hub starts again" in response.text
-    text = main.SETTINGS_FILE.read_text(encoding="utf-8")
-    assert "close_with_browser: false" in text and "# keep me" in text
+    assert read_config(main.SETTINGS_FILE)["close_with_browser"] is False
     client.post("/settings/close-with-browser", data={"on": "1"})
-    assert "close_with_browser: true" in main.SETTINGS_FILE.read_text(encoding="utf-8")
+    assert read_config(main.SETTINGS_FILE)["close_with_browser"] is True
 
 
 # --- the project page (v0.4 L4) ----------------------------------------------------

@@ -15,13 +15,14 @@ Only the rules live here; app/main.py starts the runs. Deleting this file
 and its route and button removes the feature.
 """
 
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 
 from app import limits
-from app.settings import SETTINGS_FILE
+from app.settings import SETTINGS_FILE, read_config
 from app.tools.base import ParamError, parse_params
 
 FIX_PREFIX = "Fix: "
@@ -36,15 +37,20 @@ HUB_ERROR = 125         # runs.EXIT_HUB_ERROR: the hub failed, not the project
 class Config:
     auto: bool = True               # a failed tool run fixes itself, without a click
     max_attempts: int = MAX_ATTEMPTS
+    problem: str = ""        # why the settings could not be read; then auto is off
 
 
 def load_config(path: Path = SETTINGS_FILE) -> Config:
     """`fix_and_retry:` in config/settings.yaml, read at each use; anything
-    missing or bad keeps the default."""
+    missing or bad keeps the default. A settings file that can't be read
+    turns `auto` off: it may say so itself, and a fix spends tokens."""
     try:
-        raw = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("fix_and_retry") or {}
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, AttributeError):
+        raw = read_config(path).get("fix_and_retry") or {}
+    except FileNotFoundError:
         raw = {}
+    except (OSError, yaml.YAMLError) as exc:
+        print(f"Agent Hub: automatic fix and retry is off: {exc}", file=sys.stderr)
+        return Config(auto=False, problem=" ".join(str(exc).split()))
     if not isinstance(raw, dict):
         raw = {}
     auto = raw.get("auto", True)
@@ -103,8 +109,10 @@ def why_not(run, is_tool: bool, chain: list[dict], max_attempts: int = MAX_ATTEM
 
 def auto_why_not(run, is_tool: bool, chain: list[dict], config: Config) -> str | None:
     """Why this run won't be fixed without a click, or None if it will (M2)."""
+    if config.problem:
+        return f"Automatic fix and retry is off until the settings can be read: {config.problem}"
     if not config.auto:
-        return "Automatic fix and retry is off (config/settings.yaml fix_and_retry)."
+        return "Automatic fix and retry is off (fix_and_retry in the hub's settings)."
     if run["finished_at"] is not None and limits.hit_limit(run["exit_code"], run["stdout"], run["stderr"]):
         return "This run hit a usage limit: fixing the project won't help."
     return why_not(run, is_tool, chain, config.max_attempts)

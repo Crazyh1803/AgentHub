@@ -179,15 +179,15 @@ def test_folders_lists_new_folders_only(tmp_path):
     assert [(f["name"], f["slug"]) for f in found] == [("Alpha", None), ("beta", "me/beta")]
 
 
-def test_roots_are_saved_on_one_line_keeping_the_rest(tmp_path):
+def test_roots_are_saved_locally(tmp_path):
     path = tmp_path / "workbench.yaml"
     path.write_text("cap: 3   # keep me\n", encoding="utf-8")
     assert discover.load_roots(path) == list(discover.DEFAULT_ROOTS)
     discover.save_roots(["~/Coding", "D:\\Projects"], path)
     discover.save_roots(["D:\\Projects"], path)
-    text = path.read_text(encoding="utf-8")
-    assert "cap: 3   # keep me" in text and text.count("scan_roots:") == 1
+    assert path.read_text(encoding="utf-8") == "cap: 3   # keep me\n"
     assert discover.load_roots(path) == ["D:\\Projects"]
+    (tmp_path / "workbench.local.yaml").unlink()
     path.write_text("scan_roots: 5\n", encoding="utf-8")
     assert discover.load_roots(path) == list(discover.DEFAULT_ROOTS)
 
@@ -294,10 +294,10 @@ def test_the_guard_sees_every_spelling_of_a_project_id(client, settings, tmp_pat
 
 
 def test_saving_roots_replaces_a_block_list_whole(tmp_path):
-    path = tmp_path / "workbench.yaml"
+    path = tmp_path / "workbench.local.yaml"      # edited by hand
     path.write_text("cap: 3\nscan_roots:\n  - ~/Old\n  - ~/Older\ncadences: [30]\n", encoding="utf-8")
-    discover.save_roots(["~/New"], path)
-    assert discover.load_roots(path) == ["~/New"]
+    discover.save_roots(["~/New"], tmp_path / "workbench.yaml")
+    assert discover.load_roots(tmp_path / "workbench.yaml") == ["~/New"]
     text = path.read_text(encoding="utf-8")
     assert "Old" not in text and "cadences: [30]" in text and "cap: 3" in text
 

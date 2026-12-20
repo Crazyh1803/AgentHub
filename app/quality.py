@@ -9,13 +9,12 @@ list saves `default`; a plan or a task can pick another position.
 Deleting this module means removing its calls in main.py.
 """
 
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
 
-from app.settings import ROOT
+from app.settings import ROOT, read_config, save_local
 
 CONFIG_FILE = ROOT / "config" / "quality.yaml"
 POSITIONS = ("fast", "balanced", "best")
@@ -54,10 +53,8 @@ class QualityConfig:
 def load(path: Path = CONFIG_FILE) -> QualityConfig:
     """The quality file; defaults for anything missing or malformed."""
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        raw = read_config(path)
     except (OSError, yaml.YAMLError):
-        raw = {}
-    if not isinstance(raw, dict):
         raw = {}
     config = QualityConfig(default=raw.get("default") if raw.get("default") in POSITIONS else DEFAULT)
     positions = raw.get("positions") if isinstance(raw.get("positions"), dict) else {}
@@ -73,11 +70,7 @@ def load(path: Path = CONFIG_FILE) -> QualityConfig:
 
 
 def save_default(position: str, path: Path = CONFIG_FILE) -> None:
-    """Change `default` in the quality file, keeping its comments."""
+    """Save `default` for this computer (config/quality.local.yaml)."""
     if position not in POSITIONS:
         raise ValueError(f"Unknown position {position}")
-    text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    text, count = re.subn(r"(?m)^default:[ \t]*\S+", f"default: {position}", text)
-    if count == 0:
-        text = f"default: {position}\n" + text
-    path.write_text(text, encoding="utf-8")
+    save_local(path, "default", position)

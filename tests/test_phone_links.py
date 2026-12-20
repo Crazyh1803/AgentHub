@@ -26,12 +26,12 @@ def test_clean_hub_url_takes_an_address_only():
         assert url == "" and error, bad
 
 
-def test_save_hub_url_keeps_comments(tmp_path):
+def test_save_hub_url_leaves_the_tracked_file_alone(tmp_path):
     path = tmp_path / "settings.yaml"
     path.write_text('projects_root: p\ndb_path: d\ndefault_theme: comfy\n'
                     'hub_url: ""   # for phone links\n', encoding="utf-8")
     save_hub_url("https://laptop.example.ts.net", path)
-    assert "# for phone links" in path.read_text(encoding="utf-8")
+    assert "laptop" not in path.read_text(encoding="utf-8")
     assert load_settings(path, tmp_path).hub_url == "https://laptop.example.ts.net"
     save_hub_url("", path)
     assert load_settings(path, tmp_path).hub_url == ""
@@ -47,13 +47,11 @@ def test_settings_page_saves_and_shows_the_address(client):
     assert main.hub_url() == "https://laptop.example.ts.net"
 
 
-def test_save_over_an_empty_entry_with_a_comment_keeps_valid_yaml(tmp_path):
+def test_save_over_an_empty_tracked_entry(tmp_path):
     path = tmp_path / "settings.yaml"
     path.write_text("projects_root: p\ndb_path: d\ndefault_theme: comfy\n"
                     "hub_url:   # for phone links\nclose_with_browser: true\n", encoding="utf-8")
     save_hub_url("https://laptop.example.ts.net", path)
-    text = path.read_text(encoding="utf-8")
-    assert 'hub_url: "https://laptop.example.ts.net" # for phone links' in text
     assert load_settings(path, tmp_path).hub_url == "https://laptop.example.ts.net"
     assert load_settings(path, tmp_path).close_with_browser is True
 

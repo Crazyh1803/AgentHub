@@ -151,6 +151,8 @@ agent-hub/
     routing.yaml
     capabilities.yaml
     settings.yaml    # (added) projects_root, db_path, default_theme, close_with_browser, heavy_jobs, tool_install
+    *.local.yaml     # (added, RV1 2026-12-20, git-ignored) this computer's own values, laid over settings,
+                     #   quality, reports and workbench.yaml; also telegram and android_signing (no tracked twin)
     gitattributes    # (added, v0.3) file types kept out of run diffs (STL, G-code...)
     planner.yaml     # (added, v0.4) step limit, the planner's task type and models, keyword rules
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
@@ -208,6 +210,7 @@ agent-hub/
     dialogs.js       # (added) opens the pop-up forms (<dialog>)
     chat.js          # (added, C1) the run page's chat bar: Enter sends, the box grows
     tabs.js          # (added, v0.4 L4) [data-tabs] groups; data-remember keeps the last tab
+    pickers.js       # (added, RV1) theme and quality lists: a failed save says so and goes back
     nudge.js         # (added, 2026-12-03) the task form's tool hint buttons
     gitpanel.js      # (added, GH6 finding) the Git panel: nothing redraws it while an action waits
     restart.js       # (added, M4c 2026-12-13) after Restart hub: reload once another hub process answers
@@ -254,9 +257,19 @@ share the first row, usage fills the second, and any subheader fills the
 third.
 
 *(added)* Theme switcher: the header has a select listing every file in
-`themes/`. Picking one swaps the stylesheet link in the page (no reload) and
-posts to `/settings/theme`, which rewrites the `default_theme` line of
-`config/settings.yaml` (comments kept) so later pages and restarts use it.
+`themes/`. Picking one posts to `/settings/theme` and, once saved, swaps the stylesheet
+link in the page (no reload, `web/pickers.js`). The route saves `default_theme` in
+`config/settings.local.yaml` so later pages and restarts use it.
+
+*(added, RV1, 2026-12-20)* **Defaults and personal values.** Config files in
+git hold defaults; the app never writes them. `settings.read_config(path)`
+lays `<name>.local.yaml` over `<name>.yaml` (sections merge key by key,
+anything else is replaced), and every reader of `settings`, `quality`,
+`reports` and `workbench.yaml` uses it. Everything the Settings page saves
+goes through `settings.save_local()`: one key, other lines kept, written
+beside the file and swapped in, refused if either file can't be read.
+`.gitignore` covers `config/*.local.yaml*`. Tests use a temporary folder for
+the local files of `config/` (`tests/conftest.py`).
 
 *(changed, v0.4 L3, Dan 2026-11-27)* **Settings page.** The header is now
 the hub's name and one **Settings** link (with "N agents down" when an
@@ -265,8 +278,8 @@ availability list moved to `GET /settings`, one page with tabs as plain
 links (`?tab=general|agents|project`, no script):
 - **General**: theme (as above), quality (`/settings/quality`), and
   "stop the hub when its last browser tab closes" (`POST
-  /settings/close-with-browser` rewrites `close_with_browser` in
-  `config/settings.yaml`; read only at start, so the page says so)
+  /settings/close-with-browser` saves `close_with_browser` in
+  `config/settings.local.yaml`; read only at start, so the page says so)
 - **Agents and tools**: `_health.html` and Recheck, unchanged
 - **This project** (only with `?project=<id>` of a project that exists;
   the header's link adds it on project pages, and the project page links
@@ -1206,7 +1219,7 @@ agent writes Hullyeah scripts, so it has no `guide()`.
 
 `app/quality.py`, `config/quality.yaml` (read at each use). Positions
 `fast`, `balanced`, `best`; `default` is the one in use, changed by the
-header's Quality list (`POST /settings/quality`, comments kept). Each
+header's Quality list (`POST /settings/quality`, saved in `quality.local.yaml`). Each
 position has `models` (agent -> model) and `tools` (tool -> parameters).
 
 - **Tool runs** (task form, pipeline, plan steps): `tool_params()` adds the
@@ -1229,7 +1242,7 @@ position has `models` (agent -> model) and `tools` (tool -> parameters).
 `app/reports.py`, `config/reports.yaml` (read at each use), from
 `.ai/plans/conversational-reports.md`. Two values, changed in Settings >
 General (`_reports.html`, `POST /settings/reports` with `key` and `value`;
-comments kept, written beside the file and swapped in):
+saved in `config/reports.local.yaml`):
 - `style`: `detailed` (default, the run page as it was) or `summary` (the
   agent's own note, *Done* / *Needs you* / *Next*, on top, the details
   folded underneath; a plan gets one note when it settles).
@@ -3183,7 +3196,7 @@ through the same functions as the web forms, never through its own copy:
 
 **Reaching the hub (PA2).** The hub still listens on 127.0.0.1 only.
 `tailscale serve` proxies the laptop's tailnet HTTPS address to it (README:
-"From your phone"). `hub_url` in `config/settings.yaml` (Settings > General,
+"From your phone"). `hub_url` in `config/settings.local.yaml` (Settings > General,
 `POST /settings/hub-url`, checked by `settings.clean_hub_url()`) is that
 address; `main.hub_url()` returns the value in memory, and saving it needs
 no restart. `app/phone/links.py` builds page links from it and returns None
@@ -3555,8 +3568,7 @@ the notes are project columns.
   `~/Coding`, `~/AgentHubProjects`), edited in Settings > General
   (`_scan_roots.html`, `POST /settings/scan-roots/add|remove`):
   `discover.change_roots()` reads, changes and saves under a lock;
-  `save_roots()` rewrites only that value (one line, or a block list's lines), written beside the file and
-  swapped in. A root must be an existing absolute folder.
+  `save_roots()` saves it in `config/workbench.local.yaml`. A root must be an existing absolute folder.
 - The board reloads from `GET /workbench` on the `projects-changed` event, so a
   new project appears (in Parked) without a page reload. Recent runs move
   below the add-project buttons.
@@ -3583,7 +3595,7 @@ close the window `run.bat` opened.
 - If the browser never reports the close (it crashed, or the hub was
   restarted while a page was open), the server keeps running; close the
   window by hand.
-- Turn it off with `close_with_browser: false` in `config/settings.yaml`.
+- Turn it off with `close_with_browser: false` in `config/settings.local.yaml`.
 
 ## Desktop window *(added, Dan 2026-12-06)*
 

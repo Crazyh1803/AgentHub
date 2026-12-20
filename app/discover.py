@@ -10,7 +10,6 @@ Deleting this module removes the drawer and the Settings list.
 """
 
 import configparser
-import os
 import re
 import threading
 from pathlib import Path
@@ -18,15 +17,12 @@ from pathlib import Path
 import yaml
 
 from app import github
-from app.settings import ROOT
+from app.settings import ROOT, read_config, save_local
 
 CONFIG_FILE = ROOT / "config" / "workbench.yaml"
 DEFAULT_ROOTS = ("~/Coding", "~/AgentHubProjects")
 SKIP = {"node_modules", "build", "dist", "__pycache__", ".venv", "venv"}
 REPO_LIMIT = 200
-# The whole `scan_roots:` value: its line, and a block list's "- ..." or
-# indented lines under it.
-_ROOTS_LINE = re.compile(r"^scan_roots:.*(?:\n(?:[ \t]+\S.*|-.*))*", re.MULTILINE)
 _roots_lock = threading.Lock()      # Settings' add and remove: read, change, write as one step
 
 
@@ -34,7 +30,7 @@ def load_roots(path: Path | None = None) -> list[str]:
     """The scan roots as written (with ~). Missing or bad: the defaults."""
     path = path or CONFIG_FILE
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = read_config(path)
         roots = data.get("scan_roots", list(DEFAULT_ROOTS))
     except (OSError, AttributeError, yaml.YAMLError):
         return list(DEFAULT_ROOTS)
@@ -53,21 +49,8 @@ def change_roots(change, path: Path | None = None) -> list[str]:
 
 
 def save_roots(roots: list[str], path: Path | None = None) -> None:
-    """Write the list as one `scan_roots:` line, keeping the rest of the file
-    and its comments. A reader never sees half a file (written beside it,
-    then swapped in)."""
-    path = path or CONFIG_FILE
-    line = "scan_roots: " + yaml.safe_dump([str(r) for r in roots], default_flow_style=True,
-                                           allow_unicode=True, width=10_000).strip()
-    line += "   # folders the discovery drawer looks in (Settings > Workbench)"
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
-    if _ROOTS_LINE.search(text):
-        text = _ROOTS_LINE.sub(lambda _: line, text, count=1)
-    else:
-        text = text.rstrip("\n") + ("\n" if text else "") + line + "\n"
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
+    """Save the list for this computer (config/workbench.local.yaml)."""
+    save_local(path or CONFIG_FILE, "scan_roots", [str(r) for r in roots])
 
 
 def check_root(text: str) -> str:

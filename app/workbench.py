@@ -21,7 +21,7 @@ from pathlib import Path
 import yaml
 
 from app.projects import is_standing, sidebar_groups
-from app.settings import ROOT
+from app.settings import ROOT, read_config
 
 CONFIG_FILE = ROOT / "config" / "workbench.yaml"
 
@@ -57,7 +57,7 @@ def load_cap(path: Path = CONFIG_FILE) -> int:
     """How many projects the Workbench holds. Read at each use, so editing
     the file needs no restart. A missing file or a bad value gives 3."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = read_config(path)
         cap = int(data.get("cap", DEFAULT_CAP))
     except (OSError, ValueError, TypeError, AttributeError, OverflowError, yaml.YAMLError):
         return DEFAULT_CAP
@@ -68,7 +68,7 @@ def load_cadences(path: Path = CONFIG_FILE) -> tuple[int, ...]:
     """The check-in intervals offered, in days (`cadences:` in the file).
     A missing or bad list gives 30, 60, 90, 180 and 365."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = read_config(path)
         listed = data.get("cadences", DEFAULT_CADENCES)
     except (OSError, AttributeError, yaml.YAMLError):
         return DEFAULT_CADENCES

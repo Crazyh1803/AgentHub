@@ -16,7 +16,7 @@ from pathlib import Path
 import yaml
 
 from app import proposals, toolfinder
-from app.settings import SETTINGS_FILE
+from app.settings import SETTINGS_FILE, read_config
 
 AGENT = "claude_code"           # the only CLI here whose headless runs can search the web
 NOTES = Path("notes") / "tool-proposals.md"
@@ -37,7 +37,7 @@ class Settings:
 def load_settings(path: Path = SETTINGS_FILE) -> Settings:
     """`tool_research:` in config/settings.yaml; defaults when missing."""
     try:
-        raw = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("tool_research") or {}
+        raw = read_config(path).get("tool_research") or {}
     except (OSError, UnicodeDecodeError, yaml.YAMLError, AttributeError):
         raw = {}
     model = raw.get("model", "sonnet") if isinstance(raw, dict) else "sonnet"

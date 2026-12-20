@@ -259,6 +259,18 @@ def test_the_setting_defaults_to_automatic_and_ignores_bad_values(tmp_path):
     assert REAL_LOAD_CONFIG(config) == fixretry.Config(True, 2)
 
 
+def test_unreadable_settings_never_start_a_paid_fix(tmp_path, capsys):
+    config = tmp_path / "settings.yaml"
+    config.write_text("fix_and_retry:\n  auto: true\n", encoding="utf-8")
+    local = tmp_path / "settings.local.yaml"
+    for bad in (b"fix_and_retry: {auto: false}\nhub_url: [unclosed\n", b"a: \xff"):
+        local.write_bytes(bad)
+        loaded = REAL_LOAD_CONFIG(config)
+        assert loaded.auto is False and "settings.local.yaml" in capsys.readouterr().err
+        failed = {"finished_at": "x", "exit_code": 1, "stdout": "", "stderr": ""}
+        assert "settings.local.yaml can't be read" in fixretry.auto_why_not(failed, True, [{"title": "x"}], loaded)
+
+
 def test_auto_why_not():
     failed = {"finished_at": "x", "exit_code": 1, "stdout": "error: bad line", "stderr": ""}
     chain = [{"title": "Render"}]

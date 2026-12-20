@@ -4,8 +4,8 @@ __pycache__/
 *.pyc
 *.db
 data/
-config/android_signing.local.yaml
-config/telegram.local.yaml
+# Personal values and secrets (app/settings.py local_file()); * also covers a half-written .tmp
+config/*.local.yaml*
 
 # agent-kit output (reviews, delegation logs, last test log): local only
 .ai/reviews/

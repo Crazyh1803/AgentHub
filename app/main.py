@@ -552,8 +552,12 @@ def add_scan_root(request: Request, root: str = Form("")) -> HTMLResponse:
 
 @app.post("/settings/scan-roots/remove", response_class=HTMLResponse)
 def remove_scan_root(request: Request, root: str = Form("")) -> HTMLResponse:
-    discover.change_roots(lambda roots: [r for r in roots if r != root])
-    return templates.TemplateResponse(request, "_scan_roots.html", _scan_roots_context())
+    try:
+        discover.change_roots(lambda roots: [r for r in roots if r != root])
+        error = None
+    except ValueError as exc:
+        error = str(exc)
+    return templates.TemplateResponse(request, "_scan_roots.html", _scan_roots_context(error))
 
 
 @app.post("/projects/{project_id}/adopt")
@@ -3760,10 +3764,21 @@ def _gdrive_back(message: str) -> Response:
     return Response(status_code=303, headers={"Location": f"/settings?{query}#gdrive"})
 
 
+_settings_lock = threading.Lock()     # a save and the running hub's copy change together
+
+
+def _not_saved(exc: ValueError | OSError) -> HTMLResponse:
+    why = getattr(exc, "strerror", None) or str(exc)
+    return HTMLResponse(f'<span class="error" role="alert">Not saved: {escape(why)}</span>')
+
+
 @app.post("/settings/close-with-browser", response_class=HTMLResponse)
 def set_close_with_browser(on: str = Form("")) -> HTMLResponse:
     """Save the switch; the server reads it when it starts."""
-    save_close_with_browser(on == "1", SETTINGS_FILE)
+    try:
+        save_close_with_browser(on == "1", SETTINGS_FILE)
+    except (ValueError, OSError) as exc:
+        return _not_saved(exc)
     return HTMLResponse('<span class="muted">Saved. It takes effect when the hub starts again.</span>')
 
 
@@ -3774,8 +3789,12 @@ def set_hub_url(url: str = Form("")) -> HTMLResponse:
     url, error = clean_hub_url(url)
     if error:
         return HTMLResponse(f'<span class="error">{escape(error)}</span>')
-    save_hub_url(url, SETTINGS_FILE)
-    settings = dataclasses.replace(settings, hub_url=url)
+    try:
+        with _settings_lock:
+            save_hub_url(url, SETTINGS_FILE)
+            settings = dataclasses.replace(settings, hub_url=url)
+    except (ValueError, OSError) as exc:
+        return _not_saved(exc)
     return HTMLResponse('<span class="muted">Saved.</span>' if url
                         else '<span class="muted">Cleared: phone messages get no links, and the phone can no longer open the hub.</span>')
 
@@ -3789,7 +3808,7 @@ def hub_url() -> str:
 def _close_with_browser_saved() -> bool:
     try:
         return load_settings(SETTINGS_FILE).close_with_browser
-    except (OSError, KeyError, TypeError):
+    except (OSError, KeyError, TypeError, yaml.YAMLError):
         return settings.close_with_browser
 
 
@@ -3799,8 +3818,12 @@ def set_theme(theme: str = Form("")) -> Response:
     global settings
     if theme not in _themes():
         raise HTTPException(status_code=400, detail="Unknown theme")
-    save_theme(theme, SETTINGS_FILE)
-    settings = dataclasses.replace(settings, default_theme=theme)
+    try:
+        with _settings_lock:
+            save_theme(theme, SETTINGS_FILE)
+            settings = dataclasses.replace(settings, default_theme=theme)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     return Response(status_code=204)
 
 
@@ -3809,7 +3832,10 @@ def set_quality(position: str = Form("")) -> Response:
     """Save the Quality picked in the header (v0.4 step 6b)."""
     if position not in quality.POSITIONS:
         raise HTTPException(status_code=400, detail="Unknown quality position")
-    quality.save_default(position, QUALITY_FILE)
+    try:
+        quality.save_default(position, QUALITY_FILE)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     return Response(status_code=204)
 
 
@@ -3820,10 +3846,8 @@ def set_reports(key: str = Form(""), value: str = Form("")) -> HTMLResponse:
         raise HTTPException(status_code=400, detail="Unknown report setting")
     try:
         reports.save(key, value, REPORTS_FILE)
-    except ValueError as exc:
-        return HTMLResponse(f'<span class="error" role="alert">Not saved: {escape(str(exc))}</span>')
-    except OSError as exc:
-        return HTMLResponse(f'<span class="error" role="alert">Not saved: {escape(exc.strerror or str(exc))}</span>')
+    except (ValueError, OSError) as exc:
+        return _not_saved(exc)
     return HTMLResponse('<span class="muted">Saved.</span>')
 
 

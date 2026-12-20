@@ -1,10 +1,29 @@
+import atexit
 import re
+import shutil
 import sys
+import tempfile
 from contextlib import closing
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+
+from app import settings as app_settings
+
+# Before app.main loads: tests never read or write Dan's own config/*.local.yaml.
+_local_file = app_settings.local_file
+_no_local = Path(tempfile.mkdtemp(prefix="hub-tests-config-"))
+atexit.register(shutil.rmtree, _no_local, ignore_errors=True)
+
+
+def _test_local_file(path):
+    real = _local_file(path)
+    return _no_local / real.name if real.parent == app_settings.ROOT / "config" else real
+
+
+app_settings.local_file = _test_local_file
 
 from app import main, same_origin
 from app.adapters.base import Adapter, RunResult

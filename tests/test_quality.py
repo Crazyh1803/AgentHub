@@ -48,10 +48,11 @@ def test_pick_and_model(config):
     assert q.model("claude_code", "balanced") is None
 
 
-def test_save_default_keeps_comments_and_refuses_unknown(config):
+def test_save_default_is_local_and_refuses_unknown(config):
     quality.save_default("best", config)
-    text = config.read_text(encoding="utf-8")
-    assert text.startswith("# keep me\ndefault: best\n")
+    assert config.read_text(encoding="utf-8") == CONFIG
+    assert quality.load(config).default == "best"
+    assert quality.load(config).model("claude_code", "fast") == "haiku"     # positions still the shipped ones
     with pytest.raises(ValueError):
         quality.save_default("turbo", config)
 
