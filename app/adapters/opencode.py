@@ -92,8 +92,8 @@ def read_events(result: RunResult, workdir: Path | None = None) -> RunResult:
     calls: list[str] = []
     notes: list[str] = []
     stopped = failed = False
-    tokens_in = tokens_out = None
-    for line in result.stdout.splitlines():
+    tokens_in = tokens_out = tokens_cached = None
+    for line in result.stdout.split("\n"):      # JSON text may hold U+2028, a line end to splitlines()
         try:
             event = json.loads(line)
         except ValueError:
@@ -111,8 +111,11 @@ def read_events(result: RunResult, workdir: Path | None = None) -> RunResult:
             tokens = part.get("tokens")
             if isinstance(tokens, dict):
                 cache = tokens.get("cache")
-                cache_read = _count(cache.get("read")) if isinstance(cache, dict) else 0
-                tokens_in = (tokens_in or 0) + _count(tokens.get("input")) + cache_read
+                cache = cache if isinstance(cache, dict) else {}
+                cache_read = _count(cache.get("read"))
+                tokens_in = (tokens_in or 0) + _count(tokens.get("input")) + cache_read + _count(cache.get("write"))
+                if type(cache.get("read")) is int:
+                    tokens_cached = (tokens_cached or 0) + cache_read
                 tokens_out = (tokens_out or 0) + _count(tokens.get("output")) + _count(tokens.get("reasoning"))
         elif kind == "tool_use" and isinstance(part, dict):
             calls.append(tool_line(part, workdir))
@@ -127,6 +130,7 @@ def read_events(result: RunResult, workdir: Path | None = None) -> RunResult:
 
     result.tokens_in = tokens_in
     result.tokens_out = tokens_out
+    result.tokens_cached = tokens_cached
     if stopped:
         result.stdout = "\n\n".join(replies)
     else:

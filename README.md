@@ -380,6 +380,10 @@ An agent that has used more than 90% of a usage window is skipped, unless
 every available agent has. Change the 10% reserve with `quota_reserve` in
 `config/routing.yaml`. The run log says why the agent was picked.
 
+Each agent run shows the tokens it used: in / out in the run lists, and on the
+run's page also how much of "in" was cached (cached tokens count for less).
+"unknown" comes with the reason, for example a run stopped at its time limit.
+
 **Settings > Agents and tools** shows which CLIs were found at startup (the
 header's Settings link counts agents that are down); press Recheck after
 installing, fixing or logging in to one. "Available" means the CLI is

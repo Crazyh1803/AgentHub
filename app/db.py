@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS runs (
     files_changed TEXT,                     -- JSON list of paths
     tokens_in     INTEGER,
     tokens_out    INTEGER,
+    tokens_cached INTEGER,                  -- the part of tokens_in that was cached
     command       TEXT                      -- tool runs: the command line the hub ran
 );
 
@@ -129,6 +130,8 @@ ADDED_COLUMNS = [
     # whose questions this run answers (set in the same insert as the run).
     ("runs", "may_ask", "INTEGER NOT NULL DEFAULT 0"),
     ("runs", "answers", "INTEGER REFERENCES runs(id) ON DELETE SET NULL"),
+    # RV6: the cached part of tokens_in. NULL in any of the three: unknown.
+    ("runs", "tokens_cached", "INTEGER"),
 ]
 
 

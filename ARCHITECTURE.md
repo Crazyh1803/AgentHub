@@ -124,6 +124,7 @@ agent-hub/
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     access.py        # (added, 2026-12-03) per-project extra folders and commands for agent runs
+    tokens.py        # (added, RV6) what a run spent, in words, or why that is unknown
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
     usage_tap.py     # (added, v0.2) Claude Code status-line command: saves Claude's quota
     claude_quota.py  # (added, 2026-12-11) asks `claude -p /usage` (free) for Claude's quota, same snapshot
@@ -380,7 +381,7 @@ run in progress cannot be deleted.
 | --- | --- |
 | `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`; since 2026-12-09 also written by `app/crumbs.py` after each run or plan), `check_days` (W3: check-in interval in days, NULL: none), `checked_at` (W3: last check, UTC), `watch_only` (W5: 0/1, a folder the hub only watches) |
 | `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
-| `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `command` (tool runs: the command line the hub ran; NULL for agents) |
+| `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `tokens_cached` (RV6: the part of `tokens_in` that was cached; NULL in any of the three: unknown), `command` (tool runs: the command line the hub ran; NULL for agents) |
 | `id_floor` | `one` (always 1: a single row), `runs` (RV2: the highest run number ever used) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
 
@@ -507,6 +508,7 @@ class RunResult:
     files_changed: list[str]        # filled in by the hub
     tokens_in: int | None = None
     tokens_out: int | None = None
+    tokens_cached: int | None = None    # (added, RV6) the cached part of tokens_in
 ```
 
 *(added)* How adapters work in v0.1:
@@ -520,8 +522,8 @@ class RunResult:
   `Adapter` subclass in the folder, so adding or deleting a file is enough.
 - The executable is resolved with `shutil.which`, args are a list,
   `shell=False`, and the brief is always written to the CLI's stdin.
-  Claude Code: `claude -p --permission-mode acceptEdits`. Codex:
-  `codex exec --sandbox workspace-write -` (`--full-auto` is gone from
+  Claude Code: `claude -p --permission-mode acceptEdits --output-format json`.
+  Codex: `codex exec --sandbox workspace-write --json -` (`--full-auto` is gone from
   codex-cli 0.166). OpenCode *(added, OC2)*: `opencode run --standalone
   --auto --format json --archived --model ollama/<model>`; no tool's
   `can_drive` names it, so it gets no Agent tools.
@@ -557,6 +559,19 @@ class RunResult:
   "Errors and log"): one line each, tool, command or path (relative to the
   project when inside it) and the error if one failed, at most 40, before
   the retry/error notes so the log's end still says what went wrong.
+- **Tokens** *(RV6, 2026-12-20)*. Claude Code and Codex answer in JSON
+  (`output_args`, apart from `run_args` because research and the social runs
+  swap those). The adapter turns it back into the reply, so plans, questions
+  and reports read what they always did, and fills in the counts. `tokens_in`
+  is everything the model read, its cached part included; that part is also in
+  `tokens_cached`. Claude's counts add up every model of the run
+  (`modelUsage`). Codex's log is now short: its session id, its messages, its
+  commands (output only for a failed one), changed files and errors, at most
+  30,000 characters; the full transcript stays in Codex's own session files.
+  Exit code 0 without Codex's closing event is a failure, as for Gemini.
+  `app/tokens.py` words the counts for the run page, the run lists and
+  `runs/<id>.md`. A missing count is "unknown" with the reason, never 0; a
+  tool run shows none. Runs from before this stay unknown.
 - The run log names the hub's own exit codes: 124 "timed out", 125 "hub
   error", 127 "CLI not found". Any other non-zero code is the agent's.
 - Health: every adapter's `available()` runs at startup and the result is

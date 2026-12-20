@@ -450,7 +450,7 @@ def test_usage_panel_shows_each_agents_reading(client, monkeypatch, tmp_path, se
 
 
 def test_short_tokens():
-    assert [main.short_tokens(n) for n in (None, 950, 12345, 3171975)] == ["?", "950", "12k", "3.2M"]
+    assert [main.tokens.short(n) for n in (None, 950, 12345, 3171975)] == ["?", "950", "12k", "3.2M"]
 
 
 def test_usage_panel_carries_gauge_data_and_pages_load_the_gauges(client, monkeypatch, tmp_path):
@@ -1044,3 +1044,26 @@ def test_a_missing_model_picked_on_the_form_is_caught_when_the_default_is_fine(m
     monkeypatch.setattr(main, "adapters", {"ollama": Local()})
     monkeypatch.setattr(main, "health", {"ollama": True})    # its default model is installed
     assert main._task_health({"agent": "ollama", "model": "missing:1"}) == {"ollama": False}
+
+
+def test_a_runs_tokens_reach_the_pages_and_its_report(client, fake_agent, settings, monkeypatch):
+    spent = [(94379, 162, 70619), (None, None, None)]
+    real = type(fake_agent).run
+
+    def run(self, brief, workdir):
+        done = real(self, brief, workdir)
+        done.tokens_in, done.tokens_out, done.tokens_cached = spent.pop(0)
+        return done
+
+    monkeypatch.setattr(type(fake_agent), "run", run)
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    for title in ("First", "Second"):
+        client.post("/projects/1/tasks", data={"title": title, "type": "docs", "agent": "claude_code"})
+
+    said = "94k in (71k of it cached), 162 out"
+    assert f"<dt>Tokens</dt><dd>{said}</dd>" in client.get("/runs/1").text
+    assert "<dt>Tokens</dt><dd>unknown (" in client.get("/runs/2").text
+    recent = client.get("/runs/recent").text
+    assert "94k / 162" in recent and ">unknown</td>" in recent
+    reports = "".join(p.read_text(encoding="utf-8") for p in (settings.projects_root / "MyGame" / "runs").glob("*.md"))
+    assert f"- Tokens: {said}" in reports and "- Tokens: unknown (" in reports

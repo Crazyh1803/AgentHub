@@ -3,7 +3,7 @@
   {% if runs %}
   <table>
     <thead>
-      <tr><th>Run</th><th>Task</th><th>Agent</th><th>Status</th><th>Started</th><th>Duration</th></tr>
+      <tr><th>Run</th><th>Task</th><th>Agent</th><th>Status</th><th>Started</th><th>Duration</th><th>Tokens</th></tr>
     </thead>
     <tbody>
       {% for run in runs %}
@@ -14,6 +14,7 @@
         <td>{% include "_run_status.html" %}</td>
         <td class="muted">{{ run.started_at|local_time }}</td>
         <td class="muted">{% if run.duration_s is not none %}{{ run.duration_s|round(1) }} s{% endif %}</td>
+        {% set spent = run|run_tokens %}<td class="muted nowrap"{% if spent %} title="{{ spent }}"{% endif %}>{% if spent.startswith("unknown") %}unknown{% elif spent %}{{ run.tokens_in|short_tokens }} / {{ run.tokens_out|short_tokens }}{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
