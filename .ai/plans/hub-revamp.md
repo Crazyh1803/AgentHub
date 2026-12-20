@@ -120,11 +120,11 @@ and the database is under 30 MB with no history lost.
 ### Phase 3: Make it easy to change
 Goal: a feature can be changed or deleted without touching the rest.
 
-- [ ] RV15 (L). Split `main.py` by feature: social, plans, git, hub maintenance, runs, projects, settings. One move per pull request, no behaviour change. Social goes first; it is the largest and most separate.
-- [ ] RV16 (L). One run engine. Queue, start, cancel, recover and announce in one place, used by tasks, plans, pipelines, social and the phone.
-- [ ] RV17 (M). After a restart, offer "Run again" for cut-off work. Never restart paid work by itself.
-- [ ] RV18 (S). A test that removes each optional module and checks the Hub still starts.
-- [ ] RV19 (S). `ARCHITECTURE.md` down to about 400 lines of current structure. One page per feature; dated decisions go to an archive.
+- [x] RV15 (L). Split `main.py` by feature: social, plans, git, hub maintenance, runs, projects, settings. One move per pull request, no behaviour change. Social goes first; it is the largest and most separate. Done 2026-12-21: `main.py` 6,334 → about 210 lines; ten route modules in `app/routes/`, `core.py`, `engine.py`, `phone_view.py`.
+- [ ] RV16 (L). One run engine. Queue, start, cancel, recover and announce in one place, used by tasks, plans, pipelines, social and the phone. Partly done 2026-12-21: starting runs is one module (`app/engine.py`), but social and planning still call `execute_run` themselves.
+- [x] RV17 (M). After a restart, offer "Run again" for cut-off work. Never restart paid work by itself. Done 2026-12-21.
+- [x] RV18 (S). A test that removes each optional module and checks the Hub still starts. Done 2026-12-21: `tests/test_optional_modules.py`.
+- [x] RV19 (S). `ARCHITECTURE.md` down to about 400 lines of current structure. One page per feature; dated decisions go to an archive. Done 2026-12-21: 36 pages in `docs/features/`, decisions in `docs/archive/decisions.md`.
 
 **Done when:** `main.py` is under 400 lines, and deleting the social module leaves
 a working hub.

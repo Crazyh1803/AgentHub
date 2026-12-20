@@ -1,4 +1,4 @@
-"""The Adapter interface (see ARCHITECTURE.md).
+"""The Adapter interface (see docs/features/adapter-interface.md).
 
 A provider is one subclass in its own file that sets `name`, `executable` and
 `run_args`. The brief always goes to the CLI on stdin, never as an argument.

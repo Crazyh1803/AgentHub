@@ -1,6 +1,6 @@
 """Tasks and runs: records them, and executes one run wrapped in git commits.
 
-See ARCHITECTURE.md, "Tasks and runs" and decision 11.
+See docs/features/tasks-and-runs.md, and decision 11 in docs/archive/decisions.md.
 """
 
 import dataclasses

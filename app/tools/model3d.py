@@ -5,7 +5,7 @@ The image is uploaded to ComfyUI, which cuts out the background (BiRefNet),
 makes the shape and paints it (TRELLIS.2, the "Pixal3D & TRELLIS.2: Image to
 Model" template with TRELLIS.2 on), and saves a GLB with vertex colours. The
 raw mesh is huge (millions of triangles): mesh_finish turns it into a game
-model. Needs the TRELLIS.2 models in ComfyUI (see ARCHITECTURE.md).
+model. Needs the TRELLIS.2 models in ComfyUI (see docs/features/tool-runs.md).
 
 Parameters (one name=value per line):
   image=  required: a .png, .jpg or .webp inside the project, one object on a plain background
