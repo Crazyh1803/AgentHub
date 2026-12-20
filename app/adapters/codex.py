@@ -6,6 +6,7 @@ what Codex did. Codex keeps the full transcript itself, under the session id.
 """
 
 import json
+import re
 from pathlib import Path
 
 from app.adapters.base import Adapter, RunResult
@@ -46,6 +47,8 @@ class Codex(Adapter):
 
 
 MAX_LOG = 30_000        # characters of log kept: its end, where a failure shows
+# How Codex starts every command on Windows: the same on each line of a log.
+SHELL = re.compile(r'^"?[^"]*\\(?:powershell|pwsh)\.exe"? -Command ', re.IGNORECASE)
 FAILED_LINES = 20       # lines of output kept from a command that failed
 
 
@@ -56,7 +59,7 @@ def read_events(result: RunResult) -> RunResult:
     errors: list[str] = []
     running: dict[str, str] = {}        # commands started and not finished
     reply, reply_at, usage, failed, seen = "", None, None, False, False
-    for line in result.stdout.splitlines():
+    for line in result.stdout.split("\n"):      # JSON text may hold U+2028, a line end to splitlines()
         try:
             event = json.loads(line)
         except ValueError:
@@ -69,7 +72,7 @@ def read_events(result: RunResult) -> RunResult:
         if kind == "thread.started":
             log.append(f"Session: {event.get('thread_id')}")
         elif kind == "item.started" and item.get("type") == "command_execution":
-            running[str(item.get("id"))] = str(item.get("command"))
+            running[str(item.get("id"))] = _command(item)
         elif kind == "item.completed":
             running.pop(str(item.get("id")), None)
             if item.get("type") == "agent_message":
@@ -92,9 +95,9 @@ def read_events(result: RunResult) -> RunResult:
         del log[reply_at]       # the last message is the output; the earlier ones stay in the log
     if failed and result.exit_code == 0:
         result.exit_code = 1
-    if usage is not None:
-        result.tokens_in = _count(usage.get("input_tokens"))        # the cached part is in it
-        result.tokens_out = _count(usage.get("output_tokens"))      # the reasoning is in it
+    read, out = (_count((usage or {}).get(name)) for name in ("input_tokens", "output_tokens"))
+    if read is not None and out is not None:
+        result.tokens_in, result.tokens_out = read, out     # the cached part and the reasoning are in them
         result.tokens_cached = _count(usage.get("cached_input_tokens"))
     log += [f"$ {command} (still running when Codex stopped)" for command in running.values()]
     text = "\n".join(log)
@@ -110,7 +113,7 @@ def _item_lines(item: dict) -> list[str]:
     kind = item.get("type")
     if kind == "command_execution":
         code = item.get("exit_code")
-        lines = [f"$ {item.get('command')}" + ("" if code == 0 else f" (exit code {code})")]
+        lines = [f"$ {_command(item)}" + ("" if code == 0 else f" (exit code {code})")]
         if code != 0:
             lines += str(item.get("aggregated_output") or "").rstrip().splitlines()[-FAILED_LINES:]
         return lines
@@ -126,6 +129,10 @@ def _item_lines(item: dict) -> list[str]:
     if kind == "error":
         return [f"Note: {item.get('message')}"]
     return []           # reasoning and to-do lists
+
+
+def _command(item: dict) -> str:
+    return SHELL.sub("", str(item.get("command")))
 
 
 def _count(value) -> int | None:

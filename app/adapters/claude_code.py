@@ -51,7 +51,7 @@ def read_result(result: RunResult) -> RunResult:
 def _find(stdout: str) -> dict | None:
     """The last result object: the whole output, one line of it, or (with
     `verbose` on in the user's settings) the last item of a list."""
-    for text in (stdout, *reversed(stdout.splitlines())):
+    for text in (stdout, *reversed(stdout.split("\n"))):
         try:
             data = json.loads(text)
         except ValueError:
@@ -66,16 +66,14 @@ def _usage(final: dict) -> tuple[int | None, int | None, int | None]:
     """(in, out, cached part of in). modelUsage counts every model the run
     used, subagents too; `usage` is the fallback."""
     models = final.get("modelUsage")
-    rows = [row for row in models.values() if isinstance(row, dict)] if isinstance(models, dict) else []
-    names = ("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens")
-    if not rows:
-        rows = [final["usage"]] if isinstance(final.get("usage"), dict) else []
-        names = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
-    if not any(_is_count(row.get(names[0])) and _is_count(row.get(names[3])) for row in rows):
-        return None, None, None
-    new, written, read, out = (sum(row[n] for row in rows if _is_count(row.get(n))) for n in names)
-    return new + written + read, out, read
-
-
-def _is_count(value) -> bool:
-    return type(value) is int
+    for rows, names in (
+        (list(models.values()) if isinstance(models, dict) else [],
+         ("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens")),
+        ([final.get("usage")],
+         ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")),
+    ):
+        # One count missing would make the sum too low: then it is no answer.
+        if rows and all(isinstance(row, dict) and type(row.get(name)) is int for row in rows for name in names):
+            new, written, read, out = (sum(row[name] for row in rows) for name in names)
+            return new + written + read, out, read
+    return None, None, None

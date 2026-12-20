@@ -75,6 +75,14 @@ def test_claude_result_is_found_among_other_output(text):
     assert run.stdout == "hello\nDONE" and run.tokens_out == 162
 
 
+def test_claude_never_adds_up_an_incomplete_count():
+    data = copy.deepcopy(CLAUDE)
+    data["modelUsage"]["claude-opus-5-5"] = {"inputTokens": 10}
+    assert counts(claude(data)) == (94379, 162, 70619)          # `usage` is complete
+    del data["usage"]["output_tokens"]
+    assert counts(claude(data)) == (None, None, None)
+
+
 def test_claude_failure_keeps_its_message_for_the_limit_check():
     run = claude({**CLAUDE, "is_error": True, "result": "You've hit your 5-hour limit"}, exit_code=1)
     assert limits.hit_limit(run.exit_code, run.stdout, run.stderr)
@@ -106,6 +114,20 @@ def test_codex_keeps_the_last_message_the_counts_and_a_log():
     assert counts(run) == (53685, 75, 42364)
     assert run.stderr.splitlines() == ["Session: 01a2936a", "I'll read it.", "$ cat a.txt",
                                        "$ pytest (exit code 1)", "line 1", "1 failed", "update: a.txt"]
+
+
+def test_a_line_separator_inside_the_reply_is_not_a_line_end():
+    text = "one\u2028two\u0085three"
+    raw = "\n".join(json.dumps(e, ensure_ascii=False) for e in (STARTED, message(0, text), COMPLETED))
+    assert codex.read_events(result(raw)).stdout == text
+    raw = "a notice\n" + json.dumps({**CLAUDE, "result": text}, ensure_ascii=False)
+    assert claude(raw).stdout == text
+
+
+def test_codex_log_leaves_out_the_powershell_start():
+    start = '"C:\\\\WINDOWS\\\\v1.0\\\\powershell.exe" -Command '.replace("\\\\", "\\")
+    run = codex_run(STARTED, command(0, start + "'ak-lead'"), message(1, "ok"), COMPLETED)
+    assert "$ 'ak-lead'" in run.stderr and "powershell" not in run.stderr
 
 
 def test_codex_failure_ends_the_log_with_the_error_once():
@@ -148,6 +170,8 @@ def test_the_adapter_asks_for_json_and_reads_it(agent, events, args, tmp_path):
 def test_describe():
     assert tokens.describe("claude_code", 0, 94379, 162, 70619) == "94k in (71k of it cached), 162 out"
     assert tokens.describe("gemini", 0, 1200, 0) == "1k in, 0 out"
+    assert tokens.describe("codex", 0, 1200, 5, 0) == "1k in (0 of it cached), 5 out"
+    assert tokens.describe("codex", 0, 1200, None).startswith("unknown (")
     for agent, code, why in [("codex", 0, "without them"), ("codex", 1, "failed"), ("codex", EXIT_TIMED_OUT, "time limit"),
                              ("codex", EXIT_NOT_FOUND, "didn't start"), ("ollama", 0, "local model")]:
         text = tokens.describe(agent, code, None, None)

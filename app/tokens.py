@@ -36,7 +36,7 @@ def why_unknown(agent: str, exit_code: int | None) -> str:
 def describe(agent: str, exit_code: int | None, tokens_in: int | None, tokens_out: int | None,
              cached: int | None = None) -> str:
     """"94k in (71k of it cached), 162 out", or "unknown (why)"."""
-    if tokens_in is None and tokens_out is None:
+    if tokens_in is None or tokens_out is None:
         return f"unknown ({why_unknown(agent, exit_code)})"
-    part = f" ({short(cached)} of it cached)" if cached else ""
+    part = f" ({short(cached)} of it cached)" if cached is not None else ""
     return f"{short(tokens_in)} in{part}, {short(tokens_out)} out"

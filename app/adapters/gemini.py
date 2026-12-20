@@ -75,7 +75,7 @@ def read_events(result: RunResult) -> RunResult:
     and, on failure, the CLI's error. Output with no result event is kept
     as it is, so nothing the CLI wrote is lost, and is a failure."""
     final = None
-    for line in result.stdout.splitlines():
+    for line in result.stdout.split("\n"):      # JSON text may hold U+2028, a line end to splitlines()
         try:
             event = json.loads(line)
         except ValueError:

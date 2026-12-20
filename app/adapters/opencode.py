@@ -93,7 +93,7 @@ def read_events(result: RunResult, workdir: Path | None = None) -> RunResult:
     notes: list[str] = []
     stopped = failed = False
     tokens_in = tokens_out = tokens_cached = None
-    for line in result.stdout.splitlines():
+    for line in result.stdout.split("\n"):      # JSON text may hold U+2028, a line end to splitlines()
         try:
             event = json.loads(line)
         except ValueError:
