@@ -49,7 +49,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import events, limits, reports
+from app import events, limits, reports, stopping
 from app.adapters.base import RunResult
 from app.db import connect
 from app.planner import DROPPED, NO_WORKER, PlanError, Step, check_plan, parse_plan
@@ -389,13 +389,18 @@ def claim(project_id: int) -> bool:
         return True
 
 
-def pause(project_id: int) -> None:
-    """RV7: Dan stopped a run of this project's running plan: its thread
-    starts no other step, fix or summary. The plan then needs him, and
-    Carry on starts it again."""
+def stop_run(project_id: int, run_id: int, going: Callable[[], bool]) -> bool:
+    """RV7: ask a run to stop, if `going()` says it hasn't ended; whether it
+    was asked. If a plan is running here the run is that plan's (a project does
+    one thing at a time): its thread starts no other step, fix or summary. The
+    plan then needs Dan, and Carry on starts it again. Under the lock the
+    plan's thread picks its next step with, so it can't slip in between."""
     with _lock:
+        if not stopping.ask(run_id, going):
+            return False
         if project_id in _active:
             _paused.add(project_id)
+        return True
 
 
 def _is_paused(project_id: int) -> bool:

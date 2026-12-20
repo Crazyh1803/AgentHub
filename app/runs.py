@@ -19,7 +19,7 @@ from app.db import NEXT_RUN_ID, connect
 from app.heavy_lock import run_with_lock
 from app.packer import fenced
 from app.settings import ROOT
-from app.procs import NO_WINDOW
+from app.procs import NO_WINDOW, is_running
 
 EXIT_HUB_ERROR = 125    # the hub itself failed (git, files), not the agent
 QUESTIONS = "questions"     # a task's status when its run asked before starting (R3)
@@ -270,24 +270,31 @@ def _do(run_id: int, adapter: Adapter, brief: str, folder: Path) -> RunResult:
             return make_result(adapter.name, datetime.now(timezone.utc), stopping.EXIT_STOPPED, "",
                                "Stopped before it started.")
         result = run_with_lock(adapter, brief, folder)
-        if result.exit_code != 0 and stopping.asked():      # a tool may give its program's end a code of its own
+        if stopping.asked() and result.exit_code != stopping.EXIT_STOPPED:
+            # A tool may give its program's end a code of its own; or it had
+            # just finished: still stopped, so nothing that follows it starts.
+            if result.exit_code == 0:
+                result.stderr = f"{result.stderr}\nIt finished just as you pressed Stop.".strip()
             result.exit_code = stopping.EXIT_STOPPED
         return result
 
 
-INDEX_LOCK_WAIT_S = 3
+INDEX_LOCK_WAIT_S = 10
 
 
 def _free_index(git: str, folder: Path, since: float) -> None:
     """A program ended in the middle of a git command leaves index.lock, and
-    the hub could not commit what it changed. Remove one made during the run
-    that stays: a git command still at work (Dan's own) ends by itself."""
+    the hub could not commit what it changed. Remove one made during the run,
+    but only while no git runs on this PC: then nobody holds it, and none can
+    take its place. Otherwise it stays, and the commit says it is blocked."""
     lock = folder / _git(git, folder, "rev-parse", "--git-path", "index.lock").strip()
     deadline = time.monotonic() + INDEX_LOCK_WAIT_S
     try:
         while lock.stat().st_mtime >= since - 1:
-            if time.monotonic() >= deadline:
+            if not is_running("git"):
                 lock.unlink()
+                return
+            if time.monotonic() >= deadline:
                 return
             time.sleep(0.2)
     except OSError:         # gone, or still open in a program: then the commit says so

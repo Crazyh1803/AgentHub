@@ -1196,7 +1196,7 @@ def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, co
             elif run["exit_code"] == 0:
                 add_note(conn, run_id, "hub: no brief between TRENDS-START and TRENDS-END, so nothing was saved")
     _rescan(project_id, folder)
-    if then_scripts_for and saved:
+    if then_scripts_for and saved and not stopping.asked(run_id):
         _chain_scripts(project_id, then_scripts_for, folder, run_id, saved)
 
 
@@ -3395,9 +3395,14 @@ def stop_run(request: Request, run_id: int, project: str = Form("")) -> HTMLResp
     `project` is the page's project uid. The section polls until it ended."""
     with closing(connect(settings.db_path)) as conn:
         run = get_run(conn, run_id)
-    if run is not None and run["finished_at"] is None and run["project_uid"] == project:
-        plans.pause(run["project_id"])      # first: the run may end before the next line
-        stopping.ask(run_id)
+
+    def going() -> bool:
+        with closing(connect(settings.db_path)) as conn:
+            now = get_run(conn, run_id)
+        return now is not None and now["finished_at"] is None
+
+    if run is not None and run["project_uid"] == project:
+        plans.stop_run(run["project_id"], run_id, going)
     return run_status(request, run_id)
 
 
@@ -4719,7 +4724,7 @@ def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str 
             with closing(connect(settings.db_path)) as conn:
                 done = get_run(conn, fix_id)
                 current = get_project(conn, row["id"])
-            if not fixretry.should_retry(done) or fixretry.signs(tool, params):
+            if not fixretry.should_retry(done) or fixretry.signs(tool, params) or stopping.asked(fix_id):
                 return
             if current is None or current["uid"] != row["uid"]:
                 return

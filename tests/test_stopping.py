@@ -1,5 +1,6 @@
 """RV7: Stop on a run. Real programs, so the tests see them really end."""
 
+import json
 import subprocess
 import sys
 import threading
@@ -8,13 +9,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import crumbs, db, fixretry, heavy_lock, hub_report, limits, main, pipeline, plans, state, stopping, tokens
+from app import (crumbs, db, fixretry, heavy_lock, hub_report, limits, main, pipeline, plans, procs, runs, state,
+                 stopping, tokens)
 from app.adapters import base
 from app.adapters.base import Adapter
 from app.heavy_lock import pid_alive
 from app.phone import notify
 from app.stopping import EXIT_STOPPED
+from app.tools import base as tools_base
 from app.tools.base import Tool
+from app.tools import comfyui
 from app.tools.comfyui import ComfyUI
 
 # Writes a file, starts a child of its own, says both pids, then works for a minute.
@@ -86,9 +90,15 @@ def test_a_stop_is_for_one_run_only(tmp_path, run_ids):
     assert not stopping.asked()
 
 
-def test_a_tool_with_several_programs_starts_no_more_of_them(tmp_path, run_ids):
-    run_id = next(run_ids)
-    stopping.ask(run_id)
+def test_a_tool_with_several_programs_starts_no_more_of_them(tmp_path, run_ids, monkeypatch):
+    run_id, real = next(run_ids), tools_base.run_command
+
+    def run_command(*args, **options):      # Stop comes when the first program has just ended
+        done = real(*args, **options)
+        stopping.ask(run_id)
+        return done
+
+    monkeypatch.setattr(tools_base, "run_command", run_command)
 
     class Two(Tool):
         name, executable = "two", sys.executable
@@ -98,7 +108,7 @@ def test_a_tool_with_several_programs_starts_no_more_of_them(tmp_path, run_ids):
 
     with stopping.doing(run_id):
         assert Two().run("", tmp_path).exit_code == EXIT_STOPPED
-    assert list(tmp_path.iterdir()) == []
+    assert [path.name for path in tmp_path.iterdir()] == ["one.txt"]
 
 
 def test_a_run_waiting_for_the_gpu_lock_can_be_stopped(tmp_path, run_ids, monkeypatch):
@@ -114,15 +124,58 @@ def test_a_run_waiting_for_the_gpu_lock_can_be_stopped(tmp_path, run_ids, monkey
     assert (config.lock_dir / "heavy.lockdir").exists()         # the other job's
 
 
-@pytest.mark.parametrize("running, interrupted", [("mine", True), ("another", False)])
-def test_a_comfyui_job_is_cancelled_and_no_other_one(monkeypatch, running, interrupted):
-    comfy, sent = ComfyUI(), []
-    monkeypatch.setattr(comfy, "_open", lambda request: sent.append((request.full_url, request.data)) or b"")
-    monkeypatch.setattr(comfy, "_get_json", lambda path: {"queue_running": [[1, running, {}]]})
-    assert "cancelled" in comfy._cancel("mine")
-    assert sent[0][0].endswith("/queue") and b'"mine"' in sent[0][1]
-    assert [url for url, _ in sent if url.endswith("/interrupt")] == (
-        [f"{comfy.url}/interrupt"] if interrupted else [])
+def test_a_stop_while_the_lock_is_taken_gives_it_back(tmp_path, run_ids, monkeypatch):
+    config, run_id = heavy_lock.LockConfig(lock_dir=tmp_path / "lock"), next(run_ids)
+    real = heavy_lock.HeavyLock.__enter__
+    monkeypatch.setattr(heavy_lock.HeavyLock, "__enter__", lambda self: real(self) and stopping.ask(run_id) and self)
+    monkeypatch.setattr(heavy_lock, "free_others", lambda *a: pytest.fail("it unloaded models"))
+    runner = SimpleNamespace(name="comfyui", heavy_job="comfy", run=lambda *a: pytest.fail("it ran"))
+    with stopping.doing(run_id):
+        assert heavy_lock.run_with_lock(runner, "", tmp_path, config).exit_code == EXIT_STOPPED
+    assert not (config.lock_dir / "heavy.lockdir").exists()
+
+
+class FakeComfy(ComfyUI):
+    """A ComfyUI with one job running; an interrupt ends it if it is the one named."""
+
+    def __init__(self, running="mine", version="0.42.1"):
+        super().__init__()
+        self.poll_s, self.running, self.version, self.sent = 0.01, running, version, []
+
+    def _open(self, request):
+        url = request if isinstance(request, str) else request.full_url
+        body = {} if isinstance(request, str) else json.loads(request.data)
+        path = url.removeprefix(self.url)
+        if body:
+            self.sent.append(path)
+        if path == "/interrupt" and body == {"prompt_id": self.running}:
+            self.running = None
+        return json.dumps({"queue_running": [[1, self.running, {}]] if self.running else [],
+                           "system": {"comfyui_version": self.version}}).encode()
+
+
+@pytest.mark.parametrize("running, version, sent, says", [
+    ("mine", "0.42.1", ["/queue", "/interrupt"], "cancelled the job"),
+    ("another", "0.42.1", ["/queue"], "cancelled the job"),             # ours was only waiting
+    ("mine", "0.3.56", ["/queue"], "may still be working"),             # would end anyone's job
+    ("mine", "", ["/queue"], "may still be working")])
+def test_a_comfyui_job_is_cancelled_and_no_other_one(running, version, sent, says):
+    comfy = FakeComfy(running, version)
+    assert says in comfy._cancel("mine") and comfy.sent == sent
+    assert comfy.running != "mine" or "/interrupt" not in sent
+
+
+def test_comfyui_out_of_reach_after_a_stop_says_so(run_ids, monkeypatch):
+    comfy, run_id = FakeComfy(), next(run_ids)
+
+    def gone(request):
+        stopping.ask(run_id)
+        raise comfyui._Failed("ComfyUI is not reachable")
+
+    monkeypatch.setattr(comfy, "_open", gone)
+    with stopping.doing(run_id), pytest.raises(comfyui._Failed) as failed:
+        comfy._wait("mine")
+    assert failed.value.exit_code == EXIT_STOPPED and "may still be working" in str(failed.value)
 
 
 def test_a_stopped_run_is_nobodys_failure():
@@ -166,7 +219,8 @@ def send(game, title="Work"):
     return in_thread(lambda: game.client.post("/projects/1/tasks", data=data))[0]
 
 
-def test_stop_on_the_run_page_keeps_the_changes_as_one_commit(game, settings):
+def test_stop_on_the_run_page_keeps_the_changes_as_one_commit(game, settings, monkeypatch):
+    monkeypatch.setattr(runs, "is_running", lambda name: False)        # other tests run git
     thread = send(game)
     wait_until((game.folder / "pids.txt").exists)
     (game.folder / ".git" / "index.lock").write_text("")    # as a git command cut off leaves it
@@ -193,6 +247,62 @@ def test_a_run_asked_to_stop_before_it_starts_never_does(game, settings):
     stopping.ask(1)
     send(game).join(20)
     assert row(settings, 1)["exit_code"] == EXIT_STOPPED and not (game.folder / "half.txt").exists()
+
+
+def test_a_live_git_command_keeps_its_lock(game, monkeypatch, tmp_path):
+    lock = game.folder / ".git" / "index.lock"
+    lock.write_text("")
+    monkeypatch.setattr(runs, "INDEX_LOCK_WAIT_S", 0.3)
+    monkeypatch.setattr(runs, "is_running", lambda name: True)
+    runs._free_index("git", game.folder, 0)
+    assert lock.exists()
+    monkeypatch.setattr(runs, "is_running", lambda name: False)
+    runs._free_index("git", game.folder, time.time() + 60)      # from before the run
+    assert lock.exists()
+    runs._free_index("git", game.folder, 0)
+    assert not lock.exists()
+
+
+def test_is_running_sees_programs_by_name():
+    import pathlib
+    assert procs.is_running(pathlib.Path(sys.executable).stem) and not procs.is_running("no-such-program-x")
+
+
+def test_a_run_that_just_finished_still_counts_as_stopped(tmp_path, run_ids):
+    """So nothing chained after it starts."""
+    run_id = next(run_ids)
+    adapter = SimpleNamespace(name="codex", run=lambda *a: stopping.ask(run_id) and base.make_result(
+        "codex", base.datetime.now(base.timezone.utc), 0, "all done", ""))
+    result = runs._do(run_id, adapter, "", tmp_path)
+    assert (result.exit_code, result.stdout) == (EXIT_STOPPED, "all done") and "just as you pressed Stop" in result.stderr
+
+
+def test_a_stop_is_taken_only_while_the_run_goes_and_holds_the_plan(run_ids, monkeypatch):
+    run_id = next(run_ids)
+    monkeypatch.setattr(plans, "_active", {5})
+    monkeypatch.setattr(plans, "_paused", set())
+    assert not plans.stop_run(5, run_id, lambda: False)
+    assert not stopping.asked(run_id) and not plans._is_paused(5)
+
+    # The run ends while the stop is being taken: the plan's thread, which
+    # picks its next step under the same lock, must see the pause.
+    seen, ended = [], threading.Event()
+
+    def next_step():
+        ended.wait(5)
+        with plans._lock:
+            seen.append(plans._is_paused(5))
+
+    thread, _ = in_thread(next_step)
+
+    def going():
+        ended.set()
+        time.sleep(0.2)
+        return True
+
+    assert plans.stop_run(5, run_id, going)
+    thread.join(5)
+    assert seen == [True] and stopping.asked(run_id)
 
 
 def test_stopping_a_finished_run_changes_nothing(game, settings):

@@ -512,8 +512,8 @@ def test_stopping_a_step_pauses_the_plan_until_dan_goes_on(hub, monkeypatch, set
     assert [s["status"] for s in plans.read_plan(folder, plan_id, 1)["steps"]] == ["failed", "done", "pending", "pending"]
 
 
-def test_pause_does_nothing_without_a_running_plan():
-    plans.pause(987_654)
+def test_a_stop_pauses_nothing_without_a_running_plan():
+    assert plans.stop_run(987_654, 900_001, lambda: True)
     assert not plans._is_paused(987_654)
 
 
