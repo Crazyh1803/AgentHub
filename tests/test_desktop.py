@@ -6,6 +6,8 @@ import threading
 import types
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import pytest
+
 from app import desktop
 
 CRLF = bytes([13, 10])
@@ -277,6 +279,20 @@ def test_an_unexpected_start_error_is_shown(monkeypatch):
     monkeypatch.setattr(desktop, "tell", told.append)
     assert desktop.run() == 1
     assert "settings.yaml" in told[0]
+
+
+def test_a_broken_local_settings_file_is_named_at_start(monkeypatch, tmp_path):
+    from app import settings as app_settings
+    (tmp_path / "settings.yaml").write_text("projects_root: p\ndb_path: d\ndefault_theme: comfy\n", encoding="utf-8")
+    (tmp_path / "settings.local.yaml").write_text("hub_url: [unclosed\n", encoding="utf-8")
+    monkeypatch.setattr(app_settings.load_settings, "__defaults__", (tmp_path / "settings.yaml", tmp_path))
+    monkeypatch.setenv(desktop.instance.DESKTOP_ENV, "")      # main() sets it; put it back afterwards
+    monkeypatch.setattr(desktop, "set_app_user_model_id", lambda: None)
+    monkeypatch.setattr(desktop, "make_room", lambda *args: pytest.fail("went on with broken settings"))
+    told = []
+    monkeypatch.setattr(desktop, "tell", told.append)
+    assert desktop.run() == 1
+    assert "settings.local.yaml can't be read" in told[0] and "start the hub again" in told[0]
 
 
 def test_the_close_question_says_whether_agents_will_stop(monkeypatch):

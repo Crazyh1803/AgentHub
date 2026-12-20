@@ -555,8 +555,15 @@ def main() -> int:
         tell(f"HUB_PORT is {PORT_TEXT!r}; it must be a number from 1 to 65535.")
         return 1
     port = int(PORT_TEXT)
+    import yaml
     from app.settings import load_settings
-    data = load_settings().db_path.parent
+    try:
+        data = load_settings().db_path.parent
+    except yaml.YAMLError as exc:       # names the file and the line
+        tell(f"Agent Hub could not start: {exc}\n\nCorrect that file in the hub's config folder, "
+             "then start the hub again. A .local.yaml file can also be renamed to start without "
+             "your own values.")
+        return 1
     try:
         import webview
     except ImportError:

@@ -383,6 +383,13 @@ git: `config/settings.local.yaml`, and the same for `reports`, `quality` and
 defaults, and git ignores them. What you pick on the Settings page is saved
 there too. The other files have no local version.
 
+Updating from a hub older than 2026-12-20, which saved your choices in the
+files in git? Before you update, see them with
+`git diff config/settings.yaml config/reports.yaml config/quality.yaml config/workbench.yaml`
+and copy each changed line into the matching `.local.yaml` file. Then put the
+defaults back with `git restore` and the same four files. Don't commit them:
+`hub_url` is your own address.
+
 A new theme is one CSS file in `themes/` that sets the variables listed in
 `ARCHITECTURE.md`. A new project type is one YAML file in `types/`.
 

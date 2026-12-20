@@ -124,4 +124,5 @@ def test_the_settings_page_says_when_a_local_file_is_broken(client):
                       ("/settings/close-with-browser", {"on": "1"})):
         assert "Not saved: settings.local.yaml" in client.post(url, data=data).text
     assert main.hub_url() == ""
-    assert client.post("/settings/theme", data={"theme": "hackers"}).status_code == 409
+    refused = client.post("/settings/theme", data={"theme": "hackers"})
+    assert refused.status_code == 409 and "settings.local.yaml" in refused.json()["detail"]   # web/pickers.js shows it

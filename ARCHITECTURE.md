@@ -210,6 +210,7 @@ agent-hub/
     dialogs.js       # (added) opens the pop-up forms (<dialog>)
     chat.js          # (added, C1) the run page's chat bar: Enter sends, the box grows
     tabs.js          # (added, v0.4 L4) [data-tabs] groups; data-remember keeps the last tab
+    pickers.js       # (added, RV1) theme and quality lists: a failed save says so and goes back
     nudge.js         # (added, 2026-12-03) the task form's tool hint buttons
     gitpanel.js      # (added, GH6 finding) the Git panel: nothing redraws it while an action waits
     restart.js       # (added, M4c 2026-12-13) after Restart hub: reload once another hub process answers
@@ -256,8 +257,8 @@ share the first row, usage fills the second, and any subheader fills the
 third.
 
 *(added)* Theme switcher: the header has a select listing every file in
-`themes/`. Picking one swaps the stylesheet link in the page (no reload) and
-posts to `/settings/theme`, which saves `default_theme` in
+`themes/`. Picking one posts to `/settings/theme` and, once saved, swaps the stylesheet
+link in the page (no reload, `web/pickers.js`). The route saves `default_theme` in
 `config/settings.local.yaml` so later pages and restarts use it.
 
 *(added, RV1, 2026-12-20)* **Defaults and personal values.** Config files in
