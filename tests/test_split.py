@@ -1,6 +1,8 @@
 """RV4: the fast set and the parts CI runs at once."""
 
 import re
+import subprocess
+import sys
 
 import pytest
 import yaml
@@ -16,6 +18,23 @@ def test_the_parts_together_hold_every_test_once():
     parts = [split.shard(tests, n, 6) for n in range(1, 7)]
     assert sorted(sum(parts, [])) == tests
     assert max(map(len, parts)) - min(map(len, parts)) <= 1
+
+
+def test_pytest_itself_keeps_only_the_asked_part():
+    """If --shard stopped working, every CI part would run the same tests."""
+    def collect(*args):
+        return subprocess.Popen([sys.executable, "-m", "pytest", "--co", "-q", "-p", "no:cacheprovider",
+                                 "tests/test_split.py", *args], cwd=ROOT, text=True, stdout=subprocess.PIPE)
+
+    def names(proc):
+        return [line for line in proc.communicate(timeout=120)[0].splitlines() if "::" in line]
+    runs = [collect(), *(collect("--shard", f"{n}/3") for n in (1, 2, 3))]
+    every, *parts = map(names, runs)
+    assert len(every) > 10 and all(parts)
+    assert sorted(sum(parts, [])) == sorted(every)
+    empty = collect("--shard=")
+    empty.communicate(timeout=120)
+    assert empty.returncode == pytest.ExitCode.USAGE_ERROR
 
 
 @pytest.mark.parametrize("text", ["", "3", "0/6", "7/6", "1/0", "a/b", "1/6/2", "-1/6"])

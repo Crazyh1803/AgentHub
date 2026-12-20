@@ -34,7 +34,7 @@ from tests import split
 
 
 def pytest_addoption(parser):
-    parser.addoption("--shard", default="", metavar="PART/PARTS",
+    parser.addoption("--shard", metavar="PART/PARTS",
                      help="run one of several equal parts of the tests, e.g. 2/6 (tests/split.py)")
 
 
@@ -43,7 +43,7 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if split.is_slow(item.fixturenames):
             item.add_marker("slow")
-    if config.getoption("--shard"):
+    if config.getoption("--shard") is not None:
         try:
             part, parts = split.parse(config.getoption("--shard"))
         except ValueError as exc:
