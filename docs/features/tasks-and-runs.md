@@ -34,9 +34,13 @@ sending a task creates one task and one run.
    `Hub error: ...` in `stderr`; it is never raised. Runs left unfinished by
    a hub restart are marked failed the same way at startup.
    Nothing starts them again by itself (RV17): the page of such a run
-   (`runs.was_cut_off()`) says so and, for a task sent from the task form,
-   offers **Run again** with the same agent (`engine._plain_task()`); a plan's
-   step, a planner run or a hub-only run is started again where it came from.
+   (`runs.was_cut_off()`) says so and, for an agent's task sent from the task
+   form (`engine._plain_task()`), offers **Run again**. `POST
+   /runs/<id>/run-again` reads the task, agent and model from the run itself,
+   refuses once it was sent again (`retried_as()`), and holds the agent
+   (`expect_agent`: routing that now picks another refuses). A tool's run
+   (a pipeline step among them), a plan's step, a planner run or a hub-only
+   run is started again where it came from.
 5. After the run the asset index is rescanned.
 6. The run page polls `GET /runs/<id>/status` every 2 seconds until the run
    has finished. The project page lists its runs, newest first.

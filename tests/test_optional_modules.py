@@ -43,7 +43,9 @@ with TestClient(main.app, base_url="http://127.0.0.1", headers={"Origin": "http:
     made = client.post("/projects", data={"name": "Kept", "type": "game"}, headers={"HX-Request": "true"})
     assert made.status_code == 200, made.text[:300]
     with closing(connect(core.settings.db_path)) as conn:
-        uid = conn.execute("SELECT uid FROM projects WHERE name = 'Kept'").fetchone()[0]
+        kept = conn.execute("SELECT uid FROM projects WHERE name = 'Kept'").fetchone()
+    assert kept is not None, made.text[:500]        # an error fragment comes back with 200
+    uid = kept[0]
     assert client.get(f"/projects/{uid}").status_code == 200
     assert client.get("/settings").status_code == 200
 print("STARTED")
@@ -61,7 +63,7 @@ def _tracked_copy(dest: Path) -> None:
 
 @pytest.mark.slow
 @pytest.mark.parametrize("module", list(OPTIONAL))
-def test_the_hub_starts_without(module, tmp_path):
+def test_the_hub_starts_without(module, tmp_path, git_identity):
     copy = tmp_path / "hub"
     _tracked_copy(copy)
     gone = [path for pattern in OPTIONAL[module] for path in copy.glob(pattern)]

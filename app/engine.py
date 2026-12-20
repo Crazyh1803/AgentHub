@@ -838,11 +838,12 @@ NOT_PLAIN_TITLES = ("Plan: ", "Look for a free tool: ")
 
 
 def _plain_task(run) -> bool:
-    """A task sent from the task form (or the phone), which the same form can
-    send again: not a planner run, a plan's step or summary, or a run only the
-    hub can redo."""
+    """An agent's task sent from the task form (or the phone), which Run again
+    can send as it was: not a tool's run (a pipeline step, or tool settings the
+    form chose), a planner run, a plan's step or summary, or a run only the hub
+    can redo."""
     title = run["title"] or ""
-    if _hub_only(run) or title.startswith(NOT_PLAIN_TITLES) or (title.startswith("Plan ") and title.endswith(": summary")):
+    if _is_tool(run) or _hub_only(run) or title.startswith(NOT_PLAIN_TITLES) or (title.startswith("Plan ") and title.endswith(": summary")):
         return False
     steps = (step for _, plan in plans.list_plans(Path(run["project_path"]), run["project_id"])
              for step in plan.get("steps", []))

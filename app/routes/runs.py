@@ -287,6 +287,37 @@ def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[
     return new_id, plan["error"]
 
 
+@router.post("/runs/{run_id}/run-again", response_class=HTMLResponse)
+def run_again(background: BackgroundTasks, run_id: int, project: str = Form("")) -> Response:
+    """RV17: send a run the hub cut off again, by hand. `project` is the page's
+    project uid."""
+    new_id, error = run_again_run(background, run_id, project)
+    if new_id is None:
+        return HTMLResponse(escape(error))
+    return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
+
+
+def run_again_run(background, run_id: int, project_uid: str) -> tuple[int | None, str | None]:
+    """The same task, agent and model as the cut-off run, read here rather than
+    from the page: only while it has not been sent again, and never to another
+    agent (routing that now picks one refuses). (run id, None) or (None, why not)."""
+    context = engine._run_context(run_id, with_thread=False)
+    run = context["run"]
+    if context["retried"] is not None:
+        return None, f"It was already sent again as run #{context['retried']['id']}."
+    if not context["run_again"]:
+        return None, "This run can't be sent again from here: start it again where it came from."
+    with closing(connect(core.settings.db_path)) as conn:
+        row = core.project_or_404(conn, run["project_id"])
+    if row["uid"] != project_uid:
+        return None, "This page is out of date: open the run again."
+    model = run["model"] if run["model"] in model_choices(run["agent"], core.CAPABILITIES_FILE) else ""
+    form = engine.task_form(run["title"], run["description"] or "", run["task_type"], run["agent"], model,
+                            str(run["follows_run_id"] or ""))
+    new_id, plan = engine._start_task(background, row, form, expect_agent=run["agent"])
+    return new_id, plan["error"]
+
+
 @router.post("/runs/{run_id}/fix", response_class=HTMLResponse)
 def fix_and_retry(background: BackgroundTasks, run_id: int, project: str = Form("")) -> Response:
     """Fix and retry a failed tool run: an agent fixes the project, then the

@@ -80,15 +80,11 @@
       <p class="error" role="alert">The hub stopped while this run was going, so it did not finish.
         Nothing starts it again by itself.
         {% if retried %}It was sent again as <a href="/runs/{{ retried.id }}">run #{{ retried.id }}</a> ({{ retried.agent }}).
-        {% elif not run_again %}Start it again where it came from (its plan, or the project's Content board).{% endif %}</p>
+        {% elif not run_again %}Start it again where it came from: its plan or pipeline, the Content board, or the task form for a tool.{% endif %}</p>
       {% if run_again %}
-      <form hx-post="/projects/{{ run.project_uid }}/tasks" hx-target="#run-again-result" hx-swap="innerHTML">
-        <input type="hidden" name="title" value="{{ run.title }}">
-        <input type="hidden" name="description" value="{{ run.description }}">
-        <input type="hidden" name="type" value="{{ run.task_type }}">
-        <input type="hidden" name="model" value="{{ run.model or '' }}">
-        <input type="hidden" name="follows_run_id" value="{{ run.follows_run_id or '' }}">
-        <button type="submit" name="agent" value="{{ run.agent }}">Run again with {{ run.agent }}</button>
+      <form hx-post="/runs/{{ run.id }}/run-again" hx-target="#run-again-result" hx-swap="innerHTML">
+        <input type="hidden" name="project" value="{{ run.project_uid }}">
+        <button type="submit">Run again with {{ run.agent }}</button>
       </form>
       <div id="run-again-result"></div>
       {% endif %}
