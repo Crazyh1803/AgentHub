@@ -25,7 +25,7 @@ from typing import Callable
 
 import yaml
 
-from app.settings import ROOT
+from app.settings import ROOT, read_config
 from app.procs import NO_WINDOW
 
 CATALOG_FILE = ROOT / "config" / "tool_catalog.yaml"
@@ -167,7 +167,7 @@ def _option(entry, free: bool) -> Option | None:
 def load_settings(path: Path = SETTINGS_FILE) -> Settings:
     """`tool_install:` in config/settings.yaml; defaults when missing."""
     try:
-        raw = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("tool_install") or {}
+        raw = read_config(path).get("tool_install") or {}
     except (OSError, UnicodeDecodeError, yaml.YAMLError, AttributeError):
         raw = {}
     if not isinstance(raw, dict):
@@ -187,7 +187,7 @@ def load_settings(path: Path = SETTINGS_FILE) -> Settings:
 def load_auto_rules(path: Path = SETTINGS_FILE) -> AutoRules:
     """`auto_install:`; anything missing or bad keeps the safe default."""
     try:
-        raw = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("auto_install") or {}
+        raw = read_config(path).get("auto_install") or {}
     except (OSError, UnicodeDecodeError, yaml.YAMLError, AttributeError):
         raw = {}
     if not isinstance(raw, dict):

@@ -37,7 +37,7 @@ from typing import Callable
 import yaml
 
 from app.adapters.base import RunResult, make_result
-from app.settings import SETTINGS_FILE
+from app.settings import SETTINGS_FILE, read_config
 from app.tools.base import Tool
 
 EXIT_LOCK_TIMEOUT = 4           # the same code ak-* scripts exit with
@@ -57,7 +57,7 @@ def load_config(path: Path = SETTINGS_FILE) -> LockConfig:
     """`heavy_jobs` from the settings file; defaults for anything missing."""
     config = LockConfig()
     try:
-        raw = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("heavy_jobs") or {}
+        raw = read_config(path).get("heavy_jobs") or {}
     except (OSError, yaml.YAMLError, AttributeError):
         return config
     if not isinstance(raw, dict):

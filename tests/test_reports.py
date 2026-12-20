@@ -41,15 +41,14 @@ def test_a_bare_off_reads_as_off(config):
     assert reports.load(config).ask_first == "off"
 
 
-def test_save_keeps_comments_and_other_lines(config):
+def test_save_leaves_the_tracked_file_alone(config):
     reports.save("style", "summary", config)
     reports.save("ask_first", "when_unclear", config)
-    text = config.read_text(encoding="utf-8")
-    assert text == "# keep me\nstyle: summary   # a comment that stays\nask_first: when_unclear\n"
+    assert config.read_text(encoding="utf-8") == CONFIG
     assert reports.load(config) == reports.Reports("summary", "when_unclear")
 
 
-def test_save_adds_a_missing_line_and_refuses_unknowns(tmp_path):
+def test_save_works_with_no_tracked_file_and_refuses_unknowns(tmp_path):
     path = tmp_path / "reports.yaml"
     reports.save("ask_first", "when_unclear", path)
     assert reports.load(path).ask_first == "when_unclear"
@@ -59,11 +58,10 @@ def test_save_adds_a_missing_line_and_refuses_unknowns(tmp_path):
         reports.save("colour", "summary", path)
 
 
-def test_save_replaces_a_quoted_value_whole(tmp_path):
+def test_save_wins_over_a_bad_tracked_value(tmp_path):
     path = tmp_path / "reports.yaml"
     path.write_text('style: "needs review"   # note\nask_first: "off"\n', encoding="utf-8")
     reports.save("style", "summary", path)
-    assert path.read_text(encoding="utf-8") == 'style: summary   # note\nask_first: "off"\n'
     assert reports.load(path) == reports.Reports("summary", "off")
 
 

@@ -21,7 +21,7 @@ from pathlib import Path
 import yaml
 
 from app import limits
-from app.settings import SETTINGS_FILE
+from app.settings import SETTINGS_FILE, read_config
 from app.tools.base import ParamError, parse_params
 
 FIX_PREFIX = "Fix: "
@@ -42,7 +42,7 @@ def load_config(path: Path = SETTINGS_FILE) -> Config:
     """`fix_and_retry:` in config/settings.yaml, read at each use; anything
     missing or bad keeps the default."""
     try:
-        raw = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("fix_and_retry") or {}
+        raw = read_config(path).get("fix_and_retry") or {}
     except (OSError, UnicodeDecodeError, yaml.YAMLError, AttributeError):
         raw = {}
     if not isinstance(raw, dict):

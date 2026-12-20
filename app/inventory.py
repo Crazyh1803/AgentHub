@@ -463,8 +463,9 @@ class Settings:
 def load_settings(path: Path) -> Settings:
     """`inventory:` in config/settings.yaml; defaults when missing or bad."""
     import yaml
+    from app.settings import read_config
     try:
-        raw = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("inventory") or {}
+        raw = read_config(path).get("inventory") or {}
     except (OSError, UnicodeDecodeError, yaml.YAMLError, AttributeError):
         raw = {}
     raw = raw if isinstance(raw, dict) else {}

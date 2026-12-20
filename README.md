@@ -61,7 +61,7 @@ never end up on an old copy by mistake.
 http://127.0.0.1:8000/. Close its tab to stop it; if the browser doesn't
 report the close, close the command window.
 
-After changing the hub's code or `config/settings.yaml`, stop and start it
+After changing the hub's code, `config/settings.yaml` or `config/settings.local.yaml`, stop and start it
 again; a running hub does not pick up changes. The window's server messages
 are in `data/hub.log`.
 
@@ -113,7 +113,7 @@ the last tab (on the laptop or the phone) stops it.
 While a run, plan or pipeline is going and the laptop is plugged in, the
 hub keeps it from going to sleep, so work started from the phone finishes.
 On battery it sleeps as usual, and the screen still turns off. To turn
-this off, set it in `config/settings.yaml`:
+this off, set it in `config/settings.local.yaml`:
 
 ```yaml
 phone:
@@ -294,7 +294,7 @@ same parameters. Every attempt shows in one thread on the run page.
   it to you. A failed run's page also has a **Fix and retry** button.
   Each fix is an agent task, so it uses tokens.
 - To make it button-only, or to change the number of attempts, edit
-  `fix_and_retry` in `config/settings.yaml` (`auto: false`, `max_attempts`).
+  `fix_and_retry` in `config/settings.local.yaml` (`auto: false`, `max_attempts`).
 - It never fixes a run that hit a usage limit, was cancelled or failed
   because of the hub itself. It never reruns a signed build on its own:
   you check the fix and run it again.
@@ -377,6 +377,12 @@ installed and logged in (`claude auth status`, `codex login status`); for
 | `types/*.yaml` | Project types: folders to create and default agents |
 | `themes/*.css` | Themes. Pick one in **Settings** |
 
+**Your own values** go in a file with `.local` in its name beside the one in
+git: `config/settings.local.yaml`, and the same for `reports`, `quality` and
+`workbench`. Write only the lines you want to change; they win over the
+defaults, and git ignores them. What you pick on the Settings page is saved
+there too. The other files have no local version.
+
 A new theme is one CSS file in `themes/` that sets the variables listed in
 `ARCHITECTURE.md`. A new project type is one YAML file in `types/`.
 
@@ -446,7 +452,7 @@ your Drive. Once, in a browser:
   in. Log in with `claude auth login` or `codex login`, then press Recheck.
 - **The command window stays open after closing the tab.** The browser did
   not report the close. Close the window by hand. To switch the feature off,
-  set `close_with_browser: false` in `config/settings.yaml`.
+  set `close_with_browser: false` in `config/settings.local.yaml`.
 
 ## Tests
 
