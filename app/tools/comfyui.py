@@ -47,6 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.settings import ROOT
+from app import stopping
 from app.adapters.base import EXIT_NOT_FOUND, EXIT_TIMED_OUT, RunResult, make_result
 from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, number_param, parse_params
 
@@ -112,6 +113,9 @@ class ComfyUI(Tool):
                 result.command = "\n".join(_describe(self.url, job, seed) for seed in job["seeds"])
                 return result
         for seed in job["seeds"]:
+            if stopping.asked():
+                exit_code, error = stopping.EXIT_STOPPED, "Stopped: the images above were made before that."
+                break
             try:
                 saved = self._generate(job, seed, out, workdir)
             except _Failed as exc:
@@ -231,15 +235,30 @@ class ComfyUI(Tool):
                     raise _Failed(f"ComfyUI reported an error: {json.dumps(status.get('messages'))[:2000]}")
                 if status.get("completed", True):
                     return entry
+            if stopping.asked():
+                raise _Failed(self._cancel(prompt_id), stopping.EXIT_STOPPED)
             time.sleep(self.poll_s)
         raise _Failed(f"Timed out after {self.run_timeout_s / 60:g} minutes waiting for ComfyUI "
                       f"(prompt {prompt_id} may still be running there)", EXIT_TIMED_OUT)
 
+    def _cancel(self, prompt_id: str) -> str:
+        """Take the job off ComfyUI's queue, or interrupt it if it is the one
+        running: never someone else's. What to say about it."""
+        try:
+            self._open(self._request("/queue", {"delete": [prompt_id]}))
+            running = self._get_json("/queue").get("queue_running") or []
+            if any(prompt_id in job for job in running):
+                self._open(self._request("/interrupt", {"prompt_id": prompt_id}))
+        except (_Failed, ValueError, TypeError, AttributeError) as exc:
+            return f"Stopped, but ComfyUI may still be working on prompt {prompt_id}: {exc}"
+        return "Stopped: the hub cancelled the job in ComfyUI."
+
     def _post(self, path: str, body: dict) -> dict:
+        return json.loads(self._open(self._request(path, body)))
+
+    def _request(self, path: str, body: dict) -> urllib.request.Request:
         data = json.dumps(body).encode("utf-8")
-        request = urllib.request.Request(f"{self.url}{path}", data=data,
-                                         headers={"Content-Type": "application/json"})
-        return json.loads(self._open(request))
+        return urllib.request.Request(f"{self.url}{path}", data=data, headers={"Content-Type": "application/json"})
 
     def _get_json(self, path: str) -> dict:
         return json.loads(self._open(f"{self.url}{path}") or b"{}")

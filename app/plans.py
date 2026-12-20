@@ -54,6 +54,7 @@ from app.adapters.base import RunResult
 from app.db import connect
 from app.planner import DROPPED, NO_WORKER, PlanError, Step, check_plan, parse_plan
 from app.runs import create_task, execute_run, get_run, start_run
+from app.stopping import EXIT_STOPPED
 
 DRAFT, RUNNING, DONE, ATTENTION, STOPPED = "draft", "running", "done", "attention", "stopped"
 PENDING, FAILED, SKIPPED, CANCELLED = "pending", "failed", "skipped", "cancelled"
@@ -62,6 +63,7 @@ SWAP_S = 5                          # how long a plan's save waits for a reader 
 FINISHED_OK = ("done", SKIPPED)     # a step that waits for these may run
 
 _active: set[int] = set()       # project ids with a plan running
+_paused: set[int] = set()       # of those, the ones where Dan stopped a run (RV7): nothing more starts
 _lock = threading.RLock()       # guards _active and every plan file write
 
 
@@ -387,6 +389,20 @@ def claim(project_id: int) -> bool:
         return True
 
 
+def pause(project_id: int) -> None:
+    """RV7: Dan stopped a run of this project's running plan: its thread
+    starts no other step, fix or summary. The plan then needs him, and
+    Carry on starts it again."""
+    with _lock:
+        if project_id in _active:
+            _paused.add(project_id)
+
+
+def _is_paused(project_id: int) -> bool:
+    with _lock:
+        return project_id in _paused
+
+
 def next_step(plan: dict) -> dict | None:
     """The first pending step whose `after` steps all finished well (only
     `plan["single"]` when one step of a draft runs)."""
@@ -480,10 +496,11 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                 plan = read_plan(folder, plan_id)
                 if plan is None:
                     return
-                step = next_step(plan) if plan["status"] == RUNNING else None
+                paused = _is_paused(project_id)
+                step = next_step(plan) if plan["status"] == RUNNING and not paused else None
                 if step is None:
                     settle(plan)
-                    if summarize is not None and plan["status"] in (DONE, ATTENTION):
+                    if summarize is not None and not paused and plan["status"] in (DONE, ATTENTION):
                         plan["summarizing"] = True      # the plan page keeps polling meanwhile
                     write_plan(folder, plan_id, plan)
                     break           # settled: summary and announcement below
@@ -508,7 +525,8 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
             # One step of a draft is announced as a run; a whole plan announces itself once.
             execute_run(db_path, run_id, runner, text, folder, note, announce=bool(plan.get("single")))
             after_run()
-            fixed_by, fixers = _try_fix(db_path, folder, plan_id, step, run_id, fix, bool(plan.get("single")))
+            fixed_by, fixers = _try_fix(db_path, project_id, folder, plan_id, step, run_id, fix,
+                                          bool(plan.get("single")))
             if fixed_by is not None:
                 run_id = fixed_by
             with _lock, closing(connect(db_path)) as conn:
@@ -536,6 +554,8 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                             saved.pop("reviewer")
                     else:
                         saved["status"] = "done" if ok else FAILED
+                        if run["exit_code"] == EXIT_STOPPED:
+                            saved["note"] = f"you stopped it (run #{run_id})"
                         if ok and saved.get("check"):       # CK1: Dan looks first
                             saved["status"] = CHECKING
                             saved["tries"] = [*saved.get("tries", ()), run_id]
@@ -570,10 +590,11 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
     finally:
         with _lock:
             _active.discard(project_id)
+            _paused.discard(project_id)
 
 
-def _try_fix(db_path: Path, folder: Path, plan_id: int, step: dict, run_id: int,
-             fix, announce: bool) -> tuple[int | None, list[str]]:
+def _try_fix(db_path: Path, project_id: int, folder: Path, plan_id: int, step: dict,
+             run_id: int, fix, announce: bool) -> tuple[int | None, list[str]]:
     """M2: a step's run that failed, not while installing and not in a
     stopped plan, goes to `fix`: (the run that worked instead, or None; the
     agents that made fixes)."""
@@ -587,7 +608,7 @@ def _try_fix(db_path: Path, folder: Path, plan_id: int, step: dict, run_id: int,
     def still_running() -> bool:
         with _lock:
             plan = read_plan(folder, plan_id)
-        return plan is not None and plan["status"] == RUNNING
+        return plan is not None and plan["status"] == RUNNING and not _is_paused(project_id)
 
     if not still_running():
         return None, []

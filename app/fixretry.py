@@ -23,6 +23,7 @@ import yaml
 
 from app import limits
 from app.settings import SETTINGS_FILE, read_config
+from app.stopping import EXIT_STOPPED
 from app.tools.base import ParamError, parse_params
 
 FIX_PREFIX = "Fix: "
@@ -100,6 +101,8 @@ def why_not(run, is_tool: bool, chain: list[dict], max_attempts: int = MAX_ATTEM
         return "This run is still going."
     if run["exit_code"] == 0:
         return "This run worked: there is nothing to fix."
+    if run["exit_code"] == EXIT_STOPPED:
+        return "You stopped this run: there is nothing to fix. Start it again when you want it."
     if run["exit_code"] == HUB_ERROR:
         return "The hub itself failed here, not the project: an agent can't fix that from the project."
     if attempts(chain) >= max_attempts:

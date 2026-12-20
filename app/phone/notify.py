@@ -39,6 +39,7 @@ from app.phone import cards
 from app.phone.links import plan_link, run_link
 from app.plans import DRAFT, fingerprint, plan_path, read_plan
 from app.phone.telegram import TelegramError
+from app.stopping import EXIT_STOPPED
 
 RUN_DONE, RUN_FAILED, APPROVAL = "run_done", "run_failed", "approval_waiting"
 DEFAULT_KINDS = (RUN_DONE, RUN_FAILED, APPROVAL)        # without a `notify` list
@@ -125,7 +126,8 @@ def run_message(run: dict, folder: Path | None, base: str) -> tuple[str, str]:
                  f"Files changed: {_files(run.get('files_changed'))}",
                  *_summary_lines(reports.run_summary(run)), run_link(base, run["id"])]
         return RUN_DONE, _join(lines)
-    lines = [f"Run {run['id']} failed (exit code {run.get('exit_code')}): {title}", project,
+    what = "was stopped" if run.get("exit_code") == EXIT_STOPPED else f"failed (exit code {run.get('exit_code')})"
+    lines = [f"Run {run['id']} {what}: {title}", project,
              f"Agent: {agent}", run_link(base, run["id"])]
     return RUN_FAILED, _join(lines)
 

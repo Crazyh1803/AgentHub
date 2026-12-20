@@ -13,11 +13,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app import stopping
 from app.procs import NO_WINDOW, TREE_FLAGS, ProcessTree, tree_options
 
 EXIT_TIMED_OUT = 124
 EXIT_NOT_FOUND = 127
-STOP_GRACE_S = 5     # after a timeout: how long to wait for the stopped tree's last output
+LOOK_EVERY_S = 0.25  # how often a waiting run looks whether it was asked to stop
+STOP_GRACE_S = 5     # after a timeout or a stop: how long to wait for the stopped tree's last output
 
 
 @dataclass(kw_only=True)
@@ -112,10 +114,13 @@ def run_command(
     stdin: str | None = None, *, env: dict[str, str] | None = None,
 ) -> RunResult:
     """Run `executable *args` in workdir and wait. Never raises for a missing
-    executable or a timeout: exit code 127 or 124 with the reason in stderr.
+    executable, a timeout or a stop (RV7): exit code 127, 124 or 130 with the
+    reason in stderr.
     When supplied, env overrides the inherited environment for this child.
     Shared by agent adapters and hub tools (app/tools/)."""
     started = datetime.now(timezone.utc)
+    if stopping.asked():        # a tool with several programs starts no more of them
+        return make_result(name, started, stopping.EXIT_STOPPED, "", f"Stopped before {executable} started.")
     exe = shutil.which(executable)
     if exe is None:
         return make_result(name, started, EXIT_NOT_FOUND, "", f"{executable} was not found on PATH")
@@ -136,27 +141,26 @@ def run_command(
     except OSError as exc:
         return make_result(name, started, EXIT_NOT_FOUND, "", f"Could not start {executable}: {exc}")
     try:
-        timed_out, out, err = _collect(proc, tree, stdin, timeout_s)
+        cut_off, out, err = _collect(proc, tree, stdin, timeout_s)
     finally:
         tree.close()
-    if timed_out:
+    if cut_off:
         # Keep whatever the CLI wrote before it was stopped: often the only
         # record of what it was doing.
-        note = (
-            f"Timed out after {timeout_s / 60:g} minutes: the hub stopped "
-            f"{executable}. Anything above is what it wrote before that."
-        )
+        why = "Stopped" if cut_off == stopping.EXIT_STOPPED else f"Timed out after {timeout_s / 60:g} minutes"
+        note = f"{why}: the hub stopped {executable}. Anything above is what it wrote before that."
         stderr = "\n".join(part for part in (err.rstrip(), note) if part)
-        return make_result(name, started, EXIT_TIMED_OUT, out, stderr)
+        return make_result(name, started, cut_off, out, stderr)
     return make_result(name, started, proc.returncode, out, err)
 
 
 def _collect(proc: subprocess.Popen, tree: ProcessTree, stdin: str | None,
-             timeout_s: float) -> tuple[bool, str, str]:
+             timeout_s: float) -> tuple[int, str, str]:
     """Feed stdin and read both pipes until the child and every process
-    holding its pipes are done, or the time is up. On timeout the whole
-    tree is stopped and the reading gets a short, bounded wait: a process
-    that escaped the tree can't keep the run busy. -> (timed_out, out, err)"""
+    holding its pipes are done, the time is up or the run is asked to stop.
+    In the last two cases the whole tree is stopped and the reading gets a short, bounded wait: a process
+    that escaped the tree can't keep the run busy.
+    -> (0, or the exit code of what cut it off; out, err)"""
     deadline = time.monotonic() + timeout_s
     chunks: tuple[list[bytes], list[bytes]] = ([], [])
     given_up = threading.Event()
@@ -164,15 +168,10 @@ def _collect(proc: subprocess.Popen, tree: ProcessTree, stdin: str | None,
                _thread(_drain, proc.stderr, chunks[1], given_up)]
     if stdin is not None:   # as text mode wrote it: local newlines, UTF-8
         _thread(_feed, proc.stdin, stdin.replace("\n", os.linesep).encode("utf-8", "replace"))
-    timed_out = False
-    try:
-        proc.wait(timeout=timeout_s)
-        for reader in readers:   # a grandchild may still hold a pipe open
-            reader.join(max(0.0, deadline - time.monotonic()))
-        timed_out = any(reader.is_alive() for reader in readers)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-    if timed_out:
+    cut_off = _wait_for(lambda seconds: _exited(proc, seconds), deadline)
+    for reader in readers:       # a grandchild may still hold a pipe open
+        cut_off = cut_off or _wait_for(lambda seconds: _joined(reader, seconds), deadline)
+    if cut_off:
         tree.kill()
         for reader in readers:
             reader.join(STOP_GRACE_S)
@@ -183,7 +182,31 @@ def _collect(proc: subprocess.Popen, tree: ProcessTree, stdin: str | None,
         # A process outside the tree may still hold a pipe: its reader stops
         # at the next chunk or at the end, and keeps nothing more.
         given_up.set()
-    return timed_out, _decoded(list(chunks[0])), _decoded(list(chunks[1]))
+    return cut_off, _decoded(list(chunks[0])), _decoded(list(chunks[1]))
+
+
+def _wait_for(done, deadline: float) -> int:
+    """Wait until `done(seconds)`, which waits at most that long, is True: 0.
+    Or the exit code of what came first: the deadline, or a stop."""
+    while not done(max(0.0, min(LOOK_EVERY_S, deadline - time.monotonic()))):
+        if stopping.asked():
+            return stopping.EXIT_STOPPED
+        if time.monotonic() >= deadline:
+            return EXIT_TIMED_OUT
+    return 0
+
+
+def _exited(proc: subprocess.Popen, seconds: float) -> bool:
+    try:
+        proc.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def _joined(thread: threading.Thread, seconds: float) -> bool:
+    thread.join(seconds)
+    return not thread.is_alive()
 
 
 def _thread(target, *args) -> threading.Thread:

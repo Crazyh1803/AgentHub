@@ -17,6 +17,7 @@ from pathlib import Path
 
 from app import fixretry, reports
 from app.settings import ROOT
+from app.stopping import EXIT_STOPPED
 
 HUB_ERROR = fixretry.HUB_ERROR
 LOG_LINES = 80
@@ -30,7 +31,7 @@ _FRAME = re.compile(r'  File "([^"]+)", line \d+(?:, in .+)?')
 
 def is_hub_side(run, hub_root: Path = ROOT) -> bool:
     """A finished, failed run whose failure is the hub's own."""
-    if run["finished_at"] is None or run["exit_code"] in (0, None):
+    if run["finished_at"] is None or run["exit_code"] in (0, None, EXIT_STOPPED):
         return False
     if run["exit_code"] == HUB_ERROR:
         return True

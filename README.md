@@ -208,7 +208,8 @@ board). Create and Schedule stay buttons in the hub.
 4. **Preview brief** shows exactly what the agent would be sent, which agent
    would get it and why, and how large it is.
 5. **Send to agent** starts the run and opens its page, which updates until
-   the run ends. It then shows the output, the files changed, the diff and
+   the run ends. **Stop** ends it early, with everything it started; what it
+   changed so far is kept. It then shows the output, the files changed, the diff and
    the brief that was sent.
 
 Every run is two git commits in the project: `hub: snapshot before run <id>`
@@ -511,6 +512,9 @@ your Drive. Once, in a browser:
   up to then is still committed, and its output and log so far are on the
   run page. Split the task into smaller ones, or raise the limit in
   `config/capabilities.yaml` and restart the hub.
+- **A run "stopped".** You pressed Stop. What it changed up to then is in its
+  commit (`hub: run <id> - <title>`); revert that commit to undo it. If it was
+  a plan's step, the plan paused: **Retry step** or **Carry on** goes on.
 - **An agent shows as unavailable.** Its CLI is not on PATH or not logged
   in. Log in with `claude auth login` or `codex login`, then press Recheck.
 - **The command window stays open after closing the tab.** The browser did

@@ -18,6 +18,7 @@ from pathlib import Path
 
 from app import events, reports, state, workbench
 from app.db import connect
+from app.stopping import EXIT_STOPPED
 
 TITLE_CHARS = 120
 ASKED_CHARS = 200
@@ -62,7 +63,7 @@ def on_event(db_path: Path, event: str, data: Mapping, now: datetime | None = No
 def run_text(run: Mapping, now: datetime | None = None) -> str:
     """"9 Dec, run 333: Follow-up: Revision (codex, done).\nAsked: ..." """
     questions = reports.parse_questions(run.get("stdout")) if run.get("task_status") == "questions" else None
-    status = "has questions" if questions else "done" if run.get("exit_code") == 0 else "failed"
+    status = "has questions" if questions else "done" if run.get("exit_code") == 0 else "stopped" if run.get("exit_code") == EXIT_STOPPED else "failed"
     line = f"{_day(now)}, run {run.get('id')}: {_cut(run.get('title') or '', TITLE_CHARS)} " \
            f"({run.get('agent')}, {status})."
     asked = " ".join((run.get("description") or "").split())

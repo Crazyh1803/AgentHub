@@ -7,13 +7,14 @@ import json
 import shutil
 import sqlite3
 import subprocess
+import time
 import traceback
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import events, reports, state, tokens
-from app.adapters.base import Adapter, RunResult
+from app import events, reports, state, stopping, tokens
+from app.adapters.base import EXIT_TIMED_OUT, Adapter, RunResult, make_result
 from app.db import NEXT_RUN_ID, connect
 from app.heavy_lock import run_with_lock
 from app.packer import fenced
@@ -141,12 +142,17 @@ def thread_for(conn: sqlite3.Connection, run_id: int, limit: int = 3) -> list[di
 
 def project_is_busy(conn: sqlite3.Connection, project_id: int) -> bool:
     """True while a run is in progress; two runs would fight over the git tree."""
+    return run_in_progress(conn, project_id) is not None
+
+
+def run_in_progress(conn: sqlite3.Connection, project_id: int) -> int | None:
+    """The id of the project's run that is going now."""
     row = conn.execute(
-        "SELECT 1 FROM runs JOIN tasks ON tasks.id = runs.task_id "
+        "SELECT runs.id FROM runs JOIN tasks ON tasks.id = runs.task_id "
         "WHERE tasks.project_id = ? AND runs.finished_at IS NULL LIMIT 1",
         (project_id,),
     ).fetchone()
-    return row is not None
+    return row["id"] if row else None
 
 
 def any_run_in_progress(conn: sqlite3.Connection) -> bool:
@@ -219,7 +225,9 @@ def execute_run(
             _commit(git, folder, f"hub: snapshot before run {run_id}")
             base = _git(git, folder, "rev-parse", "HEAD").strip()
 
-            result = run_with_lock(adapter, brief, folder)
+            result = _do(run_id, adapter, brief, folder)
+            if result.exit_code in (EXIT_TIMED_OUT, stopping.EXIT_STOPPED):
+                _free_index(git, folder, result.started_at.timestamp())
 
             _stage(git, folder)
             # Generated machine files (STL, G-code...) show as one line, not their text.
@@ -252,6 +260,38 @@ def execute_run(
         _save_result(conn, run, result, brief_path)
         if announce:
             _announce(conn, run_id, folder)
+
+
+def _do(run_id: int, adapter: Adapter, brief: str, folder: Path) -> RunResult:
+    """The run itself, which the run page can stop (app/stopping.py). What a
+    stopped run changed is committed like any other run's."""
+    with stopping.doing(run_id):
+        if stopping.asked():
+            return make_result(adapter.name, datetime.now(timezone.utc), stopping.EXIT_STOPPED, "",
+                               "Stopped before it started.")
+        result = run_with_lock(adapter, brief, folder)
+        if result.exit_code != 0 and stopping.asked():      # a tool may give its program's end a code of its own
+            result.exit_code = stopping.EXIT_STOPPED
+        return result
+
+
+INDEX_LOCK_WAIT_S = 3
+
+
+def _free_index(git: str, folder: Path, since: float) -> None:
+    """A program ended in the middle of a git command leaves index.lock, and
+    the hub could not commit what it changed. Remove one made during the run
+    that stays: a git command still at work (Dan's own) ends by itself."""
+    lock = folder / _git(git, folder, "rev-parse", "--git-path", "index.lock").strip()
+    deadline = time.monotonic() + INDEX_LOCK_WAIT_S
+    try:
+        while lock.stat().st_mtime >= since - 1:
+            if time.monotonic() >= deadline:
+                lock.unlink()
+                return
+            time.sleep(0.2)
+    except OSError:         # gone, or still open in a program: then the commit says so
+        pass
 
 
 def _reconcile(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, folder: Path,

@@ -58,6 +58,7 @@ agent-hub/
     autoclose.py     # (added) stops the server when the last hub page is closed
     desktop.py       # (added) the hub in a pywebview window; checks the port first
     instance.py      # (added) who this hub is (/hub/instance) and stopping it (/hub/quit)
+    stopping.py      # (added, RV7) which runs were asked to stop; every wait in a run looks here
     procs.py         # (added) NO_WINDOW: console programs start without a window;
                      #   ProcessTree: a timeout stops the child and all it started
     router.py        # reads routing.yaml, picks the agent for a task
@@ -539,6 +540,20 @@ class RunResult:
   forever. The pipes are read until the deadline, then for a few seconds
   more after the stop. A run that ends normally leaves what it started
   running (a server it started on purpose, such as ollama).
+- **Stop** *(RV7, 2026-12-20)*. `POST /runs/<id>/stop` (the run page's Stop,
+  the plan page's Stop now) only sets a flag in `app/stopping.py`. The thread
+  doing the run looks at it: while it waits for a program (every 0.25 s; then
+  it ends the whole process tree, as at a timeout), for the local GPU lock, or
+  for ComfyUI, where it takes its own job off the queue or interrupts it. A
+  tool starts no further program, and a run not started yet never starts. The
+  run ends with exit code 130 and its changes are committed as always, so
+  reverting that one commit undoes them; an `index.lock` left by a git command
+  that was cut off is removed first (`runs._free_index()`, after a timeout
+  too). A stopped run is nobody's failure: no automatic fix, no usage-limit
+  rest, no report to Hub Maintenance. In a plan, `plans.pause()` also keeps
+  the plan's thread from starting another step, fix or summary: the plan goes
+  to `attention`, where Retry step and Carry on go on. A ComfyUI job an agent
+  started by itself, and work a program handed to a service, go on.
 - The time limit is `run_timeout_minutes` in the agent's `capabilities.yaml`
   entry, default 30. The hub sets it on a copy of the adapter for each run
   (`run_timeout_s()` in `app/adapters/__init__.py`), so the interface stays
@@ -808,7 +823,7 @@ same git snapshot and run commit, same `runs/<id>.md`. No sixth concept.
 - **Health:** every tool's `available()` runs at startup and on Recheck,
   shown in the header after the agents.
 - Hub exit codes now: 124 timed out, 125 hub error, 126 bad tool input,
-  127 not found.
+  127 not found, 130 stopped (RV7).
 
 *(added, v0.4, Dan 2026-11-30)* Plain words for a tool. A tool task's
 description must be `name=value` lines, which made a follow-up such as
