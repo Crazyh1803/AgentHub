@@ -4,6 +4,7 @@ answers, Fix and retry, Judge, and the hub's own tests (v0.1-v0.4, M1-M4)."""
 
 import json
 import re
+import threading
 from contextlib import closing
 from html import escape
 from pathlib import Path
@@ -297,10 +298,18 @@ def run_again(background: BackgroundTasks, run_id: int, project: str = Form(""))
     return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
 
 
+_RUN_AGAIN = threading.Lock()      # the check and the new run as one: two clicks start one run
+
+
 def run_again_run(background, run_id: int, project_uid: str) -> tuple[int | None, str | None]:
     """The same task, agent and model as the cut-off run, read here rather than
     from the page: only while it has not been sent again, and never to another
-    agent (routing that now picks one refuses). (run id, None) or (None, why not)."""
+    agent or model (routing that now picks one refuses). (run id, None) or (None, why not)."""
+    with _RUN_AGAIN:
+        return _run_again(background, run_id, project_uid)
+
+
+def _run_again(background, run_id: int, project_uid: str) -> tuple[int | None, str | None]:
     context = engine._run_context(run_id, with_thread=False)
     run = context["run"]
     if context["retried"] is not None:
@@ -311,10 +320,13 @@ def run_again_run(background, run_id: int, project_uid: str) -> tuple[int | None
         row = core.project_or_404(conn, run["project_id"])
     if row["uid"] != project_uid:
         return None, "This page is out of date: open the run again."
-    model = run["model"] if run["model"] in model_choices(run["agent"], core.CAPABILITIES_FILE) else ""
+    model = run["model"] or ""
+    if model and model not in model_choices(run["agent"], core.CAPABILITIES_FILE):
+        return None, f"{run['agent']} no longer offers {model}: send it again from the task form."
     form = engine.task_form(run["title"], run["description"] or "", run["task_type"], run["agent"], model,
                             str(run["follows_run_id"] or ""))
-    new_id, plan = engine._start_task(background, row, form, expect_agent=run["agent"])
+    new_id, plan = engine._start_task(background, row, form, expect_agent=run["agent"],
+                                      answers=run["answers"])       # an answer run still answers
     return new_id, plan["error"]
 
 

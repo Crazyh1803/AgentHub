@@ -64,6 +64,11 @@ def test_run_again_never_sends_the_task_to_another_agent(client, settings, monke
     page = client.get("/runs/1").text
     monkeypatch.setattr(core, "health", {"claude_code": True, "codex": False})
     assert "not codex" in _send(client, page).text
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True})
+    with closing(connect(settings.db_path)) as conn:
+        conn.execute("UPDATE runs SET model = 'gone-model' WHERE id = 1")
+        conn.commit()
+    assert "no longer offers gone-model" in _send(client, page).text       # nor to another model
     assert _runs(settings) == 1
 
 
