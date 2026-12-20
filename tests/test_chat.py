@@ -8,6 +8,7 @@ from test_reports import (ASKING_REPLY, AskingAgent, asking_hub, config, make_pl
                           run_plan, send, summary_hub)
 
 from app import chat, main, reports
+from app import phone_view
 from app.routes import project_pages as project_pages_routes
 from app.routes import planning as planning_routes
 from app import core
@@ -201,7 +202,7 @@ def test_a_plan_replies_to_the_step_that_ran_last_and_hides_its_summary_run(summ
     with closing(connect(core.settings.db_path)) as conn:
         conn.execute("UPDATE runs SET exit_code = 1 WHERE id = 4")
         conn.commit()
-        project = main.get_project(conn, 1)
+        project = phone_view.get_project(conn, 1)
     steps = [{"number": 1, "run_id": 3, "status": "done"}, {"number": 2, "run_id": 2, "status": "done"}]
     plan = {"status": "done", "steps": steps, "summary_run": 4}
     target, after = planning_routes._plan_reply_target(project, plan, 99)
@@ -217,7 +218,7 @@ def test_a_plan_replies_to_the_step_that_ran_last_and_hides_its_summary_run(summ
 def test_a_stopped_step_whose_run_ended_no_longer_blocks_the_reply(summary_hub):
     send(summary_hub)
     with closing(connect(core.settings.db_path)) as conn:
-        project = main.get_project(conn, 1)
+        project = phone_view.get_project(conn, 1)
     plan = {"status": "stopped", "steps": [{"number": 1, "run_id": 1, "status": "running"}]}
     assert planning_routes._plan_reply_target(project, plan, 99)[0]["id"] == 1      # e.g. after a restart
 
@@ -228,7 +229,7 @@ def test_a_plan_with_no_step_run_replies_to_its_planner_and_hides_summaries(summ
     with closing(connect(core.settings.db_path)) as conn:
         conn.execute("UPDATE tasks SET title = 'Plan 1: summary' WHERE id = 2")
         conn.commit()
-        project = main.get_project(conn, 1)
+        project = phone_view.get_project(conn, 1)
     plan = {"status": "attention", "steps": [{"number": 1, "status": "failed"}]}
     target, after = planning_routes._plan_reply_target(project, plan, 1)
     assert target["id"] == 1 and after == []
@@ -240,7 +241,7 @@ def test_a_plan_never_replies_to_a_tool_step(summary_hub):
     with closing(connect(core.settings.db_path)) as conn:
         conn.execute("UPDATE runs SET command = 'gradlew assembleDebug' WHERE id = 2")
         conn.commit()
-        project = main.get_project(conn, 1)
+        project = phone_view.get_project(conn, 1)
     plan = {"status": "done", "steps": [{"number": 1, "run_id": 1, "status": "done"},
                                         {"number": 2, "run_id": 2, "status": "done"}]}
     assert planning_routes._plan_reply_target(project, plan, 99)[0]["id"] == 1

@@ -13,6 +13,7 @@ import yaml
 from conftest import FakeAgent, FakeTool, link
 
 from app import events, limits, main, outputs, planner, plans
+from app import phone_view
 from app.routes import planning as planning_routes
 from app.routes import hub_settings as hub_settings_routes
 from app import engine
@@ -1483,18 +1484,18 @@ def test_a_needs_step_stops_approval_and_finds_a_tool_once_there_is_one(hub, mon
     assert "Some steps can&#39;t run now: step 1: needs a tool" in hub.post(f"/projects/1/plans/{plan_id}/run").text
     assert "Step 1 can&#39;t run now: needs a tool" in hub.post(f"/projects/1/plans/{plan_id}/steps/1/run").text
 
-    config = main.planner.load_config()
+    config = phone_view.planner.load_config()
     config.capabilities["video_generation"] = ("faketool",)
-    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    monkeypatch.setattr(phone_view.planner, "load_config", lambda: config)
     hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
     plan = plans.read_plan(next(core.settings.projects_root.glob("*")), plan_id)
     assert (plan["steps"][0]["worker"], plan["steps"][0]["verdict"]) == ("faketool", "ok")
 
 
 def test_a_needs_step_with_prose_for_its_tool_blocks_both_run_paths(hub, monkeypatch):
-    config = main.planner.load_config()
+    config = phone_view.planner.load_config()
     config.capabilities["video_generation"] = ("faketool",)
-    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    monkeypatch.setattr(phone_view.planner, "load_config", lambda: config)
     plan_id = make_plan(hub)
     form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation",
             "input_1": "a short trailer", "after_1": ""}
@@ -1506,9 +1507,9 @@ def test_a_needs_step_with_prose_for_its_tool_blocks_both_run_paths(hub, monkeyp
 
 
 def test_a_needs_step_that_ran_keeps_its_run_when_its_tool_goes_down(hub, monkeypatch, settings):
-    config = main.planner.load_config()
+    config = phone_view.planner.load_config()
     config.capabilities["video_generation"] = ("faketool",)
-    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    monkeypatch.setattr(phone_view.planner, "load_config", lambda: config)
     plan_id = make_plan(hub)
     folder = next(settings.projects_root.glob("*"))
     form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation",

@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from app import main, publish_record, social_content, social_create, social_post
+from app import phone_view
 from app.routes import project_pages as project_pages_routes
 from app import core
 from app.routes import social as social_routes
@@ -66,7 +67,7 @@ def _create(client, project_id, card):
 
 def _run(settings, run_id):
     with closing(connect(settings.db_path)) as conn:
-        return main.get_run(conn, run_id)
+        return phone_view.get_run(conn, run_id)
 
 
 def test_create_makes_a_carousel_and_moves_it_to_made(client, social, settings):

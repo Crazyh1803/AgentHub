@@ -8,6 +8,7 @@ import pytest
 from conftest import FakeAgent, FakeTool, link, uid
 
 from app import main
+from app import phone_view
 from app.routes import planning as planning_routes
 from app.routes import hub_settings as hub_settings_routes
 from app.routes import make as make_routes
@@ -91,6 +92,7 @@ def test_settings_show_adapter_health_and_the_header_counts_agents_down(client):
 
 def test_recheck_runs_the_checks_again(client, monkeypatch):
     from app import main
+    from app import phone_view
     from app.routes import planning as planning_routes
     from app.routes import hub_settings as hub_settings_routes
     from app.routes import make as make_routes
@@ -979,7 +981,7 @@ def nudge_rules(monkeypatch):
     from app.planner import PlannerConfig, Rule
     config = PlannerConfig()
     config.rules = {"3d-print": [Rule("faketool", ("render",)), Rule("agent", ("code",))]}
-    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    monkeypatch.setattr(phone_view.planner, "load_config", lambda: config)
 
 
 def _preview(agent="auto", title="Render the bracket"):
@@ -1021,7 +1023,7 @@ def test_no_tool_hint_for_a_recipe_the_type_doesnt_list(client, recipe_tool, mon
     from app.planner import PlannerConfig, Rule
     config = PlannerConfig()
     config.rules = {"3d-print": [Rule("writer", ("write",))]}
-    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    monkeypatch.setattr(phone_view.planner, "load_config", lambda: config)
     data = _preview(title="Write the notes")
     assert "data-nudge-tool" not in client.post("/projects/1/brief", data=data).text
     recipe_tool.write_text(recipe_tool.read_text(encoding="utf-8").replace("tools: [", "tools: [writer, "),

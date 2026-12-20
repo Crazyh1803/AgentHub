@@ -8,6 +8,7 @@ import pytest
 from conftest import FakeAgent, link, uid
 
 from app import crumbs, main, planner, plans, reports
+from app import phone_view
 from app.routes import planning as planning_routes
 from app import engine
 from app import core
@@ -788,7 +789,7 @@ def test_answers_from_the_phone_start_the_answering_run(asking_hub, config, monk
     monkeypatch.setattr(engine, "_Threads", InPlace)
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
-    hub = main.phone_hub()
+    hub = phone_view.phone_hub()
     shown = next(p for p in hub.projects() if p.id == 1)
     new_id, error = hub.answer(shown, 1, "1. level 2")
     assert (new_id, error) == (2, None) and "## Answers\n1. level 2" in AskingAgent.briefs[1]

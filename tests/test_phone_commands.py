@@ -7,6 +7,7 @@ import pytest
 from conftest import FakeAgent
 
 from app import main
+from app import phone_view
 from app import engine
 from app import core
 from app.db import connect
@@ -293,7 +294,7 @@ def test_commands_from_another_chat_are_ignored(talk):
 def hub(client, settings, monkeypatch):
     monkeypatch.setattr(core, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
-    return main.phone_hub()
+    return phone_view.phone_hub()
 
 
 def wait_for_run(settings, run_id):

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from app import discover, github, main, watch
+from app import phone_view
 from app import engine
 from app import core
 from app.db import connect, init_db
@@ -155,7 +156,7 @@ def test_planner_and_tasks_refuse_a_watched_project_from_the_phone_too(client, s
     assert scheduled == []
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
-    assert all(p.id != project for p in main.phone_hub().projects())
+    assert all(p.id != project for p in phone_view.phone_hub().projects())
 
 
 def test_a_watched_projects_page_offers_make_it_a_hub_project(client, settings, tmp_path):

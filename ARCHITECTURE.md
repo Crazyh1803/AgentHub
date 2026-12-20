@@ -51,6 +51,7 @@ agent-hub/
     main.py          # FastAPI app: startup, and the routes not yet moved to routes/
     core.py          # (added, RV15) what the route modules share: settings, templates, page frame, agents, tools, usage, run checks
     engine.py        # (added, RV16) the run engine: picks agent or tool and model, builds the brief, starts runs
+    phone_view.py    # (added, RV15) what the phone bot sees and does, through the web's own functions
     routes/          # (added, RV15) the routes, one module per feature; main.py includes each router
       social.py      # a social project's content board, scripts, timeline, results, create, schedule run
       git.py         # the Git panel: branches, merge, push, pull, GitHub repos, pull requests
@@ -3487,8 +3488,8 @@ follow-up only if the run's title still matches the message. `Bot` passes
 only Dan's private chat to it, and a button counts only when both its
 message's chat and its presser are Dan.
 
-Deleting `app/phone/`, the phone section of `main.py` (`phone_hub()`, its
-import) and the lifespan line removes the bot.
+Deleting `app/phone/`, `app/phone_view.py` (`phone_hub()`), their imports in
+`main.py` and the lifespan line removes the bot.
 
 **Keep awake (PA7).** `app/keep_awake.py`, started from the lifespan with
 `settings.keep_awake` (`phone.keep_awake`: `plugged_in`, the default, or

@@ -7,6 +7,7 @@ from contextlib import closing
 import pytest
 
 from app import events, main, publish_record
+from app import phone_view
 from app import engine
 from app import core
 from app.routes import social as social_routes
@@ -279,13 +280,13 @@ def heard(monkeypatch):
 
 def shown(settings, project_id):
     with closing(connect(settings.db_path)) as conn:
-        row = main.get_project(conn, project_id)
+        row = phone_view.get_project(conn, project_id)
     return Project(row["id"], row["name"], row["uid"], row["path"])
 
 
 def answer(settings, project_id, data, action="ok", note="", **more):
     data = data | more
-    return main.phone_hub().card_answer(shown(settings, project_id), data["card"], action, data["stage"],
+    return phone_view.phone_hub().card_answer(shown(settings, project_id), data["card"], action, data["stage"],
                                         data["seen"], data.get("digest", ""), note)
 
 
@@ -326,7 +327,7 @@ def test_a_busy_or_replaced_project_is_refused(client, social, settings, heard):
         assert answer(settings, project_id, heard[0], "change", "x") == core.BUSY_ERROR
     gone = Project(project_id, "Social", "another-uid", "C:/elsewhere")
     data = heard[0]
-    assert main.phone_hub().card_answer(gone, data["card"], "ok", "script", data["seen"], "", "") == core.PROJECT_GONE
+    assert phone_view.phone_hub().card_answer(gone, data["card"], "ok", "script", data["seen"], "", "") == core.PROJECT_GONE
 
 
 def test_made_content_is_announced_and_only_those_files_approved(client, made_social, settings, heard):  # noqa: F811

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from app import main, publish_record, social_post, social_schedule
+from app import phone_view
 from app import core
 from app.routes import social as social_routes
 from app.adapters.base import RunResult
@@ -273,7 +274,7 @@ def test_no_temporary_folder_fails_the_run_not_the_project(client, social, setti
     answer = _schedule(client, project_id, folder)
     run_id = int(answer.headers["HX-Redirect"].rsplit("/", 1)[1])
     with closing(connect(settings.db_path)) as conn:
-        run = main.get_run(conn, run_id)
+        run = phone_view.get_run(conn, run_id)
         assert run["finished_at"] and "no space for a temporary folder" in run["stderr"]
         assert not core.busy(conn, project_id)
     assert FakeClaude.seen == []
