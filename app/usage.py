@@ -196,8 +196,8 @@ def read_claude(agent: str, config: dict, now: datetime) -> Usage:
     if config.get("snapshot"):
         since = _apply_snapshot(usage, Path(config["snapshot"]).expanduser(), now)
         usage.unread = [window.name for window in usage.windows if window.pct_used is None]
-        if all(name in since for name in usage.unread):
-            usage.unread_since = next((since[name] for name in usage.unread), None)
+        times = {since.get(name) for name in usage.unread}
+        usage.unread_since = times.pop() if len(times) == 1 else None
     return usage
 
 
@@ -232,7 +232,7 @@ def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> dict[str, str | 
             usage.note = ("Claude Code's status line sent no rate_limits (it sent: "
                           f"{', '.join(map(str, data['fields']))}).")
         return {}
-    found, stale = False, []
+    found, stale = False, {}        # stale: window -> when it was read
     for slot, name in STATUSLINE_WINDOWS:
         reading = limits.get(slot)
         percent = reading.get("used_percentage") if isinstance(reading, dict) else None
@@ -243,7 +243,7 @@ def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> dict[str, str | 
             # The window reset after this reading (or its reset can't be read, so
             # its age can't be told), and nothing has said how much was used
             # since: unknown (or the estimate), never a healthy 0%.
-            stale.append(name)
+            stale[name] = _iso(_time(reading.get("read_at", data.get("saved_at"))))
             continue
         window = next(w for w in usage.windows if w.name == name)
         window.resets_at = _iso(resets_at)
@@ -258,7 +258,7 @@ def _apply_snapshot(usage: Usage, path: Path, now: datetime) -> dict[str, str | 
         usage.note = (f"{' and '.join(stale)}: the reading from {data.get('saved_at')} ({source}) "
                       "is out of date (that window has reset since), so it isn't used. Press "
                       "Refresh to ask Claude Code again." + (" " + usage.note if found else ""))
-    return dict.fromkeys(stale, data.get("saved_at"))
+    return stale
 
 
 # ---------------------------------------------------------------- Codex

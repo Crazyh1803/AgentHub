@@ -206,6 +206,12 @@ def test_windows_without_a_current_reading_are_named_with_the_last_one(tmp_path)
     assert claude_unread(tmp_path, reading(seven_day=future)) == (["5h"], None)            # the reply left it out
     assert claude_unread(tmp_path, reading(five_hour=past)) == (["5h", "week"], None)      # not the same for both
     assert claude_unread(tmp_path, None) == (["5h", "week"], None)
+    for odd in (1766000000, "x", None, ["2026"]):
+        assert claude_unread(tmp_path, reading(five_hour=past, seven_day=past) | {"saved_at": odd}) == (
+            ["5h", "week"], None)
+    later = reading(five_hour=past, seven_day=future) | {"saved_at": "2026-11-23T11:00:00+00:00"}
+    later["rate_limits"]["five_hour"]["read_at"] = since         # the later reply left it out
+    assert claude_unread(tmp_path, later) == (["5h"], since)
     estimated = "    limits:\n      5h: 1000\n"
     assert claude_unread(tmp_path, reading(five_hour=past, seven_day=future), estimated) == ([], None)
 

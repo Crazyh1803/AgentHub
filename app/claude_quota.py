@@ -139,18 +139,17 @@ def parse(data, now: datetime) -> dict:
     return limits
 
 
-def _kept(snapshot: Path, now: datetime) -> dict:
-    """The windows of the saved snapshot that haven't reset yet."""
+def _kept(snapshot: Path) -> dict:
+    """The saved snapshot's windows, each with when it was read (`read_at`,
+    RV10). One that has reset since counts for nothing (`usage.read_claude()`),
+    but says when the last reading was."""
     try:
-        old = json.loads(snapshot.read_text(encoding="utf-8")).get("rate_limits")
+        old = json.loads(snapshot.read_text(encoding="utf-8"))
+        limits, saved_at = old.get("rate_limits"), old.get("saved_at")
     except (OSError, ValueError, AttributeError):
         return {}
-    kept = {}
-    for slot, reading in (old.items() if isinstance(old, dict) else ()):
-        resets = reading.get("resets_at") if isinstance(reading, dict) else None
-        if isinstance(resets, (int, float)) and not isinstance(resets, bool) and resets > now.timestamp():
-            kept[slot] = reading
-    return kept
+    return {slot: {"read_at": saved_at} | reading
+            for slot, reading in (limits.items() if isinstance(limits, dict) else ()) if isinstance(reading, dict)}
 
 
 def ask(command: str, snapshot: Path, now: datetime | None = None, run=subprocess.run) -> None:
@@ -176,9 +175,11 @@ def ask(command: str, snapshot: Path, now: datetime | None = None, run=subproces
     except ValueError:
         raise NotLocal(f"{command} -p /usage printed no JSON (exit code {done.returncode})") from None
     now = now or datetime.now(timezone.utc)
-    limits = _kept(snapshot, now) | parse(data, now)     # a window /usage left out keeps its reading
+    saved_at = now.isoformat(timespec="seconds")
+    read = {slot: reading | {"read_at": saved_at} for slot, reading in parse(data, now).items()}
+    limits = _kept(snapshot) | read         # a window /usage left out keeps its reading
     try:
-        save(snapshot, {"saved_at": now.isoformat(timespec="seconds"), "source": SOURCE, "rate_limits": limits})
+        save(snapshot, {"saved_at": saved_at, "source": SOURCE, "rate_limits": limits})
     except OSError as exc:
         raise QuotaError(f"could not save {snapshot}: {exc}") from None
 

@@ -3952,7 +3952,9 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   strip then says "5h: no reading since 15:14" with its own Refresh, also
   while the week's percent is current: a fuel gauge that shows the week must
   not hide that the 5-hour window is unknown. The server writes that line;
-  `gauges.js` keeps it under whatever the style draws.
+  `gauges.js` keeps it under whatever the style draws. The snapshot keeps
+  each window's own `read_at`, also once it has reset. The minute's reload
+  gives way to a Refresh still asking (`hx-sync`), so its answer lands.
 - The user adds the `statusLine` entry to `~/.claude/settings.json`
   themselves (README); the hub never edits CLI settings.
 - *(Dan 2026-12-11)* **Asked on demand** (`app/claude_quota.py`): the
