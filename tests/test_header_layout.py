@@ -8,6 +8,7 @@ from xml.etree.ElementTree import Element, SubElement
 import pytest
 
 from app import launch, main, planner, plans
+from app.routes import make as make_routes
 from app import core
 from app.db import connect
 from tests.conftest import uid
@@ -122,7 +123,7 @@ def test_project_page_puts_title_bar_in_subheader(client, settings, monkeypatch,
     project_uid = uid(1)
     monkeypatch.setattr(core, "health", {"claude_code": True, "codex": agent_available})
     monkeypatch.setattr(
-        main,
+        make_routes,
         "_play_choices",
         lambda project: [
             launch.Choice(key="web", label="Open & play <web>", url="/play"),
