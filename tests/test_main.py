@@ -450,7 +450,7 @@ def test_usage_panel_shows_each_agents_reading(client, monkeypatch, tmp_path, se
 
 
 def test_short_tokens():
-    assert [main.short_tokens(n) for n in (None, 950, 12345, 3171975)] == ["?", "950", "12k", "3.2M"]
+    assert [main.tokens.short(n) for n in (None, 950, 12345, 3171975)] == ["?", "950", "12k", "3.2M"]
 
 
 def test_usage_panel_carries_gauge_data_and_pages_load_the_gauges(client, monkeypatch, tmp_path):

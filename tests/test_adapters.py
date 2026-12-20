@@ -4,6 +4,7 @@ neither claude nor codex installed and spend no quota."""
 
 import sys
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -199,9 +200,9 @@ def test_check_health_reports_each_adapter():
 
 def test_the_model_flag_goes_before_the_stdin_marker():
     codex = load_adapters()["codex"]
-    assert codex.command_args() == ["exec", "--sandbox", "workspace-write", "-"]
+    assert codex.command_args() == ["exec", "--sandbox", "workspace-write", "--json", "-"]
     codex.model = "some-model"
-    assert codex.command_args() == ["exec", "--sandbox", "workspace-write", "--model", "some-model", "-"]
+    assert codex.command_args() == ["exec", "--sandbox", "workspace-write", "--json", "--model", "some-model", "-"]
 
 
 def test_claude_gets_the_model_when_one_is_set():
@@ -678,7 +679,12 @@ def test_opencode_relative_paths_resolve_dot_dot_first():
 
 def test_a_run_gets_the_adapters_own_environment(monkeypatch, tmp_path):
     seen = []
-    monkeypatch.setattr(base, "run_command", lambda *args, **options: seen.append(options["env"]))
+
+    def run_command(*args, **options):
+        seen.append(options["env"])
+        return base.make_result("claude_code", datetime.now(timezone.utc), 0, "", "")
+
+    monkeypatch.setattr(base, "run_command", run_command)
     claude = load_adapters()["claude_code"]
     claude.run("x", tmp_path)
     claude.env = {"MCP_CONNECTION_NONBLOCKING": "0"}

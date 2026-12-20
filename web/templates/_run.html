@@ -137,6 +137,7 @@
       <dt>Started</dt><dd>{{ run.started_at|local_time }}</dd>
       {% if run.finished_at is not none %}
       <dt>Duration</dt><dd>{{ run.duration_s|round(1) }} s</dd>
+      {% if run|run_tokens %}<dt>Tokens</dt><dd>{{ run|run_tokens }}</dd>{% endif %}
       <dt>Exit code</dt><dd>{{ run.exit_code }}</dd>
       <dt>Files changed</dt><dd>{% for path in files_changed %}<code>{{ path }}</code>{{ ", " if not loop.last }}{% else %}none{% endfor %}</dd>
       {% endif %}

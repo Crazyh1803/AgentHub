@@ -38,7 +38,7 @@ from fastapi.templating import Jinja2Templates
 from app import access, autoclose, backup, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_results, social_slots, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
-from app import uid_paths, watch, workbench
+from app import tokens, uid_paths, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -135,18 +135,15 @@ def local_time(stamp: str | None) -> str:
 templates.env.filters["local_time"] = local_time
 
 
-def short_tokens(count: int | None) -> str:
-    """12345 -> "12k", 3171975 -> "3.2M", for the usage panel."""
-    if count is None:
-        return "?"
-    if count >= 1_000_000:
-        return f"{count / 1_000_000:.1f}M"
-    if count >= 1_000:
-        return f"{count / 1_000:.0f}k"
-    return str(count)
+def run_tokens(run) -> str:
+    """What an agent's run spent, or why that is unknown; "" for a tool run."""
+    if run["finished_at"] is None or run["agent"] not in adapters:
+        return ""
+    return tokens.describe(run["agent"], run["exit_code"], run["tokens_in"], run["tokens_out"], run["tokens_cached"])
 
 
-templates.env.filters["short_tokens"] = short_tokens
+templates.env.filters["short_tokens"] = tokens.short
+templates.env.filters["run_tokens"] = run_tokens
 templates.env.filters["plan_summary"] = plans.summary
 adapters = load_adapters()
 health: dict[str, bool] = {}    # adapter name -> available; filled at startup

@@ -97,7 +97,7 @@ pull request, and `main` is what you run.
 ### Phase 1: Make it honest and controllable
 Goal: the Hub proves its value, and you can always stop it.
 
-- [ ] RV6 (M). Tokens for Claude and Codex, from their machine-readable output. Show "unknown" when missing, never zero.
+- [x] RV6 (M). Tokens for Claude and Codex, from their machine-readable output. Show "unknown" when missing, never zero.
 - [ ] RV7 (M). Stop button on every run. `ProcessTree` in `app/procs.py` already ends a program and its children on timeout; reuse it. Partial changes stay as one revertible commit.
 - [ ] RV8 (S). Accept / Reject on a result, with an optional reason. Stored on the run, so no sixth concept.
 - [ ] RV9 (M). A Value page: tokens per project, per agent and per accepted result; failure and redo rates.

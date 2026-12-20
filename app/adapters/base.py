@@ -39,6 +39,7 @@ class RunResult:
     files_changed: list[str] = field(default_factory=list)
     tokens_in: int | None = None
     tokens_out: int | None = None
+    tokens_cached: int | None = None   # the part of tokens_in the provider had cached (cheaper)
     command: str = ""              # tool runs: the command line the hub ran
 
 
@@ -46,6 +47,7 @@ class Adapter:
     name: str
     executable: str                 # looked up on PATH with shutil.which
     run_args: list[str]             # flags for a headless run that reads stdin
+    output_args: list[str] = []     # makes the CLI answer in JSON; kept apart, as the hub swaps run_args
     stdin_args: list[str] = []      # last on the line, e.g. "-" for "read the prompt from stdin"
     model_flag: str = "--model"
     # The health check. A provider sets its CLI's "am I logged in?" command,
@@ -73,7 +75,7 @@ class Adapter:
     def command_args(self) -> list[str]:
         """Everything after the executable for a run."""
         model = [self.model_flag, self.model] if self.model else []
-        return [*self.run_args, *model, *self.stdin_args]
+        return [*self.run_args, *self.output_args, *model, *self.stdin_args]
 
     def available(self) -> bool:
         """Run the CLI's check (its login status); False if missing, failing

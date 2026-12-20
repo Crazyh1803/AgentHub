@@ -12,7 +12,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import events, reports, state
+from app import events, reports, state, tokens
 from app.adapters.base import Adapter, RunResult
 from app.db import NEXT_RUN_ID, connect
 from app.heavy_lock import run_with_lock
@@ -292,6 +292,8 @@ def run_markdown(run: sqlite3.Row, result: RunResult, brief_path: str, route_not
         f"- Started: {run['started_at']}",
         f"- Duration: {result.duration_s} s",
         f"- Exit code: {result.exit_code}",
+        *([] if result.command else ["- Tokens: " + tokens.describe(
+            result.agent, result.exit_code, result.tokens_in, result.tokens_out, result.tokens_cached)]),
         f"- {'Parameters' if result.command else 'Brief sent'}: `{brief_path}`",
         f"- Files changed: {', '.join(result.files_changed) or 'none'}",
         "",
@@ -334,13 +336,13 @@ def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, 
         """
         UPDATE runs SET finished_at = ?, duration_s = ?, exit_code = ?, stdout = ?, stderr = ?,
                         brief_path = ?, diff = ?, files_changed = ?, tokens_in = ?, tokens_out = ?,
-                        command = ?
+                        tokens_cached = ?, command = ?
         WHERE id = ?
         """,
         (
             _now(), result.duration_s, result.exit_code, result.stdout, result.stderr,
             brief_path, result.diff, json.dumps(result.files_changed),
-            result.tokens_in, result.tokens_out, result.command or None, run["id"],
+            result.tokens_in, result.tokens_out, result.tokens_cached, result.command or None, run["id"],
         ),
     )
     status = "done" if result.exit_code == 0 else "failed"
