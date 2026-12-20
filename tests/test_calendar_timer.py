@@ -144,7 +144,7 @@ def test_a_failed_week_record_closes_the_run_and_tries_again(social, settings, m
     monkeypatch.setattr(social_calendar, "mark_started", broken)
     assert main._calendar_tick(MONDAY, in_place) == []
     with closing(connect(settings.db_path)) as conn:
-        run = conn.execute("SELECT finished_at, stderr FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+        run = conn.execute("SELECT finished_at, unpack(stderr) AS stderr FROM runs JOIN run_texts ON run_id = runs.id ORDER BY id DESC LIMIT 1").fetchone()
         assert run["finished_at"] and "disk full" in run["stderr"]
         assert not main._busy(conn, project_id)
     monkeypatch.setattr(social_calendar, "mark_started", real)
@@ -216,7 +216,7 @@ def test_the_chain_refuses_a_missing_brief_and_a_timeline_turned_off(social, set
     run_id = main._calendar_tick(MONDAY, lambda job, *args: None)[0]     # admitted, job not run
     main._chain_scripts(project_id, uid, folder, run_id, folder / "notes" / "trends" / "gone.md")
     with closing(connect(settings.db_path)) as conn:
-        assert "gone.md is gone" in conn.execute("SELECT stderr FROM runs WHERE id = ?", (run_id,)).fetchone()["stderr"]
+        assert "gone.md is gone" in conn.execute("SELECT unpack(stderr) AS stderr FROM run_texts WHERE run_id = ?", (run_id,)).fetchone()["stderr"]
     (folder / "notes" / "trends").mkdir(parents=True)
     brief = folder / "notes" / "trends" / "2026-W52.md"
     brief.write_text("# T\n", encoding="utf-8")

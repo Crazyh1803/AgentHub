@@ -41,7 +41,7 @@ def social(client, settings, monkeypatch):
 
 def _stderr(settings, run_id):
     with closing(connect(settings.db_path)) as conn:
-        return conn.execute("SELECT stderr FROM runs WHERE id = ?", (run_id,)).fetchone()["stderr"] or ""
+        return conn.execute("SELECT unpack(stderr) AS stderr FROM run_texts WHERE run_id = ?", (run_id,)).fetchone()["stderr"] or ""
 
 
 def _run_id(answer):
@@ -154,7 +154,7 @@ def test_an_unreadable_brief_fails_the_run_and_frees_the_project(client, social,
     monkeypatch.setattr(social_scripts, "brief", gone)
     run_id = _run_id(client.post(f"/projects/{project_id}/scripts"))
     with closing(connect(settings.db_path)) as conn:
-        run = conn.execute("SELECT exit_code, finished_at, stderr FROM runs WHERE id = ?", (run_id,)).fetchone()
+        run = conn.execute("SELECT exit_code, finished_at, unpack(stderr) AS stderr FROM runs JOIN run_texts ON run_id = runs.id WHERE id = ?", (run_id,)).fetchone()
         assert run["finished_at"] and run["exit_code"] != 0 and "the brief vanished" in run["stderr"]
         assert not main._busy(conn, project_id)
     assert FakeClaude.seen == []

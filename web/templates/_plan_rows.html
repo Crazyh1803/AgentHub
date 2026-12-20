@@ -8,6 +8,6 @@
       </tr>
       {% endfor %}
       {% if older_plans %}
-      <tr><td colspan="4"><button type="button" class="quiet" hx-get="/projects/{{ project.uid }}/plans?before={{ plans[-1][0] }}"
+      <tr><td colspan="4"><button type="button" class="quiet" hx-get="/projects/{{ project.uid }}/plans?before={{ older_plans }}"
         hx-target="closest tr" hx-swap="outerHTML" hx-disabled-elt="this">Show older plans</button></td></tr>
       {% endif %}

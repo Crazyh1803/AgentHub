@@ -40,8 +40,8 @@ def capture(conn: sqlite3.Connection, project_id: int, text: str) -> int:
             "VALUES (?, ?, ?, 'docs', ?, 'done', ?)",
             (project_id, title, description, NOTE_AGENT, now)).lastrowid
         run = conn.execute(
-            "INSERT INTO runs (id, task_id, agent, started_at, finished_at, duration_s, exit_code, stdout) "
-            f"VALUES ({NEXT_RUN_ID}, ?, ?, ?, ?, 0, 0, '')",
+            "INSERT INTO runs (id, task_id, agent, started_at, finished_at, duration_s, exit_code) "
+            f"VALUES ({NEXT_RUN_ID}, ?, ?, ?, ?, 0, 0)",
             (task, NOTE_AGENT, now, now)).lastrowid
     return run
 

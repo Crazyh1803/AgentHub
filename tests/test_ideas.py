@@ -5,7 +5,7 @@ from contextlib import closing
 from pathlib import Path
 
 from app import ideas, main
-from app.db import connect
+from app.db import connect, save_texts
 from app.projects import ensure_standing, load_types
 from app.runs import create_task, start_run, whole_runs
 from conftest import link, uid
@@ -24,8 +24,9 @@ def _say(settings, project_id, title, text, reply, follows=None) -> int:
     with closing(connect(settings.db_path)) as conn:
         task_id = create_task(conn, project_id, title, text, "docs", "ollama", follows)
         run_id = start_run(conn, task_id, "ollama")
-        conn.execute("UPDATE runs SET stdout = ?, exit_code = 0, finished_at = started_at "
-                     "WHERE id = ?", (reply, run_id))
+        conn.execute("UPDATE runs SET exit_code = 0, finished_at = started_at "
+                     "WHERE id = ?", (run_id,))
+        save_texts(conn, run_id, stdout=reply)
         conn.commit()
     return run_id
 

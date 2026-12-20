@@ -88,7 +88,7 @@ def test_no_brief_without_markers_or_after_a_failure(client, social, settings, a
     run_id = int(client.post(f"/projects/{project_id}/trends").headers["HX-Redirect"].rsplit("/", 1)[1])
     assert not list((folder / "notes").glob("trends/*.md"))
     with closing(connect(settings.db_path)) as conn:
-        stderr = conn.execute("SELECT stderr FROM runs WHERE id = ?", (run_id,)).fetchone()["stderr"] or ""
+        stderr = conn.execute("SELECT unpack(stderr) AS stderr FROM run_texts WHERE run_id = ?", (run_id,)).fetchone()["stderr"] or ""
     assert ("no brief between" in stderr) == (code == 0)
 
 
@@ -99,7 +99,7 @@ def test_a_brief_that_cant_be_saved_is_noted_on_the_run(client, social, settings
     monkeypatch.setattr(social_trends, "save", refuse)
     run_id = int(client.post(f"/projects/{project_id}/trends").headers["HX-Redirect"].rsplit("/", 1)[1])
     with closing(connect(settings.db_path)) as conn:
-        stderr = conn.execute("SELECT stderr FROM runs WHERE id = ?", (run_id,)).fetchone()["stderr"]
+        stderr = conn.execute("SELECT unpack(stderr) AS stderr FROM run_texts WHERE run_id = ?", (run_id,)).fetchone()["stderr"]
     assert "not saved or committed: disk full" in stderr
 
 

@@ -48,8 +48,8 @@ except ImportError:     # pragma: no cover
     android_version = None
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
-from app.assets import UploadError, asset_folder, asset_tree, list_assets, save_upload, scan_project
-from app.db import TASK_TYPES, connect, init_db
+from app.assets import UploadError, asset_folder, asset_tree, count_assets, list_assets, save_upload, scan_project
+from app.db import TASK_TYPES, NewerDatabase, connect, init_db
 from app.heavy_lock import run_with_lock
 from app.packer import OUTPUT_RULES, budget_for, build_brief
 from app.projects import (
@@ -226,6 +226,9 @@ def _prepare_standing(project_type: dict, folder: Path) -> None:
         hub_project.prepare(folder)
 
 
+MIGRATION_FAILED = ("The hub did not start, because its database could not be brought up to date ({}). "
+                    "Your history is as it was. Free some disk space if it is full and start again, or restore "
+                    "a backup (README, Backups).")
 start_problem = ""      # why the hub refused to start, in words; "" otherwise
 
 
@@ -241,7 +244,12 @@ async def lifespan(app: FastAPI):
         instance.unlock_database()
         raise
     with closing(connect(settings.db_path)) as conn:
-        init_db(conn)
+        try:
+            init_db(conn)
+        except (NewerDatabase, sqlite3.Error) as exc:       # RV13: a migration is whole or not at all
+            start_problem = str(exc) if isinstance(exc, NewerDatabase) else MIGRATION_FAILED.format(exc)
+            instance.unlock_database()
+            raise
         fail_unfinished_runs(conn)
         # Ideas, Sketchbook and Hub Maintenance always exist (Dan, 2026-12-02; M3).
         for problem in ensure_standing(conn, settings.projects_root, load_types(TYPES_DIR), _prepare_standing):
@@ -823,7 +831,7 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
         context = {
             "project": project,
             "current_project_id": project_id,
-            "asset_count": len(list_assets(conn, project_id)),
+            "asset_count": count_assets(conn, project_id),
             "run_count": count_runs(conn, project_id),
             **_task_context(form, project),
             **_pipeline_context(project),
@@ -3485,7 +3493,7 @@ def assets_folder(request: Request, project_id: int, path: str = "", skip: int =
     """RV12: one folder of the Assets tab, read when it is opened."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
-        folder = asset_folder(asset_tree(list_assets(conn, project_id)), path)
+        folder = asset_folder(asset_tree(list_assets(conn, project_id, path)), path)
     if folder is None:
         return HTMLResponse('<p class="muted">This folder is gone. Press Rescan.</p>')
     context = {"project": project, "folder": folder, "skip": max(0, skip)}
@@ -3495,13 +3503,14 @@ def assets_folder(request: Request, project_id: int, path: str = "", skip: int =
 @app.get("/runs/{run_id}/record", response_class=HTMLResponse)
 def run_record(request: Request, run_id: int) -> HTMLResponse:
     """RV12: the long texts under a run's Details, read when they are opened."""
-    return templates.TemplateResponse(request, "_run_record.html", _run_context(run_id, with_thread=False))
+    return templates.TemplateResponse(request, "_run_record.html",
+                                      _run_context(run_id, with_thread=False, with_diff=True))
 
 
 @app.get("/runs/{run_id}/text/{part}")
 def run_text(run_id: int, part: str) -> PlainTextResponse:
     """RV12: the whole of one of a run's texts, for what a page cuts."""
-    context = _run_context(run_id, with_thread=False)
+    context = _run_context(run_id, with_thread=False, with_diff=part == "diff")
     if part not in ("stdout", "stderr", "diff", "brief"):
         raise HTTPException(status_code=404, detail="No such text")
     text = context["brief"] if part == "brief" else context["run"][part]
@@ -4581,9 +4590,9 @@ def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: P
     _auto_fix(run_id)
 
 
-def _run_context(run_id: int, with_thread: bool = True) -> dict:
+def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False) -> dict:
     with closing(connect(settings.db_path)) as conn:
-        run = get_run(conn, run_id)
+        run = get_run(conn, run_id, diff=with_diff)
         next_runs = followed_by(conn, run_id) if run is not None else []
         answered_by = answering_run(conn, run_id) if run is not None and run["task_status"] == QUESTIONS else None
         limited = run is not None and _limited(run)
@@ -5212,8 +5221,8 @@ def _retry_agents(spent: str) -> list[str]:
 def _plans_context(project) -> dict:
     """The Plans tab and the Make a plan form: the project's plans, newest first."""
     folder = Path(project["path"])
-    found = plans.list_plans(folder, project["id"]) if folder.is_dir() else []
-    return {"plans": found[:ROWS_PAGE], "plan_count": len(found), "older_plans": len(found) > ROWS_PAGE,
+    ids = plans.plan_ids(folder)
+    return {**_plan_rows(project, ids), "plan_count": len(ids),
             "plan_error": None, "plan_description": ""}
 
 
@@ -5222,9 +5231,15 @@ def older_plans(request: Request, project_id: int, before: int) -> HTMLResponse:
     """RV12: the next page of the Plans tab, as table rows."""
     with closing(connect(settings.db_path)) as conn:
         project = _project_or_404(conn, project_id)
-    older = [item for item in plans.list_plans(Path(project["path"]), project_id) if item[0] < before]
-    context = {"project": project, "plans": older[:ROWS_PAGE], "older_plans": len(older) > ROWS_PAGE}
-    return templates.TemplateResponse(request, "_plan_rows.html", context)
+    ids = [number for number in plans.plan_ids(Path(project["path"])) if number < before]
+    return templates.TemplateResponse(request, "_plan_rows.html", {"project": project, **_plan_rows(project, ids)})
+
+
+def _plan_rows(project, ids: list[int]) -> dict:
+    """The first page of these plans: only those are read. `older_plans`: where the next page starts."""
+    page = ids[:ROWS_PAGE]
+    return {"plans": plans.list_plans(Path(project["path"]), project["id"], page),
+            "older_plans": page[-1] if len(ids) > len(page) else None}
 
 
 def _plan_or_404(project, plan_id: int) -> dict:

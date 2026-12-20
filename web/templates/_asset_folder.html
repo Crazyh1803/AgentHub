@@ -8,7 +8,7 @@
     <span class="muted">{{ sub.count }} file{{ "" if sub.count == 1 else "s" }}, {{ sub.size|filesizeformat }}</span>
   </summary>
   <div class="folder-body" hx-get="/projects/{{ project.uid }}/assets/folder?path={{ sub.path|urlencode }}"
-       hx-trigger="intersect once" hx-swap="innerHTML"><p class="muted">Reading the folder...</p></div>
+       hx-trigger="intersect once, again" hx-swap="innerHTML"><p class="muted">Reading the folder...</p></div>
 </details>
 {% endfor %}
 {% endif %}

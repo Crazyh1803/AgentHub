@@ -16,7 +16,7 @@ from pathlib import Path
 
 from app import events, reports, state, stopping, tokens
 from app.adapters.base import EXIT_TIMED_OUT, Adapter, RunResult, make_result
-from app.db import NEXT_RUN_ID, connect
+from app.db import NEXT_RUN_ID, connect, save_texts
 from app.heavy_lock import run_with_lock
 from app.packer import fenced
 from app.settings import ROOT
@@ -24,6 +24,7 @@ from app.procs import NO_WINDOW, is_running
 
 EXIT_HUB_ERROR = 125    # the hub itself failed (git, files), not the agent
 QUESTIONS = "questions"     # a task's status when its run asked before starting (R3)
+DIFF_LIMIT = 1_000_000      # characters of a run's diff that are kept
 DIFF_ATTRIBUTES = ROOT / "config" / "gitattributes"    # file types whose text never goes in a diff
 
 
@@ -65,25 +66,34 @@ def start_run(conn: sqlite3.Connection, task_id: int, agent: str, model: str | N
     return cursor.lastrowid
 
 
-RUN_QUERY = """
-SELECT runs.*, tasks.title, tasks.description, tasks.type AS task_type,
+_ABOUT_RUN = """
+       tasks.title, tasks.type AS task_type,
        tasks.agent AS asked_agent, tasks.project_id, tasks.follows_run_id, tasks.status AS task_status,
        projects.name AS project_name, projects.path AS project_path, projects.uid AS project_uid
 FROM runs
 JOIN tasks ON tasks.id = runs.task_id
 JOIN projects ON projects.id = tasks.project_id
 """
+# Everything of a run, with its long texts (db.run_texts, RV13).
+RUN_QUERY = f"""
+SELECT runs.*, unpack(run_texts.stdout) AS stdout, unpack(run_texts.stderr) AS stderr,
+       unpack(run_texts.diff) AS diff, tasks.description, {_ABOUT_RUN}
+LEFT JOIN run_texts ON run_texts.run_id = runs.id
+"""
+# What the run lists show (RV11): not the long texts or the task's own.
+LIST_QUERY = f"""
+SELECT runs.id, runs.agent, runs.model, runs.started_at, runs.finished_at, runs.duration_s, runs.exit_code,
+       runs.command, runs.files_changed, runs.tokens_in, runs.tokens_out, runs.tokens_cached,
+       runs.accepted, runs.accept_reason, {_ABOUT_RUN}
+"""
 
 
-# What the run lists show (RV11): not the output, the log, the diff or the
-# task's text, which are nearly all of the database.
-LIST_QUERY = RUN_QUERY.replace("runs.*, tasks.title, tasks.description,", """runs.id, runs.task_id, runs.agent, runs.model,
-       runs.started_at, runs.finished_at, runs.duration_s, runs.exit_code, runs.command, runs.files_changed,
-       runs.tokens_in, runs.tokens_out, runs.tokens_cached, runs.accepted, runs.accept_reason, tasks.title,""")
+_NO_DIFF = RUN_QUERY.replace("unpack(run_texts.diff) AS diff", "NULL AS diff")
 
 
-def get_run(conn: sqlite3.Connection, run_id: int) -> sqlite3.Row | None:
-    return conn.execute(RUN_QUERY + "WHERE runs.id = ?", (run_id,)).fetchone()
+def get_run(conn: sqlite3.Connection, run_id: int, diff: bool = True) -> sqlite3.Row | None:
+    """One run whole; `diff=False` leaves that out (None), by far the longest text."""
+    return conn.execute((RUN_QUERY if diff else _NO_DIFF) + "WHERE runs.id = ?", (run_id,)).fetchone()
 
 
 def recent_runs(conn: sqlite3.Connection, limit: int = 10) -> list[sqlite3.Row]:
@@ -192,8 +202,8 @@ def answering_run(conn: sqlite3.Connection, run_id: int) -> int | None:
 def fail_run(conn: sqlite3.Connection, run_id: int, reason: str) -> None:
     """End a run that never started (its job could not be scheduled), so the
     project is not left busy."""
-    conn.execute("UPDATE runs SET finished_at = ?, exit_code = ?, stderr = ? WHERE id = ?",
-                 (_now(), EXIT_HUB_ERROR, f"Hub error: {reason}", run_id))
+    conn.execute("UPDATE runs SET finished_at = ?, exit_code = ? WHERE id = ?", (_now(), EXIT_HUB_ERROR, run_id))
+    save_texts(conn, run_id, stderr=f"Hub error: {reason}")
     conn.execute("UPDATE tasks SET status = 'failed' WHERE id = (SELECT task_id FROM runs WHERE id = ?)",
                  (run_id,))
     conn.commit()
@@ -202,8 +212,8 @@ def fail_run(conn: sqlite3.Connection, run_id: int, reason: str) -> None:
 
 def add_note(conn: sqlite3.Connection, run_id: int, note: str) -> None:
     """Add a line to a finished run's stderr, shown on its page."""
-    conn.execute("UPDATE runs SET stderr = TRIM(COALESCE(stderr, '') || char(10) || ?) WHERE id = ?",
-                 (note, run_id))
+    row = conn.execute("SELECT unpack(stderr) FROM run_texts WHERE run_id = ?", (run_id,)).fetchone()
+    save_texts(conn, run_id, stderr=f"{row[0] or '' if row else ''}\n{note}".strip())
     conn.commit()
 
 
@@ -220,13 +230,13 @@ def judge(conn: sqlite3.Connection, run_id: int, accepted: bool | None, reason: 
 
 def fail_unfinished_runs(conn: sqlite3.Connection) -> int:
     """At startup: a run with no end time was cut off when the hub stopped."""
-    cursor = conn.execute(
-        "UPDATE runs SET finished_at = ?, exit_code = ?, stderr = ? WHERE finished_at IS NULL",
-        (_now(), EXIT_HUB_ERROR, "Hub error: the hub stopped while this run was in progress."),
-    )
+    cut_off = [row[0] for row in conn.execute("SELECT id FROM runs WHERE finished_at IS NULL")]
+    for run_id in cut_off:
+        conn.execute("UPDATE runs SET finished_at = ?, exit_code = ? WHERE id = ?", (_now(), EXIT_HUB_ERROR, run_id))
+        save_texts(conn, run_id, stderr="Hub error: the hub stopped while this run was in progress.")
     conn.execute("UPDATE tasks SET status = 'failed' WHERE status = 'running'")
     conn.commit()
-    return cursor.rowcount
+    return len(cut_off)
 
 
 def execute_run(
@@ -267,6 +277,7 @@ def execute_run(
                                "diff", "--cached", base)
             names = _git(git, folder, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", base)
             result.files_changed = names.splitlines()
+            result.diff = _cut_diff(result.diff, run_id)
             _check_asked(run, result)       # before the report and STATE.md record it
             report = run_markdown(run, result, brief_path, route_note)
             (folder / "runs" / f"{run_id}.md").write_text(report, encoding="utf-8")
@@ -399,6 +410,16 @@ def _update_state(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult,
     state.write_recent(folder, [this, *earlier])
 
 
+def _cut_diff(diff: str, run_id: int) -> str:
+    """RV13: a huge diff (generated files, say) is kept up to DIFF_LIMIT
+    characters and says so. Git still has the whole change."""
+    if len(diff) <= DIFF_LIMIT:
+        return diff
+    kept = diff[:diff.rfind("\n", 0, DIFF_LIMIT) + 1] or diff[:DIFF_LIMIT]
+    return (f"{kept}\n[Agent Hub cut this diff here: {len(kept):,} of its {len(diff):,} characters are shown. "
+            f"The project's git history has all of it, in the commit \"hub: run {run_id} - ...\".]\n")
+
+
 def _asked(run: sqlite3.Row, result: RunResult) -> bool:
     """It was let ask (R3/R4), ended well, and its output is a questions block."""
     return bool(result.exit_code == 0 and run["may_ask"] and reports.parse_questions(result.stdout))
@@ -416,17 +437,18 @@ def _save_result(conn: sqlite3.Connection, run: sqlite3.Row, result: RunResult, 
     asked = _asked(run, result)
     conn.execute(
         """
-        UPDATE runs SET finished_at = ?, duration_s = ?, exit_code = ?, stdout = ?, stderr = ?,
-                        brief_path = ?, diff = ?, files_changed = ?, tokens_in = ?, tokens_out = ?,
+        UPDATE runs SET finished_at = ?, duration_s = ?, exit_code = ?,
+                        brief_path = ?, files_changed = ?, tokens_in = ?, tokens_out = ?,
                         tokens_cached = ?, command = ?
         WHERE id = ?
         """,
         (
-            _now(), result.duration_s, result.exit_code, result.stdout, result.stderr,
-            brief_path, result.diff, json.dumps(result.files_changed),
+            _now(), result.duration_s, result.exit_code,
+            brief_path, json.dumps(result.files_changed),
             result.tokens_in, result.tokens_out, result.tokens_cached, result.command or None, run["id"],
         ),
     )
+    save_texts(conn, run["id"], stdout=result.stdout, stderr=result.stderr, diff=result.diff)
     status = "done" if result.exit_code == 0 else "failed"
     if status == "done" and asked:
         status = QUESTIONS      # R3: it asked instead of working

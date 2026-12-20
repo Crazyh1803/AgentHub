@@ -186,7 +186,7 @@ def test_a_tool_run_never_gets_the_summary_layout(client, config, monkeypatch):
            "stdout": AGENT_REPLY, "project_path": "nowhere", "project_id": 1, "files_changed": "[]",
            "task_status": "done", "exit_code": 0,
            "title": "Render", "follows_run_id": None}
-    monkeypatch.setattr(main, "get_run", lambda conn, run_id: run)
+    monkeypatch.setattr(main, "get_run", lambda conn, run_id, **kw: run)
     monkeypatch.setattr(main, "followed_by", lambda conn, run_id: [])
     assert main._run_context(1)["summary"] is None
 

@@ -25,11 +25,12 @@ ANSWERS_END = "\n\nDon't ask again: go ahead with the work."
 # Only what a bubble shows: never the diff or stderr, on every 2 s poll.
 TURN_QUERY = """
 SELECT runs.id, runs.agent, runs.command, runs.exit_code, runs.finished_at, runs.files_changed,
-       runs.stdout, runs.answers, tasks.title, tasks.description, tasks.status AS task_status,
+       unpack(run_texts.stdout) AS stdout, runs.answers, tasks.title, tasks.description, tasks.status AS task_status,
        tasks.project_id, tasks.follows_run_id, projects.path AS project_path
 FROM runs
 JOIN tasks ON tasks.id = runs.task_id
 JOIN projects ON projects.id = tasks.project_id
+LEFT JOIN run_texts ON run_texts.run_id = runs.id
 WHERE runs.id = ?
 """
 

@@ -26,8 +26,8 @@ def hub(client, settings):
     with closing(db.connect(settings.db_path)) as conn:
         uid = conn.execute("SELECT uid FROM projects").fetchone()["uid"]
     change("INSERT INTO tasks (id, project_id, title, type, status, created_at) VALUES (1, 1, 'Work', 'code', 'done', 'x')")
-    change("INSERT INTO runs (id, task_id, agent, started_at, finished_at, duration_s, exit_code, stdout) "
-           "VALUES (1, 1, 'codex', '2026-12-20T10:00:00+00:00', '2026-12-20T10:01:00+00:00', 60, 0, 'made it')")
+    change("INSERT INTO runs (id, task_id, agent, started_at, finished_at, duration_s, exit_code) "
+           "VALUES (1, 1, 'codex', '2026-12-20T10:00:00+00:00', '2026-12-20T10:01:00+00:00', 60, 0)")
 
     def press(verdict, reason="", project=uid, seen=None):
         """As the page does it: `seen` is what it showed, by default what is so now."""
