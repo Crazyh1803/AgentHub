@@ -12,14 +12,19 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app import (autoclose, backup, claude_quota, core, crumbs, events, hub_project, hub_tests, instance, keep_awake,
-                 log as hub_log, phone_view, plans, same_origin, tokens, toolfinder, uid_paths, watch)
+                 log as hub_log, plans, same_origin, tokens, toolfinder, uid_paths, watch)
 from app.adapters import check_health
 from app.assets import asset_tree
 from app.db import NewerDatabase, connect, init_db
 from app.log import log
-from app.phone import bot as phone_bot
 from app.projects import ProjectError, ensure_standing, load_types
-from app.routes import drawer, git, hub, hub_settings, make, planning, project_pages, runs, sketches, social
+from app.routes import drawer, git, hub, hub_settings, make, planning, project_pages, runs, sketches
+
+# RV18: deletable. Without app/routes/social.py (and app/social_*.py), or
+# without app/phone/ and app/phone_view.py, the hub runs without them.
+social = core.optional("app.routes.social")
+phone_bot = core.optional("app.phone.bot")
+phone_view = core.optional("app.phone_view")
 from app.runs import fail_unfinished_runs
 from app.settings import ensure_folders
 from app.tools import check_tools
@@ -152,7 +157,8 @@ async def _running(app: FastAPI):
         watch_browser()
     stop_awake = keep_awake.start(core.settings.keep_awake, core.hub_working)     # PA7
     try:
-        stop_phone = phone_bot.start(lambda: core.hub_url(), hub=phone_view.phone_hub())   # only with config/telegram.local.yaml (PA4-5)
+        stop_phone = (phone_bot.start(lambda: core.hub_url(), hub=phone_view.phone_hub())     # only with config/telegram.local.yaml (PA4-5)
+                      if phone_bot and phone_view else None)
         stop_crumbs = crumbs.start(core.settings.db_path)     # breadcrumbs after runs and plans
         # Claude's real quota (app/claude_quota.py): now, after Claude runs and when plans end.
         quota_listener = claude_quota.listener(core.CAPABILITIES_FILE, _reread_usage)
@@ -160,7 +166,8 @@ async def _running(app: FastAPI):
         hub_tests.start()           # M4a: the hub's tests may run (button only)
         stop_backups = backup.start(core.settings.db_path)       # RV2: once a day
         stop_calendar = threading.Event()   # SP4: the social projects' weekly runs
-        threading.Thread(target=social._calendar_loop, args=(stop_calendar,), daemon=True).start()
+        if social:
+            threading.Thread(target=social._calendar_loop, args=(stop_calendar,), daemon=True).start()
         claude_quota.in_background(core.CAPABILITIES_FILE, _reread_usage)
         try:
             yield
@@ -182,6 +189,8 @@ app = FastAPI(title="Agent Hub", lifespan=lifespan)
 # Each feature's routes join the app's own list (not include_router, which
 # nests them): the watch guard walks that list (app/watch.py).
 for _feature in (project_pages, planning, hub_settings, make, hub, drawer, sketches, runs, git, social):
+    if _feature is None:
+        continue
     app.router.routes.extend(_feature.router.routes)
 app.add_middleware(watch.Guard, db_path=lambda: core.settings.db_path,   # W5: watched folders stay untouched
                    routes=lambda: app.routes)

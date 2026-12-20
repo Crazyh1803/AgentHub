@@ -50,6 +50,13 @@ def _in_metricool(card, busy: bool) -> bool:
     return bool(state["posts"] or (state["approvals"] and busy))
 
 
+def page_context(project) -> dict:
+    """What a social project's page adds: its post packages and Content board.
+    The project page asks here, so it never imports the social files (RV18)."""
+    return {"posts": [publish_record.row(p) for p in social_post.find(Path(project["path"]))],
+            **_board_context(project)}
+
+
 def _board_context(project, error: str = "") -> dict:
     """The content board: cards (posts/*/content.yaml) by stage."""
     with closing(connect(core.settings.db_path)) as conn:

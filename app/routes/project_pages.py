@@ -11,14 +11,16 @@ import yaml
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse
 
-from app import core, engine, github, gitops, hub_project, hub_report, ideas, launch, limits, opener, publish_record, scanner, sketchbook, social_post, watch, workbench
+from app import core, engine, github, gitops, hub_project, hub_report, ideas, launch, limits, opener, scanner, sketchbook, watch, workbench
 from app.adapters import model_choices
 from app.assets import asset_folder, asset_tree, count_assets, list_assets, save_upload, scan_project, UploadError
 from app.db import connect
 from app.projects import addable_types, create_project, delete_project, get_project, get_project_by_uid, import_project, is_standing, list_projects, load_types, ProjectError, set_pinned
 from app.router import AUTO
-from app.routes import make, planning, social
+from app.routes import make, planning
 from app.runs import count_runs, get_run, recent_runs, whole_runs
+
+social = core.optional("app.routes.social")       # RV18: deletable
 
 router = APIRouter()
 
@@ -427,9 +429,8 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             context |= _ideas_context(conn, project)
         elif project["type"] == core.SKETCHBOOK_TYPE:
             context |= _sketchbook_context(conn, project)
-        elif project["type"] == social.SOCIAL_TYPE:
-            context["posts"] = [publish_record.row(p) for p in social_post.find(Path(project["path"]))]
-            context |= social._board_context(project)
+        elif social is not None and project["type"] == social.SOCIAL_TYPE:
+            context |= social.page_context(project)
     if from_idea:
         context["plan_description"] = ideas.plan_text(_project_goal(project))
     return core.page(request, "project.html", context)

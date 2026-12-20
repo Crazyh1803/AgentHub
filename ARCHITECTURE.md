@@ -49,11 +49,14 @@ agent-hub/
   data/              # (added) hub.db lives here; git-ignored, created on startup
   app/
     main.py          # FastAPI app: startup, and the routes not yet moved to routes/
-    core.py          # (added, RV15) what the route modules share: settings, templates, page frame, agents, tools, usage, run checks
+    core.py          # (added, RV15) what the route modules share: settings, templates, page frame, agents, tools, usage, run checks;
+                     #   optional(): an optional module, or None once its files are deleted (RV18)
     engine.py        # (added, RV16) the run engine: picks agent or tool and model, builds the brief, starts runs
     phone_view.py    # (added, RV15) what the phone bot sees and does, through the web's own functions
     routes/          # (added, RV15) the routes, one module per feature; main.py includes each router
-      social.py      # a social project's content board, scripts, timeline, results, create, schedule run
+      social.py      # a social project's content board, scripts, timeline, results, create, schedule run;
+                     #   deletable with app/social_*.py and app/publish_record.py (RV18): main, project_pages
+                     #   and phone_view load it with core.optional(), and page_context() is the project page's
       git.py         # the Git panel: branches, merge, push, pull, GitHub repos, pull requests
       runs.py        # a run's page, log, texts, Stop; the task form; replies, answers, Fix and retry, Judge
       sketches.py    # the Sketchbook's sketches, and promoting an idea to a project
@@ -3492,8 +3495,9 @@ follow-up only if the run's title still matches the message. `Bot` passes
 only Dan's private chat to it, and a button counts only when both its
 message's chat and its presser are Dan.
 
-Deleting `app/phone/`, `app/phone_view.py` (`phone_hub()`), their imports in
-`main.py` and the lifespan line removes the bot.
+Deleting `app/phone/` and `app/phone_view.py` removes the bot: `main.py`
+loads both with `core.optional()` and starts no bot without them (RV18,
+`tests/test_optional_modules.py`).
 
 **Keep awake (PA7).** `app/keep_awake.py`, started from the lifespan with
 `settings.keep_awake` (`phone.keep_awake`: `plugged_in`, the default, or

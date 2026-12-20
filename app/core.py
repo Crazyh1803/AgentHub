@@ -10,6 +10,8 @@ Recheck swap them for new ones, and every reader must see the new one.
 
 import copy
 import dataclasses
+import importlib
+import importlib.util
 import threading
 import time
 from contextlib import closing
@@ -30,6 +32,20 @@ from app.tools import load_tools, timeout_s
 from app.usage import read_usage, write_usage
 
 WEB_DIR = ROOT / "web"
+
+
+def optional(name: str):
+    """RV18: a module that may be deleted (social, the phone): the module, or
+    None when its file, or its package's, is gone. A module that is there but
+    fails to import still raises."""
+    try:
+        found = importlib.util.find_spec(name)
+    except ModuleNotFoundError as exc:      # its package is gone
+        if exc.name and name.startswith(exc.name):
+            return None
+        raise
+    return importlib.import_module(name) if found is not None else None
+
 CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
 
 settings = load_settings()

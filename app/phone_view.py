@@ -11,8 +11,10 @@ from app import core, engine, pipeline, planner, plans, watch
 from app.db import connect
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 from app.projects import get_project, list_projects
-from app.routes import planning, social
+from app.routes import planning
 from app.runs import get_run, LIST_QUERY, list_runs, recent_runs
+
+social = core.optional("app.routes.social")       # RV18: deletable
 
 
 def phone_hub() -> PhoneHub:
@@ -155,7 +157,7 @@ def phone_hub() -> PhoneHub:
                     note: str) -> str | None:
         """SP8: OK or changes for a script or made content, as the board does."""
         found = project(shown)
-        if found is None or found["type"] != social.SOCIAL_TYPE:
+        if social is None or found is None or found["type"] != social.SOCIAL_TYPE:
             return core.PROJECT_GONE
         if watch.is_watch_only(found):          # the phone doesn't pass through watch.Guard
             return core.WATCH_ONLY_ERROR
