@@ -26,6 +26,7 @@ def _test_local_file(path):
 app_settings.local_file = _test_local_file
 
 from app import main, same_origin
+from app.routes import hub_settings as hub_settings_routes
 from app import core
 from app.adapters.base import Adapter, RunResult
 from app.db import connect, init_db
@@ -176,7 +177,7 @@ def client(settings, git_identity, monkeypatch):
     settings_file = settings.db_path.parent / "settings.yaml"
     settings_file.write_text("default_theme: comfy   # keep me\n", encoding="utf-8")
     monkeypatch.setattr(core, "settings", settings)
-    monkeypatch.setattr(main, "SETTINGS_FILE", settings_file)
+    monkeypatch.setattr(hub_settings_routes, "SETTINGS_FILE", settings_file)
     monkeypatch.setattr(core, "health", {"claude_code": True, "codex": False})
     # No usage readings (never stale), so routing never depends on this machine's logs.
     monkeypatch.setattr(core, "_usage", {"at": float("inf"), "readings": {}})

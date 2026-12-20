@@ -8,6 +8,7 @@ import pytest
 from conftest import FakeAgent, FakeTool, link, uid
 
 from app import main
+from app.routes import hub_settings as hub_settings_routes
 from app.routes import make as make_routes
 from app import engine
 from app import core
@@ -89,11 +90,12 @@ def test_settings_show_adapter_health_and_the_header_counts_agents_down(client):
 
 def test_recheck_runs_the_checks_again(client, monkeypatch):
     from app import main
+    from app.routes import hub_settings as hub_settings_routes
     from app.routes import make as make_routes
     from app import engine
     from app import core
 
-    monkeypatch.setattr(main, "check_health", lambda adapters, *_: {"claude_code": False, "codex": True})
+    monkeypatch.setattr(hub_settings_routes, "check_health", lambda adapters, *_: {"claude_code": False, "codex": True})
     section = client.post("/health/recheck").text
     assert "claude_code: unavailable" in section
     assert "codex: available" in section
@@ -242,8 +244,8 @@ def test_settings_offer_every_theme(client):
 def test_picking_a_theme_saves_it_and_later_pages_use_it(client):
     assert client.post("/settings/theme", data={"theme": "hackers"}).status_code == 204
     assert "/themes/hackers.css" in client.get("/").text
-    assert read_config(main.SETTINGS_FILE)["default_theme"] == "hackers"
-    assert main.SETTINGS_FILE.read_text(encoding="utf-8") == "default_theme: comfy   # keep me\n"    # RV1
+    assert read_config(hub_settings_routes.SETTINGS_FILE)["default_theme"] == "hackers"
+    assert hub_settings_routes.SETTINGS_FILE.read_text(encoding="utf-8") == "default_theme: comfy   # keep me\n"    # RV1
 
 
 def test_an_unknown_theme_is_refused(client):
@@ -255,7 +257,7 @@ def test_pages_report_opening_and_closing(client, monkeypatch):
     from app.autoclose import Presence
 
     presence = Presence()
-    monkeypatch.setattr(main, "presence", presence)
+    monkeypatch.setattr(core, "presence", presence)
     assert "/static/autoclose.js" in client.get("/").text
     assert client.post("/window/open").status_code == 204
     assert presence.open_pages == 1
@@ -770,9 +772,9 @@ def test_the_project_page_leaves_agent_tools_and_delete_to_settings(client):
 def test_close_with_browser_is_saved_for_the_next_start(client):
     response = client.post("/settings/close-with-browser", data={"on": "0"})
     assert "takes effect when the hub starts again" in response.text
-    assert read_config(main.SETTINGS_FILE)["close_with_browser"] is False
+    assert read_config(hub_settings_routes.SETTINGS_FILE)["close_with_browser"] is False
     client.post("/settings/close-with-browser", data={"on": "1"})
-    assert read_config(main.SETTINGS_FILE)["close_with_browser"] is True
+    assert read_config(hub_settings_routes.SETTINGS_FILE)["close_with_browser"] is True
 
 
 # --- the project page (v0.4 L4) ----------------------------------------------------

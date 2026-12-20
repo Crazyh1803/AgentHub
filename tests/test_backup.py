@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from app import backup, ideas, instance, main
+from app.routes import hub_settings as hub_settings_routes
 from app import core
 from app.db import connect, init_db
 from app.runs import create_task, start_run
@@ -497,7 +498,7 @@ def test_restore_stops_the_hub_and_hands_over(client, settings, monkeypatch):
     made = backup.make(settings.db_path, "manual")
     started, quits = [], []
     monkeypatch.setattr(main.threading, "Timer", Timers)
-    monkeypatch.setattr(main.restart, "start_helper", lambda pid, host, port, again, log: started.append(again))
+    monkeypatch.setattr(hub_settings_routes.restart, "start_helper", lambda pid, host, port, again, log: started.append(again))
     monkeypatch.setattr(instance, "request_quit", lambda: quits.append(1))
     url, data, page = "/settings/backups/restore", {"name": made.path.name, "with_settings": "1"}, {"HX-Request": "true"}
     assert client.post(url, data=data).status_code == 403                       # only its own button
@@ -510,7 +511,7 @@ def test_restore_stops_the_hub_and_hands_over(client, settings, monkeypatch):
         at = started[0].index("--then")
         assert started[0][1:at] == ["-m", "app.backup", "restore", str(made.path.resolve()), "--database",
                                     str(settings.db_path.resolve()), "--with-settings"]
-        assert started[0][at + 1:] == main.restart.command()
+        assert started[0][at + 1:] == hub_settings_routes.restart.command()
     finally:
         instance.release("restart")
 

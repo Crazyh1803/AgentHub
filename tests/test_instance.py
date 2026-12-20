@@ -50,7 +50,7 @@ def test_quit_needs_the_hub_header(client, monkeypatch):
 
 
 def test_quit_is_refused_during_a_run(client, monkeypatch):
-    monkeypatch.setattr(main, "_run_in_progress", lambda: True)
+    monkeypatch.setattr(core, "runs_going", lambda: True)
     response = client.post(QUIT, headers=MINE)
     assert response.status_code == 409 and not instance.quitting.is_set()
 
@@ -93,13 +93,13 @@ def test_a_run_let_in_just_before_the_quit_keeps_the_hub_up(client, monkeypatch,
     stopped = []
     monkeypatch.setattr(instance, "_quit", lambda: stopped.append(True))
     client.post(QUIT, headers=MINE)
-    monkeypatch.setattr(main, "_run_in_progress", lambda: True)
+    monkeypatch.setattr(core, "runs_going", lambda: True)
     delayed[0]()
     assert stopped == [] and not instance.quitting.is_set()
 
 
 def test_a_second_quit_leaves_the_first_in_charge(client, monkeypatch, delayed):
-    monkeypatch.setattr(main, "_run_in_progress", lambda: False)
+    monkeypatch.setattr(core, "runs_going", lambda: False)
     assert client.post(QUIT, headers=MINE).status_code == 202
     assert client.post(QUIT, headers=MINE).status_code == 202
     assert len(delayed) == 1 and instance.quitting.is_set()
@@ -136,7 +136,7 @@ def test_the_quit_rechecks_after_the_posts_in_flight(client, monkeypatch, delaye
     monkeypatch.setattr(instance, "_quit", lambda: stopped.append(True))
     client.post(QUIT, headers=MINE)
     monkeypatch.setattr(instance, "wait_for_posts", lambda timeout_s: order.append("waited") or True)
-    monkeypatch.setattr(main, "_run_in_progress", lambda: order.append("looked") or True)
+    monkeypatch.setattr(core, "runs_going", lambda: order.append("looked") or True)
     delayed[0]()
     assert order == ["waited", "looked"]       # the run its POST registered is seen
     assert stopped == [] and not instance.quitting.is_set()
@@ -154,7 +154,7 @@ def test_a_failed_stop_lets_runs_start_again(client, monkeypatch, delayed):
     def broken():
         raise RuntimeError("database locked")
 
-    monkeypatch.setattr(main, "_run_in_progress", broken)
+    monkeypatch.setattr(core, "runs_going", broken)
     delayed[0]()
     assert not instance.quitting.is_set()
 
@@ -190,7 +190,7 @@ def test_auto_close_waits_for_a_post_in_flight_and_keeps_the_hub_up(client, monk
     presence = autoclose.Presence(grace_s=0)
     presence.opened()
     presence.closed()
-    monkeypatch.setattr(main, "presence", presence)
+    monkeypatch.setattr(core, "presence", presence)
     monkeypatch.setattr(core, "claimed", set())
     stopped = threading.Event()
     monkeypatch.setattr(instance, "_quit", stopped.set)

@@ -13,6 +13,7 @@ import yaml
 from conftest import FakeAgent, FakeTool, link
 
 from app import events, limits, main, outputs, planner, plans
+from app.routes import hub_settings as hub_settings_routes
 from app import engine
 from app import core
 from app.phone import notify
@@ -1624,8 +1625,8 @@ def tools_hub(installer_hub, monkeypatch, tmp_path, settings):
     entry = {"time": "2026-10-01T00:00:00+00:00", "action": "install", "id": "wan21-t2v-1.3b",
              "project": str(folder), "files": [{"file": str(models / "wan.safetensors"), "sha256": "ab"}]}
     (tmp_path / "t" / "installs.jsonl").write_text(json.dumps(entry) + chr(10), encoding="utf-8")
-    monkeypatch.setattr(main.inventory, "ollama_list", lambda: [])
-    monkeypatch.setattr(main, "_tool_sources", lambda: {})       # the fakes live in this file
+    monkeypatch.setattr(hub_settings_routes.inventory, "ollama_list", lambda: [])
+    monkeypatch.setattr(hub_settings_routes, "_tool_sources", lambda: {})       # the fakes live in this file
     return installer_hub
 
 
@@ -1673,7 +1674,7 @@ def test_nothing_is_removed_while_comfyui_runs_or_for_a_hand_installed_file(tool
 
 
 def test_low_disk_shows_in_the_header(tools_hub, monkeypatch):
-    monkeypatch.setattr(main.installer_cli, "_free_gb", lambda folder: 12.0)
+    monkeypatch.setattr(hub_settings_routes.installer_cli, "_free_gb", lambda folder: 12.0)
     page = tools_hub.get("/").text
     assert "Disk low: 12 GB free at ComfyUI models, under the 30 GB kept free." in page
 
@@ -1687,10 +1688,10 @@ def test_a_step_that_doesnt_fit_for_disk_says_what_cleanup_would_free(tools_hub,
 
 def test_a_cache_time_without_a_timezone_still_triggers_a_rescan(tools_hub, monkeypatch, settings, tmp_path):
     cache = settings.db_path.parent / "inventory.json"
-    cache.write_text(json.dumps({"version": main.inventory.CACHE_VERSION, "scanned_at": "2026-01-01T00:00:00", "items": []}), encoding="utf-8")
+    cache.write_text(json.dumps({"version": hub_settings_routes.inventory.CACHE_VERSION, "scanned_at": "2026-01-01T00:00:00", "items": []}), encoding="utf-8")
     scans = []
-    monkeypatch.setattr(main, "refresh_inventory", lambda: scans.append(1))
-    main._scan_if_stale()                                         # the install log is newer: no TypeError
+    monkeypatch.setattr(hub_settings_routes, "refresh_inventory", lambda: scans.append(1))
+    hub_settings_routes._scan_if_stale()                                         # the install log is newer: no TypeError
     assert scans == [1]
 
 

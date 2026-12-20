@@ -4,6 +4,7 @@ from contextlib import closing
 import pytest
 
 from app import main, workbench
+from app import core
 from app.db import connect, init_db
 from conftest import link, uid
 
@@ -382,7 +383,7 @@ def test_board_writes_given_a_uid_skip_a_row_that_no_longer_has_it(conn):
 
 def test_home_board_and_content_board_do_not_share_a_class():
     # Both once used .board, so the Content board's six columns squeezed the home page.
-    web = main.ROOT / "web"
+    web = core.ROOT / "web"
     css = (web / "base.css").read_text(encoding="utf-8")
     assert re.findall(r"^\.board \{", css, re.M) == [".board {"]
     assert len(re.findall(r"^\.content-board \{", css, re.M)) == 1

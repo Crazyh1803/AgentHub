@@ -19,7 +19,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from app import backup, gdrive, hub_project, hub_tests, install as installer_cli, instance, pipeline, plans, quality, reports, toolfinder, uid_paths, workbench
+from app import autoclose, backup, gdrive, hub_project, hub_tests, install as installer_cli, instance, pipeline, plans, quality, reports, toolfinder, uid_paths, workbench
 from app.adapters import load_adapters
 from app.assets import scan_project
 from app.db import connect
@@ -215,3 +215,28 @@ def hub_working() -> bool:
     with closing(connect(settings.db_path)) as conn:
         running = any_run_in_progress(conn)
     return running or plans.any_active() or pipeline.any_active() or hub_tests.busy()
+
+
+
+presence = autoclose.Presence()  # which hub pages are open in the browser
+
+
+def hub_url() -> str:
+    """The `hub_url` setting: read at start, changed by the Settings page.
+    Kept in memory, so the same-origin check never reads a half-written file."""
+    return settings.hub_url
+
+
+def idle_after_starts(timeout_s: float) -> bool:
+    """With `instance.quitting` set (no new runs): True once every request
+    that may be starting one has finished and nothing is running. Also used
+    by the desktop window before it closes."""
+    return instance.wait_for_posts(timeout_s) and not runs_going()
+
+
+def runs_going() -> bool:
+    """A run, plan or pipeline, or a Git panel action or removal (_claimed)."""
+    if claimed or pipeline.any_active() or plans.any_active():
+        return True
+    with closing(connect(settings.db_path)) as conn:
+        return any_run_in_progress(conn)
