@@ -2,6 +2,7 @@
 
 import io
 import json
+import subprocess
 import time
 import urllib.error
 from contextlib import closing
@@ -357,7 +358,7 @@ def test_stop_unsubscribes_and_ends_the_workers(tmp_path, monkeypatch):
 
 
 def test_local_config_is_git_ignored():
-    assert "config/telegram.local.yaml" in (Path(bot.ROOT) / ".gitignore").read_text(encoding="utf-8")
+    subprocess.run(["git", "check-ignore", "-q", "config/telegram.local.yaml"], cwd=bot.ROOT, check=True)
 
 
 # --- the token never leaves the client --------------------------------------
