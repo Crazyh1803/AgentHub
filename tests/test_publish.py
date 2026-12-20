@@ -9,7 +9,7 @@ import pytest
 
 from app import main, publish_record, social_post, social_schedule
 from app import core
-from app.routes import social
+from app.routes import social as social_routes
 from app.adapters.base import RunResult
 from app.db import connect
 from app.gdrive import DriveError
@@ -269,7 +269,7 @@ def test_no_temporary_folder_fails_the_run_not_the_project(client, social, setti
     project_id, folder = social
     def no_temp(*args, **kwargs):
         raise OSError("no space for a temporary folder")
-    monkeypatch.setattr(social.tempfile, "TemporaryDirectory", no_temp)
+    monkeypatch.setattr(social_routes.tempfile, "TemporaryDirectory", no_temp)
     answer = _schedule(client, project_id, folder)
     run_id = int(answer.headers["HX-Redirect"].rsplit("/", 1)[1])
     with closing(connect(settings.db_path)) as conn:

@@ -11,7 +11,7 @@ import yaml
 
 from app import main, publish_record, social_content, social_create, social_post
 from app import core
-from app.routes import social
+from app.routes import social as social_routes
 from app.db import connect
 from app.social_content import find
 from app.social_scripts import parse, write_new
@@ -228,7 +228,7 @@ def test_changed_approved_content_can_be_approved_again(client, social):
     assert "approve it again" in client.get(f"/projects/{project_id}").text
     _approve(client, project_id, folder, "carousel")
     assert len(publish_record.state(card.folder)["content_approvals"]) == 2
-    assert social._content_refusal(card.folder) == ""
+    assert social_routes._content_refusal(card.folder) == ""
 
 
 def test_an_unreadable_file_at_the_schedule_check_fails_the_run_not_the_project(client, social, settings, monkeypatch):

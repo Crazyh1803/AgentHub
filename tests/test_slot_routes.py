@@ -4,7 +4,7 @@ import subprocess
 from datetime import datetime, timedelta
 
 from app import main, publish_record, social_calendar, social_slots
-from app.routes import social
+from app.routes import social as social_routes
 from app.social_post import load as load_post, publish_time
 from tests.test_create_run import _approve, _card, _create, social  # noqa: F401 (fixture)
 
@@ -33,7 +33,7 @@ def test_set_a_time_keeps_the_content_approval(client, social):
     client.post(f"/projects/{project_id}/content/{card.name}/time",
                 data={"seen": card.revision, "when": when.strftime("%Y-%m-%dT%H:%M")})
     assert publish_time(load_post(card.folder)) == social_slots.local(when)
-    assert social._content_refusal(card.folder) == ""
+    assert social_routes._content_refusal(card.folder) == ""
 
 
 def test_set_time_refuses_a_taken_time_a_stale_page_and_a_sent_post(client, social):
