@@ -64,16 +64,16 @@ def _find(stdout: str) -> dict | None:
 
 def _usage(final: dict) -> tuple[int | None, int | None, int | None]:
     """(in, out, cached part of in). modelUsage counts every model the run
-    used, subagents too; `usage` is the fallback."""
+    used, subagents too; `usage` is only for a result without it."""
     models = final.get("modelUsage")
-    for rows, names in (
-        (list(models.values()) if isinstance(models, dict) else [],
-         ("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens")),
-        ([final.get("usage")],
-         ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")),
-    ):
-        # One count missing would make the sum too low: then it is no answer.
-        if rows and all(isinstance(row, dict) and type(row.get(name)) is int for row in rows for name in names):
-            new, written, read, out = (sum(row[name] for row in rows) for name in names)
-            return new + written + read, out, read
-    return None, None, None
+    if isinstance(models, dict) and models:
+        rows = list(models.values())
+        names = ("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens")
+    else:
+        rows = [final.get("usage")]
+        names = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+    # One count missing would make the sum too low: then it is unknown.
+    if not all(isinstance(row, dict) and type(row.get(name)) is int for row in rows for name in names):
+        return None, None, None
+    new, written, read, out = (sum(row[name] for row in rows) for name in names)
+    return new + written + read, out, read

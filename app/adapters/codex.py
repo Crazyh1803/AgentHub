@@ -58,14 +58,16 @@ def read_events(result: RunResult) -> RunResult:
     log: list[str] = []
     errors: list[str] = []
     running: dict[str, str] = {}        # commands started and not finished
-    reply, reply_at, usage, failed, seen = "", None, None, False, False
+    reply, reply_at, usage = "", None, None
+    failed = completed = seen = False
     for line in result.stdout.split("\n"):      # JSON text may hold U+2028, a line end to splitlines()
         try:
             event = json.loads(line)
         except ValueError:
-            continue
+            event = None
         kind = event.get("type") if isinstance(event, dict) else None
-        if not isinstance(kind, str):
+        if not isinstance(kind, str) or not kind.startswith(("thread.", "turn.", "item.", "error")):
+            log += [line] if line.strip() else []       # not an event: kept for the reader
             continue
         seen = True
         item = event.get("item") if isinstance(event.get("item"), dict) else {}
@@ -81,6 +83,7 @@ def read_events(result: RunResult) -> RunResult:
             else:
                 log += _item_lines(item)
         elif kind == "turn.completed":
+            completed = True
             usage = event.get("usage") if isinstance(event.get("usage"), dict) else usage
         elif kind in ("error", "turn.failed"):
             failed |= kind == "turn.failed"
@@ -93,8 +96,9 @@ def read_events(result: RunResult) -> RunResult:
     result.stdout = reply
     if reply_at is not None:
         del log[reply_at]       # the last message is the output; the earlier ones stay in the log
-    if failed and result.exit_code == 0:
-        result.exit_code = 1
+    if result.exit_code == 0 and (failed or not completed):
+        result.exit_code = 1        # a turn that worked always ends with turn.completed
+        errors = errors or ["codex finished without a final reply"]
     read, out = (_count((usage or {}).get(name)) for name in ("input_tokens", "output_tokens"))
     if read is not None and out is not None:
         result.tokens_in, result.tokens_out = read, out     # the cached part and the reasoning are in them

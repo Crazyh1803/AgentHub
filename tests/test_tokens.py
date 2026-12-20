@@ -78,8 +78,8 @@ def test_claude_result_is_found_among_other_output(text):
 def test_claude_never_adds_up_an_incomplete_count():
     data = copy.deepcopy(CLAUDE)
     data["modelUsage"]["claude-opus-5-5"] = {"inputTokens": 10}
-    assert counts(claude(data)) == (94379, 162, 70619)          # `usage` is complete
-    del data["usage"]["output_tokens"]
+    assert counts(claude(data)) == (None, None, None)       # `usage` may leave a model out
+    del data["modelUsage"], data["usage"]["output_tokens"]
     assert counts(claude(data)) == (None, None, None)
 
 
@@ -142,6 +142,12 @@ def test_codex_stopped_halfway_says_what_was_running():
     start = {"type": "item.started", "item": {"id": "item_1", "type": "command_execution", "command": "npm test"}}
     run = codex_run(STARTED, start, exit_code=EXIT_TIMED_OUT, stderr="Timed out after 30 minutes")
     assert "$ npm test (still running" in run.stderr and run.stderr.endswith("Timed out after 30 minutes")
+
+
+def test_codex_that_ends_early_is_not_done_and_keeps_stray_lines():
+    run = codex.read_events(result(json.dumps(STARTED) + "\nwarning: something odd"))
+    assert run.exit_code == 1 and run.stdout == ""
+    assert "warning: something odd" in run.stderr and run.stderr.endswith("without a final reply")
 
 
 def test_codex_log_is_cut_at_the_front():

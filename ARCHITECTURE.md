@@ -568,6 +568,7 @@ class RunResult:
   (`modelUsage`). Codex's log is now short: its session id, its messages, its
   commands (output only for a failed one), changed files and errors, at most
   30,000 characters; the full transcript stays in Codex's own session files.
+  Exit code 0 without Codex's closing event is a failure, as for Gemini.
   `app/tokens.py` words the counts for the run page, the run lists and
   `runs/<id>.md`. A missing count is "unknown" with the reason, never 0; a
   tool run shows none. Runs from before this stay unknown.

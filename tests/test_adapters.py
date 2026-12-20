@@ -479,7 +479,7 @@ def test_opencode_runs_headless_with_the_hub_config_and_parses_events(monkeypatc
     assert result.stdout == "I will run the tests.\n\nThe shell command was denied."
     assert result.stderr == ("Tool calls (1):\n  shell -> Permission denied: shell\nCLI warning\n"
                              "retry: llama-server process has terminated")
-    assert (result.tokens_in, result.tokens_out) == (18581, 258)
+    assert (result.tokens_in, result.tokens_out, result.tokens_cached) == (18591, 258, 9919)
 
 
 @pytest.mark.parametrize("exit_code", [0, EXIT_TIMED_OUT, EXIT_NOT_FOUND])
