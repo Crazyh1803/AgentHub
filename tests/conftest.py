@@ -49,7 +49,8 @@ def pytest_collection_modifyitems(config, items):
         except ValueError as exc:
             raise pytest.UsageError(str(exc)) from exc
         kept = split.shard(items, part, parts)
-        config.hook.pytest_deselected(items=[item for item in items if item not in set(kept)])
+        mine = set(kept)
+        config.hook.pytest_deselected(items=[item for item in items if item not in mine])
         items[:] = kept
 
 

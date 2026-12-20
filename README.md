@@ -529,5 +529,7 @@ Before a merge, everything (about 27 minutes on the laptop):
 The slow tests are the ones that start the whole app, make git projects or
 run Blender; a new test is sorted by itself. GitHub runs everything on
 Windows for each pull request, in six parts at once
-(`.github/workflows/tests.yml`). Tests that need a program GitHub's machine
+(`.github/workflows/tests.yml`). Its check named `tests` passes only when all
+six do; GitHub blocks a broken pull request only if the rules for `main`
+require that check. Tests that need a program GitHub's machine
 doesn't have, such as Blender, are skipped there and run only on the laptop.
