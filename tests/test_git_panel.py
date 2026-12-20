@@ -5,6 +5,7 @@ import pytest
 from conftest import FakeAgent, link
 
 from app import main
+from app import core
 
 HTMX = {"HX-Request": "true"}
 
@@ -15,7 +16,7 @@ def git(folder, *args):
 
 @pytest.fixture
 def fake_agent(monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
 
 
 def make_project(client, settings):
@@ -62,7 +63,7 @@ def test_a_refusal_is_shown_in_the_panel(client, settings):
 
 def test_busy_project_keeps_its_branch(client, settings, monkeypatch):
     folder = make_project(client, settings)
-    monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
+    monkeypatch.setattr(core, "busy", lambda conn, project_id: True)
     response = client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "feature/x"})
     assert "in progress" in response.text
     assert "feature/x" not in git(folder, "branch")
@@ -110,7 +111,7 @@ def test_a_task_is_refused_while_a_git_action_holds_the_branch(client, settings,
         response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
         assert "HX-Redirect" not in response.headers
         assert "already has a run in progress" in response.text
-        assert not main._admission.locked()   # never held through the git command
+        assert not core.admission.locked()   # never held through the git command
     finally:
         release.set()
         git_thread.join(5)
@@ -338,7 +339,7 @@ def test_open_pull_request_says_it_is_working(client, settings, monkeypatch):
 
 def test_busy_redraw_waits_while_a_panel_request_is_pending(client, settings, monkeypatch):
     make_project(client, settings)
-    monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
+    monkeypatch.setattr(core, "busy", lambda conn, project_id: True)
     panel = client.get("/projects/1/git").text
     assert "every 5s [!document.querySelector('#git .htmx-request')]" in panel
 

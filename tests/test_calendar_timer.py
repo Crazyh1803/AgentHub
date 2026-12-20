@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from app import main, social_calendar, social_scripts, social_trends
+from app import core
+from app.routes import social
 from app.db import connect
 from app.social_content import find
 from tests.test_social_scripts import ANSWER
@@ -28,11 +30,11 @@ def in_place(job, *args):
 
 @pytest.fixture
 def social(client, settings, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": Answers()})
-    monkeypatch.setattr(main, "health", {"claude_code": True})
+    monkeypatch.setattr(core, "adapters", {"claude_code": Answers()})
+    monkeypatch.setattr(core, "health", {"claude_code": True})
     monkeypatch.setattr(social_trends, "load_config", lambda: social_trends.Config(brand_id="42"))
     monkeypatch.setattr(social_scripts, "load_config", lambda: social_scripts.Config())
-    main._calendar_errors.clear()
+    social._calendar_errors.clear()
     Answers.seen, Answers.exit_code = [], 0
     client.post("/projects", data={"name": "Social", "type": "social", "goal": "Indie apps"})
     with closing(connect(settings.db_path)) as conn:
@@ -45,41 +47,41 @@ def _turn_on(folder, **changes):
 
 
 def test_nothing_runs_while_the_timeline_is_off(social):
-    assert main._calendar_tick(MONDAY, in_place) == []
+    assert social._calendar_tick(MONDAY, in_place) == []
     assert Answers.seen == []
 
 
 def test_the_week_runs_trends_then_scripts_once(social, settings):
     project_id, uid, folder = social
     _turn_on(folder, count=1, formats=["carousel"])
-    started = main._calendar_tick(MONDAY, in_place)
+    started = social._calendar_tick(MONDAY, in_place)
     assert len(started) == 1
     assert [s["brief"].splitlines()[0][:20] for s in Answers.seen] == ["# Trend brief for So", "# New scripts for So"]
     assert "Write 1 new pieces" in Answers.seen[1]["brief"] and "(carousel)" in Answers.seen[1]["brief"]
     assert [c.format for c in find(folder)] == ["carousel"]                 # the calendar's count and formats
-    assert social_calendar.read_state(main._calendar_state_file()) == {uid: "2026-W52"}
-    assert main._calendar_tick(datetime(2026, 12, 23, 9, 0), in_place) == []  # not twice in a week
+    assert social_calendar.read_state(social._calendar_state_file()) == {uid: "2026-W52"}
+    assert social._calendar_tick(datetime(2026, 12, 23, 9, 0), in_place) == []  # not twice in a week
     assert len(Answers.seen) == 2
 
 
 def test_catch_up_later_in_the_week_but_not_before_the_moment(social):
     _, _, folder = social
     _turn_on(folder, day="wed", time="09:00")
-    assert main._calendar_tick(datetime(2026, 12, 22, 9, 0), in_place) == []     # Tuesday: not yet
-    assert len(main._calendar_tick(datetime(2026, 12, 25, 18, 0), in_place)) == 1  # Friday: catch-up
+    assert social._calendar_tick(datetime(2026, 12, 22, 9, 0), in_place) == []     # Tuesday: not yet
+    assert len(social._calendar_tick(datetime(2026, 12, 25, 18, 0), in_place)) == 1  # Friday: catch-up
 
 
 def test_a_refused_start_is_shown_and_tried_again(social, client, monkeypatch):
     project_id, uid, folder = social
     _turn_on(folder)
-    monkeypatch.setattr(main, "health", {"claude_code": False})
-    assert main._calendar_tick(MONDAY, in_place) == []
-    assert social_calendar.read_state(main._calendar_state_file()) == {}
+    monkeypatch.setattr(core, "health", {"claude_code": False})
+    assert social._calendar_tick(MONDAY, in_place) == []
+    assert social_calendar.read_state(social._calendar_state_file()) == {}
     page = client.get(f"/projects/{project_id}").text
     assert "This week's runs couldn't start" in page and "isn&#39;t available" in page
-    monkeypatch.setattr(main, "health", {"claude_code": True})
-    assert len(main._calendar_tick(MONDAY, in_place)) == 1
-    assert uid not in main._calendar_errors
+    monkeypatch.setattr(core, "health", {"claude_code": True})
+    assert len(social._calendar_tick(MONDAY, in_place)) == 1
+    assert uid not in social._calendar_errors
 
 
 def test_scripts_are_skipped_when_no_brief_was_saved(social, settings):
@@ -90,8 +92,8 @@ def test_scripts_are_skipped_when_no_brief_was_saved(social, settings):
         def run(self, brief, workdir):
             result = super().run(brief, workdir)
             return result.__class__(**{**result.__dict__, "stdout": "no markers"})
-    main.adapters["claude_code"] = NoBrief()
-    main._calendar_tick(MONDAY, in_place)
+    core.adapters["claude_code"] = NoBrief()
+    social._calendar_tick(MONDAY, in_place)
     assert len(Answers.seen) == 1 and find(folder) == []
 
 
@@ -129,9 +131,9 @@ def test_a_manual_script_run_uses_the_calendar_too(social, client):
 def test_a_corrupt_week_record_holds_every_start(social, client):
     project_id, uid, folder = social
     _turn_on(folder)
-    main._calendar_state_file().write_text("{broken", encoding="utf-8")
-    assert main._calendar_tick(MONDAY, in_place) == []
-    assert Answers.seen == [] and "fix or delete it" in main._calendar_errors[uid]
+    social._calendar_state_file().write_text("{broken", encoding="utf-8")
+    assert social._calendar_tick(MONDAY, in_place) == []
+    assert Answers.seen == [] and "fix or delete it" in social._calendar_errors[uid]
     assert "fix or delete it" in client.get(f"/projects/{project_id}").text
 
 
@@ -142,13 +144,13 @@ def test_a_failed_week_record_closes_the_run_and_tries_again(social, settings, m
     def broken(*args):
         raise OSError("disk full")
     monkeypatch.setattr(social_calendar, "mark_started", broken)
-    assert main._calendar_tick(MONDAY, in_place) == []
+    assert social._calendar_tick(MONDAY, in_place) == []
     with closing(connect(settings.db_path)) as conn:
         run = conn.execute("SELECT finished_at, unpack(stderr) AS stderr FROM runs JOIN run_texts ON run_id = runs.id ORDER BY id DESC LIMIT 1").fetchone()
         assert run["finished_at"] and "disk full" in run["stderr"]
-        assert not main._busy(conn, project_id)
+        assert not core.busy(conn, project_id)
     monkeypatch.setattr(social_calendar, "mark_started", real)
-    assert len(main._calendar_tick(MONDAY, in_place)) == 1
+    assert len(social._calendar_tick(MONDAY, in_place)) == 1
 
 
 def test_the_chain_uses_the_saved_brief_and_the_same_project(social):
@@ -156,11 +158,11 @@ def test_the_chain_uses_the_saved_brief_and_the_same_project(social):
     _turn_on(folder)
     (folder / "notes" / "trends").mkdir(parents=True)
     (folder / "notes" / "trends" / "2026-W53.md").write_text("# Newer by name\n", encoding="utf-8")
-    main._calendar_tick(MONDAY, in_place)
+    social._calendar_tick(MONDAY, in_place)
     assert "notes/trends/2026-W52.md" in Answers.seen[-1]["brief"] or "Faceless demos" in Answers.seen[-1]["brief"]
     assert "Newer by name" not in Answers.seen[-1]["brief"]
     count = len(Answers.seen)
-    main._chain_scripts(project_id, "some-other-uid", folder, 1, folder / "notes" / "trends" / "2026-W53.md")
+    social._chain_scripts(project_id, "some-other-uid", folder, 1, folder / "notes" / "trends" / "2026-W53.md")
     assert len(Answers.seen) == count                          # not the same project: nothing starts
 
 
@@ -175,14 +177,14 @@ def test_an_odd_count_is_refused_not_a_crash(social, client):
 def test_a_failed_start_puts_the_week_back(social, settings):
     project_id, uid, folder = social
     _turn_on(folder)
-    social_calendar.mark_started(main._calendar_state_file(), uid, "2026-W51")
+    social_calendar.mark_started(social._calendar_state_file(), uid, "2026-W51")
     def no_thread(job, *args):
         raise RuntimeError("can't start new thread")
-    assert main._calendar_tick(MONDAY, no_thread) == []
-    assert social_calendar.read_state(main._calendar_state_file()) == {uid: "2026-W51"}
+    assert social._calendar_tick(MONDAY, no_thread) == []
+    assert social_calendar.read_state(social._calendar_state_file()) == {uid: "2026-W51"}
     with closing(connect(settings.db_path)) as conn:
-        assert not main._busy(conn, project_id)
-    assert len(main._calendar_tick(MONDAY, in_place)) == 1
+        assert not core.busy(conn, project_id)
+    assert len(social._calendar_tick(MONDAY, in_place)) == 1
 
 
 def test_one_projects_failure_does_not_stop_the_others(social, client, settings, monkeypatch):
@@ -198,28 +200,28 @@ def test_one_projects_failure_does_not_stop_the_others(social, client, settings,
             raise RuntimeError("boom")
         return real(project_folder)
     monkeypatch.setattr(social_calendar, "load", broken_for_first)
-    assert len(main._calendar_tick(MONDAY, in_place)) == 1
-    assert "boom" in main._calendar_errors[uid]
+    assert len(social._calendar_tick(MONDAY, in_place)) == 1
+    assert "boom" in social._calendar_errors[uid]
 
 
 def test_a_bad_week_value_holds_every_start(social):
     _, uid, folder = social
     _turn_on(folder)
-    main._calendar_state_file().write_text('{"%s": null}' % uid, encoding="utf-8")
-    assert main._calendar_tick(MONDAY, in_place) == []
-    assert "is not a week" in main._calendar_errors[uid]
+    social._calendar_state_file().write_text('{"%s": null}' % uid, encoding="utf-8")
+    assert social._calendar_tick(MONDAY, in_place) == []
+    assert "is not a week" in social._calendar_errors[uid]
 
 
 def test_the_chain_refuses_a_missing_brief_and_a_timeline_turned_off(social, settings):
     project_id, uid, folder = social
     _turn_on(folder)
-    run_id = main._calendar_tick(MONDAY, lambda job, *args: None)[0]     # admitted, job not run
-    main._chain_scripts(project_id, uid, folder, run_id, folder / "notes" / "trends" / "gone.md")
+    run_id = social._calendar_tick(MONDAY, lambda job, *args: None)[0]     # admitted, job not run
+    social._chain_scripts(project_id, uid, folder, run_id, folder / "notes" / "trends" / "gone.md")
     with closing(connect(settings.db_path)) as conn:
         assert "gone.md is gone" in conn.execute("SELECT unpack(stderr) AS stderr FROM run_texts WHERE run_id = ?", (run_id,)).fetchone()["stderr"]
     (folder / "notes" / "trends").mkdir(parents=True)
     brief = folder / "notes" / "trends" / "2026-W52.md"
     brief.write_text("# T\n", encoding="utf-8")
     social_calendar.save(folder, social_calendar.Calendar(on=False))
-    main._chain_scripts(project_id, uid, folder, run_id, brief)
+    social._chain_scripts(project_id, uid, folder, run_id, brief)
     assert Answers.seen == []

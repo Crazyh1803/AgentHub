@@ -10,11 +10,9 @@ import os
 import re
 import subprocess
 import sqlite3
-import tempfile
 import threading
 import time
 import urllib.parse
-import contextlib
 from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,9 +30,10 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 
-from app import access, autoclose, backup, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_results, social_slots, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
+from app import core
+from app.routes import social
+from app import access, autoclose, backup, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_post, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
 from app import diagnostics, log as hub_log, stopping, tokens, uid_paths, value, watch, workbench
@@ -44,8 +43,7 @@ try:                    # optional (Android version line in the Play menu)
     from app import android_version
 except ImportError:     # pragma: no cover
     android_version = None
-from app.adapters.base import RunResult
-from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
+from app.adapters import check_health, model_choices, run_model, run_timeout_s
 from app.assets import UploadError, asset_folder, asset_tree, count_assets, list_assets, save_upload, scan_project
 from app.db import TASK_TYPES, NewerDatabase, connect, init_db
 from app.heavy_lock import run_with_lock
@@ -73,7 +71,6 @@ from app.runs import (
     add_note,
     answering_run,
     any_run_in_progress,
-    commit_paths,
     count_runs,
     create_task,
     execute_run,
@@ -87,7 +84,6 @@ from app.runs import (
     recent_runs,
     retried_as,
     run_in_progress,
-    RunError,
     start_run,
     thread_for,
     whole_runs,
@@ -95,7 +91,7 @@ from app.runs import (
 from app.usage import read_usage, write_usage
 from app.settings import (ROOT, SETTINGS_FILE, clean_hub_url, ensure_folders, load_settings,
                           save_close_with_browser, save_hub_url, save_theme)
-from app.tools import can_drive, check_tools, help_text, load_tools, reload_recipes, timeout_s, tool_guides
+from app.tools import can_drive, check_tools, help_text, reload_recipes, timeout_s, tool_guides
 from app.tools import android_build, windows_build
 
 try:                    # optional (T4): without it, Make it ... stays greyed out
@@ -104,10 +100,8 @@ except ImportError:     # pragma: no cover
     build_targets = None
 from app.tools.base import ParamError, parse_params
 
-WEB_DIR = ROOT / "web"
 THEMES_DIR = ROOT / "themes"
 TYPES_DIR = ROOT / "types"
-CAPABILITIES_FILE = ROOT / "config" / "capabilities.yaml"
 BUILD_TARGETS_FILE = ROOT / "config" / "build_targets.yaml"     # T4: Make it ... recipes
 ROUTING_FILE = ROOT / "config" / "routing.yaml"
 QUALITY_FILE = quality.CONFIG_FILE      # v0.4 step 6b
@@ -115,11 +109,7 @@ REPORTS_FILE = reports.CONFIG_FILE      # R1
 PLAN_THREAD_RUNS = 2    # an agent step of a plan sees the plan's last two runs
 THREAD_RUNS = 3     # how many earlier runs a follow-up's brief includes
 
-settings = load_settings()
-if instance.is_desktop():     # closing its window stops the hub (app/desktop.py)
-    settings = dataclasses.replace(settings, close_with_browser=False)
-templates = Jinja2Templates(directory=WEB_DIR / "templates")
-templates.env.filters["asset_tree"] = asset_tree
+core.templates.env.filters["asset_tree"] = asset_tree
 
 
 def local_time(stamp: str | None) -> str:
@@ -136,7 +126,7 @@ def local_time(stamp: str | None) -> str:
     return moment.astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
-templates.env.filters["local_time"] = local_time
+core.templates.env.filters["local_time"] = local_time
 
 
 def short_time(stamp: str | None) -> str:
@@ -153,23 +143,19 @@ def short_time(stamp: str | None) -> str:
     return moment.strftime("%a %H:%M") if 0 < days < 7 else text[:16]
 
 
-templates.env.filters["short_time"] = short_time
+core.templates.env.filters["short_time"] = short_time
 
 
 def run_tokens(run) -> str:
     """What an agent's run spent, or why that is unknown; "" for a tool run."""
-    if run["finished_at"] is None or run["agent"] not in adapters:
+    if run["finished_at"] is None or run["agent"] not in core.adapters:
         return ""
     return tokens.describe(run["agent"], run["exit_code"], run["tokens_in"], run["tokens_out"], run["tokens_cached"])
 
 
-templates.env.filters["short_tokens"] = tokens.short
-templates.env.filters["run_tokens"] = run_tokens
-templates.env.filters["plan_summary"] = plans.summary
-adapters = load_adapters()
-health: dict[str, bool] = {}    # adapter name -> available; filled at startup
-tools = load_tools(CAPABILITIES_FILE)   # v0.3: programs the hub runs itself (app/tools/)
-tool_health: dict[str, bool] = {}   # tool name -> available; filled at startup
+core.templates.env.filters["short_tokens"] = tokens.short
+core.templates.env.filters["run_tokens"] = run_tokens
+core.templates.env.filters["plan_summary"] = plans.summary
 presence = autoclose.Presence()  # which hub pages are open in the browser
 # Added to CSS and JS links, so a restarted hub never runs on cached files.
 ASSET_VERSION = str(int(time.time()))
@@ -184,8 +170,8 @@ def current_usage(force: bool = False) -> dict:
     with _usage_lock:
         stale = _usage["at"] is None or time.monotonic() - _usage["at"] > USAGE_MAX_AGE_S
         if force or stale:
-            readings = read_usage(CAPABILITIES_FILE)
-            write_usage(readings, settings.db_path.parent / "usage")
+            readings = read_usage(core.CAPABILITIES_FILE)
+            write_usage(readings, core.settings.db_path.parent / "usage")
             _usage.update(at=time.monotonic(), readings=readings)
         return _usage["readings"]
 
@@ -245,17 +231,17 @@ async def lifespan(app: FastAPI):
 
 @asynccontextmanager
 async def _running(app: FastAPI):
-    ensure_folders(settings)
-    instance.lock_database(settings.db_path)     # before failing "unfinished" runs
-    hub_log.start(settings.db_path)              # it holds the database, so the log is its own
+    ensure_folders(core.settings)
+    instance.lock_database(core.settings.db_path)     # before failing "unfinished" runs
+    hub_log.start(core.settings.db_path)              # it holds the database, so the log is its own
     global start_problem
     try:
-        backup.before_start(settings.db_path)    # RV2: before new code changes the database
+        backup.before_start(core.settings.db_path)    # RV2: before new code changes the database
     except backup.BackupError as exc:
         start_problem = str(exc)                # for the desktop window's message
         instance.unlock_database()
         raise
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         try:
             init_db(conn)
         except (NewerDatabase, sqlite3.Error) as exc:       # RV13: a migration is whole or not at all
@@ -264,28 +250,28 @@ async def _running(app: FastAPI):
             raise
         fail_unfinished_runs(conn)
         # Ideas, Sketchbook and Hub Maintenance always exist (Dan, 2026-12-02; M3).
-        for problem in ensure_standing(conn, settings.projects_root, load_types(TYPES_DIR), _prepare_standing):
+        for problem in ensure_standing(conn, core.settings.projects_root, load_types(TYPES_DIR), _prepare_standing):
             log.warning(f"could not create a standing project: {problem}")
         _check_hub_projects(conn)
     log.info(f"started: {instance.code_version() or 'code version unknown'}")      # the checkout this hub started from
-    health.update(check_health(adapters, CAPABILITIES_FILE))
-    tool_health.update(check_tools(tools))
+    core.health.update(check_health(core.adapters, core.CAPABILITIES_FILE))
+    core.tool_health.update(check_tools(core.tools))
     threading.Thread(target=toolfinder.warm, daemon=True).start()   # nvidia-smi, off the request path
     threading.Thread(target=_scan_loop, daemon=True).start()         # Tools & disk (G7)
-    if settings.close_with_browser:
+    if core.settings.close_with_browser:
         watch_browser()
-    stop_awake = keep_awake.start(settings.keep_awake, _hub_working)     # PA7
+    stop_awake = keep_awake.start(core.settings.keep_awake, _hub_working)     # PA7
     try:
         stop_phone = phone_bot.start(lambda: hub_url(), hub=phone_hub())   # only with config/telegram.local.yaml (PA4-5)
-        stop_crumbs = crumbs.start(settings.db_path)     # breadcrumbs after runs and plans
+        stop_crumbs = crumbs.start(core.settings.db_path)     # breadcrumbs after runs and plans
         # Claude's real quota (app/claude_quota.py): now, after Claude runs and when plans end.
-        quota_listener = claude_quota.listener(CAPABILITIES_FILE, _reread_usage)
+        quota_listener = claude_quota.listener(core.CAPABILITIES_FILE, _reread_usage)
         events.subscribe(quota_listener)
         hub_tests.start()           # M4a: the hub's tests may run (button only)
-        stop_backups = backup.start(settings.db_path)       # RV2: once a day
+        stop_backups = backup.start(core.settings.db_path)       # RV2: once a day
         stop_calendar = threading.Event()   # SP4: the social projects' weekly runs
-        threading.Thread(target=_calendar_loop, args=(stop_calendar,), daemon=True).start()
-        claude_quota.in_background(CAPABILITIES_FILE, _reread_usage)
+        threading.Thread(target=social._calendar_loop, args=(stop_calendar,), daemon=True).start()
+        claude_quota.in_background(core.CAPABILITIES_FILE, _reread_usage)
         try:
             yield
         finally:
@@ -303,12 +289,13 @@ async def _running(app: FastAPI):
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
-app.add_middleware(watch.Guard, db_path=lambda: settings.db_path,   # W5: watched folders stay untouched
+app.include_router(social.router)
+app.add_middleware(watch.Guard, db_path=lambda: core.settings.db_path,   # W5: watched folders stay untouched
                    routes=lambda: app.routes)
-app.add_middleware(uid_paths.UidPaths, db_path=lambda: settings.db_path)   # links name the uid; outside the guard
+app.add_middleware(uid_paths.UidPaths, db_path=lambda: core.settings.db_path)   # links name the uid; outside the guard
 app.add_middleware(instance.CountPosts)     # a quit waits for run starts in flight
 app.add_middleware(same_origin.SameOrigin, hub_url=lambda: hub_url())   # no other sites (PA2)
-app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+app.mount("/static", StaticFiles(directory=core.WEB_DIR), name="static")
 app.mount("/themes", StaticFiles(directory=THEMES_DIR), name="themes")
 
 
@@ -316,7 +303,7 @@ app.mount("/themes", StaticFiles(directory=THEMES_DIR), name="themes")
 def index(request: Request) -> HTMLResponse:
     """Home: the workbench board, the forms to add a project, then the
     latest runs across all projects."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         context = (_projects_context(conn) | {"recent": recent_runs(conn)}
                    | _workbench_context(conn))
     return _page(request, "index.html", context)
@@ -361,7 +348,7 @@ def _ideas_project(conn):
 def squirrel(request: Request, text: str = Form("")) -> HTMLResponse:
     """The Squirrel bar (W2): save a quick idea into the Ideas project with
     no agent call, then return the board; the project bar shows it under Ideas."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         ideas_project = _ideas_project(conn)
         error = None
         if ideas_project is None:
@@ -372,7 +359,7 @@ def squirrel(request: Request, text: str = Form("")) -> HTMLResponse:
             except ValueError as exc:
                 error = str(exc)
         context = _workbench_context(conn, squirrel_error=error)
-    response = templates.TemplateResponse(request, "_workbench.html", context)
+    response = core.templates.TemplateResponse(request, "_workbench.html", context)
     if not error:
         # The Squirrel bar clears its draft; the project bar shows the new idea.
         response.headers["HX-Trigger"] = "squirrel-saved, parking-changed"
@@ -383,9 +370,9 @@ def _workbench_fragment(request: Request, swap: dict | None = None,
                         error: str | None = None, moved: bool = False) -> HTMLResponse:
     """The board alone, for htmx swaps. After a move the project bar reloads
     too, since a project may have gone to the Parking lot or On ice."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         context = _workbench_context(conn, swap, error)
-    response = templates.TemplateResponse(request, "_workbench.html", context)
+    response = core.templates.TemplateResponse(request, "_workbench.html", context)
     if moved:
         response.headers["HX-Trigger"] = "parking-changed"
     return response
@@ -409,8 +396,8 @@ def move_project(
     the error, for the card's own result line."""
     from_bar = place == "bar"
     swap_id = swap_uid = None
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         if swap_with.strip():           # a uid, like every project link
             other = get_project_by_uid(conn, swap_with.strip())
             if other is None:
@@ -430,7 +417,7 @@ def move_project(
             swap = {"id": project_id, "uid": project["uid"], "name": project["name"],
                     "options": [dict(r) for r in workbench.on_workbench(conn)]}
             if from_bar:
-                return templates.TemplateResponse(request, "_bar_swap.html", {"swap": swap})
+                return core.templates.TemplateResponse(request, "_bar_swap.html", {"swap": swap})
             return _workbench_fragment(request, swap=swap)
         except ValueError as error:
             if from_bar:
@@ -446,8 +433,8 @@ def bar_card(request: Request, project_id: int) -> HTMLResponse:
     """A project opened in the project bar (B1): the Open project link, then
     its notes, folder line and move buttons. The Ideas project opens into
     its newest open ideas instead; the Sketchbook into its link alone."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         context = {"project": project, "item": dict(project), "standing": False,
                    "buckets": workbench.BUCKETS, "cap": workbench.load_cap(),
                    "on_workbench": len(workbench.on_workbench(conn))}
@@ -455,28 +442,28 @@ def bar_card(request: Request, project_id: int) -> HTMLResponse:
             context["standing"] = True
             if project["type"] == IDEAS_TYPE:
                 context |= _bar_ideas(conn)
-    return templates.TemplateResponse(request, "_bar_card.html", context)
+    return core.templates.TemplateResponse(request, "_bar_card.html", context)
 
 
 @app.get("/projects/{project_id}/health", response_class=HTMLResponse)
 def folder_health(request: Request, project_id: int, fresh: str = "") -> HTMLResponse:
     """A card's folder line (W4): last change, kinds of work, git state,
     and the open-in buttons. Each card loads its own after the board."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     if fresh:
         scanner.forget(Path(project["path"]))
     found = scanner.health(Path(project["path"]))
     context = {"project": project, "found": found, "changed": scanner.ago(found["changed_at"]),
                "open_targets": opener.TARGETS, "can_open": opener.available()}
-    return templates.TemplateResponse(request, "_folder_health.html", context)
+    return core.templates.TemplateResponse(request, "_folder_health.html", context)
 
 
 @app.post("/projects/{project_id}/open", response_class=HTMLResponse)
 def open_project_folder(project_id: int, target: str = Form(...)) -> HTMLResponse:
     """Open the project's own folder in Files, VS Code or a terminal (W4)."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     if target not in opener.TARGETS:
         raise HTTPException(status_code=400, detail="Unknown target")
     try:
@@ -486,7 +473,6 @@ def open_project_folder(project_id: int, target: str = Form(...)) -> HTMLRespons
     return HTMLResponse(f'<span class="saved" role="status">Opened in {opener.TARGETS[target]}</span>')
 
 
-WATCH_ONLY_ERROR = "This project is watch-only: make it a hub project first (on its page)."
 BUCKET_CHOICES = [(k, label) for k, label in workbench.BUCKETS if k != workbench.WORKBENCH]
 
 
@@ -515,9 +501,9 @@ def _discover_context(conn, error: str | None = None, added: str | None = None) 
 
 def _discover_fragment(request: Request, error: str | None = None, added: str | None = None,
                        changed: bool = False) -> HTMLResponse:
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         context = _discover_context(conn, error, added)
-    response = templates.TemplateResponse(request, "_discover.html", context)
+    response = core.templates.TemplateResponse(request, "_discover.html", context)
     if changed:
         response.headers["HX-Trigger"] = "projects-changed"     # the board and the sidebar reload
     return response
@@ -537,7 +523,7 @@ def discover_watch(request: Request, path: str = Form(""), name: str = Form(""),
                    type: str = Form(""), bucket: str = Form("parked")) -> HTMLResponse:
     """Watch a folder the drawer found. Only a folder it offers: the path
     must be one of the found folders."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         offered = {f["path"] for f in discover.folders(discover.load_roots(),
                                                        [row["path"] for row in list_projects(conn)])}
         if path not in offered:
@@ -563,7 +549,7 @@ def discover_clone(request: Request, slug: str = Form(""), root: str = Form(""),
         folder = discover.clone(slug, root)
     except (ValueError, github.GitHubError) as exc:
         return _discover_fragment(request, error=str(exc))
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         try:
             watch.add(conn, str(folder), folder.name, type, _bucket_or_parked(bucket))
         except ProjectError as exc:
@@ -576,7 +562,7 @@ def discover_idea(request: Request, slug: str = Form("")) -> HTMLResponse:
     """Park a repo as an idea (no clone): one line in the Parking lot."""
     if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", slug):
         return _discover_fragment(request, error="Not a repo name.")
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         ideas_project = _ideas_project(conn)
         if ideas_project is None:
             return _discover_fragment(request, error="There is no Ideas project; restart the hub.")
@@ -600,7 +586,7 @@ def add_scan_root(request: Request, root: str = Form("")) -> HTMLResponse:
         error = None
     except ValueError as exc:
         error = str(exc)
-    return templates.TemplateResponse(request, "_scan_roots.html", _scan_roots_context(error))
+    return core.templates.TemplateResponse(request, "_scan_roots.html", _scan_roots_context(error))
 
 
 @app.post("/settings/scan-roots/remove", response_class=HTMLResponse)
@@ -610,21 +596,21 @@ def remove_scan_root(request: Request, root: str = Form("")) -> HTMLResponse:
         error = None
     except ValueError as exc:
         error = str(exc)
-    return templates.TemplateResponse(request, "_scan_roots.html", _scan_roots_context(error))
+    return core.templates.TemplateResponse(request, "_scan_roots.html", _scan_roots_context(error))
 
 
 @app.post("/projects/{project_id}/adopt")
 def adopt_project(request: Request, project_id: int, type: str = Form("")) -> Response:
     """Make it a hub project (W5): import the watched folder, keep its card."""
     types = load_types(TYPES_DIR)
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         chosen = types.get(type)
-        with _admission:        # one adoption (or removal) of a project at a time
-            _still_there(conn, project)     # the same project (uid), not one that took its id
-            claimed = project_id not in _claimed
+        with core.admission:        # one adoption (or removal) of a project at a time
+            core.still_there(conn, project)     # the same project (uid), not one that took its id
+            claimed = project_id not in core.claimed
             if claimed:
-                _claimed.add(project_id)
+                core.claimed.add(project_id)
         try:
             if not claimed:
                 raise ProjectError("Something else is changing this project. Try again in a moment.")
@@ -634,11 +620,11 @@ def adopt_project(request: Request, project_id: int, type: str = Form("")) -> Re
             scan_project(conn, project_id, Path(project["path"]))
         except ProjectError as exc:
             context = {"project": project, "adopt_types": addable_types(types), "adopt_error": str(exc)}
-            return templates.TemplateResponse(request, "_watch_only.html", context)
+            return core.templates.TemplateResponse(request, "_watch_only.html", context)
         finally:
             if claimed:
-                with _admission:
-                    _claimed.discard(project_id)
+                with core.admission:
+                    core.claimed.discard(project_id)
     return Response(headers={"HX-Redirect": f"/projects/{project['uid']}"})
 
 
@@ -649,8 +635,8 @@ def set_project_cadence(request: Request, project_id: int, days: str = Form(""))
         value = int(days) if days.strip() else None
     except ValueError:
         raise HTTPException(status_code=400, detail="days must be a number of days")
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         try:
             workbench.set_cadence(conn, project_id, value, workbench.load_cadences(), uid=project["uid"])
         except ValueError as error:
@@ -663,8 +649,8 @@ def set_project_cadence(request: Request, project_id: int, days: str = Form(""))
 @app.post("/projects/{project_id}/checked", response_class=HTMLResponse)
 def mark_project_checked(request: Request, project_id: int) -> HTMLResponse:
     """Checked today (W3): the project's check-in interval starts again."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         try:
             workbench.mark_checked(conn, project_id, uid=project["uid"])
         except LookupError:
@@ -680,8 +666,8 @@ def save_project_note(
     """Save a card's next action or breadcrumb as Dan types (on blur or
     Ctrl+Enter). Returns the small "Saved" flash, and for the next action
     a collapsed card's "Next:" line too (out of band; `preview=1`)."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         try:
             saved = workbench.save_note(conn, project_id, field, text, uid=project["uid"])
         except ValueError as error:
@@ -691,7 +677,7 @@ def save_project_note(
     flash = '<span class="saved" role="status">Saved</span>'
     if field != "next_action" or preview != "1":
         return HTMLResponse(flash)
-    line = templates.get_template("_next_line.html").render(
+    line = core.templates.get_template("_next_line.html").render(
         item={"id": project_id, "next_action": saved}, oob=True)
     return HTMLResponse(flash + line)
 
@@ -699,9 +685,9 @@ def save_project_note(
 @app.get("/runs/recent", response_class=HTMLResponse)
 def recent_runs_panel(request: Request) -> HTMLResponse:
     """The home page's run list alone; it polls this while a run is going."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         context = {"recent": recent_runs(conn), "has_projects": bool(list_projects(conn))}
-    return templates.TemplateResponse(request, "_recent_runs.html", context)
+    return core.templates.TemplateResponse(request, "_recent_runs.html", context)
 
 
 @app.post("/projects", response_class=HTMLResponse)
@@ -721,11 +707,11 @@ def new_project(
     form = {"name": name, "type": type, "goal": goal, "github": bool(make_github),
             "public": bool(public)}
     error = created = None
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         try:
             if type not in types or is_standing(types[type]):     # the hub keeps those (M3)
                 raise ProjectError("Pick a project type.")
-            folder = create_project(conn, settings.projects_root, types[type], name, goal)
+            folder = create_project(conn, core.settings.projects_root, types[type], name, goal)
             project_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
             scan_project(conn, project_id, folder)
             form = {}
@@ -756,7 +742,7 @@ def add_existing_folder(
     import_form = {"folder": folder, "type": type, "name": name, "goal": goal,
                    "github": bool(make_github), "public": bool(public)}
     import_error = created = None
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         try:
             if type not in types or is_standing(types[type]):     # the hub keeps those (M3)
                 raise ProjectError("Pick a project type.")
@@ -787,11 +773,11 @@ def _github_for_new_project(project_id: int, public: bool) -> dict:
     folder, claimed like any git action. A failure leaves the project as it
     is; the Git panel's Create GitHub repo button is there to try again."""
     retry = " The project is added; try again from its Git panel (Create GitHub repo)."
-    with _admission, closing(connect(settings.db_path)) as conn:
+    with core.admission, closing(connect(core.settings.db_path)) as conn:
         project = get_project(conn, project_id)
-        if project is None or _busy(conn, project_id):
+        if project is None or core.busy(conn, project_id):
             return {"ok": False, "message": "No GitHub repo was made: the project is busy." + retry}
-        _claimed.add(project_id)
+        core.claimed.add(project_id)
     try:
         folder = Path(project["path"])
         page = github.create_repo(folder, github.suggested_name(folder), public=public)
@@ -801,8 +787,8 @@ def _github_for_new_project(project_id: int, public: bool) -> dict:
     except gitops.GitError as exc:
         return {"ok": False, "message": f"No GitHub repo was made: {exc}{retry}"}
     finally:
-        with _admission:
-            _claimed.discard(project_id)
+        with core.admission:
+            core.claimed.discard(project_id)
 
 
 @app.get("/projects/{project_id}", response_class=HTMLResponse)
@@ -813,8 +799,8 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
     With ?from_idea=1 (a project just made from an idea) Make a plan starts
     with the project's goal. With ?report=<run id> on Hub Maintenance (M5)
     the task form starts as a report of that run's hub-side failure."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         if project["watch_only"]:       # W5: no tasks, plans or tools; only Make it a hub project
             context = {"project": project, "current_project_id": project_id,
                        "adopt_types": addable_types(load_types(TYPES_DIR)),
@@ -833,7 +819,7 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
                 "agent": agent,
                 # Its model, if it is still in the list for that agent.
                 "model": followed["model"] if not spent and followed["model"] in model_choices(
-                    followed["agent"], CAPABILITIES_FILE) else "",
+                    followed["agent"], core.CAPABILITIES_FILE) else "",
                 "spent_agent": followed["agent"] if spent else "",
                 "follows": str(followed["id"]),
                 "follows_title": followed["title"],
@@ -856,9 +842,9 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             context |= _ideas_context(conn, project)
         elif project["type"] == SKETCHBOOK_TYPE:
             context |= _sketchbook_context(conn, project)
-        elif project["type"] == SOCIAL_TYPE:
+        elif project["type"] == social.SOCIAL_TYPE:
             context["posts"] = [publish_record.row(p) for p in social_post.find(Path(project["path"]))]
-            context |= _board_context(project)
+            context |= social._board_context(project)
     if from_idea:
         context["plan_description"] = ideas.plan_text(_project_goal(project))
     return _page(request, "project.html", context)
@@ -875,9 +861,9 @@ QWEN_DOWN_ERROR = ("Qwen isn't available: Ollama isn't running, or its model isn
 @app.get("/projects/{project_id}/ideas/{root}/promote", response_class=HTMLResponse)
 def promote_form(request: Request, project_id: int, root: int) -> HTMLResponse:
     """Make this a project: the form, prefilled from the idea."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         project, thread = _idea_or_404(conn, project_id, root)
-    form = ideas.defaults(thread, load_types(TYPES_DIR), settings.projects_root)
+    form = ideas.defaults(thread, load_types(TYPES_DIR), core.settings.projects_root)
     return _promote_response(request, project, thread, form)
 
 
@@ -888,12 +874,12 @@ def promote_idea(request: Request, project_id: int, root: int, name: str = Form(
     and open the new project with Make a plan prefilled."""
     types = load_types(TYPES_DIR)
     form = {"name": name, "type": type, "goal": goal}
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         project, thread = _idea_or_404(conn, project_id, root)
         try:
             if type not in {t["name"] for t in addable_types(types)}:
                 raise ProjectError("Pick a project type.")
-            folder = create_project(conn, settings.projects_root, types[type], name, goal,
+            folder = create_project(conn, core.settings.projects_root, types[type], name, goal,
                                     files={"notes/idea.md": ideas.transcript(thread)})
             new_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
             new_uid = conn.execute("SELECT uid FROM projects WHERE id = ?", (new_id,)).fetchone()[0]
@@ -910,11 +896,11 @@ def _ideas_context(conn, project) -> dict:
     ids = {row["name"]: row["uid"] for row in list_projects(conn)}
     return {"idea_threads": ideas.threads(whole_runs(conn, project["id"])),
             "promoted": {root: (name, ids.get(name)) for root, name in made.items()},
-            "qwen_up": health.get("ollama", False)}
+            "qwen_up": core.health.get("ollama", False)}
 
 
 def _idea_or_404(conn, project_id: int, root: int):
-    project = _project_or_404(conn, project_id)
+    project = core.project_or_404(conn, project_id)
     thread = ideas.find(whole_runs(conn, project_id), root)
     if project["type"] != IDEAS_TYPE or thread is None:
         raise HTTPException(status_code=404, detail="Idea not found")
@@ -924,7 +910,7 @@ def _idea_or_404(conn, project_id: int, root: int):
 def _promote_response(request, project, thread, form: dict, error: str | None = None) -> HTMLResponse:
     context = {"project": project, "thread": thread, "promote": form, "error": error,
                "types": addable_types(load_types(TYPES_DIR))}
-    return templates.TemplateResponse(request, "_promote.html", context)
+    return core.templates.TemplateResponse(request, "_promote.html", context)
 
 
 # --- Sketchbook (standing project, Dan 2026-12-02) -------------------------------
@@ -978,7 +964,7 @@ def rewrite_sketch(request: Request, project_id: int, prompt: str = Form(""), co
         error = "Write what you want first."
     else:
         previous = f"prompt={sketchbook.one_line(based['prompt'])}" if based else ""
-        tool_help = help_text(tools["comfyui"])
+        tool_help = help_text(core.tools["comfyui"])
         brief = tool_rewrite.rewrite_brief("comfyui", tool_help, previous, prompt)
         result = _ask_qwen(brief, Path(project["path"]))
         new_prompt = sketchbook.prompt_of(result.stdout)
@@ -999,7 +985,7 @@ def delete_sketch(project_id: int, image: str = Form("")) -> Response:
     project = _sketchbook_or_404(project_id)
     sketch = _sketch_or_404(project, image)         # only a sketch in sketches/, never another file
     sketchbook.delete(Path(project["path"]), sketch)
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         scan_project(conn, project_id, Path(project["path"]))
     return Response(headers={"HX-Refresh": "true"})
 
@@ -1010,7 +996,7 @@ def send_sketch(project_id: int, image: str = Form(""), target: str = Form("")) 
     project's assets/generated/sketchbook/ (never assets/final/)."""
     project = _sketchbook_or_404(project_id)
     sketch = _sketch_or_404(project, image)
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         other = get_project_by_uid(conn, target.strip())      # the uid, like every project link
         if (other is None or other["id"] == project_id or not Path(other["path"]).is_dir()
                 or other["watch_only"]):
@@ -1041,18 +1027,18 @@ def _sketchbook_context(conn, project) -> dict:
     return {"sketches": sketchbook.gallery(Path(project["path"])),
             "sketch_form": {"count": 1}, "sketch_error": None,
             "send_targets": sorted(others, key=lambda row: row["name"].lower()),
-            "comfy_up": tool_health.get("comfyui", False), "qwen_up": _qwen_up()}
+            "comfy_up": core.tool_health.get("comfyui", False), "qwen_up": _qwen_up()}
 
 
 def _sketch_form(request, project, form: dict, error: str | None = None) -> HTMLResponse:
     context = {"project": project, "sketch_form": form, "sketch_error": error,
-               "comfy_up": tool_health.get("comfyui", False), "qwen_up": _qwen_up()}
-    return templates.TemplateResponse(request, "_sketch_form.html", context)
+               "comfy_up": core.tool_health.get("comfyui", False), "qwen_up": _qwen_up()}
+    return core.templates.TemplateResponse(request, "_sketch_form.html", context)
 
 
 def _sketchbook_or_404(project_id: int):
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     if project["type"] != SKETCHBOOK_TYPE:
         raise HTTPException(status_code=404, detail="Not the Sketchbook")
     return project
@@ -1063,1246 +1049,6 @@ def _sketch_or_404(project, image: str) -> dict:
     if sketch is None:
         raise HTTPException(status_code=404, detail="No such sketch")
     return sketch
-
-
-
-# --- Publish panel (social projects, S3 step M3, Dan 2026-12-02) ----------------
-
-SOCIAL_TYPE = "social"
-SCHEDULE_STOPPED = "# Schedule run\n\nStopped before Metricool: the media could not be shared.\n"
-SCHEDULE_CHANGED = "# Schedule run\n\nStopped before Metricool: the files changed after the click.\n"
-
-
-# --- Content board (social projects, social pipeline SP1, Dan 2026-12-17) -------
-
-
-_board_lock = threading.Lock()     # one board move at a time: read, check, write
-
-
-def _in_metricool(card, busy: bool) -> bool:
-    """In Metricool, or maybe on its way (approved while the project has a run
-    going): dropping it here would leave it queued there, so the board won't.
-    An approval whose run ended with nothing made (Drive failed first) doesn't block."""
-    state = publish_record.state(card.folder)
-    return bool(state["posts"] or (state["approvals"] and busy))
-
-
-def _board_context(project, error: str = "") -> dict:
-    """The content board: cards (posts/*/content.yaml) by stage."""
-    with closing(connect(settings.db_path)) as conn:
-        busy = _busy(conn, project["id"])
-    cards = social_content.find(Path(project["path"]))
-    return {"board": social_content.columns(cards), "board_count": len(cards), "board_error": error,
-            **_trends_context(project), **_calendar_context(project), **_results_context(project),
-            "stages": social_content.STAGES, "labels": social_content.LABELS,
-            "format_labels": social_content.FORMAT_LABELS, "restore_to": social_content.restore_to,
-            "can_drop": lambda card: card.can(social_content.DROPPED) and not _in_metricool(card, busy),
-            "script_lines": social_scripts.summary, "script_caption": social_scripts.caption,
-            "preview": social_create.preview,
-            "approval_changed": lambda card: card.stage == "content_ok" and bool(_content_refusal(card.folder)),
-            "slot_choices": _slot_choices(project), "best_times": _best_times(Path(project["path"])),
-            "month": social_slots.month(Path(project["path"]), datetime.now(), social_slots.load_limit())}
-
-
-def _content_refusal(folder: Path, files: Path | None = None) -> str:
-    """Why Schedule must refuse a post made on the Content board (SP5): not
-    approved in the preview, or its media or captions changed since (read
-    from `files`, the schedule job's copy, when given). A post package
-    without a card (made by hand, M2) is not the board's to refuse."""
-    if not (folder / social_content.FILE).is_file():
-        return ""
-    card = social_content.load(folder)
-    if card.stage == social_content.DROPPED:
-        return ""                       # Schedule's own dropped check says so
-    if card.stage not in ("content_ok", "scheduled"):
-        return "Approve it in the preview on the Content board first."
-    approval = publish_record.last_content_approval(folder)
-    if approval is None or approval.get("hashes") != social_create.content_hashes(files or folder):
-        return ("Its media or captions changed since you approved them on the Content board. "
-                "Put the approved files back, or drop it and make it again.")
-    return ""
-
-
-def _dropped(folder: Path) -> bool:
-    """A post folder whose content.yaml says dropped: Schedule refuses it."""
-    return (folder / social_content.FILE).is_file() and social_content.load(folder).stage == social_content.DROPPED
-
-
-
-
-def _board_move(request: Request, project_id: int, name: str, seen: str, to_of, event: str,
-                note: str = "", after=None) -> HTMLResponse:
-    """_move_card() from a board button; answer with the board."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _social_project(conn, project_id)
-    error = _move_card(project, name, seen, to_of, event, note, after)
-    context = {"project": project, **_board_context(project, error)}
-    return templates.TemplateResponse(request, "_board.html", context)
-
-
-def _move_card(project, name: str, seen: str, to_of, event: str, note: str = "", after=None) -> str:
-    """Move one card (to_of(card) gives the stage) if it is still as Dan saw it
-    (`seen` is its revision). Why not, or "". Shared by the board and the
-    phone bot (SP8)."""
-    with _admission, _board_lock:      # the same locks as Schedule, in the same order
-        with closing(connect(settings.db_path)) as conn:
-            _still_there(conn, project)
-            busy = _busy(conn, project["id"])
-        card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
-        if card is None:
-            raise HTTPException(status_code=404, detail="No such content")
-        error = ""
-        if card.revision != seen:
-            to = ""
-            error = f"{name} changed since this page was opened; here is the board as it is now."
-        else:
-            try:
-                to = to_of(card)
-            except _Refuse as exc:
-                to, error = "", str(exc)
-        if error:
-            pass
-        elif to == social_content.DROPPED and _in_metricool(card, busy):
-            error = f"{name} is in Metricool or being sent there; delete it there first."
-        else:
-            try:
-                social_content.save(social_content.move(card, to, event, note=note))
-                if after:
-                    error = after(social_content.load(card.folder)) or ""
-            except (social_content.ContentError, OSError) as exc:
-                error = str(exc)
-    return error
-
-
-def _trends_context(project) -> dict:
-    """The newest trend brief (shown on the board) and what the project posts about."""
-    folder = Path(project["path"])
-    found = social_trends.briefs(folder)
-    try:
-        text = found[0].read_text(encoding="utf-8") if found else ""
-    except (OSError, ValueError):
-        text = "(this brief can't be read)"
-    return {"trend_brief": found[0].relative_to(folder).as_posix() if found else "",
-            "trend_text": text, "trend_count": len(found), "niche": social_trends.niche(folder)}
-
-
-@app.post("/projects/{project_id}/trends", response_class=HTMLResponse)
-def start_trend_brief(request: Request, background: BackgroundTasks, project_id: int) -> Response:
-    """Trend brief: an agent reads Dan's Metricool results and the web (read
-    only) and the hub writes its answer to notes/trends/ (SP2)."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _social_project(conn, project_id)
-    config, today = social_trends.load_config(), datetime.now().date()
-    return _start_social_run(request, background, project, *_trends_start(config, today),
-                             _trends_run, project["name"], today, config)
-
-
-def _trends_start(config, today) -> tuple:
-    """agent, model, title, description and check for a trend brief run."""
-    def check() -> str:
-        return "" if config.brand_id else "Set brand_id in config/metricool.yaml first."
-    return (config.agent, config.trends_model, f"Trend brief {social_trends.week(today)}",
-            "Read Metricool results and this week's trends; write the trend brief.", check)
-
-
-def _trends_run(run_id: int, project_id: int, folder: Path, name: str, today, config,
-                then_scripts_for: str = "") -> None:
-    """The background job: the read-only agent run, then the brief from its answer.
-    The project stays claimed from the start until the brief is committed, so no
-    other run, Git action or removal can start in between (the run itself is
-    marked finished before the brief is saved)."""
-    with _holding(project_id):
-        adapter = copy.copy(adapters[config.agent])
-        adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
-        adapter.model = config.trends_model
-        adapter.env = social_schedule.WAIT_FOR_CONNECTOR
-        adapter.run_args = config.run_args(social_trends.inherited_grants(social_trends.settings_files(folder)))
-        note = f"trend brief: {config.agent} with only {', '.join(config.tool_names())}"
-        try:
-            results = social_results.summary(folder)
-        except Exception as exc:                # the brief is still worth having without them
-            results, note = "", f"{note}; the posts' own results could not be read: {exc}"
-        text = social_trends.brief(name, social_trends.niche(folder), today, config, results)
-        execute_run(settings.db_path, run_id, adapter, text, folder, note)
-        with closing(connect(settings.db_path)) as conn:
-            run = get_run(conn, run_id)
-            found = social_trends.extract(run["stdout"] or "") if run["exit_code"] == 0 else ""
-            saved = None
-            if found and folder.is_dir():
-                try:
-                    path = social_trends.save(folder, found, today)
-                    saved = path
-                    commit_paths(folder, [path], f"hub: trend brief {path.stem} (run {run_id})")
-                except (OSError, RunError) as exc:
-                    add_note(conn, run_id, f"hub: the trend brief was not saved or committed: {exc}")
-            elif run["exit_code"] == 0:
-                add_note(conn, run_id, "hub: no brief between TRENDS-START and TRENDS-END, so nothing was saved")
-    _rescan(project_id, folder)
-    if then_scripts_for and saved and not stopping.asked(run_id):
-        _chain_scripts(project_id, then_scripts_for, folder, run_id, saved)
-
-
-# --- Scripts (social pipeline SP3, Dan 2026-12-17) ----------------------------------
-
-
-@contextlib.contextmanager
-def _holding(project_id: int):
-    """Hold the project (_claimed) for a social run's job: from its start until
-    the hub has written and committed what the run made, since the run itself
-    is marked finished before that."""
-    with _admission:
-        _claimed.add(project_id)        # the run is in progress, so nothing else holds it
-    try:
-        yield
-    finally:
-        with _admission:
-            _claimed.discard(project_id)
-
-
-def _announce_card(project_id: int, folder: Path, name: str, problem: str = "") -> None:
-    """SP8: a `card_ready` event (app/events.py) for a script or made content
-    that waits for Dan's OK. `problem`: why what he asked for last wasn't
-    done. Call it once the project is free again, so an answer can start a run.
-    Read twice until both are the same, so the text always fits its hashes."""
-    try:
-        data = _card_data(project_id, folder, name)
-        for _ in range(3):
-            again = _card_data(project_id, folder, name)
-            if again == data:
-                break
-            data = again
-        else:
-            log.warning(f"no message for {name}: it keeps changing")
-            return
-    except (OSError, ValueError) as exc:        # the card is on the board either way
-        log.warning(f"no message for {name}: {exc}")
-        return
-    if data is not None:
-        events.emit("card_ready", **data, problem=problem)
-
-
-def _card_data(project_id: int, folder: Path, name: str) -> dict | None:
-    """What a `card_ready` event says about a card, or None if it doesn't wait for an OK."""
-    with closing(connect(settings.db_path)) as conn:
-        project = get_project(conn, project_id)
-    card = next((c for c in social_content.find(folder) if c.name == name), None)
-    if (project is None or Path(project["path"]) != folder or card is None or card.problems
-            or card.stage not in ("script", "created")):
-        return None
-    data = {"project_id": project_id, "project_uid": project["uid"], "project_name": project["name"],
-            "card": name, "title": card.title or name, "stage": card.stage, "seen": card.revision,
-            "format": social_content.FORMAT_LABELS.get(card.format, card.format), "folder": card.folder}
-    if card.stage == "script":
-        text = social_scripts.caption(card.folder)
-        return data | {"lines": social_scripts.summary(card.folder, card.format),
-                       "captions": [("", text)] if text else []}
-    shown = social_create.preview(card.folder)
-    if not shown["ready"]:
-        return None
-    package = social_post.load(card.folder)
-    when = social_post.zoned_time(package) or social_post.publish_time(package)
-    stale = ["The script changed since this was made: make it again first."] if shown["stale"] else []
-    captions: dict[str, list[str]] = {}         # text -> the networks that use it
-    for network in shown["networks"]:
-        captions.setdefault(package.caption(network), []).append(network)
-    hashes = social_create.content_hashes(card.folder)
-    return data | {"media": [m["file"] for m in shown["media"]], "cover": shown["cover"],
-                   "captions": [(", ".join(names), text) for text, names in captions.items()],
-                   "tiktok_title": shown["tiktok_title"], "networks": shown["networks"],
-                   "hashes": hashes, "digest": social_create.digest(hashes),
-                   "time": f"{when:%a %d %b %H:%M}" if when else "", "fix": stale + shown["problems"]}
-
-
-def _social_project(conn, project_id: int):
-    project = _project_or_404(conn, project_id)
-    if project["type"] != SOCIAL_TYPE:
-        raise HTTPException(status_code=404, detail="Not a social project")
-    return project
-
-
-def _admit_social(project, agent: str, model: str, title: str, description: str, check) -> tuple[int | None, str]:
-    """Create a hub-only social run, or say why not: the agent isn't Claude Code
-    or is out, the project is busy, or check() names a problem; all under
-    admission. Returns (run id, "") or (None, the reason)."""
-    if agent != "claude_code":
-        error = f"Only claude_code can run this (its tool limits are Claude Code flags); {agent} is set in config."
-    else:
-        error = "" if agent in adapters and health.get(agent, False) else f"{agent} isn't available right now."
-    with _admission, closing(connect(settings.db_path)) as conn:
-        if watch.is_watch_only(get_project(conn, project["id"])):
-            error = WATCH_ONLY_ERROR            # the timer doesn't pass through watch.Guard
-        if not error and _busy(conn, project["id"]):
-            error = BUSY_ERROR
-        error = error or check()
-        if error:
-            return None, error
-        _still_there(conn, project)
-        task_id = create_task(conn, project["id"], title, description, "docs", agent)
-        return start_run(conn, task_id, agent, model), ""
-
-
-def _start_social_run(request: Request, background: BackgroundTasks, project, agent: str, model: str,
-                      title: str, description: str, check, job, *args) -> Response:
-    """A social run from a button: the board redrawn with the reason, or the run page."""
-    run_id, error = _admit_social(project, agent, model, title, description, check)
-    if error:
-        context = {"project": project, **_board_context(project, error)}
-        return templates.TemplateResponse(request, "_board.html", context)
-    background.add_task(job, run_id, project["id"], Path(project["path"]), *args)
-    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
-
-
-def _script_adapter(config, folder: Path):
-    adapter = copy.copy(adapters[config.agent])
-    adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
-    adapter.model = config.model
-    adapter.run_args = config.run_args(social_trends.inherited_grants(social_trends.settings_files(folder)))
-    return adapter
-
-
-def _fail_unstarted(run_id: int, project_id: int, folder: Path, reason: str) -> None:
-    """End a social run whose brief could not be made, so the project isn't left busy."""
-    with closing(connect(settings.db_path)) as conn:
-        fail_run(conn, run_id, reason)
-    _rescan(project_id, folder)
-
-
-@app.post("/projects/{project_id}/scripts", response_class=HTMLResponse)
-def start_scripts(request: Request, background: BackgroundTasks, project_id: int) -> Response:
-    """Write scripts: new script cards from the newest trend brief (SP3)."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _social_project(conn, project_id)
-    start, args = _scripts_start(project)
-    return _start_social_run(request, background, project, *start, _scripts_run, *args)
-
-
-def _scripts_config(folder: Path):
-    """config/social.yaml, with the project's calendar count and formats if it has one (SP4)."""
-    config = social_scripts.load_config()
-    calendar = social_calendar.load(folder)
-    if (folder / social_calendar.FILE).exists() and not calendar.problems:
-        config.count, config.formats = calendar.count, list(calendar.formats)
-    return config
-
-
-def _scripts_start(project, brief: Path | None = None) -> tuple[tuple, tuple]:
-    """(agent, model, title, description, check) and the job's arguments for a
-    script run: from `brief`, or else the newest trend brief."""
-    folder = Path(project["path"])
-    config = _scripts_config(folder)
-    found = [brief] if brief is not None else social_trends.briefs(folder)
-
-    def check() -> str:
-        return "" if found else "Make a trend brief first: the scripts are written from it."
-    title = f"Scripts from {found[0].stem}" if found else "Scripts"
-    start = (config.agent, config.model, title, f"Write {config.count} new scripts from the newest trend brief.", check)
-    return start, (project["name"], found[0] if found else None, config)
-
-
-def _chain_scripts(project_id: int, uid: str, folder: Path, trend_run_id: int, brief: Path) -> None:
-    """After a timed trend brief: the week's script run from that brief, in this
-    thread. Only for the same project (its uid and folder, not just its id: an
-    id can be reused after a removal) with its timeline still on. If it can't
-    start (another run got there first...), the trend run's page says why."""
-    with closing(connect(settings.db_path)) as conn:
-        project = conn.execute("SELECT * FROM projects WHERE id = ? AND uid = ?", (project_id, uid)).fetchone()
-    if project is None or Path(project["path"]) != folder:
-        return
-    if not brief.is_file():
-        with closing(connect(settings.db_path)) as conn:
-            add_note(conn, trend_run_id, f"hub: the week's scripts did not start: {brief.name} is gone")
-        return
-    with _calendar_lock:                        # a timeline saved as off meanwhile is respected
-        if not social_calendar.load(folder).on:
-            return
-        start, args = _scripts_start(project, brief)
-        run_id, error = _admit_social(project, *start)
-    if error:
-        with closing(connect(settings.db_path)) as conn:
-            add_note(conn, trend_run_id, f"hub: the week's scripts did not start: {error}")
-        return
-    _scripts_run(run_id, project_id, Path(project["path"]), *args)
-
-
-def _scripts_run(run_id: int, project_id: int, folder: Path, name: str, brief_path: Path, config) -> None:
-    """The background job: the no-tools run, then one script card per good item."""
-    with _holding(project_id):
-        try:
-            cards = social_content.find(folder)
-            brief_rel = brief_path.relative_to(folder).as_posix()
-            text = social_scripts.brief(name, social_trends.niche(folder), brief_rel,
-                                        brief_path.read_text(encoding="utf-8", errors="replace"),
-                                        config.count, config.formats,
-                                        [c.title or c.name for c in cards][:20], social_scripts.dropped_notes(cards))
-            adapter = _script_adapter(config, folder)
-        except Exception as exc:                # whatever it is, never leave the run open
-            _fail_unstarted(run_id, project_id, folder, f"the scripts brief could not be made: {exc}")
-            return
-        made = []
-        execute_run(settings.db_path, run_id, adapter, text, folder, f"scripts: {config.agent} with no tools")
-        with closing(connect(settings.db_path)) as conn:
-            run = get_run(conn, run_id)
-            if run["exit_code"] != 0 or not folder.is_dir():
-                return
-            drafts, problems = social_scripts.parse(run["stdout"] or "")
-            drafts, refused = social_scripts.accept(drafts, config.count, config.formats)
-            problems += refused
-            for draft in drafts:
-                try:
-                    made.append(social_scripts.write_new(folder, draft, datetime.now().date(), brief_rel, run_id))
-                except (OSError, ValueError, social_content.ContentError) as exc:
-                    problems.append(f"{draft.title}: not written: {exc}")
-            try:
-                if made:
-                    commit_paths(folder, made, f"hub: {len(made)} new scripts (run {run_id})")
-            except RunError as exc:
-                problems.append(f"the new scripts were written but not committed: {exc}")
-            for problem in problems:
-                add_note(conn, run_id, f"hub: {problem}")
-    _rescan(project_id, folder)
-    for card_folder in made:                    # SP8: one message per script
-        _announce_card(project_id, folder, card_folder.name)
-
-
-# --- The weekly timeline (social pipeline SP4, Dan 2026-12-17) ----------------------
-
-_calendar_errors: dict[str, str] = {}      # project uid -> why the timer couldn't start this week's runs
-_calendar_lock = threading.Lock()          # a timed start and a timeline save, never both at once
-
-
-def _calendar_state_file() -> Path:
-    return settings.db_path.parent / "social_calendar.json"
-
-
-def _calendar_tick(now: datetime, start=None) -> list[int]:
-    """Start this week's trend brief (then scripts) for each social project
-    whose calendar is due. `start(job, *args)` runs the job (a thread by
-    default; tests run it in place). Returns the trend run ids started.
-    One project's failure is shown on its board and never stops the others."""
-    start = start or (lambda job, *args: threading.Thread(target=job, args=args, daemon=True).start())
-    with closing(connect(settings.db_path)) as conn:
-        projects = conn.execute("SELECT * FROM projects WHERE type = ? AND watch_only = 0", (SOCIAL_TYPE,)).fetchall()
-    started = []
-    for project in projects:
-        try:
-            # Results first (SP7): the week's trend brief reads them. The weekly
-            # runs then start on a later tick, when the project is free.
-            run_id = _results_tick(project, now, start)
-            if run_id is None:
-                run_id = _calendar_start(project, now, start)
-        except Exception as exc:
-            _calendar_errors[project["uid"]] = f"the timer failed: {exc}"
-            continue
-        if run_id is not None:
-            started.append(run_id)
-    return started
-
-
-def _calendar_start(project, now: datetime, start) -> int | None:
-    """One project's turn of the tick. Under _calendar_lock (a timeline saved
-    as off can't slip in between) the state and calendar are read again, the
-    run admitted and the week recorded; if the job then can't start, the run
-    is closed and the week's record put back, so the next minute tries again."""
-    folder, uid, path = Path(project["path"]), project["uid"], _calendar_state_file()
-    if not folder.is_dir():
-        return None
-    with _calendar_lock:
-        try:
-            state = social_calendar.read_state(path)
-        except social_calendar.StateError as exc:
-            _calendar_errors[uid] = str(exc)
-            return None
-        before = state.get(uid, "")
-        if not social_calendar.due(social_calendar.load(folder), now, before):
-            return None
-        config = social_trends.load_config()
-        run_id, error = _admit_social(project, *_trends_start(config, now.date()))
-        if error:
-            _calendar_errors[uid] = error        # tried again next minute
-            return None
-        try:
-            social_calendar.mark_started(path, uid, social_calendar.week(now))
-        except Exception as exc:           # nothing ran: close the run, the week stays open
-            return _calendar_not_started(run_id, uid, exc)
-    # Outside the lock: the job takes it again before the week's scripts.
-    try:
-        start(_trends_run, run_id, project["id"], folder, project["name"], now.date(), config, uid)
-    except Exception as exc:               # nothing ran: close the run, put the week back
-        with _calendar_lock:
-            try:
-                social_calendar.mark_started(path, uid, before)
-            except OSError:
-                pass
-        return _calendar_not_started(run_id, uid, exc)
-    _calendar_errors.pop(uid, None)
-    return run_id
-
-
-# --- Results back in (social pipeline SP7, Dan 2026-12-18) ---------------------------
-
-_results_errors: dict[str, str] = {}       # project uid -> why the timer couldn't read results
-
-
-def _results_tick(project, now: datetime, start) -> int | None:
-    """Read the results that have come due, if the project's timeline is on.
-    A project that is only busy is tried again next minute without a word."""
-    folder, uid = Path(project["path"]), project["uid"]
-    if not folder.is_dir():
-        return None
-    try:
-        with _calendar_lock:                    # a timeline saved as off meanwhile is respected
-            calendar = social_calendar.load(folder)
-            if not calendar.on or calendar.problems or not social_results.due(folder, now):
-                _results_errors.pop(uid, None)
-                return None
-            run_id, error, job = _results_admit(project, now, again=False)
-        if not error:
-            error = _results_launch(run_id, job, start)
-    except Exception as exc:                    # never in the way of the weekly runs
-        run_id, error = None, f"the timer failed: {exc}"
-    if error:
-        if error != BUSY_ERROR:
-            _results_errors[uid] = error
-        return None
-    _results_errors.pop(uid, None)
-    return run_id
-
-
-def _results_admit(project, now: datetime, again: bool) -> tuple[int | None, str, tuple]:
-    """Admit a results run and mark its checks as started: (run id, "", the
-    job's arguments) or (None, why not, ())."""
-    folder, config = Path(project["path"]), social_results.load_config()
-    wanted: list = []
-    ready: list = []                            # the adapter and its brief, made before anything is marked
-
-    def check() -> str:                         # under admission: nothing else is writing the posts
-        if not config.brand_id:
-            return "Set brand_id in config/metricool.yaml first."
-        try:
-            wanted[:] = social_results.due(folder, now, again)
-            if not wanted:
-                return "No post has results to read now."
-            ready[:] = [_results_adapter(config, folder), social_results.brief(wanted, config)]
-        except Exception as exc:
-            return f"The results check could not be prepared: {exc}"
-        return ""
-    run_id, error = _admit_social(project, config.agent, config.results_model, f"Results check {now:%Y-%m-%d}",
-                                  "Read the numbers of posts that went out 2 or 7 days ago from Metricool.", check)
-    if error:
-        return None, error, ()
-    try:
-        social_results.mark_started(wanted, run_id, now)
-    except Exception as exc:                    # nothing ran: close the run
-        error = f"the check could not be noted on the posts: {exc}"
-        with closing(connect(settings.db_path)) as conn:
-            fail_run(conn, run_id, error)
-        return None, error, ()
-    note = f"results: {config.agent} with only {', '.join(config.tool_names())}"
-    return run_id, "", (run_id, project["id"], folder, wanted, *ready, note, now)
-
-
-def _results_adapter(config, folder: Path):
-    adapter = copy.copy(adapters[config.agent])
-    adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
-    adapter.model = config.results_model
-    adapter.env = social_schedule.WAIT_FOR_CONNECTOR
-    adapter.run_args = config.run_args(social_trends.inherited_grants(social_trends.settings_files(folder)))
-    return adapter
-
-
-def _results_launch(run_id: int, job: tuple, start) -> str:
-    """Start the job; if it can't, take the marks back and close the run. "" or why not."""
-    try:
-        start(_results_run, *job)
-        return ""
-    except Exception as exc:
-        social_results.unmark(job[3], run_id)
-        error = f"it could not start: {exc}"
-        with closing(connect(settings.db_path)) as conn:
-            fail_run(conn, run_id, error)
-        return error
-
-
-def _results_run(run_id: int, project_id: int, folder: Path, wanted: list, adapter, text: str, note: str,
-                 now: datetime) -> None:
-    """The background job: the read-only run, then the numbers that check out
-    into each post. A bad answer changes nothing in results.md."""
-    with _holding(project_id):
-        execute_run(settings.db_path, run_id, adapter, text, folder, note)
-        with closing(connect(settings.db_path)) as conn:
-            run = get_run(conn, run_id)
-            if run["exit_code"] != 0 or not folder.is_dir():
-                return
-            answer = social_results.extract(run["stdout"] or "")
-            if not answer:
-                add_note(conn, run_id, "hub: no results between RESULTS-START and RESULTS-END, so nothing was saved")
-                return
-            found, problems = social_results.parse(answer, wanted)
-            changed: list[Path] = []
-            for want in wanted:
-                try:
-                    with _board_lock:
-                        changed += _results_save(want, found.get(want.name, []), run_id, now)
-                except (OSError, ValueError) as exc:
-                    problems.append(f"{want.name}: not saved: {exc}")
-            try:
-                commit_paths(folder, changed, f"hub: results of {len(wanted)} post(s) (run {run_id})")
-            except (OSError, RunError) as exc:
-                problems.append(f"the results were written but not committed: {exc}")
-            for problem in problems:
-                add_note(conn, run_id, f"hub: {problem}")
-    _rescan(project_id, folder)
-
-
-def _results_save(want, rows: list[dict], run_id: int, now: datetime) -> list[Path]:
-    """One post's rows, under _board_lock. Numbers prove it went out, so its
-    card moves to Published. Returns the files to commit."""
-    has_card = (want.folder / social_content.FILE).is_file()
-
-    def publish(has_numbers: bool) -> None:
-        card = social_content.load(want.folder) if has_numbers and has_card else None
-        if card is None or card.problems or card.stage not in ("content_ok", "scheduled"):
-            return
-        if card.stage == "content_ok":
-            if not _all_sent(social_post.load(want.folder)):
-                return                          # Schedule can still send the rest
-            social_content.move(card, "scheduled", "scheduled")     # sent before the hub moved cards itself
-        social_content.save(social_content.move(card, "published", "published", run=run_id,
-                                                note="Metricool has its numbers"))
-    social_results.record(want, rows, run_id, now, then=publish)
-    return [want.folder / name for name in (publish_record.STATE_FILE, social_results.FILE)
-            + ((social_content.FILE,) if has_card else ())]
-
-
-def _results_context(project) -> dict:
-    try:
-        waiting = len(social_results.due(Path(project["path"]), datetime.now(), again=True))
-    except (OSError, ValueError):               # a post that can't be read: the timer's error says so
-        waiting = 0
-    return {"results_waiting": waiting, "results_of": social_results.shown,
-            "results_error": _results_errors.get(project["uid"], "")}
-
-
-@app.post("/projects/{project_id}/results", response_class=HTMLResponse)
-def read_results(request: Request, background: BackgroundTasks, project_id: int) -> Response:
-    """Read results by hand: also the checks that came back without all their numbers."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _social_project(conn, project_id)
-    run_id, error, job = _results_admit(project, datetime.now(), again=True)
-    if error:
-        context = {"project": project, **_board_context(project, error)}
-        return templates.TemplateResponse(request, "_board.html", context)
-    background.add_task(_results_run, *job)
-    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
-
-
-def _calendar_not_started(run_id: int, uid: str, exc: Exception) -> None:
-    with closing(connect(settings.db_path)) as conn:
-        fail_run(conn, run_id, f"the timer could not start it: {exc}")
-    _calendar_errors[uid] = f"the timer could not start it: {exc}"
-    return None
-
-
-def _calendar_loop(stop: threading.Event) -> None:
-    """Once a minute, in the laptop's local time, while the hub runs."""
-    while not stop.wait(60):
-        try:
-            _calendar_tick(datetime.now())
-        except Exception:                       # never let the timer die
-            log.exception("the calendar check failed")
-
-
-def _calendar_context(project) -> dict:
-    folder = Path(project["path"])
-    calendar = social_calendar.load(folder)
-    try:
-        last = social_calendar.read_state(_calendar_state_file()).get(project["uid"], "")
-    except social_calendar.StateError as exc:
-        last = ""
-        _calendar_errors[project["uid"]] = str(exc)
-    now = datetime.now()
-    upcoming = social_calendar.next_moment(calendar, now, last)
-    if social_calendar.due(calendar, now, last):
-        upcoming_text = "within a minute (this week hasn't started yet)"
-    else:
-        upcoming_text = upcoming.strftime("%a %d %b %H:%M") if upcoming else ""
-    return {"calendar": calendar, "calendar_days": social_calendar.DAYS, "calendar_last": last,
-            "calendar_next": upcoming_text,
-            "calendar_error": _calendar_errors.get(project["uid"], "")}
-
-
-@app.post("/projects/{project_id}/calendar", response_class=HTMLResponse)
-async def save_calendar(request: Request, project_id: int) -> HTMLResponse:
-    """The board's timeline form: save calendar.yaml, answer with the board."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _social_project(conn, project_id)
-    form = await request.form()
-    count = str(form.get("count") or "").strip()
-    try:
-        count = int(count) if count.isascii() and count.isdigit() else count
-    except ValueError:
-        pass                                    # check() names it
-    data = {"on": form.get("on") == "on", "day": str(form.get("day") or ""), "time": str(form.get("time") or ""),
-            "count": count,
-            "formats": [str(f) for f in form.getlist("formats")],
-            "slots": social_calendar.parse_slots(str(form.get("slots") or ""))}
-    error = ""
-    try:
-        with _calendar_lock:
-            social_calendar.save(Path(project["path"]), social_calendar.check(data))
-    except social_calendar.CalendarError as exc:
-        error = f"Timeline not saved: {exc}"
-    except OSError as exc:
-        error = f"Timeline not saved: {exc}"
-    context = {"project": project, **_board_context(project, error)}
-    return templates.TemplateResponse(request, "_board.html", context)
-
-
-@app.post("/projects/{project_id}/content/{name}/approve", response_class=HTMLResponse)
-def approve_script(request: Request, project_id: int, name: str, seen: str = Form("")) -> HTMLResponse:
-    """Approve a script: it moves on to Script approved, where Create makes it."""
-    return _board_move(request, project_id, name, seen,
-                       lambda c: "script_ok" if c.stage == "script" else "(not a script)", "approved")
-
-
-@app.post("/projects/{project_id}/content/{name}/changes", response_class=HTMLResponse)
-def ask_for_changes(request: Request, background: BackgroundTasks, project_id: int, name: str,
-                    seen: str = Form(""), note: str = Form("")) -> Response:
-    """Ask for changes: the script is written again with Dan's note (SP3). For
-    made content (SP5) it is then made again from the new script."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _social_project(conn, project_id)
-    start, args = _changes_start(project, name, seen, note)
-    return _start_social_run(request, background, project, *start, _rewrite_run, *args)
-
-
-def _changes_start(project, name: str, seen: str, note: str, media: str = "") -> tuple[tuple, tuple]:
-    """(agent, model, title, description, check) and the job's arguments for a
-    rewrite with Dan's note: from the board or the phone bot (SP8), which
-    passes `media`, the digest of the made files its message showed."""
-    config = social_scripts.load_config()
-    note = note.strip()[:2000]
-
-    def check() -> str:
-        card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
-        if card is None:
-            return f"{name} is gone."
-        if card.revision != seen:
-            return f"{name} changed since this page was opened; here is the board as it is now."
-        if card.stage not in ("script", "created"):
-            return f"{name} is not waiting for your OK."
-        if media and social_create.digest(social_create.content_hashes(card.folder)) != media:
-            return f"{name}'s files changed since this page was opened."
-        return "" if note else "Say what to change."
-    start = (config.agent, config.model, f"Rewrite script {name}", f"Write script {name} again: {note}", check)
-    return start, (name, seen, note, config)
-
-
-def _rewrite_run(run_id: int, project_id: int, folder: Path, name: str, seen: str, note: str, config) -> None:
-    """The background job: _rewrite_job(), then made content is made again
-    (_chain_create); else the new script, or the old one with why it wasn't
-    rewritten, is announced (SP8)."""
-    remake, problem = _rewrite_job(run_id, project_id, folder, name, seen, note, config)
-    if remake is not None:
-        _chain_create(project_id, folder, name, run_id, remake)
-    else:
-        _announce_card(project_id, folder, name, problem)
-
-
-def _rewrite_job(run_id: int, project_id: int, folder: Path, name: str, seen: str, note: str,
-                 config) -> tuple[str | None, str]:
-    """The no-tools run, then the card's files replaced, if the card is still
-    as it was when Dan asked. (for made content, the changed line ids: a
-    video only remakes their takes; what went wrong)."""
-    remake = None
-    with _holding(project_id):
-        try:
-            card = social_content.load(folder / "posts" / name)
-            text = social_scripts.change_brief(card, note)
-            adapter = _script_adapter(config, folder)
-        except Exception as exc:                # whatever it is, never leave the run open
-            _fail_unstarted(run_id, project_id, folder, f"the change brief could not be made: {exc}")
-            return None, f"the change brief could not be made: {exc}"
-        execute_run(settings.db_path, run_id, adapter, text, folder, f"rewrite: {config.agent} with no tools")
-        with closing(connect(settings.db_path)) as conn:
-            run = get_run(conn, run_id)
-            if run["exit_code"] != 0 or not folder.is_dir():
-                return None, f"the rewrite failed (run {run_id})"
-            drafts, problems = social_scripts.parse(run["stdout"] or "")
-            drafts, refused = social_scripts.accept(drafts, 1, [card.format])
-            problems += refused
-            with _board_lock:          # no Approve or Drop between the check and the write
-                card = next((c for c in social_content.find(folder) if c.name == name), None)
-                if card is None or card.revision != seen or card.stage not in ("script", "created"):
-                    problems = [f"{name} changed while this ran, so it was left as it is"]
-                elif drafts:
-                    try:
-                        before = (card.folder / "script.yaml").read_text(encoding="utf-8") \
-                            if card.format == "dan_video" else ""
-                        written = social_scripts.rewrite(card, drafts[0], note, run_id)
-                        commit_paths(folder, written, f"hub: rewrote script {name} (run {run_id})")
-                        if card.stage == "created":
-                            after = (card.folder / "script.yaml").read_text(encoding="utf-8") \
-                                if card.format == "dan_video" else ""
-                            remake = ",".join(social_create.changed_lines(before, after))
-                    except (OSError, RunError, ValueError, social_content.ContentError) as exc:
-                        problems.append(f"the script was not rewritten or committed: {exc}")
-            for problem in problems:
-                add_note(conn, run_id, f"hub: {problem}")
-    _rescan(project_id, folder)
-    return remake, "; ".join(problems)
-
-
-# --- Create and preview (SP5) ----------------------------------------------------
-
-CREATE_AGENT = "social_create"
-CREATE_TOOLS = {"dan_video": ("dan_voice", "dan_video"), "carousel": ("comfyui",)}
-
-
-def _create_check(project, name: str, seen: str, stages: tuple[str, ...]):
-    """check() for a Create run: the card is still as seen, at one of these
-    stages, and the tools its format needs are up."""
-    def check() -> str:
-        card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
-        if card is None:
-            return f"{name} is gone."
-        if card.revision != seen:
-            return f"{name} changed since this page was opened; here is the board as it is now."
-        if card.problems or card.stage not in stages:
-            return f"{name} can't be made now (it is {social_content.LABELS.get(card.stage, card.stage)})."
-        down = [t for t in CREATE_TOOLS[card.format] if t not in tools or not tool_health.get(t, False)]
-        return f"{', '.join(down)} isn't available right now." if down else ""
-    return check
-
-
-def _admit_create(project, name: str, check) -> tuple[int | None, str]:
-    """A Create run (the hub's tools, no agent), or why not."""
-    with _admission, closing(connect(settings.db_path)) as conn:
-        error = BUSY_ERROR if _busy(conn, project["id"]) else check()
-        if error:
-            return None, error
-        _still_there(conn, project)
-        task_id = create_task(conn, project["id"], f"Make content {name}",
-                              f"Make the post for {name} from its approved script.", "other", CREATE_AGENT)
-        return start_run(conn, task_id, CREATE_AGENT, ""), ""
-
-
-@app.post("/projects/{project_id}/content/{name}/create", response_class=HTMLResponse)
-def create_content(request: Request, background: BackgroundTasks, project_id: int, name: str,
-                   seen: str = Form("")) -> Response:
-    """Create: make the post from an approved script (or make it again)."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _social_project(conn, project_id)
-    run_id, error = _admit_create(project, name, _create_check(project, name, seen, ("script_ok", "created")))
-    if error:
-        context = {"project": project, **_board_context(project, error)}
-        return templates.TemplateResponse(request, "_board.html", context)
-    background.add_task(_create_run, run_id, project_id, Path(project["path"]), name, "")
-    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
-
-
-def _chain_create(project_id: int, folder: Path, name: str, rewrite_run_id: int, remake: str) -> None:
-    """After a change to made content: make it again, in this thread. If it
-    can't start, the rewrite run's page says why."""
-    with closing(connect(settings.db_path)) as conn:
-        project = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
-    if project is None or Path(project["path"]) != folder:
-        return
-    card = next((c for c in social_content.find(folder) if c.name == name), None)
-    if card is None:
-        return
-    run_id, error = _admit_create(project, name, _create_check(project, name, card.revision, ("created",)))
-    if error:
-        with closing(connect(settings.db_path)) as conn:
-            add_note(conn, rewrite_run_id, f"hub: the content was not made again: {error}")
-        _announce_card(project_id, folder, name, f"the script was rewritten, but not made again: {error}")
-        return
-    _create_run(run_id, project_id, folder, name, remake)
-
-
-def _create_run(run_id: int, project_id: int, folder: Path, name: str, remake: str) -> None:
-    """The background job: _create_job(), then the made content is announced
-    (SP8), or what was made before with why it wasn't made again."""
-    _announce_card(project_id, folder, name, _create_job(run_id, project_id, folder, name, remake))
-
-
-def _create_job(run_id: int, project_id: int, folder: Path, name: str, remake: str) -> str:
-    """The Create tool run (recorded like any tool run), then the card moves
-    to Created, if it is still where it was. What went wrong, or ""."""
-    problem = ""
-    with _holding(project_id):
-        try:
-            card = social_content.load(folder / "posts" / name)
-            creator = social_create.Create(lambda tool: _tool_for_run(tool) if tool in tools else None,
-                                           social_create.load_config())
-            params = f"post={name}" + (f"\nremake={remake}" if remake else "")
-        except Exception as exc:                # never leave the run open
-            _fail_unstarted(run_id, project_id, folder, f"Create could not start: {exc}")
-            return f"Create could not start: {exc}"
-        execute_run(settings.db_path, run_id, creator, params, folder, f"create: {card.format}")
-        with closing(connect(settings.db_path)) as conn:
-            run = get_run(conn, run_id)
-            if run["exit_code"] != 0 or not folder.is_dir():
-                return f"making it failed (run {run_id})"
-            with _board_lock:
-                card = next((c for c in social_content.find(folder) if c.name == name), None)
-                if card is None or card.stage not in ("script_ok", "created"):
-                    problem = f"{name} moved while this ran, so it stays where it is"
-                else:
-                    post = card.folder / social_post.FILE
-                    before = post.read_text(encoding="utf-8") if post.is_file() and not post.is_symlink() else None
-                    try:
-                        event = "created" if card.stage == "script_ok" else "made again"
-                        note = _first_slot(folder, card)
-                        try:
-                            social_content.save(social_content.move(card, "created", event,
-                                                                    note=f"run {run_id}{note}"))
-                        except BaseException:           # the slot isn't kept for a card that didn't move
-                            if before is not None:
-                                social_content.write_file(card.folder, social_post.FILE, before)
-                            raise
-                        commit_paths(folder, [card.folder / social_content.FILE, card.folder / social_post.FILE],
-                                     f"hub: {name} made (run {run_id})")
-                    except (OSError, RunError, social_content.ContentError, social_slots.SlotError) as exc:
-                        problem = f"the card was not moved to Created: {exc}"
-                if problem:
-                    add_note(conn, run_id, f"hub: {problem}")
-    _rescan(project_id, folder)
-    return problem
-
-
-def _first_slot(folder: Path, card) -> str:
-    """A post made without a time gets the timeline's next free slot (SP6).
-    Returns a note for the card's history ("" if it kept its time or none is free)."""
-    if social_post.publish_time(social_post.load(card.folder)) is not None:
-        return ""
-    now = datetime.now()
-    found = social_slots.free(social_calendar.load(folder).slots, now, social_slots.taken(folder, card.name), 1)
-    if not found:
-        return ", no free slot: set a time"
-    social_slots.set_time(card, found[0])
-    return f", time {found[0]:%a %d %b %H:%M}"
-
-
-@app.post("/projects/{project_id}/content/{name}/time", response_class=HTMLResponse)
-def set_post_time(request: Request, project_id: int, name: str, seen: str = Form(""),
-                  when: str = Form("")) -> HTMLResponse:
-    """Set when a made post goes out: a free slot or a typed time (SP6). Not
-    once it is in Metricool. The content approval stays: it leaves time out."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _social_project(conn, project_id)
-    error = ""
-    with _admission, _board_lock:
-        with closing(connect(settings.db_path)) as conn:
-            busy = _busy(conn, project_id)
-        card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
-        if card is None:
-            raise HTTPException(status_code=404, detail="No such content")
-        if card.revision != seen:
-            error = f"{name} changed since this page was opened; here is the board as it is now."
-        elif busy:
-            error = BUSY_ERROR
-        elif card.problems or card.stage not in ("created", "content_ok"):
-            error = f"{name}'s time can't be set now (it is {social_content.LABELS.get(card.stage, card.stage)})."
-        elif publish_record.scheduled(card.folder):
-            error = f"{name} is in Metricool; change its time there."
-        else:
-            try:
-                when_at = social_slots.parse(when, datetime.now())
-                if when_at in social_slots.taken(Path(project["path"]), name):
-                    raise social_slots.SlotError(f"another post already goes out at {when_at:%a %d %b %H:%M}")
-                social_slots.apply(card, when_at)
-            except (social_slots.SlotError, social_content.ContentError, OSError) as exc:
-                error = f"Time not set: {exc}"
-    context = {"project": project, **_board_context(project, error)}
-    return templates.TemplateResponse(request, "_board.html", context)
-
-
-@app.post("/projects/{project_id}/calendar/best-times", response_class=HTMLResponse)
-def use_best_times(request: Request, project_id: int) -> HTMLResponse:
-    """Make the newest trend brief's best times the timeline's slots (SP6)."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _social_project(conn, project_id)
-    folder, error = Path(project["path"]), ""
-    best = _best_times(folder)
-    try:
-        if not best:
-            raise social_calendar.CalendarError("the newest trend brief has no best times")
-        with _calendar_lock:
-            calendar = social_calendar.load(folder)
-            if calendar.problems:
-                raise social_calendar.CalendarError(calendar.problems[0])
-            data = dataclasses.asdict(calendar)
-            data.pop("problems")
-            data["slots"] = best
-            social_calendar.save(folder, social_calendar.check(data))
-    except (social_calendar.CalendarError, OSError) as exc:
-        error = f"Slots not changed: {exc}"
-    context = {"project": project, **_board_context(project, error)}
-    return templates.TemplateResponse(request, "_board.html", context)
-
-
-def _best_times(folder: Path) -> list[str]:
-    found = social_trends.briefs(folder)
-    try:
-        return social_slots.best_times(found[0].read_text(encoding="utf-8")) if found else []
-    except (OSError, ValueError):
-        return []
-
-
-def _slot_choices(project):
-    """For a card: its time and the timeline's free slots, as (value, label)."""
-    folder = Path(project["path"])
-    slots, now = social_calendar.load(folder).slots, datetime.now()
-
-    def choices(card) -> list[tuple[str, str]]:
-        current = social_post.publish_time(social_post.load(card.folder)) \
-            if (card.folder / social_post.FILE).is_file() else None
-        found = social_slots.free(slots, now, social_slots.taken(folder, card.name))
-        times = ([current] if current else []) + [t for t in found if t != current]
-        return [(t.isoformat(timespec="seconds"), f"{social_slots.local(t):%a %d %b %H:%M}") for t in times]
-    return choices
-
-
-@app.post("/projects/{project_id}/content/{name}/approve-content", response_class=HTMLResponse)
-def approve_content(request: Request, project_id: int, name: str, seen: str = Form(""),
-                    media: str = Form("")) -> HTMLResponse:
-    """Approve made content: exactly the media and captions Dan saw."""
-    return _board_move(request, project_id, name, seen, _content_ok(project_id, name, media), "content approved")
-
-
-def _content_ok(project_id: int, name: str, media: str):
-    """to_of() for approving made content, from the board or the phone bot
-    (SP8): the files Dan saw (`media`, their hashes) are recorded; Schedule
-    refuses them changed."""
-    def to_of(card) -> str:            # called under _admission and _board_lock
-        if card.stage == "content_ok" and not _content_refusal(card.folder):
-            return "(already approved)"
-        if card.stage not in ("created", "content_ok"):
-            return "(not made)"
-        with closing(connect(settings.db_path)) as conn:
-            if _busy(conn, project_id):
-                raise _Refuse(BUSY_ERROR)
-        shown = social_create.preview(card.folder)
-        hashes = social_create.content_hashes(card.folder)     # recorded as they are compared
-        if not shown["ready"] or social_create.digest(hashes) != media:
-            raise _Refuse(f"{name}'s files changed since this page was opened. Look them over again.")
-        if shown["stale"]:
-            raise _Refuse(f"{name}'s script changed since it was made. Make it again first.")
-        if shown["problems"]:
-            raise _Refuse(f"{name} has problems to fix first: {'; '.join(shown['problems'])}")
-        publish_record.approve_content(card.folder, hashes, datetime.now(timezone.utc))
-        return "content_ok"
-    return to_of
-
-
-class _Refuse(Exception):
-    """A board move refused, with the reason to show."""
-
-
-@app.post("/projects/{project_id}/content/{name}/pick", response_class=HTMLResponse)
-def pick_slide(request: Request, project_id: int, name: str, media: str = Form(""),
-               slide: int = Form(0), version: int = Form(0)) -> HTMLResponse:
-    """Pick which version is a carousel slide, until the content is approved."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _social_project(conn, project_id)
-    error = ""
-    with _admission, _board_lock:
-        with closing(connect(settings.db_path)) as conn:
-            busy = _busy(conn, project_id)
-        card = next((c for c in social_content.find(Path(project["path"])) if c.name == name), None)
-        if card is None:
-            raise HTTPException(status_code=404, detail="No such content")
-        if busy:
-            error = BUSY_ERROR
-        elif card.stage != "created" or card.format != "carousel":
-            error = f"{name} isn't a made carousel waiting for your OK."
-        elif social_create.preview(card.folder).get("digest") != media:
-            error = f"{name}'s files changed since this page was opened; here is the board as it is now."
-        else:
-            try:
-                social_create.pick(card.folder, slide, version)
-            except (social_create.CreateError, OSError) as exc:
-                error = str(exc)
-    context = {"project": project, **_board_context(project, error), "open_preview": name}
-    return templates.TemplateResponse(request, "_board.html", context)
-
-
-@app.post("/projects/{project_id}/content/{name}/drop", response_class=HTMLResponse)
-def drop_content(request: Request, project_id: int, name: str, seen: str = Form(""),
-                 note: str = Form("")) -> HTMLResponse:
-    """Drop a card (not once it is in Metricool). The note is kept in its history."""
-    return _board_move(request, project_id, name, seen, lambda c: social_content.DROPPED, "dropped", note)
-
-
-@app.post("/projects/{project_id}/content/{name}/restore", response_class=HTMLResponse)
-def restore_content(request: Request, project_id: int, name: str, seen: str = Form("")) -> HTMLResponse:
-    """Put a dropped card back in the stage it was dropped from."""
-    return _board_move(request, project_id, name, seen,
-                       lambda c: social_content.restore_to(c) or "(not dropped)", "restored",
-                       after=_release_taken_time)
-
-
-def _release_taken_time(card) -> str:
-    """After a restore (under _board_lock): a time another post took while this
-    one was dropped is cleared, so two posts never share one. Says so."""
-    if not (card.folder / social_post.FILE).is_file() or publish_record.scheduled(card.folder):
-        return ""
-    when = social_post.publish_time(social_post.load(card.folder))
-    if when is None or when not in social_slots.taken(card.folder.parent.parent, card.name):
-        return ""
-    social_slots.clear_time(card)
-    return f"{card.name} is back, but another post took its time {when:%a %d %b %H:%M}: pick a new one."
-
-
-@app.post("/projects/{project_id}/posts/{name}/schedule", response_class=HTMLResponse)
-def schedule_post(request: Request, background: BackgroundTasks, project_id: int, name: str,
-                  digest: str = Form("")) -> Response:
-    """Schedule: Dan approves exactly the files he saw (their hashes went
-    into the form). The hub records that approval first, then starts the
-    schedule run (app/social_schedule.py) and goes to its run page."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
-        busy = _busy(conn, project_id)
-    if project["type"] != SOCIAL_TYPE:
-        raise HTTPException(status_code=404, detail="Not a social project")
-    package = next((p for p in social_post.find(Path(project["path"])) if p.name == name), None)
-    if package is None:
-        raise HTTPException(status_code=404, detail="No such post")
-    row = publish_record.row(package)
-    config = social_schedule.load_config()
-    if not row["can_schedule"]:
-        error = "It is already in Metricool." if row["scheduled"] else "Fix the problems first."
-    elif digest != row["digest"]:
-        error = "The files changed since this page was opened. Look them over again."
-    elif _content_refusal(package.folder):
-        error = _content_refusal(package.folder)
-    elif drive().status() != "connected":
-        error = "Connect Google Drive in Settings > Agents and tools first: Metricool takes media as links."
-    elif not config.brand_id:
-        error = "Set brand_id in config/metricool.yaml first."
-    elif config.agent not in adapters or not health.get(config.agent, False):
-        error = f"{config.agent} isn't available right now, and only it has the Metricool connector."
-    elif busy:
-        error = "This project already has a run in progress. Wait for it to finish."
-    else:
-        error = None
-    if error:
-        context = {"project": project, "post": row, "post_error": error}
-        return templates.TemplateResponse(request, "_publish_row.html", context)
-    posts = social_schedule.pending(
-        social_post.metricool_posts(package, {f: f for f in social_post.files(package)}), row["scheduled"])
-    with _admission, _board_lock, closing(connect(settings.db_path)) as conn:
-        _still_there(conn, project)
-        if _busy(conn, project_id) or _dropped(package.folder) or _content_refusal(package.folder):
-            error = (BUSY_ERROR if _busy(conn, project_id) else _content_refusal(package.folder)
-                     or "It was dropped on the Content board. Restore it first.")
-            context = {"project": project, "post": row, "post_error": error}
-            return templates.TemplateResponse(request, "_publish_row.html", context)
-        approval = publish_record.approve(package.folder, row["hashes"], posts, datetime.now(timezone.utc))
-        task_id = create_task(conn, project_id, f"Schedule {name} in Metricool",
-                              f"Schedule post {name}: {', '.join(row['to_send'])}.", "other", config.agent)
-        run_id = start_run(conn, task_id, config.agent, config.model)
-    background.add_task(_schedule_run, run_id, project_id, Path(project["path"]), package,
-                        row["scheduled"], config, approval)
-    return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
-
-
-def _schedule_run(run_id: int, project_id: int, folder: Path, package, done: list[dict], config,
-                  approval: dict) -> None:
-    """The background job: copy the post's files once (social_post.snapshot),
-    check the copy against the click's approval, share the media on Drive and
-    build the Metricool posts from that copy only, run the agent with only
-    the Metricool tools, then record its result lines. Never retries. An edit
-    to the real folder at any point after the click can't be sent. `approval`
-    is this click's own, never re-read from the folder. The project is held
-    (_holding) until the results are saved, so nothing can change the post
-    between Metricool's answer and its record."""
-    with _holding(project_id):
-        _schedule_job(run_id, project_id, folder, package, done, config, approval)
-
-
-def _schedule_job(run_id: int, project_id: int, folder: Path, package, done: list[dict], config,
-                  approval: dict) -> None:
-    try:
-        with tempfile.TemporaryDirectory(prefix="hub-schedule-", ignore_cleanup_errors=True) as scratch:
-            posts = _schedule_copy(run_id, folder, package, Path(scratch), approval, done, config)
-    except Exception as exc:                    # the temporary folder itself: never leave the run open
-        _fail_unstarted(run_id, project_id, folder, f"the files could not be copied to check: {exc}")
-        return
-    if posts is None:                           # stopped, and the run already says why
-        return
-    adapter = copy.copy(adapters[config.agent])
-    adapter.run_timeout_s = run_timeout_s(config.agent, CAPABILITIES_FILE)
-    adapter.model = config.model
-    adapter.run_args = config.run_args()
-    adapter.env = social_schedule.WAIT_FOR_CONNECTOR
-    note = f"schedule run: {config.agent} with only {', '.join(config.tool_names())}"
-    execute_run(settings.db_path, run_id, adapter, social_schedule.brief(package.name, posts, config), folder, note)
-    with closing(connect(settings.db_path)) as conn:
-        run = get_run(conn, run_id)
-    found = social_schedule.results(run["stdout"] or "")
-    publish_record.add_results(package.folder, found, run_id, datetime.now(timezone.utc))
-    _card_scheduled(package, run_id)
-    _rescan(project_id, folder)
-
-
-def _all_sent(package) -> bool:
-    """Every network of the post is in Metricool."""
-    sent = {str(n) for post in publish_record.scheduled(package.folder) for n in post.get("networks") or []}
-    return set(package.networks) <= sent
-
-
-def _card_scheduled(package, run_id: int) -> None:
-    """Once every network of a board post is in Metricool, its card moves to
-    Scheduled (a part that failed keeps it where Schedule can send the rest)."""
-    if not (package.folder / social_content.FILE).is_file() or not _all_sent(package):
-        return
-    try:
-        with _board_lock:
-            card = social_content.load(package.folder)
-            if card.stage == "content_ok":
-                social_content.save(social_content.move(card, "scheduled", "scheduled", run=run_id))
-    except (OSError, social_content.ContentError) as exc:
-        with closing(connect(settings.db_path)) as conn:
-            add_note(conn, run_id, f"hub: it is in Metricool, but its card was not moved: {exc}")
-
-
-def _schedule_copy(run_id: int, folder: Path, package, scratch: Path, approval: dict, done: list[dict],
-                   config) -> list[dict] | None:
-    """Copy the post's files into `scratch`, check both approvals against that
-    one copy, share it on Drive and build the posts from it. None (with the
-    run finished) if anything stops it."""
-    try:
-        copy_of = social_post.snapshot(social_post.load(package.folder), scratch)
-        if approval.get("hashes") != social_post.fingerprint(copy_of):
-            raise OSError("the files changed after Schedule was clicked")
-        refusal = _content_refusal(package.folder, files=scratch)
-        if refusal:
-            raise OSError(f"the Content board says: {refusal.rstrip('.')}")
-    except (OSError, ValueError) as exc:        # gone, unreadable or changed: not what was approved
-        execute_run(settings.db_path, run_id, _Refused(config.agent, f"{exc}; nothing was sent. "
-                    "Look the files over and schedule again."), SCHEDULE_CHANGED, folder)
-        return None
-    try:
-        links = social_schedule.share_media(copy_of, drive())
-        return social_schedule.pending(social_post.metricool_posts(copy_of, links), done)
-    except (gdrive.DriveError, OSError) as exc:
-        execute_run(settings.db_path, run_id, _Refused(config.agent, f"Google Drive: {exc}"),
-                    SCHEDULE_STOPPED, folder)
-        return None
-
-
-@dataclasses.dataclass
-class _Refused:
-    """Stands in for the agent when the run stops before it (exit code 1)."""
-    name: str
-    message: str
-
-    def run(self, brief: str, workdir: Path):
-        now = datetime.now(timezone.utc)
-        return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=0,
-                         exit_code=1, stdout="", stderr=self.message)
 
 
 def _project_goal(project) -> str:
@@ -2326,11 +1072,11 @@ def _play_choices(project) -> list:
     offered only while the android_build tool is loaded."""
     folder = Path(project["path"])
     # The Python tool, not a recipe that happens to share its name.
-    signing_problem = getattr(tools.get("android_build"), "signing_problem", None)
+    signing_problem = getattr(core.tools.get("android_build"), "signing_problem", None)
     android = callable(signing_problem)
     problem = signing_problem(folder) if android and launch.has_android(folder) else ""
-    windows = getattr(tools.get("windows_build"), "problem", None)    # the Python tool, not a recipe
-    found = launch.choices(folder, project["uid"], launch.godot_program(CAPABILITIES_FILE),
+    windows = getattr(core.tools.get("windows_build"), "problem", None)    # the Python tool, not a recipe
+    found = launch.choices(folder, project["uid"], launch.godot_program(core.CAPABILITIES_FILE),
                            android_tool=android, aab_problem=problem,
                            windows_problem=windows(folder) if callable(windows) else None,
                            windows_tool=callable(windows))
@@ -2360,8 +1106,8 @@ def make_target_panel(request: Request, project_id: int, target: str) -> HTMLRes
     """T4: the confirm for Make it an Android / Windows app. With more than one
     way, Qwen (free) recommends one first; Dan picks and confirms. A POST:
     it runs the local model, so the same-origin check covers it."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     offered = _make_offered(project, target)
     if offered is None:
         return HTMLResponse('<span class="error" role="alert">That can&#39;t be offered now.</span>')
@@ -2375,7 +1121,7 @@ def make_target_panel(request: Request, project_id: int, target: str) -> HTMLRes
         answer = _ask_qwen(build_targets.question(target, kind, ways, folder), folder)
         pick = build_targets.read_pick(answer.stdout if answer.exit_code == 0 else "", ways) or \
             build_targets.default_pick(ways, "Qwen gave no clear answer, so this is the usual choice.")
-    return templates.TemplateResponse(request, "_make_target.html", {
+    return core.templates.TemplateResponse(request, "_make_target.html", {
         "project": project, "target": target, "target_name": build_targets.TARGETS[target],
         "kind": kind, "ways": ways, "pick": pick})
 
@@ -2383,8 +1129,8 @@ def make_target_panel(request: Request, project_id: int, target: str) -> HTMLRes
 @app.post("/projects/{project_id}/make/{target}", response_class=HTMLResponse)
 def make_target(background: BackgroundTasks, project_id: int, target: str, way: str = Form("")) -> Response:
     """T4: start the agent task for the chosen way (uses tokens)."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     offered = _make_offered(project, target)
     chosen = next((w for w in offered[1] if w.id == way), None) if offered else None
     if chosen is None:
@@ -2418,13 +1164,13 @@ def set_android_version(request: Request, project_id: int, code: str = Form(""),
     """Set versionCode and versionName in the app's own file (pubspec.yaml or
     android/app/build.gradle), e.g. to match the Play Console. The snapshot
     commit before the next run records it."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     # Read, check and write under the lock, so neither a build nor another
     # save touches the file in between. A quick file edit, never a build.
-    with _admission, closing(connect(settings.db_path)) as conn:
-        _still_there(conn, project)
-        busy = _busy(conn, project_id)
+    with core.admission, closing(connect(core.settings.db_path)) as conn:
+        core.still_there(conn, project)
+        busy = core.busy(conn, project_id)
         version = _android_version(project)
         error = ""
         if version is None:
@@ -2440,7 +1186,7 @@ def set_android_version(request: Request, project_id: int, code: str = Form(""),
                          else "versionCode must be a whole number.")
     context = {"project": project, "android_version": version, "version_error": error,
                "version_saved": not error}
-    return templates.TemplateResponse(request, "_android_version.html", context)
+    return core.templates.TemplateResponse(request, "_android_version.html", context)
 
 
 @app.post("/projects/{project_id}/android/wrapper", response_class=HTMLResponse)
@@ -2448,14 +1194,14 @@ def add_gradle_wrapper(project_id: int) -> Response:
     """T1: put the standard Gradle wrapper where the Android app is, so its
     build buttons work. Free, no agent; only while the Build menu offers it,
     never over a file, never while a run or plan is going."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
-    tool = tools.get("android_build")
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
+    tool = core.tools.get("android_build")
     folder = Path(project["path"])
-    with _admission, closing(connect(settings.db_path)) as conn:
-        _still_there(conn, project)
-        if _busy(conn, project_id):
-            return HTMLResponse(escape(BUSY_ERROR))
+    with core.admission, closing(connect(core.settings.db_path)) as conn:
+        core.still_there(conn, project)
+        if core.busy(conn, project_id):
+            return HTMLResponse(escape(core.BUSY_ERROR))
         gradle_dir = launch.android_dir(folder)       # checked here, in the lock, just before writing
         if (gradle_dir is None or not hasattr(tool, "gradle_version")
                 or launch.ADD_WRAPPER not in {c.key for c in _play_choices(project)}):
@@ -2475,8 +1221,8 @@ def launch_game(background: BackgroundTasks, project_id: int, key: str = Form(""
     build, detached; an Android build is a tool task, and the page goes to
     its run. Only a choice the menu offers for this folder, without a
     problem, runs."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     folder = Path(project["path"])
     offered = {c.key: c for c in _play_choices(project) if not c.problem}
     task = launch.build_task(key, launch.android_dir(folder) or launch.ANDROID_DIR) if key in offered else None
@@ -2487,7 +1233,7 @@ def launch_game(background: BackgroundTasks, project_id: int, key: str = Form(""
         if run_id is None:
             return HTMLResponse(f'<span class="error" role="alert">{escape(plan["error"])}</span>')
         return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
-    args = launch.command(folder, key, launch.godot_program(CAPABILITIES_FILE)) if key in offered else None
+    args = launch.command(folder, key, launch.godot_program(core.CAPABILITIES_FILE)) if key in offered else None
     if args is None:
         return HTMLResponse('<span class="error" role="alert">That can&#39;t be started now.</span>')
     try:
@@ -2503,8 +1249,8 @@ def play_game(project_id: int, rel: str = "") -> FileResponse:
     """The project's web game over localhost (v0.4 W3): only files inside
     the project folder, never .git or runs/. Not cached, so a run's
     changes show on reload."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     path = play.play_file(Path(project["path"]), rel)
     if path is None:
         raise HTTPException(status_code=404, detail="No such file in the game")
@@ -2514,19 +1260,19 @@ def play_game(project_id: int, rel: str = "") -> FileResponse:
 @app.get("/projects/{project_id}/printer", response_class=HTMLResponse)
 def printer_status(request: Request, project_id: int) -> HTMLResponse:
     """The printer's live state for the project page (read-only, polled)."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     if not _has_printer(project):
         raise HTTPException(status_code=404)
-    context = {"project": project, "printer": tools["printer"].status()}
-    return templates.TemplateResponse(request, "_printer.html", context)
+    context = {"project": project, "printer": core.tools["printer"].status()}
+    return core.templates.TemplateResponse(request, "_printer.html", context)
 
 
 @app.post("/projects/{project_id}/agent-tools", response_class=HTMLResponse)
 def set_agent_tools(request: Request, project_id: int, on: str = Form("")) -> HTMLResponse:
     """Turn Agent tools (the hub's MCP server) on or off for a project."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     folder = Path(project["path"])
     error = None
     try:
@@ -2536,7 +1282,7 @@ def set_agent_tools(request: Request, project_id: int, on: str = Form("")) -> HT
     except (OSError, ValueError) as exc:
         error = str(exc)
     context = {"project": project, **_agent_tools_context(project), "agent_tools_error": error}
-    return templates.TemplateResponse(request, "_agent_tools.html", context)
+    return core.templates.TemplateResponse(request, "_agent_tools.html", context)
 
 
 @app.post("/projects/{project_id}/brief", response_class=HTMLResponse)
@@ -2556,11 +1302,11 @@ def preview_brief(
         "title": title, "description": description, "type": type,
         "agent": agent, "model": model, "follows": follows_run_id, "quality": quality,
     }
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         plan = _plan_task(conn, project, form)
     context = {"project": project, **plan, **_task_context(form, project)}
-    return templates.TemplateResponse(request, "_task.html", context)
+    return core.templates.TemplateResponse(request, "_task.html", context)
 
 
 @app.post("/projects/{project_id}/tool-params", response_class=HTMLResponse)
@@ -2582,11 +1328,11 @@ def rewrite_tool_params(
         "title": title, "description": description, "type": type,
         "agent": agent, "model": model, "follows": follows_run_id, "quality": quality,
     }
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         followed, _ = _followed_run(conn, project_id, follows_run_id)
     error = None
-    if agent not in tools:
+    if agent not in core.tools:
         error = "Rewrite with Qwen is for tools; pick one as the agent."
     elif not _qwen_up():
         error = "Ollama is not running, so Qwen can't rewrite this. Write one name=value per line."
@@ -2594,7 +1340,7 @@ def rewrite_tool_params(
         error = "Write what you want first."
     else:
         previous = _previous_params(project, followed) if followed and followed["agent"] == agent else ""
-        tool_help = help_text(tools[agent])
+        tool_help = help_text(core.tools[agent])
         brief = tool_rewrite.rewrite_brief(agent, tool_help, previous, description)
         result = _ask_qwen(brief, Path(project["path"]))
         try:
@@ -2603,12 +1349,12 @@ def rewrite_tool_params(
             form["description"] = tool_rewrite.merge(previous, result.stdout, description)
         except ParamError as exc:
             error = f"{exc}. Try again, or write one name=value per line."
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
     if error:
         plan |= {"error": error, "command": None, "rewrite": False}
     context = {"project": project, **plan, **_task_context(form, project)}
-    return templates.TemplateResponse(request, "_task.html", context)
+    return core.templates.TemplateResponse(request, "_task.html", context)
 
 
 @app.post("/projects/{project_id}/tasks", response_class=HTMLResponse)
@@ -2632,9 +1378,9 @@ def send_task(
         "title": title, "description": description, "type": type,
         "agent": agent, "model": model, "follows": follows_run_id, "quality": quality,
     }
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
-    if not getattr(tools.get(agent), "in_plans", True) and request.headers.get("HX-Request") != "true":
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
+    if not getattr(core.tools.get(agent), "in_plans", True) and request.headers.get("HX-Request") != "true":
         raise HTTPException(status_code=403, detail="Run the installer from the hub's own pages")
     run_id, plan = _start_task(background, project, form)
     if run_id is None and re.fullmatch(r"idea-error-(new|[0-9]+)", error_slot):
@@ -2642,7 +1388,7 @@ def send_task(
                             headers={"HX-Retarget": f"#{error_slot}", "HX-Reswap": "innerHTML"})
     if run_id is None:
         context = {"project": project, **plan, "brief": None, **_task_context(form, project)}
-        return templates.TemplateResponse(request, "_task.html", context)
+        return core.templates.TemplateResponse(request, "_task.html", context)
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
 
@@ -2668,12 +1414,12 @@ def _start_task(background: BackgroundTasks, project, form: dict,
     (M2's fix of a failed step), so its busy state doesn't count."""
     project_id = project["id"]
     title, description = form["title"], form["description"]
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
         if not plan["error"] and watch.is_watch_only(get_project(conn, project_id)):
-            plan["error"] = WATCH_ONLY_ERROR
-        if not plan["error"] and not plan_owned and _busy(conn, project_id):
-            plan["error"] = BUSY_ERROR
+            plan["error"] = core.WATCH_ONLY_ERROR
+        if not plan["error"] and not plan_owned and core.busy(conn, project_id):
+            plan["error"] = core.BUSY_ERROR
         chosen = plan["route"].agent if plan["route"] is not None else form["agent"]
         if not plan["error"] and expect_agent is not None and chosen != expect_agent:
             plan["error"] = f"{ROUTE_CHANGED} now {chosen}, not {expect_agent}. Send it again."
@@ -2681,23 +1427,23 @@ def _start_task(background: BackgroundTasks, project, form: dict,
             return None, plan
         route = plan["route"]
         # Resolved before the run is recorded: a Recheck may reload recipes meanwhile.
-        runner = tools.get(route.agent) or adapters.get(route.agent)
+        runner = core.tools.get(route.agent) or core.adapters.get(route.agent)
         if runner is None:
             return None, plan | {"error": f"{route.agent} is gone (recipes.yaml changed?). Press Recheck."}
         # A tool gets the task's parameters (with the quality setting's), not a packed brief.
         text = plan["brief"].text if plan["brief"] is not None else plan["params"]
         follows = plan["followed"]["id"] if plan["followed"] is not None else None
-        with _admission:
-            _still_there(conn, project)
-            if not plan_owned and _busy(conn, project_id):
-                return None, plan | {"error": BUSY_ERROR}
+        with core.admission:
+            core.still_there(conn, project)
+            if not plan_owned and core.busy(conn, project_id):
+                return None, plan | {"error": core.BUSY_ERROR}
             task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
             run_id = start_run(conn, task_id, route.agent, plan["model"], plan.get("may_ask", False), answers)
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     try:
         adapter = _prepared(runner, route.agent, plan["model"], project)
     except Exception as exc:        # the run is recorded: never leave the project busy
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             fail_run(conn, run_id, f"the run could not be set up ({exc})")
         return None, plan | {"error": f"The run could not be set up: {exc}"}
     error = _schedule(background, run_id, _run_and_rescan, run_id, project_id, adapter, text,
@@ -2711,9 +1457,9 @@ def _prepared(runner, agent: str, model, project):
     """A copy of the agent or tool, set up for this run (so its settings
     never leak into another)."""
     adapter = copy.copy(runner)
-    adapter.run_timeout_s = (run_timeout_s(agent, CAPABILITIES_FILE) if agent in adapters
-                             else timeout_s(agent, CAPABILITIES_FILE))
-    if agent in adapters:
+    adapter.run_timeout_s = (run_timeout_s(agent, core.CAPABILITIES_FILE) if agent in core.adapters
+                             else timeout_s(agent, core.CAPABILITIES_FILE))
+    if agent in core.adapters:
         adapter.model = model
         if _agent_tools_on(Path(project["path"])):
             mcp_config.refresh(Path(project["path"]))
@@ -2728,7 +1474,7 @@ def _schedule(background, run_id: int, fn, *args) -> str | None:
     try:
         background.add_task(fn, *args)
     except Exception as exc:
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             fail_run(conn, run_id, f"the run could not be started ({exc})")
         return f"The run could not be started: {exc}"
     return None
@@ -2739,8 +1485,8 @@ async def run_pipeline(request: Request, background: BackgroundTasks, project_id
     """Run the project type's pipeline (v0.3 step 5): each ready step as a
     tool run, in order, stopping at the first failure."""
     form = {key: str(value) for key, value in (await request.form()).items()}
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         context = _pipeline_context(project, form)
         title = form.get("title", "").strip() or "Pipeline"
         settings_quality = quality.load(QUALITY_FILE)
@@ -2750,19 +1496,19 @@ async def run_pipeline(request: Request, background: BackgroundTasks, project_id
         error = _pipeline_error(conn, project, context["pipeline_steps"], steps)
         if error:
             context = {"project": project, **context, "pipeline_error": error}
-            return templates.TemplateResponse(request, "_pipeline.html", context)
+            return core.templates.TemplateResponse(request, "_pipeline.html", context)
         # Every step's tool, resolved now: a Recheck may reload recipes meanwhile.
-        runners = {tool: _tool_for_run(tool) for tool, _ in steps}
-        with _admission:
-            _still_there(conn, project)
-            if _busy(conn, project_id):
-                context = {"project": project, **context, "pipeline_error": BUSY_ERROR}
-                return templates.TemplateResponse(request, "_pipeline.html", context)
+        runners = {tool: core.tool_for_run(tool) for tool, _ in steps}
+        with core.admission:
+            core.still_there(conn, project)
+            if core.busy(conn, project_id):
+                context = {"project": project, **context, "pipeline_error": core.BUSY_ERROR}
+                return core.templates.TemplateResponse(request, "_pipeline.html", context)
             first_run_id = pipeline.start(conn, project_id, title, steps)
     folder = Path(project["path"])
     background.add_task(
-        pipeline.finish, settings.db_path, project_id, folder, title, steps, first_run_id,
-        lambda name: copy.copy(runners[name]), lambda: _rescan(project_id, folder),
+        pipeline.finish, core.settings.db_path, project_id, folder, title, steps, first_run_id,
+        lambda name: copy.copy(runners[name]), lambda: core.rescan(project_id, folder),
     )
     return Response(headers={"HX-Redirect": f"/runs/{first_run_id}"})
 
@@ -2772,13 +1518,13 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
               description: str = Form("")) -> Response:
     """Ask a cheap agent for a plan (v0.4 step 3). Its run writes
     runs/<run id>-plan.json; the run page links to the plan when it is done."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     run_id, error = start_planner(background, project, description)
     if error:
         context = {"project": project, **_plans_context(project), "plan_error": error,
                    "plan_description": description}
-        return templates.TemplateResponse(request, "_plan_form.html", context)
+        return core.templates.TemplateResponse(request, "_plan_form.html", context)
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
 
@@ -2793,7 +1539,7 @@ def start_planner(background, project, description: str,
     project was deleted or moved meanwhile. `answers`: the planner run whose
     questions this answers (R4); it follows that run and may not ask again."""
     project_id = project["id"]
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         folder = Path(project["path"])
         config = planner.load_config()
         error = route = None
@@ -2801,14 +1547,14 @@ def start_planner(background, project, description: str,
         if error:
             pass
         elif watch.is_watch_only(get_project(conn, project_id)):
-            error = WATCH_ONLY_ERROR
+            error = core.WATCH_ONLY_ERROR
         elif not description.strip():
             error = "Describe what to build first."
         elif not folder.is_dir():
             error = f"The project folder is missing: {folder}"
         elif _hub_why_not(project):
             error = _hub_why_not(project)
-        elif _busy(conn, project_id):
+        elif core.busy(conn, project_id):
             error = "This project already has a run in progress. Wait for it to finish."
         else:
             route = _route_agent_step(project, config.task_type)
@@ -2819,8 +1565,8 @@ def start_planner(background, project, description: str,
         if error:
             return None, error
         model = config.models.get(route.agent)
-        if model not in model_choices(route.agent, CAPABILITIES_FILE):
-            model = run_model(route.agent, CAPABILITIES_FILE)
+        if model not in model_choices(route.agent, core.CAPABILITIES_FILE):
+            model = run_model(route.agent, core.CAPABILITIES_FILE)
         project_type = load_types(TYPES_DIR).get(project["type"], {})
         may_ask = _may_ask(route.agent, followed)
         brief = planner.planner_brief(
@@ -2828,17 +1574,17 @@ def start_planner(background, project, description: str,
             config.rules_for(project["type"]), config.max_steps,
             [asset["path"] for asset in list_assets(conn, project_id)][:60], list(config.capabilities),
             reports.PLAN_ASK_RULE if may_ask else "")
-        if adapters[route.agent].extra_rule:        # the planner's prompt skips the output rules
-            brief = "\n\n".join([brief, adapters[route.agent].extra_rule])
+        if core.adapters[route.agent].extra_rule:        # the planner's prompt skips the output rules
+            brief = "\n\n".join([brief, core.adapters[route.agent].extra_rule])
         first_line = description.strip().splitlines()[0][:60]
         # Set up before the run is recorded: a failure here leaves nothing busy.
-        adapter = copy.copy(adapters[route.agent])
-        adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
+        adapter = copy.copy(core.adapters[route.agent])
+        adapter.run_timeout_s = run_timeout_s(route.agent, core.CAPABILITIES_FILE)
         adapter.model = model
-        with _admission:
-            _still_there(conn, project)
-            if _busy(conn, project_id):
-                return None, BUSY_ERROR
+        with core.admission:
+            core.still_there(conn, project)
+            if core.busy(conn, project_id):
+                return None, core.BUSY_ERROR
             task_id = create_task(conn, project_id, f"Plan: {first_line}", description,
                                   config.task_type, AUTO, answers if followed is not None else None)
             run_id = start_run(conn, task_id, route.agent, model, may_ask,
@@ -2886,7 +1632,7 @@ def step_pictures(project, text: str, plan: dict) -> str:
 
 def _makes_pictures(worker: str, text: str) -> bool:
     """IP3: whether a new plan's step makes pictures or models to check."""
-    tool = tools.get(worker)
+    tool = core.tools.get(worker)
     if tool is None or not tool.looked_at:
         return False
     try:
@@ -2898,8 +1644,6 @@ def _makes_pictures(worker: str, text: str) -> bool:
 # --- the phone bot's view of the hub (PA5) -------------------------------------
 # The same functions the web pages use. Deleting app/phone/ means deleting this
 # section, its import and the lifespan line.
-
-PROJECT_GONE = "that project is gone (deleted or moved)."
 
 
 class _Threads:
@@ -2913,56 +1657,56 @@ def phone_hub() -> PhoneHub:
     def project(shown: PhoneProject):
         """The project the bot showed, or None if it is gone or its id now
         names another project (SQLite reuses ids; the uid never is)."""
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             row = get_project(conn, shown.id)
         if row is None or row["uid"] is None or (row["uid"], row["path"]) != (shown.uid, shown.path):
             return None
         return row
 
     def projects() -> list:
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             return [PhoneProject(row["id"], row["name"], row["uid"], row["path"])
                     for row in list_projects(conn) if not row["watch_only"]]     # W5: nothing to run there
 
     def installer_only(form: dict) -> str | None:
-        if not getattr(tools.get(form["agent"]), "in_plans", True):
+        if not getattr(core.tools.get(form["agent"]), "in_plans", True):
             return f"{form['agent']} runs only from the hub's own pages."
         return None
 
     def preview_task(shown: PhoneProject, form: dict):
         found = project(shown)
         if found is None:
-            return None, PROJECT_GONE
+            return None, core.PROJECT_GONE
         if error := installer_only(form):
             return None, error
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             plan = _plan_task(conn, found, dict(form))
-            if not plan["error"] and _busy(conn, found["id"]):
-                plan["error"] = BUSY_ERROR
+            if not plan["error"] and core.busy(conn, found["id"]):
+                plan["error"] = core.BUSY_ERROR
         agent = plan["route"].agent if plan["route"] is not None else form["agent"]
         return agent, plan["error"]
 
     def start_task(shown: PhoneProject, form: dict, expect_agent: str | None = None):
         found = project(shown)
         if found is None:
-            return None, PROJECT_GONE
+            return None, core.PROJECT_GONE
         if error := installer_only(form):
             return None, error
         try:
             run_id, plan = _start_task(_Threads(), found, dict(form), expect_agent)
         except HTTPException:
-            return None, PROJECT_GONE
+            return None, core.PROJECT_GONE
         return run_id, plan["error"]
 
     def preview_plan(shown: PhoneProject):
         found = project(shown)
         if found is None:
-            return None, PROJECT_GONE
+            return None, core.PROJECT_GONE
         if not Path(found["path"]).is_dir():
             return None, f"The project folder is missing: {found['path']}"
-        with closing(connect(settings.db_path)) as conn:
-            if _busy(conn, found["id"]):
-                return None, BUSY_ERROR
+        with closing(connect(core.settings.db_path)) as conn:
+            if core.busy(conn, found["id"]):
+                return None, core.BUSY_ERROR
         route = _route_agent_step(found, planner.load_config().task_type)
         if route.agent is None:
             return None, "No agent is available to write the plan."
@@ -2971,14 +1715,14 @@ def phone_hub() -> PhoneHub:
     def start_plan(shown: PhoneProject, goal: str, expect_agent: str | None = None):
         found = project(shown)
         if found is None:
-            return None, PROJECT_GONE
+            return None, core.PROJECT_GONE
         try:
             return start_planner(_Threads(), found, goal, expect_agent)
         except HTTPException:
-            return None, PROJECT_GONE
+            return None, core.PROJECT_GONE
 
     def status() -> list[str]:
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             running = conn.execute(LIST_QUERY + "WHERE runs.finished_at IS NULL ORDER BY runs.id").fetchall()
             names = {row["id"]: row["name"] for row in list_projects(conn)}
         lines = [f"Run {r['id']} running: {r['title']} ({r['project_name']}, {r['agent']})" for r in running]
@@ -2988,12 +1732,12 @@ def phone_hub() -> PhoneHub:
         return lines
 
     def runs(project_id: int | None, count: int) -> list[dict]:
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             rows = recent_runs(conn, count) if project_id is None else list_runs(conn, project_id, count)
         return [dict(row) for row in rows]
 
     def run(run_id: int) -> dict | None:
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             row = get_run(conn, run_id)
         return dict(row) if row is not None else None
 
@@ -3005,7 +1749,7 @@ def phone_hub() -> PhoneHub:
     def plan_approve(shown: PhoneProject, plan_id: int, expect: str) -> str | None:
         found = project(shown)
         if found is None:
-            return PROJECT_GONE
+            return core.PROJECT_GONE
         try:
             return approve_plan(_Threads(), found, plan_id, expect=expect)
         except HTTPException:
@@ -3014,7 +1758,7 @@ def phone_hub() -> PhoneHub:
     def step_action(shown: PhoneProject, plan_id: int, number: int, action: str, expect: str) -> str | None:
         found = project(shown)
         if found is None:
-            return PROJECT_GONE
+            return core.PROJECT_GONE
         if action not in ("retry", "skip"):
             return "That button isn't for the phone."
         try:
@@ -3027,7 +1771,7 @@ def phone_hub() -> PhoneHub:
         """CK5: Looks good or Change it on a step check, as the plan page does."""
         found = project(shown)
         if found is None:
-            return PROJECT_GONE
+            return core.PROJECT_GONE
         form = {"seen": str(seen), f"check_change_{number}": text, f"check_input_{number}": text,
                 "picked": text}     # IP2: `choose` names one of the pictures
         try:
@@ -3039,7 +1783,7 @@ def phone_hub() -> PhoneHub:
         """R6: answer a run's questions from the phone, as its page would."""
         found = project(shown)
         if found is None:
-            return None, PROJECT_GONE
+            return None, core.PROJECT_GONE
         try:
             return answer_run(_Threads(), run_id, found["uid"], answers)
         except HTTPException:
@@ -3049,22 +1793,22 @@ def phone_hub() -> PhoneHub:
                     note: str) -> str | None:
         """SP8: OK or changes for a script or made content, as the board does."""
         found = project(shown)
-        if found is None or found["type"] != SOCIAL_TYPE:
-            return PROJECT_GONE
+        if found is None or found["type"] != social.SOCIAL_TYPE:
+            return core.PROJECT_GONE
         if watch.is_watch_only(found):          # the phone doesn't pass through watch.Guard
-            return WATCH_ONLY_ERROR
+            return core.WATCH_ONLY_ERROR
         try:
             if action == "change":
-                start, args = _changes_start(found, name, seen, note, media)
-                run_id, error = _admit_social(found, *start)
+                start, args = social._changes_start(found, name, seen, note, media)
+                run_id, error = social._admit_social(found, *start)
                 if not error:
-                    error = _schedule(_Threads(), run_id, _rewrite_run, run_id, found["id"],
+                    error = _schedule(_Threads(), run_id, social._rewrite_run, run_id, found["id"],
                                       Path(found["path"]), *args)
             elif stage == "script":
-                error = _move_card(found, name, seen, lambda c: "script_ok" if c.stage == "script" else "(not a script)",
+                error = social._move_card(found, name, seen, lambda c: "script_ok" if c.stage == "script" else "(not a script)",
                                    "approved", "from the phone")
             else:
-                error = _move_card(found, name, seen, _content_ok(found["id"], name, media), "content approved",
+                error = social._move_card(found, name, seen, social._content_ok(found["id"], name, media), "content approved",
                                    "from the phone")
         except HTTPException:
             return f"{name} is gone."
@@ -3079,8 +1823,8 @@ def phone_hub() -> PhoneHub:
 
 @app.get("/projects/{project_id}/plans/{plan_id}", response_class=HTMLResponse)
 def plan_page(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     context = _plan_page_context(project, plan_id) | {"current_project_id": project_id}
     return _page(request, "plan.html", context)
 
@@ -3088,17 +1832,17 @@ def plan_page(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
 @app.get("/projects/{project_id}/plans/{plan_id}/status", response_class=HTMLResponse)
 def plan_status(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
     """The plan section alone; the page polls this while the plan runs."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
-    return templates.TemplateResponse(request, "_plan.html", _plan_page_context(project, plan_id))
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
+    return core.templates.TemplateResponse(request, "_plan.html", _plan_page_context(project, plan_id))
 
 
 @app.post("/projects/{project_id}/plans/{plan_id}/save", response_class=HTMLResponse)
 async def save_plan(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
     """Save the edited steps of a draft plan and check them again."""
     form = {key: str(value) for key, value in (await request.form()).items()}
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     folder = Path(project["path"])
     plan = _plan_or_404(project, plan_id)
     read_as = plans.fingerprint(plan)
@@ -3114,7 +1858,7 @@ async def save_plan(request: Request, project_id: int, plan_id: int) -> HTMLResp
         except planner.PlanError as exc:
             error = str(exc)
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
-    return templates.TemplateResponse(request, "_plan.html", context)
+    return core.templates.TemplateResponse(request, "_plan.html", context)
 
 
 @app.post("/projects/{project_id}/plans/{plan_id}/steps/{number}/{action}", response_class=HTMLResponse)
@@ -3127,11 +1871,11 @@ async def plan_step_action(request: Request, background: BackgroundTasks, projec
     `ok` and `change` answer a step waiting for a check (CK2, `_answer_check()`);
     `choose` (form: picked) is Looks good with one of its pictures or videos (IP2)."""
     form = {key: str(value) for key, value in (await request.form()).items()}
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     error = plan_step(background, project, plan_id, number, action, form, _htmx(request))
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
-    return templates.TemplateResponse(request, "_plan.html", context)
+    return core.templates.TemplateResponse(request, "_plan.html", context)
 
 
 def plan_step(background, project, plan_id: int, number: int, action: str, form: dict,
@@ -3204,8 +1948,8 @@ def install_for_plan(request: Request, background: BackgroundTasks, project_id: 
                      option_id: str) -> Response:
     """The plan page's Install button (G3): run the installer for a free
     catalog option this plan's steps need, as a run of this project."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     if request.headers.get("HX-Request") != "true":    # only the plan page's button (htmx), not a cross-site form
         raise HTTPException(status_code=403, detail="Install from the plan page")
     plan = _plan_or_404(project, plan_id)
@@ -3220,7 +1964,7 @@ def install_for_plan(request: Request, background: BackgroundTasks, project_id: 
             return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
         error = started["error"]
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
-    return templates.TemplateResponse(request, "_plan.html", context)
+    return core.templates.TemplateResponse(request, "_plan.html", context)
 
 
 @app.post("/projects/{project_id}/plans/{plan_id}/research/{number}")
@@ -3228,8 +1972,8 @@ def research_for_plan(request: Request, background: BackgroundTasks, project_id:
                       number: int) -> Response:
     """Look for a free tool (G4, uses tokens): an agent searches the web for
     what a `needs tool` step needs, and its proposals go to the notes."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     if not _htmx(request):      # only the plan page's button, not a cross-site form
         raise HTTPException(status_code=403, detail="Start it from the plan page")
     plan = _plan_or_404(project, plan_id)
@@ -3241,7 +1985,7 @@ def research_for_plan(request: Request, background: BackgroundTasks, project_id:
         if run_id is not None:
             return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
-    return templates.TemplateResponse(request, "_plan.html", context)
+    return core.templates.TemplateResponse(request, "_plan.html", context)
 
 
 @app.post("/projects/{project_id}/plans/{plan_id}/proposals/{key}", response_class=HTMLResponse)
@@ -3249,8 +1993,8 @@ def accept_proposal(request: Request, project_id: int, plan_id: int, key: str) -
     """Accept a G4 proposal: it goes into config/tool_catalog_accepted.yaml
     (checked: false, so never installed by itself) and the plan is checked
     again, so its Install button can show."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     if not _htmx(request):
         raise HTTPException(status_code=403, detail="Accept it from the plan page")
     plan = _plan_or_404(project, plan_id)
@@ -3273,7 +2017,7 @@ def accept_proposal(request: Request, project_id: int, plan_id: int, key: str) -
         except (ValueError, OSError, planner.PlanError) as exc:
             error = str(exc)
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
-    return templates.TemplateResponse(request, "_plan.html", context)
+    return core.templates.TemplateResponse(request, "_plan.html", context)
 
 
 @app.post("/projects/{project_id}/plans/{plan_id}/decline", response_class=HTMLResponse)
@@ -3292,24 +2036,24 @@ def _set_declined(request: Request, project_id: int, plan_id: int, choice: str, 
     """Go on without the free option for a capability (G5, `decline`): its
     steps fail with paid-service advice instead of blocking the plan; `undecline`
     takes that back. Draft plans only, from the plan page."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     if not _htmx(request):
         raise HTTPException(status_code=403, detail="Choose it on the plan page")
     _plan_or_404(project, plan_id)
     error = plans.set_declined(Path(project["path"]), plan_id, project_id, capability, choice == "decline")
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
-    return templates.TemplateResponse(request, "_plan.html", context)
+    return core.templates.TemplateResponse(request, "_plan.html", context)
 
 
 @app.post("/projects/{project_id}/plans/{plan_id}/run", response_class=HTMLResponse)
 def run_plan(request: Request, background: BackgroundTasks, project_id: int, plan_id: int) -> HTMLResponse:
     """Approve a draft plan and run it (v0.4 step 5)."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     error = approve_plan(background, project, plan_id, _htmx(request))
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
-    return templates.TemplateResponse(request, "_plan.html", context)
+    return core.templates.TemplateResponse(request, "_plan.html", context)
 
 
 PLAN_CHANGED = "The plan changed since that message. Open it and check it."
@@ -3366,8 +2110,8 @@ def approve_plan(background, project, plan_id: int, htmx: bool = False,
 def carry_on_plan(request: Request, background: BackgroundTasks, project_id: int, plan_id: int) -> HTMLResponse:
     """CK3: start a `checking` or `attention` plan again when a step can run
     (an answer was saved but the plan couldn't start then)."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     plan = _plan_or_404(project, plan_id)
     error = None
     if not plans.can_carry_on(plan):
@@ -3376,22 +2120,22 @@ def carry_on_plan(request: Request, background: BackgroundTasks, project_id: int
         error = _start_plan(background, project, plan_id, plan, htmx=_htmx(request),
                             read_as=plans.fingerprint(plan))
     context = _plan_page_context(project, plan_id) | {"plan_error": error}
-    return templates.TemplateResponse(request, "_plan.html", context)
+    return core.templates.TemplateResponse(request, "_plan.html", context)
 
 
 @app.post("/projects/{project_id}/plans/{plan_id}/stop", response_class=HTMLResponse)
 def stop_plan(request: Request, project_id: int, plan_id: int) -> HTMLResponse:
     """Stop: the step running now finishes; nothing after it starts."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     plans.stop(Path(project["path"]), plan_id)
-    return templates.TemplateResponse(request, "_plan.html", _plan_page_context(project, plan_id))
+    return core.templates.TemplateResponse(request, "_plan.html", _plan_page_context(project, plan_id))
 
 
 @app.get("/models", response_class=HTMLResponse)
 def model_field(request: Request, agent: str = AUTO) -> HTMLResponse:
     """The task form's Model list for the chosen agent; htmx swaps it in."""
-    return templates.TemplateResponse(request, "_model_field.html", _model_field_context(agent, ""))
+    return core.templates.TemplateResponse(request, "_model_field.html", _model_field_context(agent, ""))
 
 
 @app.get("/runs/{run_id}", response_class=HTMLResponse)
@@ -3407,7 +2151,7 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
     previews, videos and sounds with a player, the first lines of text. `plan` and
     `step` (IP2): shown under a step waiting for a check, each of two or
     more pictures or videos gets Use this one, if this run is still its latest try."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         run = get_run(conn, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
@@ -3421,13 +2165,13 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
                 and len([o for o in found.files if o.can_pick]) > 1):
             choose = f"/projects/{run['project_uid']}/plans/{plan}/steps/{step}/choose"
     context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose}
-    return templates.TemplateResponse(request, "_outputs.html", context)
+    return core.templates.TemplateResponse(request, "_outputs.html", context)
 
 
 @app.get("/runs/{run_id}/status", response_class=HTMLResponse)
 def run_status(request: Request, run_id: int) -> HTMLResponse:
     """The run section alone; the page polls this while the run is going."""
-    return templates.TemplateResponse(request, "_run.html", _run_context(run_id))
+    return core.templates.TemplateResponse(request, "_run.html", _run_context(run_id))
 
 
 @app.post("/runs/{run_id}/stop", response_class=HTMLResponse)
@@ -3435,11 +2179,11 @@ def stop_run(request: Request, run_id: int, project: str = Form("")) -> HTMLResp
     """RV7: end a run's program and everything it started; what it changed
     so far is committed as the run's. In a plan, nothing after it starts.
     `project` is the page's project uid. The section polls until it ended."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         run = get_run(conn, run_id)
 
     def going() -> bool:
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             now = get_run(conn, run_id)
         return now is not None and now["finished_at"] is None
 
@@ -3455,7 +2199,7 @@ def judge_run(request: Request, run_id: int, verdict: str = Form(""), reason: st
     it back. `seen` is the answer the page showed ("1", "0" or none), `project`
     its project uid. Returns that part alone, as it is now."""
     words = {"accept": True, "reject": False, "clear": None}
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         run = get_run(conn, run_id)
         if run is None:
             raise HTTPException(status_code=404, detail="Run not found")
@@ -3464,7 +2208,7 @@ def judge_run(request: Request, run_id: int, verdict: str = Form(""), reason: st
             run = get_run(conn, run_id)
             if run is None:     # its project was deleted meanwhile
                 raise HTTPException(status_code=404, detail="Run not found")
-    return templates.TemplateResponse(request, "_judge.html", {"run": run, "can_judge": _can_judge(run)})
+    return core.templates.TemplateResponse(request, "_judge.html", {"run": run, "can_judge": _can_judge(run)})
 
 
 def _can_judge(run) -> bool:
@@ -3479,44 +2223,44 @@ ROWS_PAGE = 50
 FILES_PAGE = 200
 SHOWN_CHARS = 100_000
 # Read at each use: a template that is imported keeps the globals it first saw.
-templates.env.globals.update(files_page=lambda: FILES_PAGE, shown_chars=lambda: SHOWN_CHARS)
+core.templates.env.globals.update(files_page=lambda: FILES_PAGE, shown_chars=lambda: SHOWN_CHARS)
 
 
 @app.get("/projects/{project_id}/runs", response_class=HTMLResponse)
 def run_log(request: Request, project_id: int, before: int | None = None) -> HTMLResponse:
     """RV12: the Run log tab, read when it is first shown; with `before`,
     the next page of it, as table rows."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         found = list_runs(conn, project_id, ROWS_PAGE + 1, before if before is None else max(0, min(before, 2**63 - 1)))
     context = {"project": project, "runs": found[:ROWS_PAGE], "older": len(found) > ROWS_PAGE}
-    return templates.TemplateResponse(request, "_runs.html" if before is None else "_run_rows.html", context)
+    return core.templates.TemplateResponse(request, "_runs.html" if before is None else "_run_rows.html", context)
 
 
 @app.get("/projects/{project_id}/assets", response_class=HTMLResponse)
 def assets_panel(request: Request, project_id: int) -> HTMLResponse:
     """RV12: the Assets tab, read when it is first shown."""
-    with closing(connect(settings.db_path)) as conn:
-        context = {"project": _project_or_404(conn, project_id), "assets": list_assets(conn, project_id)}
-    return templates.TemplateResponse(request, "_assets.html", context)
+    with closing(connect(core.settings.db_path)) as conn:
+        context = {"project": core.project_or_404(conn, project_id), "assets": list_assets(conn, project_id)}
+    return core.templates.TemplateResponse(request, "_assets.html", context)
 
 
 @app.get("/projects/{project_id}/assets/folder", response_class=HTMLResponse)
 def assets_folder(request: Request, project_id: int, path: str = "", skip: int = 0) -> HTMLResponse:
     """RV12: one folder of the Assets tab, read when it is opened."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         folder = asset_folder(asset_tree(list_assets(conn, project_id, path)), path)
     if folder is None:
         return HTMLResponse('<p class="muted">This folder is gone. Press Rescan.</p>')
     context = {"project": project, "folder": folder, "skip": max(0, skip)}
-    return templates.TemplateResponse(request, "_asset_folder.html", context)
+    return core.templates.TemplateResponse(request, "_asset_folder.html", context)
 
 
 @app.get("/runs/{run_id}/record", response_class=HTMLResponse)
 def run_record(request: Request, run_id: int) -> HTMLResponse:
     """RV12: the long texts under a run's Details, read when they are opened."""
-    return templates.TemplateResponse(request, "_run_record.html",
+    return core.templates.TemplateResponse(request, "_run_record.html",
                                       _run_context(run_id, with_thread=False, with_diff=True))
 
 
@@ -3533,8 +2277,8 @@ def run_text(run_id: int, part: str) -> PlainTextResponse:
 @app.post("/projects/{project_id}/rescan", response_class=HTMLResponse)
 def rescan(request: Request, project_id: int) -> HTMLResponse:
     """Rescan the project folder, then return the assets section for htmx."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         folder = Path(project["path"])
         error = None
         if folder.is_dir():
@@ -3546,7 +2290,7 @@ def rescan(request: Request, project_id: int) -> HTMLResponse:
             "assets": list_assets(conn, project_id),
             "error": error,
         }
-    return templates.TemplateResponse(request, "_assets.html", context)
+    return core.templates.TemplateResponse(request, "_assets.html", context)
 
 
 @app.post("/projects/{project_id}/upload", response_class=HTMLResponse)
@@ -3557,8 +2301,8 @@ async def upload(
     folder: str = Form("assets"),
 ) -> HTMLResponse:
     """Save files into the project folder, rescan, return the assets section."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         project_folder = Path(project["path"])
         named = [upload_file for upload_file in files if upload_file.filename]
         saved, problems = [], []
@@ -3581,37 +2325,37 @@ async def upload(
             "uploaded": saved,
             "upload_folder": folder,
         }
-    return templates.TemplateResponse(request, "_assets.html", context)
+    return core.templates.TemplateResponse(request, "_assets.html", context)
 
 
 @app.post("/projects/{project_id}/delete", response_class=HTMLResponse)
 def remove_project(request: Request, project_id: int, delete_folder: str = Form("")) -> Response:
     """Remove the project from the hub, and its folder only if asked."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         error = None
         if is_standing(load_types(TYPES_DIR).get(project["type"])):
             error = f"{project['name']} is a standing project; the hub keeps it."
         else:
-            with _admission:        # check and claim together, as for the Git panel
+            with core.admission:        # check and claim together, as for the Git panel
                 # Still the project this request read: never a new one that
                 # took its id meanwhile (its folder would go with this confirm).
-                _still_there(conn, project)
-                busy = _busy(conn, project_id)
+                core.still_there(conn, project)
+                busy = core.busy(conn, project_id)
                 if not busy:
-                    _claimed.add(project_id)
+                    core.claimed.add(project_id)
             if busy:
                 error = "This project has a run in progress. Wait for it to finish."
             else:
                 try:
-                    delete_project(conn, project_id, settings.projects_root, bool(delete_folder))
+                    delete_project(conn, project_id, core.settings.projects_root, bool(delete_folder))
                 except ProjectError as exc:
                     error = str(exc)
                 finally:
-                    with _admission:
-                        _claimed.discard(project_id)
+                    with core.admission:
+                        core.claimed.discard(project_id)
     if error:
-        return templates.TemplateResponse(
+        return core.templates.TemplateResponse(
             request, "_delete.html", {"project": project, "error": error}
         )
     return Response(headers={"HX-Redirect": "/"})
@@ -3691,7 +2435,7 @@ def github_link(request: Request, project_id: int, url: str = Form("")) -> HTMLR
 @app.get("/settings/github", response_class=HTMLResponse)
 def github_settings(request: Request) -> HTMLResponse:
     """The GitHub line of Settings; loaded after the page, since gh asks GitHub."""
-    return templates.TemplateResponse(request, "_github_settings.html",
+    return core.templates.TemplateResponse(request, "_github_settings.html",
                                       {"gh": github.cli_status(), "github_config": github.config()})
 
 
@@ -3730,16 +2474,16 @@ def _git_action(request: Request, project_id: int, action, notice: str | None,
         raise HTTPException(status_code=403, detail="Use the Git panel's buttons.")
     # Read, check and claim in one step under the lock; while claimed,
     # _busy() is true, so no run starts and the project isn't removed.
-    with _admission, closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with core.admission, closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         context = {"project": project, "error": None, "notice": None, "git": None, "conflicts": [],
                    "remote": None,
-                   "busy": _busy(conn, project_id)}
+                   "busy": core.busy(conn, project_id)}
         # M3: Hub Maintenance stays on hub/maintenance, and its remotes are the hub's own.
         locked = hub_locked and project["type"] == hub_project.TYPE
         claimed = action is not None and not context["busy"] and not locked
         if claimed:
-            _claimed.add(project_id)
+            core.claimed.add(project_id)
     folder = Path(project["path"])
     if locked:
         context["error"] = hub_project.BRANCH_LOCKED
@@ -3753,31 +2497,31 @@ def _git_action(request: Request, project_id: int, action, notice: str | None,
             context["error"] = str(exc)
             context["conflicts"] = getattr(exc, "files", [])     # a merge conflict (GH2)
         finally:
-            with _admission:
-                _claimed.discard(project_id)
+            with core.admission:
+                core.claimed.discard(project_id)
     try:
         context["git"] = gitops.status(folder)
         if view == "pulls":     # GH5: the Pull requests section alone
             context["pulls"] = pulls.list_prs(folder)
-            return templates.TemplateResponse(request, "_pulls.html", context)
+            return core.templates.TemplateResponse(request, "_pulls.html", context)
         context["remote"] = github.remote_state(folder)
         context["repo_name"] = github.suggested_name(folder)
         context["github_public"] = github.config()["public"]
     except gitops.GitError as exc:
         context["error"] = context["error"] or f"Could not read git for this folder: {exc}"
-    return templates.TemplateResponse(request, "_pulls.html" if view == "pulls" else "_git.html",
+    return core.templates.TemplateResponse(request, "_pulls.html" if view == "pulls" else "_git.html",
                                       context)
 
 
 @app.get("/manifest.webmanifest")
 def web_manifest() -> FileResponse:
     """The home-screen manifest (PA3), with the type browsers expect."""
-    return FileResponse(WEB_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+    return FileResponse(core.WEB_DIR / "manifest.webmanifest", media_type="application/manifest+json")
 
 
 @app.get("/favicon.ico")
 def favicon() -> FileResponse:
-    path = WEB_DIR / "icons" / "agent-hub.ico"
+    path = core.WEB_DIR / "icons" / "agent-hub.ico"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Favicon not found")
     return FileResponse(path, media_type="image/x-icon")
@@ -3786,7 +2530,7 @@ def favicon() -> FileResponse:
 @app.get("/sidebar", response_class=HTMLResponse)
 def sidebar(request: Request, current: int | None = None) -> HTMLResponse:
     """The projects sidebar alone; every page refreshes it now and then."""
-    return templates.TemplateResponse(request, "_sidebar.html", _sidebar_context(current))
+    return core.templates.TemplateResponse(request, "_sidebar.html", _sidebar_context(current))
 
 
 @app.post("/projects/{project_id}/pin", response_class=HTMLResponse)
@@ -3794,18 +2538,18 @@ def pin_project(
     request: Request, project_id: int, pinned: str = Form(""), current: str = Form("")
 ) -> HTMLResponse:
     """Pin or unpin a project, then return the sidebar."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         set_pinned(conn, project_id, pinned == "1", uid=project["uid"])
     context = _sidebar_context(int(current) if current.isdigit() else None)
-    return templates.TemplateResponse(request, "_sidebar.html", context)
+    return core.templates.TemplateResponse(request, "_sidebar.html", context)
 
 
 @app.post("/usage/refresh", response_class=HTMLResponse)
 def usage_refresh(request: Request) -> HTMLResponse:
     """The panel's Refresh: ask Claude Code for its quota (free, a few
     seconds; skipped if an ask is already going), then re-read every gauge."""
-    problem = claude_quota.refresh(CAPABILITIES_FILE, wait=False)
+    problem = claude_quota.refresh(core.CAPABILITIES_FILE, wait=False)
     return usage_panel(request, refresh=True, problem=problem)
 
 
@@ -3816,12 +2560,12 @@ def usage_panel(request: Request, refresh: bool = False, problem: str | None = N
     readings = current_usage(force=refresh)
     # What the gauges draw (web/gauges/): each reading plus the health check.
     gauge_data = {
-        agent: usage.to_json() | {"available": health.get(agent, False)}
+        agent: usage.to_json() | {"available": core.health.get(agent, False)}
         for agent, usage in readings.items()
     }
     context = {"usage": readings, "gauge_data": gauge_data,
                "usage_problem": f"Claude's quota wasn't refreshed: {problem}" if problem else None}
-    return templates.TemplateResponse(request, "_usage.html", context)
+    return core.templates.TemplateResponse(request, "_usage.html", context)
 
 
 @app.get("/value", response_class=HTMLResponse)
@@ -3829,22 +2573,21 @@ def value_page(request: Request, days: int = value.DEFAULT_DAYS) -> HTMLResponse
     """RV9: what the tokens bought, per project and per agent."""
     if days not in value.PERIODS:
         days = value.DEFAULT_DAYS
-    with closing(connect(settings.db_path)) as conn:
-        report = value.report(conn, adapters, days)
+    with closing(connect(core.settings.db_path)) as conn:
+        report = value.report(conn, core.adapters, days)
     return _page(request, "value.html", {"report": report, "days": days, "periods": value.PERIODS})
 
 
 @app.post("/health/recheck", response_class=HTMLResponse)
 def recheck_health(request: Request) -> HTMLResponse:
     """Run the adapter and tool checks again, then return the header list for htmx."""
-    global tools, tool_health
-    health.update(check_health(adapters, CAPABILITIES_FILE))
+    core.health.update(check_health(core.adapters, core.CAPABILITIES_FILE))
     # recipes.yaml edits apply on Recheck: a whole new registry and health,
     # swapped in together, so a request never sees half of either.
-    reloaded = reload_recipes(tools, CAPABILITIES_FILE)
-    tools, tool_health = reloaded, check_tools(reloaded)
-    context = {"health": health, "tool_health": tool_health}
-    return templates.TemplateResponse(request, "_health.html", context)
+    reloaded = reload_recipes(core.tools, core.CAPABILITIES_FILE)
+    core.tools, core.tool_health = reloaded, check_tools(reloaded)
+    context = {"health": core.health, "tool_health": core.tool_health}
+    return core.templates.TemplateResponse(request, "_health.html", context)
 
 
 SETTINGS_TABS = {"general": "General", "agents": "Agents and tools", "tools": "Tools & disk",
@@ -3859,7 +2602,7 @@ def settings_page(request: Request, tab: str = "general", project: str = "",
     This project (Agent tools, Delete) when opened from a project."""
     row = None
     if project:                         # the project's uid, like every project link
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             row = get_project_by_uid(conn, project)
     tabs = {key: label for key, label in SETTINGS_TABS.items() if key != "project" or row is not None}
     if tab not in tabs:
@@ -3868,14 +2611,14 @@ def settings_page(request: Request, tab: str = "general", project: str = "",
                "current_project_id": row["id"] if row else None,
                "close_with_browser_saved": _close_with_browser_saved(), "hub_url_saved": hub_url()}
     if tab == "agents":
-        context |= {"gdrive_status": drive().status(), "gdrive_message": gdrive,
-                    "gdrive_client_file": drive().client_file, "gdrive_folder": drive().folder}
+        context |= {"gdrive_status": core.drive().status(), "gdrive_message": gdrive,
+                    "gdrive_client_file": core.drive().client_file, "gdrive_folder": core.drive().folder}
     if tab == "tools":
         context |= _inventory_context()
     if tab == "backups":
         context |= _backups_context()
     if tab == "diagnostics":
-        context |= {"report": _diagnostics(), "log_file": hub_log.path_for(settings.db_path)}
+        context |= {"report": _diagnostics(), "log_file": hub_log.path_for(core.settings.db_path)}
     if tab == "general":
         context |= _scan_roots_context() | {"reports": reports.load(REPORTS_FILE)}
     if tab == "project" and not row["watch_only"]:
@@ -3886,29 +2629,29 @@ def settings_page(request: Request, tab: str = "general", project: str = "",
 
 def _diagnostics() -> str:
     """RV14 (app/diagnostics.py)."""
-    newest = next(iter(backup.backups(settings.db_path)), None)
-    with closing(connect(settings.db_path)) as conn:
+    newest = next(iter(backup.backups(core.settings.db_path)), None)
+    with closing(connect(core.settings.db_path)) as conn:
         return diagnostics.report(
-            conn, settings.db_path, instance.code_version(), dict(health), dict(tool_health),
+            conn, core.settings.db_path, instance.code_version(), dict(core.health), dict(core.tool_health),
             f"{newest.made:%Y-%m-%d %H:%M} ({newest.label}, {newest.mb})" if newest else "")
 
 
 # --- Backups (RV2, app/backup.py) -------------------------------------------------
 
 def _backups_context(error: str = "", notice: str = "") -> dict:
-    return {"backups": backup.backups(settings.db_path), "backup_folder": backup.folder_for(settings.db_path),
-            "backup_keep": backup.load_config()[1], "last_restore": backup.last_restore(settings.db_path),
+    return {"backups": backup.backups(core.settings.db_path), "backup_folder": backup.folder_for(core.settings.db_path),
+            "backup_keep": backup.load_config()[1], "last_restore": backup.last_restore(core.settings.db_path),
             "backup_error": error, "backup_notice": notice}
 
 
 @app.post("/settings/backups/make", response_class=HTMLResponse)
 def make_backup(request: Request) -> HTMLResponse:
     try:
-        made = backup.make(settings.db_path, "manual")
+        made = backup.make(core.settings.db_path, "manual")
         context = _backups_context(notice=f"Backed up ({made.mb}).")
     except backup.BackupError as exc:
         context = _backups_context(error=str(exc))
-    return templates.TemplateResponse(request, "_backups.html", context)
+    return core.templates.TemplateResponse(request, "_backups.html", context)
 
 
 @app.post("/settings/backups/restore", response_class=HTMLResponse)
@@ -3918,25 +2661,13 @@ def restore_backup(request: Request, name: str = Form(""), with_settings: str = 
     if not _htmx(request):
         raise HTTPException(status_code=403, detail="Use the Restore button.")
     try:
-        chosen = backup.find(settings.db_path, name)
+        chosen = backup.find(core.settings.db_path, name)
     except backup.BackupError as exc:
         return HTMLResponse(escape(str(exc)))
-    return _restart(request, backup.restore_command(settings.db_path, chosen.path, with_settings == "1", restart.command()))
+    return _restart(request, backup.restore_command(core.settings.db_path, chosen.path, with_settings == "1", restart.command()))
 
 
 # --- Google Drive (S3 step M1, Dan 2026-12-02) ----------------------------------
-
-_drive = None
-
-
-def drive() -> gdrive.Drive:
-    """The hub's Drive helper; one per process, so a sign-in's state survives
-    until Google sends the browser back."""
-    global _drive
-    data_dir = settings.db_path.parent / "gdrive"
-    if _drive is None or _drive.data_dir != data_dir:
-        _drive = gdrive.Drive(data_dir, gdrive.folder_name())
-    return _drive
 
 
 @app.get("/settings/gdrive/connect")
@@ -3944,7 +2675,7 @@ def gdrive_connect(request: Request) -> Response:
     """Send the browser to Google to connect Drive; it comes back to the callback."""
     redirect = str(request.url_for("gdrive_callback"))
     try:
-        url = drive().sign_in_url(redirect)
+        url = core.drive().sign_in_url(redirect)
     except gdrive.DriveError as exc:
         return _gdrive_back(str(exc))
     return Response(status_code=303, headers={"Location": url})
@@ -3955,7 +2686,7 @@ def gdrive_callback(state: str = "", code: str = "", error: str = "") -> Respons
     if error or not code:
         return _gdrive_back(f"Google Drive was not connected ({error or 'no code'}).")
     try:
-        drive().finish_sign_in(state, code)
+        core.drive().finish_sign_in(state, code)
     except gdrive.DriveError as exc:
         return _gdrive_back(str(exc))
     return _gdrive_back("Google Drive is connected.")
@@ -3963,7 +2694,7 @@ def gdrive_callback(state: str = "", code: str = "", error: str = "") -> Respons
 
 @app.post("/settings/gdrive/disconnect")
 def gdrive_disconnect() -> Response:
-    drive().disconnect()
+    core.drive().disconnect()
     return _gdrive_back("Google Drive is disconnected. Files already shared stay on Drive.")
 
 
@@ -3993,14 +2724,13 @@ def set_close_with_browser(on: str = Form("")) -> HTMLResponse:
 @app.post("/settings/hub-url", response_class=HTMLResponse)
 def set_hub_url(url: str = Form("")) -> HTMLResponse:
     """Save the phone address (PA2); links use it at once, no restart."""
-    global settings
     url, error = clean_hub_url(url)
     if error:
         return HTMLResponse(f'<span class="error">{escape(error)}</span>')
     try:
         with _settings_lock:
             save_hub_url(url, SETTINGS_FILE)
-            settings = dataclasses.replace(settings, hub_url=url)
+            core.settings = dataclasses.replace(core.settings, hub_url=url)
     except (ValueError, OSError) as exc:
         return _not_saved(exc)
     return HTMLResponse('<span class="muted">Saved.</span>' if url
@@ -4010,26 +2740,25 @@ def set_hub_url(url: str = Form("")) -> HTMLResponse:
 def hub_url() -> str:
     """The `hub_url` setting: read at start, changed by the Settings page.
     Kept in memory, so the same-origin check never reads a half-written file."""
-    return settings.hub_url
+    return core.settings.hub_url
 
 
 def _close_with_browser_saved() -> bool:
     try:
         return load_settings(SETTINGS_FILE).close_with_browser
     except (OSError, KeyError, TypeError, yaml.YAMLError):
-        return settings.close_with_browser
+        return core.settings.close_with_browser
 
 
 @app.post("/settings/theme")
 def set_theme(theme: str = Form("")) -> Response:
     """Save the theme picked in the header; the page swaps its own stylesheet."""
-    global settings
     if theme not in _themes():
         raise HTTPException(status_code=400, detail="Unknown theme")
     try:
         with _settings_lock:
             save_theme(theme, SETTINGS_FILE)
-            settings = dataclasses.replace(settings, default_theme=theme)
+            core.settings = dataclasses.replace(core.settings, default_theme=theme)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     return Response(status_code=204)
@@ -4126,7 +2855,7 @@ def _restart(request: Request, again: list[str] | None = None) -> HTMLResponse:
     if not instance.claim("restart"):           # from now on no new runs start
         return HTMLResponse("Agent Hub is already stopping or restarting.")
     try:
-        busy = _hub_working() or bool(_claimed)
+        busy = _hub_working() or bool(core.claimed)
     except BaseException:
         instance.release("restart")
         raise
@@ -4136,7 +2865,7 @@ def _restart(request: Request, again: list[str] | None = None) -> HTMLResponse:
                             "Restart when it has finished.")
     stop = functools.partial(_restart_if_idle, again) if again else _restart_if_idle
     threading.Timer(0.3, stop).start()      # answer first, then stop
-    return templates.TemplateResponse(request, "_restarting.html", {"pid": os.getpid()})
+    return core.templates.TemplateResponse(request, "_restarting.html", {"pid": os.getpid()})
 
 
 def _restart_if_idle(again: list[str] | None = None) -> None:
@@ -4147,7 +2876,7 @@ def _restart_if_idle(again: list[str] | None = None) -> None:
             host = os.environ.get("HUB_HOST", "127.0.0.1")
             host = "127.0.0.1" if host in ("0.0.0.0", "") else host       # where to look, not where to bind
             restart.start_helper(os.getpid(), host, port, again or restart.command(),
-                                 settings.db_path.parent / "hub-restart.log")
+                                 core.settings.db_path.parent / "hub-restart.log")
             instance.request_quit()
             return
         log.warning("not restarting: something started meanwhile.")
@@ -4191,55 +2920,38 @@ def _themes() -> list[str]:
 
 def _run_in_progress() -> bool:
     """A run, plan or pipeline, or a Git panel action or removal (_claimed)."""
-    if _claimed or pipeline.any_active() or plans.any_active():
+    if core.claimed or pipeline.any_active() or plans.any_active():
         return True
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         return any_run_in_progress(conn)
-
-
-# Starting a run, plan or pipeline, and claiming a project for a Git panel
-# action, happen under this lock: each checks _busy() and starts (or claims)
-# before the next may check (GH1). Held only for that quick step, never
-# through a run or a git command, so async routes never wait long on it.
-_admission = threading.Lock()
-_claimed: set[int] = set()         # project ids held by a Git panel action or a removal
-BUSY_ERROR = "This project already has a run in progress. Wait for it to finish."
 
 
 def _hub_working() -> bool:
     """A run in progress, a plan or pipeline running, or the hub's own tests
     after a Hub Maintenance run (keep-awake, PA7)."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         running = any_run_in_progress(conn)
     return running or plans.any_active() or pipeline.any_active() or hub_tests.busy()
 
 
-def _busy(conn, project_id: int) -> bool:
-    """A run in progress, a pipeline or plan between two of its steps, or a
-    Git panel action (it may be moving the branch) or a removal; always,
-    once the hub has agreed to stop (/hub/quit)."""
-    return (instance.quitting.is_set() or project_is_busy(conn, project_id) or pipeline.is_active(project_id)
-            or plans.is_active(project_id) or project_id in _claimed)
-
-
 def _page(request: Request, template: str, context: dict) -> HTMLResponse:
     context["disk_low"] = _disk_low()
-    context["theme"] = settings.default_theme
+    context["theme"] = core.settings.default_theme
     context["backup_problem"] = backup.problem()
     context["asset_version"] = ASSET_VERSION
     context["themes"] = _themes()
-    context["close_with_browser"] = settings.close_with_browser
+    context["close_with_browser"] = core.settings.close_with_browser
     context["desktop"] = instance.is_desktop()
-    context["health"] = health
-    context["tool_health"] = tool_health
+    context["health"] = core.health
+    context["tool_health"] = core.tool_health
     context["quality_positions"] = quality.POSITIONS
     context["quality_default"] = quality.load(QUALITY_FILE).default
     context |= _sidebar_context(context.get("current_project_id"))
-    return templates.TemplateResponse(request, template, context)
+    return core.templates.TemplateResponse(request, template, context)
 
 
 def _sidebar_context(current: int | None) -> dict:
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         rows = sidebar_projects(conn)
     return {"sidebar": rows, "bar": workbench.bar(rows, load_types(TYPES_DIR)),
             "current_project_id": current,
@@ -4248,27 +2960,9 @@ def _sidebar_context(current: int | None) -> dict:
 
 def _projects_fragment(request: Request, context: dict) -> HTMLResponse:
     """The projects section, plus an htmx event that refreshes the sidebar."""
-    response = templates.TemplateResponse(request, "_projects.html", context)
+    response = core.templates.TemplateResponse(request, "_projects.html", context)
     response.headers["HX-Trigger"] = "projects-changed"
     return response
-
-
-def _still_there(conn, project) -> None:
-    """At run admission: the project read earlier still exists and is the
-    same one: same uid (SQLite may give a removed project's id to a new one;
-    a uid is never reused) and folder. Otherwise 404, never a run in the
-    wrong place."""
-    now = get_project(conn, project["id"])
-    if now is None or now["uid"] is None or (now["uid"], now["path"]) != (project["uid"], project["path"]):
-        raise HTTPException(status_code=404, detail="Project not found")
-
-
-def _project_or_404(conn, project_id: int):
-    project = get_project(conn, project_id)
-    asked = uid_paths.asked_uid.get()
-    if project is None or (asked is not None and project["uid"] != asked):
-        raise HTTPException(status_code=404, detail="Project not found")    # gone, or its id reused
-    return project
 
 
 def _projects_context(conn, form: dict | None = None, error: str | None = None) -> dict:
@@ -4285,11 +2979,11 @@ def _projects_context(conn, form: dict | None = None, error: str | None = None) 
 
 
 def _task_context(form: dict, project) -> dict:
-    allowed = [name for name in tools if _tool_allowed(project, name)]
+    allowed = [name for name in core.tools if _tool_allowed(project, name)]
     return {
         "form": form,
         "task_types": TASK_TYPES,
-        "agents": [AUTO, *adapters],
+        "agents": [AUTO, *core.adapters],
         "tools": allowed,
         "nudge": _tool_nudge(form, project, allowed),
         "quality_positions": quality.POSITIONS,
@@ -4307,7 +3001,7 @@ def _tool_nudge(form: dict, project, allowed: list[str]) -> dict | None:
         return None
     text = form.get("title", "") + "\n" + form.get("description", "")
     rules = planner.load_config().rules_for(project["type"])
-    usable = [rule for rule in rules if rule.worker in allowed and tool_health.get(rule.worker)
+    usable = [rule for rule in rules if rule.worker in allowed and core.tool_health.get(rule.worker)
               and "hub" in _drivers(project, rule.worker)]
     found = planner.suggest_worker(text, usable)
     return {"tool": found[0], "word": found[1]} if found else None
@@ -4315,12 +3009,12 @@ def _tool_nudge(form: dict, project, allowed: list[str]) -> dict | None:
 
 def _model_field_context(agent: str, chosen: str) -> dict:
     """What the Model list shows: the agent's models, its default, the pick."""
-    if agent not in adapters:
+    if agent not in core.adapters:
         return {"model_agent": None, "models": [], "default_model": None, "chosen_model": ""}
     return {
         "model_agent": agent,
-        "models": model_choices(agent, CAPABILITIES_FILE),
-        "default_model": run_model(agent, CAPABILITIES_FILE),
+        "models": model_choices(agent, core.CAPABILITIES_FILE),
+        "default_model": run_model(agent, core.CAPABILITIES_FILE),
         "chosen_model": chosen,
     }
 
@@ -4329,9 +3023,9 @@ def _quality_model(agent: str, position: str) -> str | None:
     """The model an agent uses at this quality position: the position's
     model when it is in the agent's list, else the agent's default."""
     model = quality.load(QUALITY_FILE).model(agent, position)
-    if model and model in model_choices(agent, CAPABILITIES_FILE):
+    if model and model in model_choices(agent, core.CAPABILITIES_FILE):
         return model
-    return run_model(agent, CAPABILITIES_FILE)
+    return run_model(agent, core.CAPABILITIES_FILE)
 
 
 def _pick_model(form: dict, route) -> tuple[str | None, list[str], str | None]:
@@ -4345,13 +3039,13 @@ def _pick_model(form: dict, route) -> tuple[str | None, list[str], str | None]:
     if not chosen:
         return _quality_model(route.agent, quality.load(QUALITY_FILE).pick(form.get("quality"))), [], None
     asked = form["agent"]
-    if asked not in adapters:
+    if asked not in core.adapters:
         return None, [], "Pick an agent to choose its model."
-    if chosen not in model_choices(asked, CAPABILITIES_FILE):
+    if chosen not in model_choices(asked, core.CAPABILITIES_FILE):
         return None, [], f"{chosen} is not in the model list for {asked} (config/capabilities.yaml)."
     if route.agent == asked:
         return chosen, [], None
-    default = run_model(route.agent, CAPABILITIES_FILE)
+    default = run_model(route.agent, core.CAPABILITIES_FILE)
     note = f"{chosen} is a {asked} model, so {route.agent} uses {default or 'its CLI default'}"
     return default, [note], None
 
@@ -4362,12 +3056,12 @@ def _task_health(form: dict) -> dict[str, bool]:
     send a task with an installed pick to another agent, nor a healthy default
     send one with a missing pick to ollama (which would try to download it)."""
     agent, chosen = form["agent"], form.get("model", "").strip()
-    if (not chosen or agent not in adapters
-            or not getattr(adapters[agent], "health_checks_model", False)):
-        return health
-    probe = copy.copy(adapters[agent])
+    if (not chosen or agent not in core.adapters
+            or not getattr(core.adapters[agent], "health_checks_model", False)):
+        return core.health
+    probe = copy.copy(core.adapters[agent])
     probe.model = chosen
-    return {**health, agent: probe.available()}
+    return {**core.health, agent: probe.available()}
 
 
 def _resting() -> dict[str, str]:
@@ -4414,7 +3108,7 @@ def _plan_task(conn, project, form: dict) -> dict:
         return plan | {"error": "Pick a task type."}
     if not folder.is_dir():
         return plan | {"error": f"The project folder is missing: {folder}"}
-    if form["agent"] in tools:
+    if form["agent"] in core.tools:
         if not _tool_allowed(project, form["agent"]):
             return plan | {"error": f"{form['agent']} is a recipe this project's type doesn't list "
                                     "(add it to the type's tools: to use it here)."}
@@ -4439,11 +3133,11 @@ def _plan_task(conn, project, form: dict) -> dict:
         form["description"],
         folder,
         list_assets(conn, project["id"]),
-        budget_for(route.agent, CAPABILITIES_FILE),
+        budget_for(route.agent, core.CAPABILITIES_FILE),
         thread_for(conn, followed["id"], THREAD_RUNS) if followed is not None else (),
         _output_rules(route.agent, may_ask),
         project_type.get("checklist") if route.agent != "ollama" else (),     # Ollama only writes text
-        tool_guides(tools, project_type.get("tools"), f"{form['title']}\n{form['description']}")
+        tool_guides(core.tools, project_type.get("tools"), f"{form['title']}\n{form['description']}")
         if route.agent != "ollama" else None,
     )
     return plan | {"brief": brief, "model": model, "model_notes": notes, "may_ask": may_ask}
@@ -4460,7 +3154,7 @@ def _output_rules(agent: str, may_ask: bool = False) -> str:
     """A single task's output rules: the agent's own, plus the SUMMARY block
     when Report style is Summary (R2), plus leave to ask first (R3). Never
     for Ollama: it only writes text."""
-    rules = adapters[agent].output_rules or OUTPUT_RULES
+    rules = core.adapters[agent].output_rules or OUTPUT_RULES
     if agent == "ollama":
         return rules
     if reports.load(REPORTS_FILE).style == "summary":
@@ -4473,7 +3167,7 @@ def _plan_tool(form: dict, folder: Path, position: str) -> dict:
     command it would run (the description holds name=value parameters, and
     the quality setting adds its own for names the description leaves out)."""
     name = form["agent"]
-    route = pick_tool(name, tool_health, can_drive(name, CAPABILITIES_FILE))
+    route = pick_tool(name, core.tool_health, can_drive(name, core.CAPABILITIES_FILE))
     if route.agent is None:
         return {"route": route, "error": route.reason[0].upper() + route.reason[1:] + "."}
     # A retry (app/fixretry.py) replays the failed run's own parameters
@@ -4481,7 +3175,7 @@ def _plan_tool(form: dict, folder: Path, position: str) -> dict:
     params = (form["description"] if form.get("exact_params") else
               quality.load(QUALITY_FILE).tool_params(name, form["description"], position))
     try:
-        command = tools[name].command_line(params, folder)
+        command = core.tools[name].command_line(params, folder)
     except ParamError as exc:
         if not tool_rewrite.is_params(form["description"]) and _qwen_up():
             return {"route": route, "rewrite": True,
@@ -4495,19 +3189,19 @@ def _plan_tool(form: dict, folder: Path, position: str) -> dict:
 def _ask_qwen(brief: str, folder: Path):
     """Qwen's answer to a brief, run here and now (it waits for the
     one-heavy-job lock). Not a run: nothing is recorded or committed."""
-    qwen = copy.copy(adapters["ollama"])
-    qwen.model = run_model("ollama", CAPABILITIES_FILE)
-    qwen.run_timeout_s = run_timeout_s("ollama", CAPABILITIES_FILE)
+    qwen = copy.copy(core.adapters["ollama"])
+    qwen.model = run_model("ollama", core.CAPABILITIES_FILE)
+    qwen.run_timeout_s = run_timeout_s("ollama", core.CAPABILITIES_FILE)
     return run_with_lock(qwen, brief, folder)
 
 
 def _qwen_up() -> bool:
-    return bool(health.get("ollama")) and "ollama" in adapters
+    return bool(core.health.get("ollama")) and "ollama" in core.adapters
 
 
 def _previous_params(project, run) -> str:
     """The parameters a tool run used (its brief file), for a follow-up of it."""
-    if run is None or run["agent"] not in tools or not run["brief_path"]:
+    if run is None or run["agent"] not in core.tools or not run["brief_path"]:
         return ""
     try:
         text = (Path(project["path"]) / run["brief_path"]).read_text(encoding="utf-8")
@@ -4520,13 +3214,13 @@ def _pipeline_context(project, form: dict | None = None) -> dict:
     """The project type's pipeline steps for the project page; empty for a
     type without one."""
     project_type = load_types(TYPES_DIR).get(project["type"], {})
-    steps = pipeline.load_steps(project_type, tools, tool_health, lambda tool: _drivers(project, tool))
+    steps = pipeline.load_steps(project_type, core.tools, core.tool_health, lambda tool: _drivers(project, tool))
     return {"pipeline_steps": steps, "pipeline_form": form or {}, "pipeline_error": None}
 
 
 def _has_printer(project) -> bool:
     """A project whose type lists the printer, and the printer tool exists."""
-    return "printer" in tools and "printer" in (load_types(TYPES_DIR).get(project["type"], {}).get("tools") or [])
+    return "printer" in core.tools and "printer" in (load_types(TYPES_DIR).get(project["type"], {}).get("tools") or [])
 
 
 def _grant_access(adapter, agent: str, project) -> None:
@@ -4543,10 +3237,10 @@ def _agent_tools_on(folder: Path) -> bool:
 
 def _agent_tools_context(project) -> dict:
     """The Agent tools panel: on or off, and which tools each agent gets."""
-    names = [name for name, tool in tools.items() if not getattr(tool, "hub_only", False)]
+    names = [name for name, tool in core.tools.items() if not getattr(tool, "hub_only", False)]
     drivers = {name: _drivers(project, name) for name in names}
     per_agent = {agent: [name for name in names if agent in drivers[name]]
-                 for agent in adapters if mcp_config.agent_args(agent, Path(project["path"]))}
+                 for agent in core.adapters if mcp_config.agent_args(agent, Path(project["path"]))}
     return {"agent_tools_on": _agent_tools_on(Path(project["path"])),
             "agent_tools": per_agent, "agent_tools_error": None}
 
@@ -4560,7 +3254,7 @@ def _pipeline_error(conn, project, all_steps, steps: list[tuple[str, str]]) -> s
         return "Can't run the pipeline. " + "; ".join(blocked) + "."
     if not steps:
         return "No step of this pipeline has a tool yet."
-    if _busy(conn, project["id"]):
+    if core.busy(conn, project["id"]):
         return "This project already has a run in progress. Wait for it to finish."
     folder = Path(project["path"])
     if not folder.is_dir():
@@ -4570,25 +3264,12 @@ def _pipeline_error(conn, project, all_steps, steps: list[tuple[str, str]]) -> s
             # The first step must be able to run now. Later steps work on what
             # earlier ones make, so only their parameters are checked here.
             if index == 0:
-                tools[tool].command_line(params, folder)
+                core.tools[tool].command_line(params, folder)
             else:
                 parse_params(params)
         except ParamError as exc:
             return f"{tool}: {exc}"
     return None
-
-
-def _tool_for_run(name: str):
-    """A copy of the tool with its time limit, so a run's settings never leak."""
-    tool = copy.copy(tools[name])
-    tool.run_timeout_s = timeout_s(name, CAPABILITIES_FILE)
-    return tool
-
-
-def _rescan(project_id: int, folder: Path) -> None:
-    with closing(connect(settings.db_path)) as conn:
-        if folder.is_dir():
-            scan_project(conn, project_id, folder)
 
 
 def _followed_run(conn, project_id: int, value: str):
@@ -4606,8 +3287,8 @@ def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: P
     """The background job: do the run, then bring the asset index up to date.
     `announce` False: a step of a whole plan (M2's fix and retry), which
     announces itself once."""
-    execute_run(settings.db_path, run_id, adapter, brief, folder, note, announce=announce)
-    with closing(connect(settings.db_path)) as conn:
+    execute_run(core.settings.db_path, run_id, adapter, brief, folder, note, announce=announce)
+    with closing(connect(core.settings.db_path)) as conn:
         plans.rest_if_limited(get_run(conn, run_id), load_routing(ROUTING_FILE)["rest_minutes"])
         if folder.is_dir():
             scan_project(conn, project_id, folder)
@@ -4615,7 +3296,7 @@ def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: P
 
 
 def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False) -> dict:
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         run = get_run(conn, run_id, diff=with_diff)
         next_runs = followed_by(conn, run_id) if run is not None else []
         answered_by = answering_run(conn, run_id) if run is not None and run["task_status"] == QUESTIONS else None
@@ -4639,7 +3320,7 @@ def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False)
             summary = reports.parse_summary(run["stdout"])
     turns, earlier = [], None
     if with_thread:     # C1: the thread as a chat (the page and its poll only)
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             turns, earlier = chat.thread(conn, run_id, style, _is_tool)
     return {
         "run": run,
@@ -4683,7 +3364,7 @@ def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False)
 
 
 def _project_type(run) -> str | None:
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         row = get_project(conn, run["project_id"])
     return row["type"] if row is not None else None
 
@@ -4709,7 +3390,7 @@ def _hub_report_uid(run) -> str | None:
     and it happened in another project; else None (no link)."""
     if not hub_report.is_hub_side(run):
         return None
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         row = conn.execute("SELECT id, uid FROM projects WHERE type = ?", (hub_project.TYPE,)).fetchone()
     if row is None or row["id"] == run["project_id"]:
         return None
@@ -4718,14 +3399,14 @@ def _hub_report_uid(run) -> str | None:
 
 def _is_sketch(run) -> bool:
     """A Sketchbook run: its picture lives in that project's gallery."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         row = get_project(conn, run["project_id"])
     return row is not None and row["type"] == SKETCHBOOK_TYPE
 
 
 def _is_tool(run) -> bool:
     """A run the hub did with a tool, not an agent."""
-    return run["agent"] in tools or bool(run["command"])
+    return run["agent"] in core.tools or bool(run["command"])
 
 
 @app.post("/runs/{run_id}/reply", response_class=HTMLResponse)
@@ -4757,12 +3438,12 @@ def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[
         return answer_run(background, run_id, project_uid, message)
     if run["finished_at"] is None:
         return None, "This run is still going: wait for it to finish."
-    with closing(connect(settings.db_path)) as conn:
-        row = _project_or_404(conn, run["project_id"])
+    with closing(connect(core.settings.db_path)) as conn:
+        row = core.project_or_404(conn, run["project_id"])
     if row["uid"] != project_uid:
         return None, "This page is out of date: open the run again."
     agent = AUTO if run["agent"] in limits.resting() else run["agent"]
-    model = run["model"] if agent != AUTO and run["model"] in model_choices(agent, CAPABILITIES_FILE) else ""
+    model = run["model"] if agent != AUTO and run["model"] in model_choices(agent, core.CAPABILITIES_FILE) else ""
     form = task_form("Follow-up: " + run["title"].removeprefix("Follow-up: "), message.strip(),
                      run["task_type"], agent, model, str(run_id))
     # The bar names the agent: never send it to another one quietly.
@@ -4775,7 +3456,7 @@ def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[
 def _chain(run, limit: int = 12) -> list[dict]:
     """The run, then the run it follows, and so on back (at most `limit`)."""
     chain, seen = [], set()
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         while run is not None and run["id"] not in seen and len(chain) < limit:
             seen.add(run["id"])
             chain.append({"id": run["id"], "title": run["title"]})
@@ -4855,8 +3536,8 @@ def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str 
             return None, context["fix_why_not"]
         if context["next_runs"]:
             return None, "This run already has a follow-up: open it below."
-        with closing(connect(settings.db_path)) as conn:
-            row = _project_or_404(conn, run["project_id"])
+        with closing(connect(core.settings.db_path)) as conn:
+            row = core.project_or_404(conn, run["project_id"])
         params = _saved_params(run)
         if params is None:      # gone since the page was drawn
             return None, "This run's parameters can't be read (runs/<id>-brief.md), so it can't be run again the same way."
@@ -4867,22 +3548,22 @@ def fix_run(background, run_id: int, project_uid: str) -> tuple[int | None, str 
         tool, title, task_type = run["agent"], run["title"], run["task_type"]
 
         def retry(fix_id: int) -> None:
-            with closing(connect(settings.db_path)) as conn:
+            with closing(connect(core.settings.db_path)) as conn:
                 done = get_run(conn, fix_id)
                 current = get_project(conn, row["id"])
             if not fixretry.should_retry(done) or fixretry.signs(tool, params) or stopping.asked(fix_id):
                 return
             if current is None or current["uid"] != row["uid"]:
                 return
-            if tool not in tools:       # a recipe removed meanwhile: never let routing pick an agent
-                with closing(connect(settings.db_path)) as conn:
+            if tool not in core.tools:       # a recipe removed meanwhile: never let routing pick an agent
+                with closing(connect(core.settings.db_path)) as conn:
                     add_note(conn, fix_id, f"Fix and retry: {tool} was not run again: it is no longer a tool.")
                 return
             again = task_form(fixretry.retry_title(title), params, task_type, tool, "", str(fix_id))
             again["exact_params"] = True        # exactly what signs() checked
             new_id, plan = _start_task(_Now(), current, again)
             if new_id is None:      # shown on the fix's page, not lost in the console
-                with closing(connect(settings.db_path)) as conn:
+                with closing(connect(core.settings.db_path)) as conn:
                     add_note(conn, fix_id, f"Fix and retry: {tool} was not run again: {plan['error']}")
 
         new_id, plan = _start_task(_Then(background, retry), row, form)
@@ -4895,7 +3576,7 @@ def _auto_fix(run_id: int) -> None:
     back here, so the cap in fixretry stops the chain. Never raises: it runs
     at the end of a run's job."""
     try:
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             run = get_run(conn, run_id)
         if run is None or run["exit_code"] in (0, None) or not _is_tool(run) or stopping.asked(run_id):
             return
@@ -4905,13 +3586,13 @@ def _auto_fix(run_id: int) -> None:
         chain = _chain(run)
         if fixretry.auto_why_not(run, True, chain, config) is not None or _hub_side(run):
             if config.auto and fixretry.attempts(chain) >= config.max_attempts > 0:
-                with closing(connect(settings.db_path)) as conn:
+                with closing(connect(core.settings.db_path)) as conn:
                     add_note(conn, run_id, f"Fix and retry stopped after {config.max_attempts} fixes: "
                                            "look at the attempts above, then fix it by hand.")
             return
         new_id, error = fix_run(_Threads(), run_id, run["project_uid"])
         if new_id is None:
-            with closing(connect(settings.db_path)) as conn:
+            with closing(connect(core.settings.db_path)) as conn:
                 add_note(conn, run_id, f"Automatic fix and retry didn't start: {error}")
     except Exception as exc:
         log.warning(f"automatic fix of run {run_id} failed: {exc}")
@@ -4923,7 +3604,7 @@ def run_hub_tests(background: BackgroundTasks, run_id: int, project: str = Form(
     Hub Maintenance's branch as it is now, run with Dan's own permissions,
     so only after Dan has read the changes. The result is a note on this
     run. `project` is the page's project uid."""
-    with _admission:        # never while a merge changes the hub's files; reserved before it ends
+    with core.admission:        # never while a merge changes the hub's files; reserved before it ends
         return _reserve_hub_tests(background, run_id, project)
 
 
@@ -4931,7 +3612,7 @@ def _reserve_hub_tests(background: BackgroundTasks, run_id: int, project: str,
                        expected: str | None = None) -> HTMLResponse:
     """`expected`: the commit the page showed (the update panel); the suite
     runs only if the branch is still there."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         run = get_run(conn, run_id)
         row = get_project(conn, run["project_id"]) if run is not None else None
     if run is None or row is None or row["uid"] != project:
@@ -4961,7 +3642,7 @@ def hub_tests_status(run_id: int) -> HTMLResponse:
     """The run page's hub tests line: running since when, or the result for
     hub/maintenance's commit now, its failing tests and what to do next. It
     reloads itself every 15 seconds while a suite runs."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         run = get_run(conn, run_id)
         row = get_project(conn, run["project_id"]) if run is not None else None
     if row is None or row["type"] != hub_project.TYPE:
@@ -4979,7 +3660,7 @@ def _hub_tests_status(run_id: int, project) -> HTMLResponse:
     if context["commit"]:
         context["result"] = hub_tests.tested(_hub_test_results(), Path(project["path"]), context["commit"])
         context["failures"] = hub_tests.failures(context["result"])
-    return HTMLResponse(templates.get_template("_hub_tests_status.html").render(context))
+    return HTMLResponse(core.templates.get_template("_hub_tests_status.html").render(context))
 
 
 @app.get("/projects/{project_id}/hub-merge", response_class=HTMLResponse)
@@ -5011,14 +3692,14 @@ def hub_merge_test(request: Request, background: BackgroundTasks, project_id: in
     on the commit the panel showed (`commit`)."""
     if not _htmx(request):
         raise HTTPException(status_code=403, detail="Use the panel's buttons.")
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         latest = conn.execute("SELECT runs.id FROM runs JOIN tasks ON tasks.id = runs.task_id "
                               "WHERE tasks.project_id = ? AND runs.finished_at IS NOT NULL "
                               "ORDER BY runs.id DESC LIMIT 1", (project["id"],)).fetchone()
     problem = "Hub Maintenance has no finished run yet." if latest is None else None
     if latest is not None:
-        with _admission:
+        with core.admission:
             answer = _reserve_hub_tests(background, latest[0], project["uid"], expected=commit)
         if hub_tests.running() is None:
             problem = answer.body.decode("utf-8", "replace")
@@ -5035,17 +3716,17 @@ def _hub_merge_action(request: Request, project_id: int, action: str | None,
     if action is not None and not _htmx(request):
         raise HTTPException(status_code=403, detail="Use the panel's buttons.")
     context = {"error": problem, "notice": None, "merge": None, "running": None, "merged": False}
-    with _admission, closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with core.admission, closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
         if project["type"] != hub_project.TYPE:
             raise HTTPException(status_code=404, detail="Only Hub Maintenance merges into the hub.")
         context["project"] = project
         why = _hub_why_not(project)
-        busy = _busy(conn, project_id)
+        busy = core.busy(conn, project_id)
         if action is not None and why:
             context["error"] = why
         elif action == "merge":
-            if busy or _hub_working() or any(_claimed):
+            if busy or _hub_working() or any(core.claimed):
                 context["error"] = ("Something is running (a run, plan, pipeline, the hub's tests or a git "
                                     "action): merging changes the hub's own files, so wait for it to finish.")
             else:
@@ -5058,15 +3739,15 @@ def _hub_merge_action(request: Request, project_id: int, action: str | None,
             if busy:
                 context["error"] = "A run, plan, pipeline or git action is in progress here. Wait for it to finish."
             else:
-                _claimed.add(project_id)
-    if action == "bring_in" and project_id in _claimed and context["error"] is None:
+                core.claimed.add(project_id)
+    if action == "bring_in" and project_id in core.claimed and context["error"] is None:
         try:
             context["notice"] = hub_merge.bring_in(Path(project["path"]), hub_project.HUB_ROOT, *confirmed[1:])
         except ProjectError as exc:
             context["error"] = str(exc)
         finally:
-            with _admission:
-                _claimed.discard(project_id)
+            with core.admission:
+                core.claimed.discard(project_id)
     try:
         if why is None:
             context["merge"] = hub_merge.state(hub_project.HUB_ROOT, _hub_test_results())
@@ -5077,7 +3758,7 @@ def _hub_merge_action(request: Request, project_id: int, action: str | None,
     except ProjectError as exc:
         context["error"] = context["error"] or str(exc)
     context["testing"] = hub_tests.running()
-    return templates.TemplateResponse(request, "_hub_merge.html", context)
+    return core.templates.TemplateResponse(request, "_hub_merge.html", context)
 
 
 def _running_code() -> dict:
@@ -5093,7 +3774,7 @@ def _running_code() -> dict:
 
 def _hub_test_results() -> Path:
     """M4a's results, in the hub's data folder: never where an agent writes."""
-    return settings.db_path.parent / "hub-tests"
+    return core.settings.db_path.parent / "hub-tests"
 
 
 def _hub_tests_job(run_id: int, folder: Path, commit: str) -> None:
@@ -5111,7 +3792,7 @@ def _note_hub_tests(run_id: int, folder: Path, commit: str) -> None:
         line = "Hub tests stopped: the hub closed during them."
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         line = f"Hub tests didn't run: {exc}"
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         add_note(conn, run_id, line)
 
 
@@ -5126,7 +3807,7 @@ def _fix_plan_step(project, run_id: int, still_running, announce: bool) -> tuple
     try:
         config = fixretry.load_config()
         while True:
-            with closing(connect(settings.db_path)) as conn:
+            with closing(connect(core.settings.db_path)) as conn:
                 run = get_run(conn, run_id)
                 row = get_project(conn, project["id"])
             if run is None or row is None or run["exit_code"] == 0:
@@ -5144,21 +3825,21 @@ def _fix_plan_step(project, run_id: int, still_running, announce: bool) -> tuple
             form["no_ask"], form["quiet"] = True, not announce
             fix_id, plan = _start_task(_Now(), row, form, plan_owned=True)
             if fix_id is None:
-                with closing(connect(settings.db_path)) as conn:
+                with closing(connect(core.settings.db_path)) as conn:
                     add_note(conn, run_id, f"Automatic fix and retry didn't start: {plan['error']}")
                 return None, fixers
-            with closing(connect(settings.db_path)) as conn:
+            with closing(connect(core.settings.db_path)) as conn:
                 fixed = get_run(conn, fix_id)
             if fixed is not None and fixed["agent"] not in fixers:
                 fixers.append(fixed["agent"])
-            if (not fixretry.should_retry(fixed) or fixretry.signs(tool, params) or tool not in tools
+            if (not fixretry.should_retry(fixed) or fixretry.signs(tool, params) or tool not in core.tools
                     or not still_running()):
                 return None, fixers
             again = task_form(fixretry.retry_title(run["title"]), params, run["task_type"], tool, "", str(fix_id))
             again["exact_params"], again["quiet"] = True, not announce
             retry_id, plan = _start_task(_Now(), row, again, plan_owned=True)
             if retry_id is None:
-                with closing(connect(settings.db_path)) as conn:
+                with closing(connect(core.settings.db_path)) as conn:
                     add_note(conn, fix_id, f"Fix and retry: {tool} was not run again: {plan['error']}")
                 return None, fixers
             run_id = retry_id
@@ -5201,15 +3882,15 @@ def answer_run(background, run_id: int, project_uid: str, answers: str) -> tuple
             return None, "This run has no questions to answer."
         if context["is_planner"] is None:       # can't tell a plan from a task: don't guess
             return None, "This run's brief can't be read, so it can't be answered here."
-        with closing(connect(settings.db_path)) as conn:
-            row = _project_or_404(conn, run["project_id"])
+        with closing(connect(core.settings.db_path)) as conn:
+            row = core.project_or_404(conn, run["project_id"])
         if row["uid"] != project_uid:           # the project went and its id was given again
             return None, "This page is out of date: open the run again."
         description = reports.answered(run["description"] or "", questions, answers)
         if context["is_planner"]:       # R4: plan again with the answers
             return start_planner(background, row, description, answers=run_id)
         # A model picked with a named agent stays; on auto, routing and Quality pick again.
-        named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], CAPABILITIES_FILE)
+        named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], core.CAPABILITIES_FILE)
         form = task_form(run["title"], description, run["task_type"], run["asked_agent"],
                          run["model"] if named else "", str(run_id))
         new_id, plan = _start_task(background, row, form, answers=run_id)
@@ -5218,7 +3899,7 @@ def answer_run(background, run_id: int, project_uid: str, answers: str) -> tuple
 
 def _limited(run) -> bool:
     """True if this finished agent run failed because its agent is out of usage."""
-    return (run["finished_at"] is not None and run["agent"] in adapters
+    return (run["finished_at"] is not None and run["agent"] in core.adapters
             and limits.hit_limit(run["exit_code"], run["stdout"], run["stderr"]))
 
 
@@ -5253,10 +3934,10 @@ def _plans_context(project) -> dict:
 @app.get("/projects/{project_id}/plans", response_class=HTMLResponse)
 def older_plans(request: Request, project_id: int, before: int) -> HTMLResponse:
     """RV12: the next page of the Plans tab, as table rows."""
-    with closing(connect(settings.db_path)) as conn:
-        project = _project_or_404(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, project_id)
     ids = [number for number in plans.plan_ids(Path(project["path"])) if number < before]
-    return templates.TemplateResponse(request, "_plan_rows.html", {"project": project, **_plan_rows(project, ids)})
+    return core.templates.TemplateResponse(request, "_plan_rows.html", {"project": project, **_plan_rows(project, ids)})
 
 
 def _plan_rows(project, ids: list[int]) -> dict:
@@ -5278,20 +3959,20 @@ def _hub_tools(project=None) -> dict[str, list[str]]:
     doesn't list gets none, so plans can't run it there. A tool kept out of
     plans (`in_plans = False`, the installer) gets none either."""
     return {name: [] if not getattr(tool, "in_plans", True)
-            else can_drive(name, CAPABILITIES_FILE) if project is None else _drivers(project, name)
-            for name, tool in tools.items()}
+            else can_drive(name, core.CAPABILITIES_FILE) if project is None else _drivers(project, name)
+            for name, tool in core.tools.items()}
 
 
 def _drivers(project, name: str) -> list[str]:
     """Who may run the tool in this project: its can_drive, or nobody for a
     recipe the project's type doesn't list."""
-    return can_drive(name, CAPABILITIES_FILE) if _tool_allowed(project, name) else []
+    return can_drive(name, core.CAPABILITIES_FILE) if _tool_allowed(project, name) else []
 
 
 def _tool_allowed(project, name: str) -> bool:
     """A recipe may run the project's own scripts, so it is offered only in
     projects whose type lists it in `tools:`. Python tools: always."""
-    if not getattr(tools.get(name), "is_recipe", False):
+    if not getattr(core.tools.get(name), "is_recipe", False):
         return True
     return name in (load_types(TYPES_DIR).get(project["type"], {}).get("tools") or [])
 
@@ -5299,10 +3980,10 @@ def _tool_allowed(project, name: str) -> bool:
 def _plan_workers(project_type: dict) -> dict[str, str]:
     """The tools a plan may use, with what each does (its module docstring):
     the hub-run tools the project type lists (all of them when it lists none)."""
-    listed = set(project_type.get("tools") or [n for n in tools if not getattr(tools[n], "is_recipe", False)])
+    listed = set(project_type.get("tools") or [n for n in core.tools if not getattr(core.tools[n], "is_recipe", False)])
     drivers = _hub_tools()
     return {name: help_text(tool)
-            for name, tool in tools.items() if name in listed and "hub" in drivers[name]}
+            for name, tool in core.tools.items() if name in listed and "hub" in drivers[name]}
 
 
 def _plan_checker(project):
@@ -5312,12 +3993,12 @@ def _plan_checker(project):
     drivers = _hub_tools(project)
 
     def check(raw: list[dict]) -> list:
-        steps = planner.check_plan(raw, tool_health, drivers, health.get("ollama", False),
+        steps = planner.check_plan(raw, core.tool_health, drivers, core.health.get("ollama", False),
                                    config.max_steps, rules, config.capabilities)
         routed = _route_installed(steps, raw, Path(project["path"]), drivers)
         if routed is not None:      # a needed tool is installed now: check those steps as its steps
             routed_raw, uses = routed
-            steps = planner.check_plan(routed_raw, tool_health, drivers, health.get("ollama", False),
+            steps = planner.check_plan(routed_raw, core.tool_health, drivers, core.health.get("ollama", False),
                                        config.max_steps, rules, config.capabilities)
             for step in steps:      # kept, so a recheck starts again from what was asked
                 if step.number in uses:
@@ -5329,7 +4010,7 @@ def _plan_checker(project):
 
 def _needs_finder(folder: Path):
     """(catalog, finder settings, workflow_found) for a project's needs steps."""
-    comfyui = tools.get("comfyui")
+    comfyui = core.tools.get("comfyui")
     folders = [folder / "workflows", *getattr(comfyui, "workflow_dirs", [])]
 
     def workflow_found(name: str) -> bool:
@@ -5343,7 +4024,7 @@ def _installed_route(found, drivers: dict) -> tuple[str, str] | None:
     if found.kind != toolfinder.INSTALLED or found.option.not_ready or found.missing_workflow:
         return None
     worker, params = toolfinder.becomes_of(found.option)
-    if worker not in tools or not tool_health.get(worker) or "hub" not in drivers.get(worker, []):
+    if worker not in core.tools or not core.tool_health.get(worker) or "hub" not in drivers.get(worker, []):
         return None
     return worker, params
 
@@ -5394,10 +4075,10 @@ def _auto_reasons(found, drivers: dict, workflow_found) -> list[str]:
     if found.kind != toolfinder.FREE_FIT:
         return ["no free option fits this machine"]
     reasons = toolfinder.auto_reasons(found.option, toolfinder.load_auto_rules(), toolfinder.load_settings())
-    if not tool_health.get("installer"):
+    if not core.tool_health.get("installer"):
         reasons.append("the installer isn't up")
     worker, _ = toolfinder.becomes_of(found.option)
-    if worker not in tools or not tool_health.get(worker) or "hub" not in drivers.get(worker, []):
+    if worker not in core.tools or not core.tool_health.get(worker) or "hub" not in drivers.get(worker, []):
         reasons.append(f"{worker or 'the tool it becomes'} isn't up or isn't allowed in this project")
     workflow = toolfinder.workflow_of(found.option)
     if workflow and not workflow_found(workflow):
@@ -5415,7 +4096,7 @@ def _install_offers(plan: dict) -> dict[int, dict]:
     this machine: the Install button (G3) and why it isn't automatic."""
     needing = [s for s in plan["steps"] if s["verdict"] == planner.NEEDS and s.get("needs")
                and s["status"] == plans.PENDING]
-    if not needing or not tool_health.get("installer"):
+    if not needing or not core.tool_health.get("installer"):
         return {}
     catalog, finder_settings = toolfinder.load_catalog(), toolfinder.load_settings()
     rules = toolfinder.load_auto_rules()
@@ -5496,7 +4177,7 @@ def _proposal_offers(project, plan: dict) -> dict[int, list[dict]]:
 
 def _start_research(background: BackgroundTasks, project, capability: str) -> tuple[int | None, str | None]:
     """Start a G4 research run in the project: (run id, None) or (None, why not)."""
-    adapter = adapters.get(research.AGENT)
+    adapter = core.adapters.get(research.AGENT)
     if adapter is None or research.AGENT not in _agents_up():
         return None, "Claude Code isn't available now, and it is the agent that can search the web."
     finder, rules = toolfinder.load_settings(), toolfinder.load_auto_rules()
@@ -5505,23 +4186,23 @@ def _start_research(background: BackgroundTasks, project, capability: str) -> tu
     catalog = toolfinder.load_catalog()
     text = research.brief(capability, toolfinder.machine(finder.comfyui_models), finder.min_free_gb,
                           rules.licences, catalog)
-    with _admission, closing(connect(settings.db_path)) as conn:
-        _still_there(conn, project)
-        if _busy(conn, project["id"]):
-            return None, BUSY_ERROR
+    with core.admission, closing(connect(core.settings.db_path)) as conn:
+        core.still_there(conn, project)
+        if core.busy(conn, project["id"]):
+            return None, core.BUSY_ERROR
         task_id = create_task(conn, project["id"], f"Look for a free tool: {capability}",
                               f"G4 research for {capability}", "other", research.AGENT, None)
         run_id = start_run(conn, task_id, research.AGENT, model)
-    runner = research.adapter_for(adapter, model, run_timeout_s(research.AGENT, CAPABILITIES_FILE))
+    runner = research.adapter_for(adapter, model, run_timeout_s(research.AGENT, core.CAPABILITIES_FILE))
     background.add_task(_research_and_record, run_id, runner, text, folder, capability)
     return run_id, None
 
 
 def _research_and_record(run_id: int, runner, text: str, folder: Path, capability: str) -> None:
     """The background job: the research run, then its proposals in the notes."""
-    execute_run(settings.db_path, run_id, runner, text, folder,
+    execute_run(core.settings.db_path, run_id, runner, text, folder,
                 f"G4 research for {capability}: web search and fetch only, no file edits")
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         run = get_run(conn, run_id)
         if run is not None:
             plans.rest_if_limited(run, load_routing(ROUTING_FILE)["rest_minutes"])
@@ -5575,7 +4256,7 @@ def _route_agent_step(project, task_type: str, exclude: frozenset | set = frozen
     files), never an agent in `exclude`; `given` counts the plan's steps
     each agent already has, so a plan spreads its work."""
     project_type = load_types(TYPES_DIR).get(project["type"], {})
-    up = {name: ok and name != "ollama" and name not in exclude for name, ok in health.items()}
+    up = {name: ok and name != "ollama" and name not in exclude for name, ok in core.health.items()}
     return pick_agent(AUTO, task_type, project_type, load_routing(ROUTING_FILE), up, _quota(), given,
                       _resting())
 
@@ -5585,10 +4266,10 @@ def _plan_agents(conn, plan: dict) -> dict[str, int]:
     given: dict[str, int] = {}
     for step in plan["steps"]:
         run = get_run(conn, step["run_id"]) if step.get("run_id") else None
-        if run is not None and run["agent"] in adapters and run["agent"] != "ollama":
+        if run is not None and run["agent"] in core.adapters and run["agent"] != "ollama":
             given[run["agent"]] = given.get(run["agent"], 0) + 1
         for fixer in step.get("fixed_by", ()):       # M2: it changed the project too
-            if fixer in adapters and fixer != "ollama":
+            if fixer in core.adapters and fixer != "ollama":
                 given[fixer] = given.get(fixer, 0) + 1
     return given
 
@@ -5598,13 +4279,13 @@ NO_REVIEWER = "Every available agent worked on this plan"
 
 def _agents_up() -> list[str]:
     """Agents that can take a step now (never Ollama)."""
-    return [name for name, ok in health.items() if ok and name != "ollama" and name in adapters]
+    return [name for name, ok in core.health.items() if ok and name != "ollama" and name in core.adapters]
 
 
 def _chosen_agent(name: str):
     """The agent (or reviewer) picked on the plan page, if it is available."""
     up = set(_agents_up())
-    return pick_agent(name, "review", {}, {"defaults": {}, "fallback": []}, {n: n in up for n in health})
+    return pick_agent(name, "review", {}, {"defaults": {}, "fallback": []}, {n: n in up for n in core.health})
 
 
 def _final_review_input(step: dict, plan: dict, given: dict) -> str:
@@ -5704,7 +4385,7 @@ def _judge_at_check(project_id: int, run_id: int, accepted: bool, reason: str) -
     The plan goes on even if this can't be saved: the run's page has the
     buttons."""
     try:
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             run = get_run(conn, run_id)
             if (run is not None and run["project_id"] == project_id and _can_judge(run)
                     and run["accepted"] != int(accepted)):
@@ -5716,7 +4397,7 @@ def _judge_at_check(project_id: int, run_id: int, accepted: bool, reason: str) -
 def check_choices(project, run_id: int) -> list:
     """IP2: the pictures and videos run `run_id` made that a check can pick one of
     (outputs.Output items; none for a run that isn't this project's)."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         run = get_run(conn, run_id)
     if run is None or run["project_id"] != project["id"]:
         return []
@@ -5762,17 +4443,17 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
                 and (single is None or s["number"] == single)]
     if installs and not htmx:
         return "A step here installs a tool by itself: start it from the plan page."
-    with _admission:
+    with core.admission:
         if instance.quitting.is_set():      # under the lock, like _busy()
             return "Agent Hub is stopping."
         hub_error = _hub_why_not(project)       # M3: before the plan claims the project
         if hub_error:
             return hub_error
-        with closing(connect(settings.db_path)) as conn:
-            _still_there(conn, project)
+        with closing(connect(core.settings.db_path)) as conn:
+            core.still_there(conn, project)
             if (project_is_busy(conn, project["id"]) or pipeline.is_active(project["id"])
-                    or project["id"] in _claimed):
-                return BUSY_ERROR
+                    or project["id"] in core.claimed):
+                return core.BUSY_ERROR
         if not plans.claim(project["id"]):
             return "This project is already running a plan."
     plan["status"] = plans.RUNNING
@@ -5782,9 +4463,9 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
         plan["single"] = single
     if not plans.start_unchanged(folder, plan_id, project["id"], plan, expect if expect is not None else read_as):
         return "The plan changed meanwhile (approved, edited or a free tool declined). Check it and start it again."
-    background.add_task(plans.finish, settings.db_path, project["id"], folder, plan_id,
+    background.add_task(plans.finish, core.settings.db_path, project["id"], folder, plan_id,
                         lambda step, plan: _prepare_step(project, step, plan),
-                        lambda: _rescan(project["id"], folder),
+                        lambda: core.rescan(project["id"], folder),
                         load_routing(ROUTING_FILE)["rest_minutes"],
                         lambda settled: _summarize_plan(project, folder, plan_id, settled),
                         lambda failed_run, still_running, announce:
@@ -5803,15 +4484,15 @@ def _summarize_plan(project, folder: Path, plan_id: int, plan: dict) -> int | No
             return None
         # The steps' output is in the brief: only an agent that can run with
         # no way to change anything may read it.
-        no_read_only = {name for name, adapter in adapters.items() if adapter.read_only_args is None}
+        no_read_only = {name for name, adapter in core.adapters.items() if adapter.read_only_args is None}
         route = _route_agent_step(project, "docs", no_read_only)
         if route.agent is None:
             return None
         config = planner.load_config()
         model = config.models.get(route.agent)
-        if model not in model_choices(route.agent, CAPABILITIES_FILE):
-            model = run_model(route.agent, CAPABILITIES_FILE)
-        with closing(connect(settings.db_path)) as conn:
+        if model not in model_choices(route.agent, core.CAPABILITIES_FILE):
+            model = run_model(route.agent, core.CAPABILITIES_FILE)
+        with closing(connect(core.settings.db_path)) as conn:
             steps = []
             for step in plan["steps"]:
                 run = get_run(conn, step["run_id"]) if step.get("run_id") else None
@@ -5819,23 +4500,23 @@ def _summarize_plan(project, folder: Path, plan_id: int, plan: dict) -> int | No
                               "status": step["status"], "note": step.get("note", ""),
                               "report": reports.step_report(run["stdout"]) if run is not None else ""})
             brief = reports.plan_summary_brief(plan.get("description", ""), plan["status"], steps)
-            if adapters[route.agent].extra_rule:
-                brief = "\n\n".join([brief, adapters[route.agent].extra_rule])
-            adapter = copy.copy(adapters[route.agent])
+            if core.adapters[route.agent].extra_rule:
+                brief = "\n\n".join([brief, core.adapters[route.agent].extra_rule])
+            adapter = copy.copy(core.adapters[route.agent])
             adapter.run_args = list(adapter.read_only_args)
-            adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
+            adapter.run_timeout_s = run_timeout_s(route.agent, core.CAPABILITIES_FILE)
             adapter.model = model
             task_id = create_task(conn, project["id"], f"Plan {plan_id}: summary", plans.summary(plan),
                                   "docs", AUTO, plan.get("last_run_id"))
             run_id = start_run(conn, task_id, route.agent, model)
-        execute_run(settings.db_path, run_id, adapter, brief, folder,
+        execute_run(core.settings.db_path, run_id, adapter, brief, folder,
                     f"sums up plan {plan_id}, read-only; {route.reason}", announce=False)
         return run_id
     except Exception as exc:    # a summary is a nicety: never let it stop the plan settling
         log.warning(f"plan {plan_id}'s summary failed: {exc}")
         if run_id is not None:      # recorded but never finished: don't leave the project busy
             try:
-                with closing(connect(settings.db_path)) as conn:
+                with closing(connect(core.settings.db_path)) as conn:
                     if get_run(conn, run_id)["finished_at"] is None:
                         fail_run(conn, run_id, f"the plan summary failed ({exc})")
             except Exception:
@@ -5851,16 +4532,16 @@ def _prepare_step(project, step: dict, plan: dict):
         return _prepare_needs_step(project, step, plan)
     settings_quality = quality.load(QUALITY_FILE)
     position = settings_quality.pick(plan.get("quality"))
-    if worker not in (planner.AGENT, planner.OLLAMA) and worker not in tools:
+    if worker not in (planner.AGENT, planner.OLLAMA) and worker not in core.tools:
         # A tool step never falls through to an agent (that would spend tokens).
         raise plans.StepError(f"{worker} is not a hub tool any more (recipes.yaml changed?); press Recheck")
-    if worker in tools:
-        route = pick_tool(worker, tool_health, _drivers(project, worker))
+    if worker in core.tools:
+        route = pick_tool(worker, core.tool_health, _drivers(project, worker))
         if route.agent is None:
             raise plans.StepError(route.reason)
         params = settings_quality.tool_params(worker, step_pictures(project, step["input"], plan), position)
-        return _tool_for_run(worker), params, worker, worker, None, f"{route.reason}; quality: {position}"
-    with closing(connect(settings.db_path)) as conn:
+        return core.tool_for_run(worker), params, worker, worker, None, f"{route.reason}; quality: {position}"
+    with closing(connect(core.settings.db_path)) as conn:
         assets = list_assets(conn, project["id"])
         if worker == "ollama":
             return _prepare_qwen_step(step, folder, assets, plan)
@@ -5899,16 +4580,16 @@ def _prepare_step(project, step: dict, plan: dict):
     text += _change_request(step) + picks_for(step, plan)
     # The plan's last runs: what came just before; for a change (CK2), the try Dan checked and its own thread.
     follows = step.get("redo_of") or plan.get("last_run_id")
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         thread = thread_for(conn, follows, PLAN_THREAD_RUNS) if follows else []
     project_type = load_types(TYPES_DIR).get(project["type"], {})
     brief = build_brief(step["title"], text, folder, assets,
-                        budget_for(route.agent, CAPABILITIES_FILE), thread,
+                        budget_for(route.agent, core.CAPABILITIES_FILE), thread,
                         _output_rules(route.agent),     # R5: in Summary style, each step sums itself up
                         project_type.get("checklist"),
-                        tool_guides(tools, project_type.get("tools"), f"{step['title']}\n{text}"))
-    adapter = copy.copy(adapters[route.agent])
-    adapter.run_timeout_s = run_timeout_s(route.agent, CAPABILITIES_FILE)
+                        tool_guides(core.tools, project_type.get("tools"), f"{step['title']}\n{text}"))
+    adapter = copy.copy(core.adapters[route.agent])
+    adapter.run_timeout_s = run_timeout_s(route.agent, core.CAPABILITIES_FILE)
     adapter.model = model
     if _agent_tools_on(folder):
         mcp_config.refresh(folder)
@@ -5964,7 +4645,7 @@ def _prepare_needs_step(project, step: dict, plan: dict):
     option = found.option
     step["phase"], step["install_tried"] = "install", option.id
     # action=auto: the installer checks the rules again under its lock (the day's limit may have filled)
-    return (_tool_for_run("installer"), f"id={option.id}\naction=auto", "installer", "installer", None,
+    return (core.tool_for_run("installer"), f"id={option.id}\naction=auto", "installer", "installer", None,
             f"installs {option.id} first (automatic install, {option.size_gb:g} GB, free)")
 
 
@@ -5998,7 +4679,7 @@ def _change_request(step: dict, with_answer: bool = False) -> str:
         return ""
     previous = ""
     if with_answer:
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             run = get_run(conn, step["redo_of"])
         answer = plans.unfence((run["stdout"] if run else "") or "")
         if answer:
@@ -6010,15 +4691,15 @@ def _change_request(step: dict, with_answer: bool = False) -> str:
 
 def _prepare_qwen_step(step: dict, folder: Path, assets, plan: dict):
     """A Qwen step: Ollama answers; with `file`, the answer is written there."""
-    if not health.get("ollama") or "ollama" not in adapters:
+    if not core.health.get("ollama") or "ollama" not in core.adapters:
         raise plans.StepError("Ollama is not running; start it, or give this step to an agent (uses tokens)")
-    adapter = copy.copy(adapters["ollama"])
-    adapter.run_timeout_s = run_timeout_s("ollama", CAPABILITIES_FILE)
-    adapter.model = run_model("ollama", CAPABILITIES_FILE)
+    adapter = copy.copy(core.adapters["ollama"])
+    adapter.run_timeout_s = run_timeout_s("ollama", core.CAPABILITIES_FILE)
+    adapter.model = run_model("ollama", core.CAPABILITIES_FILE)
     text = step["input"] + _change_request(step, with_answer=True) + picks_for(step, plan)
     if step.get("file"):
         text += f"\n\nReply with only the full text for {step['file']}: no path line, no fence."
-    brief = build_brief(step["title"], text, folder, assets, budget_for("ollama", CAPABILITIES_FILE),
+    brief = build_brief(step["title"], text, folder, assets, budget_for("ollama", core.CAPABILITIES_FILE),
                         (), adapter.output_rules or OUTPUT_RULES)
     runner = plans.AfterRun(adapter, plans.write_answer(step["file"])) if step.get("file") else adapter
     return runner, brief.text, "ollama", "ollama", adapter.model, "Qwen, no tokens"
@@ -6032,7 +4713,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
     settings_quality = quality.load(QUALITY_FILE)
     position = settings_quality.pick(plan.get("quality"))
     costs = {}
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         given = _plan_agents(conn, plan)
         going = run_in_progress(conn, project["id"]) if plans.is_active(project["id"]) else None
     for step in plan["steps"]:
@@ -6071,7 +4752,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
     finals = [s for s in plan["steps"] if s.get("final") and s["status"] != plans.DROPPED]
     summary = None      # R5: the plan's summary run, in Summary style
     if plan.get("summary_run") and reports.load(REPORTS_FILE).style == "summary":
-        with closing(connect(settings.db_path)) as conn:
+        with closing(connect(core.settings.db_path)) as conn:
             run = get_run(conn, plan["summary_run"])
         if run is not None and run["project_id"] == project["id"] and run["exit_code"] == 0:
             summary = reports.parse_summary(run["stdout"])
@@ -6125,7 +4806,7 @@ def _plan_reply_target(project, plan: dict, plan_id: int) -> tuple[dict | None, 
     ran = sorted((s["run_id"] for s in plan["steps"] if s.get("run_id")), reverse=True)
     planner_run = plan_id           # no step ran: reply to the run that planned it
     summary_title = f"Plan {plan_id}: summary"     # as `_summarize_plan` names its task
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         for run_id in ([plan["summary_run"]] if plan.get("summary_run") else []) + ran + [planner_run]:
             run = get_run(conn, run_id) if run_id else None
             if (run is not None and run["project_id"] == project["id"] and run["finished_at"] is not None
@@ -6145,7 +4826,7 @@ def _step_running(plan: dict) -> bool:
     if not going:
         return any(s["status"] == plans.RUNNING and not s.get("run_id") for s in plan["steps"]) \
             and plan["status"] == plans.RUNNING
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         return any((run := get_run(conn, run_id)) is not None and run["finished_at"] is None for run_id in going)
 
 
@@ -6155,27 +4836,27 @@ _scan_lock = threading.Lock()
 
 
 def _inventory_file() -> Path:
-    return settings.db_path.parent / "inventory.json"
+    return core.settings.db_path.parent / "inventory.json"
 
 
 def _project_folders() -> dict[str, dict]:
     """Normalized folder -> project row, for every project."""
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         return {installer_cli._key(Path(row["path"])): row for row in list_projects(conn)}
 
 
 def _inventory_sources() -> inventory.Sources:
     finder = toolfinder.load_settings()
-    comfyui = tools.get("comfyui")
+    comfyui = core.tools.get("comfyui")
     projects = [Path(key) for key in _project_folders()]
-    recipes = {name: tool.executable for name, tool in tools.items() if getattr(tool, "is_recipe", False)}
+    recipes = {name: tool.executable for name, tool in core.tools.items() if getattr(tool, "is_recipe", False)}
     types = {name: list(t.get("tools") or []) for name, t in load_types(TYPES_DIR).items()}
     return inventory.Sources(
         log=toolfinder.install_log(finder),
         comfy_models=finder.comfyui_models, tools_root=finder.tools_root, recipes=recipes,
         catalog=toolfinder.load_catalog(), ollama_list=inventory.ollama_list,
         workflow_dirs=[*getattr(comfyui, "workflow_dirs", []), *(p / "workflows" for p in projects)],
-        type_tools=types, ollama_default=run_model("ollama", CAPABILITIES_FILE) or "",
+        type_tools=types, ollama_default=run_model("ollama", core.CAPABILITIES_FILE) or "",
         tool_sources=_tool_sources())
 
 
@@ -6183,7 +4864,7 @@ def _tool_sources() -> dict[str, str]:
     """Each hub tool's Python source: some build their ComfyUI graph in code
     and name the model files there (model3d)."""
     sources = {}
-    for name, tool in tools.items():
+    for name, tool in core.tools.items():
         if getattr(tool, "is_recipe", False):
             continue
         try:
@@ -6202,7 +4883,7 @@ def refresh_inventory() -> bool:
         src = _inventory_sources()
         now = datetime.now(timezone.utc)
         items = inventory.scan(src)
-        uses = inventory.usage(settings.db_path, [Path(k) for k in _project_folders()], src.ollama_default)
+        uses = inventory.usage(core.settings.db_path, [Path(k) for k in _project_folders()], src.ollama_default)
         finder = toolfinder.load_settings()
         installed = {o.id for options in src.catalog.values() for o in options if toolfinder.installed(o, finder)}
         inventory.judge(items, uses, installed, src.catalog, now, inventory.load_settings(SETTINGS_FILE).keep_days)
@@ -6268,7 +4949,7 @@ def _removal_blocked() -> str:
     """Why nothing may be removed now ("" when it may)."""
     if plans.any_active():
         return "a plan is running"
-    with closing(connect(settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         row = conn.execute("SELECT agent FROM runs WHERE finished_at IS NULL "
                            "AND agent IN ('comfyui', 'model3d', 'installer') LIMIT 1").fetchone()
     return f"a {row['agent']} run is in progress" if row else ""
@@ -6299,7 +4980,7 @@ def scan_tools(request: Request) -> HTMLResponse:
     if request.headers.get("HX-Request") != "true":
         raise HTTPException(status_code=403, detail="Scan from the Settings page")
     note = "" if refresh_inventory() else "A scan is already running; this shows the last one."
-    return templates.TemplateResponse(request, "_inventory.html", _inventory_context() | {"inventory_note": note})
+    return core.templates.TemplateResponse(request, "_inventory.html", _inventory_context() | {"inventory_note": note})
 
 
 @app.post("/settings/tools/remove/{option_id}")
@@ -6331,4 +5012,4 @@ def remove_tool(request: Request, background: BackgroundTasks, option_id: str,
         if run_id is not None:
             return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
         error = started["error"]
-    return templates.TemplateResponse(request, "_inventory.html", context | {"inventory_note": error})
+    return core.templates.TemplateResponse(request, "_inventory.html", context | {"inventory_note": error})

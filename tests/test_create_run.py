@@ -10,6 +10,8 @@ import pytest
 import yaml
 
 from app import main, publish_record, social_content, social_create, social_post
+from app import core
+from app.routes import social
 from app.db import connect
 from app.social_content import find
 from app.social_scripts import parse, write_new
@@ -35,10 +37,10 @@ SCRIPTS-END
 def social(client, settings, monkeypatch):
     made = {"comfyui": FakeTool("comfyui", comfy_make), "dan_voice": FakeTool("dan_voice"),
             "dan_video": FakeTool("dan_video", video_make)}
-    monkeypatch.setattr(main, "tools", made)
-    monkeypatch.setattr(main, "tool_health", {name: True for name in made})
-    monkeypatch.setattr(main, "adapters", {"claude_code": FakeClaude()})
-    monkeypatch.setattr(main, "health", {"claude_code": True})
+    monkeypatch.setattr(core, "tools", made)
+    monkeypatch.setattr(core, "tool_health", {name: True for name in made})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeClaude()})
+    monkeypatch.setattr(core, "health", {"claude_code": True})
     monkeypatch.setattr(social_create, "load_config", lambda: social_create.Config(timezone="Europe/London"))
     FakeClaude.seen, FakeClaude.answer, FakeClaude.exit_code = [], REWRITE, 0
     client.post("/projects", data={"name": "Social", "type": "social", "goal": "Indie apps"})
@@ -85,7 +87,7 @@ def test_create_makes_a_carousel_and_moves_it_to_made(client, social, settings):
 
 def test_create_is_refused_when_its_tool_is_down(client, social, monkeypatch):
     project_id, folder, _ = social
-    monkeypatch.setattr(main, "tool_health", {"comfyui": False, "dan_voice": True, "dan_video": True})
+    monkeypatch.setattr(core, "tool_health", {"comfyui": False, "dan_voice": True, "dan_video": True})
     page = _create(client, project_id, _card(folder, "carousel")).text
     assert "comfyui isn&#39;t available right now" in page or "comfyui isn't available right now" in page
     assert _card(folder, "carousel").stage == "script_ok"
@@ -142,7 +144,7 @@ def test_a_pick_changes_the_slide_until_approved(client, social):
 
 def test_schedule_needs_the_preview_approval_and_the_same_files(client, social, monkeypatch):
     project_id, folder, _ = social
-    monkeypatch.setattr(main, "drive", lambda: FakeDrive())
+    monkeypatch.setattr(core, "drive", lambda: FakeDrive())
     FakeClaude.answer = OK
     _create(client, project_id, _card(folder, "dan_video"))
     card = _card(folder, "dan_video")
@@ -194,7 +196,7 @@ def test_a_rewrite_whose_remake_fails_cannot_be_approved(client, social, setting
 
 def test_the_schedule_run_refuses_files_changed_after_the_click(client, social, settings, monkeypatch):
     project_id, folder, _ = social
-    monkeypatch.setattr(main, "drive", lambda: FakeDrive())
+    monkeypatch.setattr(core, "drive", lambda: FakeDrive())
     _create(client, project_id, _card(folder, "dan_video"))
     card = _card(folder, "dan_video")
     post = card.folder / "post.yaml"
@@ -226,12 +228,12 @@ def test_changed_approved_content_can_be_approved_again(client, social):
     assert "approve it again" in client.get(f"/projects/{project_id}").text
     _approve(client, project_id, folder, "carousel")
     assert len(publish_record.state(card.folder)["content_approvals"]) == 2
-    assert main._content_refusal(card.folder) == ""
+    assert social._content_refusal(card.folder) == ""
 
 
 def test_an_unreadable_file_at_the_schedule_check_fails_the_run_not_the_project(client, social, settings, monkeypatch):
     project_id, folder, _ = social
-    monkeypatch.setattr(main, "drive", lambda: FakeDrive())
+    monkeypatch.setattr(core, "drive", lambda: FakeDrive())
     _create(client, project_id, _card(folder, "dan_video"))
     card = _card(folder, "dan_video")
     post = card.folder / "post.yaml"
@@ -254,13 +256,13 @@ def test_an_unreadable_file_at_the_schedule_check_fails_the_run_not_the_project(
     run = _run(settings, int(answer.headers["HX-Redirect"].rsplit("/", 1)[1]))
     assert run["exit_code"] == 1 and "locked; nothing was sent" in run["stderr"]
     with closing(connect(settings.db_path)) as conn:
-        assert not main._busy(conn, project_id)
+        assert not core.busy(conn, project_id)
 
 
 def test_the_board_approval_is_checked_on_the_same_copy(client, social, settings, monkeypatch):
     """Both approvals are checked against the job's copy, not the live folder."""
     project_id, folder, _ = social
-    monkeypatch.setattr(main, "drive", lambda: FakeDrive())
+    monkeypatch.setattr(core, "drive", lambda: FakeDrive())
     FakeClaude.answer = OK
     _create(client, project_id, _card(folder, "dan_video"))
     card = _card(folder, "dan_video")

@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 from app import main, publish_record, social_post, social_schedule
+from app import core
+from app.routes import social
 from app.adapters.base import RunResult
 from app.db import connect
 from app.gdrive import DriveError
@@ -54,9 +56,9 @@ class FakeClaude:
 @pytest.fixture
 def fakes(monkeypatch):
     drive = FakeDrive()
-    monkeypatch.setattr(main, "drive", lambda: drive)
-    monkeypatch.setattr(main, "adapters", {"claude_code": FakeClaude()})
-    monkeypatch.setattr(main, "health", {"claude_code": True})
+    monkeypatch.setattr(core, "drive", lambda: drive)
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeClaude()})
+    monkeypatch.setattr(core, "health", {"claude_code": True})
     FakeClaude.seen, FakeClaude.answer = [], OK
     return drive
 
@@ -156,9 +158,9 @@ def test_schedule_refuses_changed_files_problems_and_a_scheduled_post(client, so
     assert "Fix the problems first" in client.post(url, data={"digest": _digest(folder)}).text
     (folder / "tiktok.txt").write_text("Back", encoding="utf-8")
 
-    monkeypatch.setattr(main, "health", {"claude_code": False})
+    monkeypatch.setattr(core, "health", {"claude_code": False})
     assert "only it has the Metricool connector" in client.post(url, data={"digest": _digest(folder)}).text
-    monkeypatch.setattr(main, "health", {"claude_code": True})
+    monkeypatch.setattr(core, "health", {"claude_code": True})
 
     (folder / "metricool.json").write_text(json.dumps({"posts": [
         {"networks": ["instagram", "facebook"], "uuid": "-1"}, {"networks": ["tiktok"], "uuid": "-2"}]}),
@@ -234,7 +236,7 @@ def test_an_edit_during_the_upload_is_never_sent(client, social, monkeypatch):
             assert folder not in path.parents       # never the project's own file
             return super().share_file(path)
     drive = EditingDrive()
-    monkeypatch.setattr(main, "drive", lambda: drive)
+    monkeypatch.setattr(core, "drive", lambda: drive)
     _schedule(client, project_id, folder)
     assert drive.bytes["final.mp4"] == b"video"
     brief = FakeClaude.seen[-1]["brief"]
@@ -267,11 +269,11 @@ def test_no_temporary_folder_fails_the_run_not_the_project(client, social, setti
     project_id, folder = social
     def no_temp(*args, **kwargs):
         raise OSError("no space for a temporary folder")
-    monkeypatch.setattr(main.tempfile, "TemporaryDirectory", no_temp)
+    monkeypatch.setattr(social.tempfile, "TemporaryDirectory", no_temp)
     answer = _schedule(client, project_id, folder)
     run_id = int(answer.headers["HX-Redirect"].rsplit("/", 1)[1])
     with closing(connect(settings.db_path)) as conn:
         run = main.get_run(conn, run_id)
         assert run["finished_at"] and "no space for a temporary folder" in run["stderr"]
-        assert not main._busy(conn, project_id)
+        assert not core.busy(conn, project_id)
     assert FakeClaude.seen == []

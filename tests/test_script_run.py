@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from app import main, social_scripts
+from app import core
 from app.db import connect
 from app.social_content import find, load
 from tests.test_social_scripts import ANSWER
@@ -26,8 +27,8 @@ SCRIPTS-END
 
 @pytest.fixture
 def social(client, settings, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FakeClaude()})
-    monkeypatch.setattr(main, "health", {"claude_code": True})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeClaude()})
+    monkeypatch.setattr(core, "health", {"claude_code": True})
     monkeypatch.setattr(social_scripts, "load_config", lambda: social_scripts.Config())
     FakeClaude.seen, FakeClaude.answer, FakeClaude.exit_code = [], ANSWER, 0
     client.post("/projects", data={"name": "Social", "type": "social", "goal": "Indie app videos"})
@@ -156,7 +157,7 @@ def test_an_unreadable_brief_fails_the_run_and_frees_the_project(client, social,
     with closing(connect(settings.db_path)) as conn:
         run = conn.execute("SELECT exit_code, finished_at, unpack(stderr) AS stderr FROM runs JOIN run_texts ON run_id = runs.id WHERE id = ?", (run_id,)).fetchone()
         assert run["finished_at"] and run["exit_code"] != 0 and "the brief vanished" in run["stderr"]
-        assert not main._busy(conn, project_id)
+        assert not core.busy(conn, project_id)
     assert FakeClaude.seen == []
 
 
@@ -211,4 +212,4 @@ def test_a_broken_card_history_never_leaves_the_project_busy(client, social, set
     run_id = _run_id(client.post(f"/projects/{project_id}/scripts"))
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT finished_at FROM runs WHERE id = ?", (run_id,)).fetchone()["finished_at"]
-        assert not main._busy(conn, project_id)
+        assert not core.busy(conn, project_id)

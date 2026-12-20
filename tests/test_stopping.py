@@ -11,6 +11,7 @@ import pytest
 
 from app import (crumbs, db, fixretry, heavy_lock, hub_report, limits, main, pipeline, plans, procs, runs, state,
                  stopping, tokens)
+from app import core
 from app.adapters import base
 from app.adapters.base import Adapter
 from app.heavy_lock import pid_alive
@@ -212,8 +213,8 @@ def test_a_stopped_run_is_nobodys_failure():
 @pytest.fixture
 def game(client, settings, monkeypatch):
     """A project whose agent works for a minute unless it is stopped."""
-    monkeypatch.setattr(main, "adapters", {"codex": Worker()})
-    monkeypatch.setattr(main, "health", {"codex": True})
+    monkeypatch.setattr(core, "adapters", {"codex": Worker()})
+    monkeypatch.setattr(core, "health", {"codex": True})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     with db.connect(settings.db_path) as conn:
         uid = conn.execute("SELECT uid FROM projects").fetchone()["uid"]
@@ -304,11 +305,11 @@ def test_a_stop_during_the_final_commit_starts_nothing_after_it(game, settings, 
 
     real = runs._update_state
     monkeypatch.setattr(runs, "_update_state", lambda *a: real(*a) or stopping.ask(1))
-    monkeypatch.setattr(main, "tools", {"broken": Broken()})
-    monkeypatch.setattr(main, "tool_health", {"broken": True})
+    monkeypatch.setattr(core, "tools", {"broken": Broken()})
+    monkeypatch.setattr(core, "tool_health", {"broken": True})
     caps = settings.db_path.parent / "capabilities.yaml"
     caps.write_text("broken:\n  can_drive: [hub]\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
     monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(auto=True))
     monkeypatch.setattr(main, "fix_run", lambda *a: pytest.fail("a fix started"))
     game.client.post("/projects/1/tasks", data={"title": "Build", "type": "other", "agent": "broken"})

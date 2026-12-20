@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from app import backup, ideas, instance, main
+from app import core
 from app.db import connect, init_db
 from app.runs import create_task, start_run
 
@@ -408,7 +409,7 @@ def test_settings_come_back_only_when_asked_and_only_local_ones(db, tmp_path, mo
         file.writestr("config/../evil.local.yaml", "x")
         file.writestr("config/settings.yaml", "x")
     local.write_text("style: detailed\n", encoding="utf-8")
-    monkeypatch.setattr(backup, "load_settings", lambda: main.settings.__class__(tmp_path, db, "comfy"))
+    monkeypatch.setattr(backup, "load_settings", lambda: core.settings.__class__(tmp_path, db, "comfy"))
     backup.restore(db, made.path)
     assert local.read_text(encoding="utf-8") == "style: detailed\n"
     said = backup.restore(db, made.path, with_settings=True)
@@ -421,7 +422,7 @@ def test_settings_come_back_only_when_asked_and_only_local_ones(db, tmp_path, mo
 
 @pytest.fixture
 def command(db, tmp_path, monkeypatch):
-    monkeypatch.setattr(backup, "load_settings", lambda: main.settings.__class__(tmp_path, db, "comfy"))
+    monkeypatch.setattr(backup, "load_settings", lambda: core.settings.__class__(tmp_path, db, "comfy"))
     launched = []
     monkeypatch.setattr(backup.restart, "launch", lambda again, log: launched.append(again))
     return launched
@@ -431,7 +432,7 @@ def test_the_command_restores_the_database_it_was_given(db, tmp_path, command, m
     add_project(db, tmp_path / "farm")
     made = backup.make(db, "daily", DAY)
     add_run(db, title="new")
-    monkeypatch.setattr(backup, "load_settings", lambda: main.settings.__class__(tmp_path, tmp_path / "other.db", "comfy"))
+    monkeypatch.setattr(backup, "load_settings", lambda: core.settings.__class__(tmp_path, tmp_path / "other.db", "comfy"))
     line = backup.restore_command(db, made.path, False, ["python", "-m", "uvicorn", "--port", "8000"])
     assert line[1:3] == ["-m", "app.backup"]
     assert backup.main(line[3:]) == 0

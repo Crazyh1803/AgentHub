@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from app import main
+from app import core
 from app.db import connect
 from app.social_content import load
 
@@ -123,7 +124,7 @@ def test_an_approval_while_a_run_is_going_blocks_drop(client, social, monkeypatc
     project_id, folder = social
     (folder / "metricool.json").write_text(json.dumps({"approvals": [{"at": "x", "hashes": {}}], "posts": []}),
                                            encoding="utf-8")
-    monkeypatch.setattr(main, "_busy", lambda conn, pid: True)
+    monkeypatch.setattr(core, "busy", lambda conn, pid: True)
     page = client.post(f"/projects/{project_id}/content/{NAME}/drop", data={"seen": _rev(folder)}).text
     assert load(folder).stage == "script" and "being sent there" in page
 

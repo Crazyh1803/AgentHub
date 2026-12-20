@@ -115,6 +115,7 @@ def test_save_local_keeps_comments_around_the_changed_entry(pair):
 
 def test_two_saves_at_once_leave_the_running_hub_and_the_file_agreeing(client, monkeypatch):
     from app import main
+    from app import core
     real, first_in, go = main.save_theme, threading.Event(), threading.Event()
 
     def slow(theme, path):
@@ -132,7 +133,7 @@ def test_two_saves_at_once_leave_the_running_hub_and_the_file_agreeing(client, m
     go.set()
     one.join(10)
     two.join(10)
-    assert main.settings.default_theme == read_config(main.SETTINGS_FILE)["default_theme"] == "comfy"
+    assert core.settings.default_theme == read_config(main.SETTINGS_FILE)["default_theme"] == "comfy"
 
 
 def test_git_ignores_every_local_file():
@@ -149,6 +150,7 @@ def test_the_shipped_settings_hold_no_phone_address():
 
 def test_the_settings_page_says_when_a_local_file_is_broken(client):
     from app import main
+    from app import core
     local_file(main.SETTINGS_FILE).write_text("a: [unclosed", encoding="utf-8")
     assert client.get("/settings").status_code == 200
     for url, data in (("/settings/hub-url", {"url": "https://x.example.net"}),

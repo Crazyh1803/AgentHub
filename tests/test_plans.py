@@ -13,6 +13,7 @@ import yaml
 from conftest import FakeAgent, FakeTool, link
 
 from app import events, limits, main, outputs, planner, plans
+from app import core
 from app.phone import notify
 from app.adapters.base import RunResult
 from app.db import connect
@@ -114,7 +115,7 @@ def test_the_hub_marks_steps_of_its_picture_tools(hub, monkeypatch, settings):
         {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops"},
         {"title": "Item names", "worker": "ollama", "after": [1]},
     ]))
-    monkeypatch.setattr(main.tools["faketool"], "looked_at", True, raising=False)
+    monkeypatch.setattr(core.tools["faketool"], "looked_at", True, raising=False)
     plan_id = make_plan(hub)
     steps = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"]
     assert [s["check"] for s in steps[:2]] == [True, False]
@@ -314,11 +315,11 @@ def hub(client, monkeypatch, tmp_path):
     codex does the agent steps."""
     caps = tmp_path / "capabilities.yaml"
     caps.write_text("faketool:\n  can_drive: [hub]\nclaude_code:\n  models: [haiku, opus]\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
-    monkeypatch.setattr(main, "tool_health", {"faketool": True})
-    monkeypatch.setattr(main, "adapters", {"claude_code": Planner(), "codex": FakeAgent(), "ollama": Qwen()})
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool()})
+    monkeypatch.setattr(core, "tool_health", {"faketool": True})
+    monkeypatch.setattr(core, "adapters", {"claude_code": Planner(), "codex": FakeAgent(), "ollama": Qwen()})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True, "ollama": True})
     client.post("/projects", data={"name": "Farm", "type": "game"})
     return client
 
@@ -403,7 +404,7 @@ def test_saving_edits_renumbers_and_rechecks(hub):
         "title_new": "Shop screen", "worker_new": "maya", "input_new": "", "after_new": "3",
     }
     page = hub.post(f"/projects/1/plans/{plan_id}/save", data=form).text
-    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    plan = plans.read_plan(next(core.settings.projects_root.glob("*")), plan_id)
     assert [(s["number"], s["title"], s["after"]) for s in plan["steps"]] == [
         (1, "Crop sprites", []), (2, "Inventory code", [1]), (3, "Shop screen", [2]),
         (4, "Independent review", [2, 3])]
@@ -413,14 +414,14 @@ def test_saving_edits_renumbers_and_rechecks(hub):
 
 def test_a_blocked_step_stops_approval_until_given_to_an_agent(hub, monkeypatch):
     plan_id = make_plan(hub)
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": False})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True, "ollama": False})
     page = hub.post(f"/projects/1/plans/{plan_id}/run").text
     assert "Some steps can&#39;t run now: step 2: Ollama is not running" in page
     page = hub.post(f"/projects/1/plans/{plan_id}/steps/2/agent").text
     assert "given to an agent on the plan page (uses tokens)" in page
     page = hub.post(f"/projects/1/plans/{plan_id}/run").text        # rechecks, and keeps the note
     assert 'role="alert"' not in page, page
-    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id, 1)
+    plan = plans.read_plan(next(core.settings.projects_root.glob("*")), plan_id, 1)
     assert plan["steps"][1]["note"] == "given to an agent on the plan page (uses tokens)"
     assert plan["steps"][1]["status"] == "done"
 
@@ -445,7 +446,7 @@ def test_approving_runs_every_step_in_order_with_the_right_worker(hub, settings)
 
 
 def test_a_failed_step_holds_its_dependants_and_the_rest_keep_going(hub, monkeypatch, settings):
-    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+    monkeypatch.setattr(core, "tools", {"faketool": BrokenTool()})
     plan_id = make_plan(hub)
     hub.post(f"/projects/1/plans/{plan_id}/run")
     page = hub.get(f"/projects/1/plans/{plan_id}").text      # after the background run
@@ -481,7 +482,7 @@ def stop_now(hub, plan_id):
 
 
 def project_uid():
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         return conn.execute("SELECT uid FROM projects WHERE id = 1").fetchone()["uid"]
 
 
@@ -494,7 +495,7 @@ def test_stopping_a_step_pauses_the_plan_until_dan_goes_on(hub, monkeypatch, set
     summaries = []
     monkeypatch.setattr(main, "_summarize_plan", lambda *args: summaries.append(args))
     monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(auto=True))
-    monkeypatch.setattr(main, "tools", {"faketool": StoppedTool()})
+    monkeypatch.setattr(core, "tools", {"faketool": StoppedTool()})
     plan_id = make_plan(hub)
     monkeypatch.setattr(StoppedTool, "press", stop_now(hub, plan_id))
     hub.post(f"/projects/1/plans/{plan_id}/run")
@@ -510,7 +511,7 @@ def test_stopping_a_step_pauses_the_plan_until_dan_goes_on(hub, monkeypatch, set
     assert "Carry on" in page and "Retry step 1" in page and "Stop now" not in page
     assert "you stopped a step" in page and "a step failed" not in page and summaries == []
 
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool()})
     hub.post(f"/projects/1/plans/{plan_id}/carry-on")
     assert [s["status"] for s in plans.read_plan(folder, plan_id, 1)["steps"]] == ["failed", "done", "pending", "pending"]
     assert len(summaries) == 1          # it settled by itself this time
@@ -638,7 +639,7 @@ if prompt != "prompt=single":
 
 @pytest.fixture
 def plan_waiting_for_picture_check(hub, monkeypatch, settings):
-    monkeypatch.setitem(main.tools, "faketool", PictureTool())
+    monkeypatch.setitem(core.tools, "faketool", PictureTool())
     monkeypatch.setattr(Planner, "answer", json.dumps([
         {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops", "check": True},
         {"title": "Add the sprite to inventory", "worker": "agent", "task_type": "code", "after": [1]},
@@ -704,7 +705,7 @@ if sys.argv[1] != "prompt=single":
 
 @pytest.fixture
 def plan_waiting_for_video_check(hub, monkeypatch, settings):
-    monkeypatch.setitem(main.tools, "faketool", VideoTool())
+    monkeypatch.setitem(core.tools, "faketool", VideoTool())
     monkeypatch.setattr(Planner, "answer", json.dumps([
         {"title": "Animate", "worker": "faketool", "input": "prompt=walk", "check": True},
         {"title": "Use the clip", "worker": "agent", "task_type": "code", "after": [1]},
@@ -1019,7 +1020,7 @@ def test_change_route_gives_an_agent_dan_s_notes_after_the_try_it_checked(hub, m
 
 
 def test_looks_good_on_a_plan_that_needs_attention_runs_what_waited(hub, monkeypatch, settings):
-    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+    monkeypatch.setattr(core, "tools", {"faketool": BrokenTool()})
     monkeypatch.setattr(Planner, "answer", json.dumps([
         {"title": "Item names", "worker": "ollama", "check": True},
         {"title": "Crop sprites", "worker": "faketool", "input": "prompt=crops"},
@@ -1043,7 +1044,7 @@ def test_the_draft_s_check_box_is_saved_with_the_step(hub):
     form = {"title_1": "Crop sprites", "worker_1": "faketool", "input_1": "prompt=crops", "check_1": "1",
             "title_2": "Item names", "worker_2": "ollama", "input_2": "x"}
     hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
-    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    plan = plans.read_plan(next(core.settings.projects_root.glob("*")), plan_id)
     assert [s.get("check") for s in plan["steps"]] == [True, False]
     page = hub.get(f"/projects/1/plans/{plan_id}").text
     assert 'name="check_1" value="1" checked' in page and 'name="check_2" value="1" >' in page
@@ -1160,7 +1161,7 @@ def test_stop_keeps_a_step_waiting_for_a_check_and_cancels_its_dependants(plan_w
 
 
 def test_stop_cancels_what_has_not_run(hub, monkeypatch, settings):
-    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+    monkeypatch.setattr(core, "tools", {"faketool": BrokenTool()})
     plan_id = make_plan(hub)
     hub.post(f"/projects/1/plans/{plan_id}/run")
     hub.post(f"/projects/1/plans/{plan_id}/stop")
@@ -1250,7 +1251,7 @@ def test_with_no_agent_left_the_review_stops_and_asks_who_reviews(hub, settings,
 
 
 def test_the_warning_shows_when_fewer_than_two_agents_are_up(hub, monkeypatch):
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": False, "ollama": True})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": False, "ollama": True})
     plan_id = make_plan(hub)
     assert "Fewer than two agents are available" in hub.get(f"/projects/1/plans/{plan_id}").text
 
@@ -1313,14 +1314,14 @@ def test_edits_keep_a_step_that_ran_and_approve_runs_only_the_rest(hub, settings
 
 
 def test_a_step_run_alone_that_fails_stays_in_the_draft_and_can_run_again(hub, monkeypatch, settings):
-    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+    monkeypatch.setattr(core, "tools", {"faketool": BrokenTool()})
     plan_id = make_plan(hub)
     folder = next(settings.projects_root.glob("*"))
     hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
     plan = plans.read_plan(folder, plan_id, 1)
     assert plan["status"] == "draft"
     assert plan["steps"][0]["status"] == "failed"
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool()})
     hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
     assert plans.read_plan(folder, plan_id, 1)["steps"][0]["status"] == "done"
 
@@ -1388,14 +1389,14 @@ def _agent_runs(settings, plan):
 def test_a_step_whose_agent_is_out_of_usage_goes_to_another_agent(hub, settings, monkeypatch):
     """Super Sammy, plan 94: claude_code was out, codex had quota left."""
     monkeypatch.setattr(main, "_quota", lambda: {})
-    monkeypatch.setattr(main, "adapters", {"claude_code": OutOfUsage(), "codex": FakeAgent(), "ollama": Qwen()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": OutOfUsage(), "codex": FakeAgent(), "ollama": Qwen()})
     Planner.answer = json.dumps([{"title": "Crops", "worker": "agent", "task_type": "code", "agent": "claude_code"}])
-    monkeypatch.setattr(main, "adapters", {"claude_code": Planner(), "codex": FakeAgent(), "ollama": Qwen()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": Planner(), "codex": FakeAgent(), "ollama": Qwen()})
     try:
         plan_id = make_plan(hub)
     finally:
         Planner.answer = DEFAULT_ANSWER
-    monkeypatch.setattr(main, "adapters", {"claude_code": OutOfUsage(), "codex": FakeAgent(), "ollama": Qwen()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": OutOfUsage(), "codex": FakeAgent(), "ollama": Qwen()})
     hub.post(f"/projects/1/plans/{plan_id}/run")
     folder = next(settings.projects_root.glob("*"))
     plan = plans.read_plan(folder, plan_id, 1)
@@ -1413,14 +1414,14 @@ def test_a_step_whose_agent_is_out_of_usage_goes_to_another_agent(hub, settings,
 
 
 def test_when_every_agent_is_out_the_step_fails_and_offers_retry_with(hub, settings, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": OutOfUsage(), "codex": OutOfUsage(), "ollama": Qwen()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": OutOfUsage(), "codex": OutOfUsage(), "ollama": Qwen()})
     Planner.answer = json.dumps([{"title": "Crops", "worker": "agent", "task_type": "code"}])
-    monkeypatch.setattr(main, "adapters", {"claude_code": Planner(), "codex": FakeAgent(), "ollama": Qwen()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": Planner(), "codex": FakeAgent(), "ollama": Qwen()})
     try:
         plan_id = make_plan(hub)
     finally:
         Planner.answer = DEFAULT_ANSWER
-    monkeypatch.setattr(main, "adapters", {"claude_code": OutOfUsage(), "codex": OutOfUsage(), "ollama": Qwen()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": OutOfUsage(), "codex": OutOfUsage(), "ollama": Qwen()})
     hub.post(f"/projects/1/plans/{plan_id}/run")
     folder = next(settings.projects_root.glob("*"))
     plan = plans.read_plan(folder, plan_id, 1)
@@ -1431,7 +1432,7 @@ def test_when_every_agent_is_out_the_step_fails_and_offers_retry_with(hub, setti
     assert "Retry with codex" in page and "Retry with claude_code" in page
 
     # codex has quota again: you pick it, though it is still resting
-    monkeypatch.setattr(main, "adapters", {"claude_code": OutOfUsage(), "codex": FakeAgent(), "ollama": Qwen()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": OutOfUsage(), "codex": FakeAgent(), "ollama": Qwen()})
     hub.post(f"/projects/1/plans/{plan_id}/steps/1/retry", data={"agent": "codex"})
     plan = plans.read_plan(folder, plan_id, 1)
     assert plan["steps"][0]["status"] == "done"
@@ -1483,7 +1484,7 @@ def test_a_needs_step_stops_approval_and_finds_a_tool_once_there_is_one(hub, mon
     config.capabilities["video_generation"] = ("faketool",)
     monkeypatch.setattr(main.planner, "load_config", lambda: config)
     hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
-    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    plan = plans.read_plan(next(core.settings.projects_root.glob("*")), plan_id)
     assert (plan["steps"][0]["worker"], plan["steps"][0]["verdict"]) == ("faketool", "ok")
 
 
@@ -1495,7 +1496,7 @@ def test_a_needs_step_with_prose_for_its_tool_blocks_both_run_paths(hub, monkeyp
     form = {"title_1": "Trailer", "worker_1": "none", "needs_1": "video_generation",
             "input_1": "a short trailer", "after_1": ""}
     hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
-    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    plan = plans.read_plan(next(core.settings.projects_root.glob("*")), plan_id)
     assert (plan["steps"][0]["worker"], plan["steps"][0]["verdict"]) == ("faketool", "blocked")
     assert "Step 1 can&#39;t run now: bad input" in hub.post(f"/projects/1/plans/{plan_id}/steps/1/run").text
     assert "Some steps can&#39;t run now: step 1: bad input" in hub.post(f"/projects/1/plans/{plan_id}/run").text
@@ -1513,7 +1514,7 @@ def test_a_needs_step_that_ran_keeps_its_run_when_its_tool_goes_down(hub, monkey
     hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
     first = plans.read_plan(folder, plan_id, 1)["steps"][0]
     assert (first["worker"], first["status"]) == ("faketool", "done")
-    monkeypatch.setattr(main, "tool_health", {"faketool": False})
+    monkeypatch.setattr(core, "tool_health", {"faketool": False})
     hub.post(f"/projects/1/plans/{plan_id}/save", data=form | {"worker_1": "faketool"})
     step = plans.read_plan(folder, plan_id, 1)["steps"][0]
     assert (step["worker"], step["status"], step["run_id"]) == ("faketool", "done", first["run_id"])
@@ -1547,8 +1548,8 @@ def installer_hub(hub, monkeypatch, tmp_path):
     catalog option that fits."""
     caps = tmp_path / "capabilities.yaml"
     caps.write_text(caps.read_text(encoding="utf-8") + "installer:\n  can_drive: [hub]\n", encoding="utf-8")
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": FakeInstaller()})
-    monkeypatch.setattr(main, "tool_health", {"faketool": True, "installer": True})
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool(), "installer": FakeInstaller()})
+    monkeypatch.setattr(core, "tool_health", {"faketool": True, "installer": True})
     monkeypatch.setattr(main.toolfinder, "load_settings",
                         lambda: main.toolfinder.Settings(comfyui_models=tmp_path / "models", tools_root=tmp_path / "t"))
     monkeypatch.setattr(main.toolfinder, "machine", lambda folder: main.toolfinder.Machine(8, 16, 500))
@@ -1594,7 +1595,7 @@ def test_the_installer_is_never_a_plan_worker(installer_hub):
     assert '<option value="installer"' not in page
     form = {"title_1": "Sneaky", "worker_1": "installer", "input_1": "id=wan21-t2v-1.3b", "after_1": ""}
     installer_hub.post(f"/projects/1/plans/{plan_id}/save", data=form)
-    plan = plans.read_plan(next(main.settings.projects_root.glob("*")), plan_id)
+    plan = plans.read_plan(next(core.settings.projects_root.glob("*")), plan_id)
     assert plan["steps"][0]["verdict"] == "blocked"
     assert "- installer:" not in Planner.last_brief
 
@@ -1744,7 +1745,7 @@ def auto_hub(installer_hub, monkeypatch, tmp_path):
                         lambda path=None: main.toolfinder.AutoRules(enabled=True))
     AutoInstaller.target = tmp_path / "models" / "diffusion_models" / "v.safetensors"
     AutoInstaller.seen = []
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": AutoInstaller()})
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool(), "installer": AutoInstaller()})
     return installer_hub
 
 
@@ -1796,7 +1797,7 @@ def test_a_failed_install_fails_the_step(auto_hub, monkeypatch, settings):
     class Broken(AutoInstaller):
         def command_args(self, params, workdir):
             return ["-c", "import sys; sys.exit(1)"]
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": Broken()})
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool(), "installer": Broken()})
     plan_id, _ = _video_plan(auto_hub)
     auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
@@ -1833,7 +1834,7 @@ def test_a_plan_that_installs_by_itself_starts_only_from_the_plan_page(auto_hub)
 
 
 def test_no_install_is_promised_when_the_tool_it_becomes_is_down(auto_hub, monkeypatch):
-    monkeypatch.setattr(main, "tool_health", {"faketool": False, "installer": True})
+    monkeypatch.setattr(core, "tool_health", {"faketool": False, "installer": True})
     _, page = _video_plan(auto_hub)
     assert "will install" not in page and "installs vid by itself" not in page
 
@@ -1842,10 +1843,10 @@ def test_retry_after_a_failed_install_installs_again(auto_hub, monkeypatch, sett
     class Broken(AutoInstaller):
         def command_args(self, params, workdir):
             return ["-c", "import sys; sys.exit(1)"]
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": Broken()})
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool(), "installer": Broken()})
     plan_id, _ = _video_plan(auto_hub)
     auto_hub.post(f"/projects/1/plans/{plan_id}/run", headers=HX)
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": AutoInstaller()})
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool(), "installer": AutoInstaller()})
     auto_hub.post(f"/projects/1/plans/{plan_id}/steps/1/retry", headers=HX)
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
     assert plan["steps"][0]["status"] == "done" and AutoInstaller.target.exists()
@@ -1924,7 +1925,7 @@ def test_stopping_during_an_install_that_fails_still_cancels_the_step(auto_hub, 
     class Broken(AutoInstaller):
         def command_args(self, params, workdir):
             return ["-c", "import sys; sys.exit(1)"]
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool(), "installer": Broken()})
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool(), "installer": Broken()})
     plan_id, _ = _video_plan(auto_hub)
     folder = next(settings.projects_root.glob("*"))
     real = plans.execute_run
@@ -2058,7 +2059,7 @@ def test_a_proposal_with_problems_is_refused(research_hub):
 
 
 def test_no_research_offer_without_claude_code(research_hub, monkeypatch):
-    monkeypatch.setattr(main, "health", {"claude_code": False, "codex": True, "ollama": True})
+    monkeypatch.setattr(core, "health", {"claude_code": False, "codex": True, "ollama": True})
     _, page = _needs_plan(research_hub)
     assert "Look for a free tool" not in page
 
@@ -2177,7 +2178,7 @@ def test_only_a_capability_the_plan_needs_can_be_declined(auto_hub):
 
 
 def test_go_on_without_it_shows_with_the_installer_down(auto_hub, monkeypatch, settings):
-    monkeypatch.setattr(main, "tool_health", {"faketool": True, "installer": False})
+    monkeypatch.setattr(core, "tool_health", {"faketool": True, "installer": False})
     plan_id, page = _video_plan(auto_hub)
     assert "Go on without it" in page and "Install vid" not in page
     auto_hub.post(f"/projects/1/plans/{plan_id}/decline", data={"capability": "video_generation"}, headers=HX)
@@ -2273,8 +2274,8 @@ def test_a_codex_planner_prompt_says_only_not_to_start_a_browser(client, monkeyp
             return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1,
                              exit_code=0, stdout=Planner.answer, stderr="")
 
-    monkeypatch.setattr(main, "adapters", {"codex": CodexPlanner()})
-    monkeypatch.setattr(main, "health", {"codex": True})
+    monkeypatch.setattr(core, "adapters", {"codex": CodexPlanner()})
+    monkeypatch.setattr(core, "health", {"codex": True})
     client.post("/projects", data={"name": "Farm", "type": "game"})
     make_plan(client)
     assert CodexPlanner.last_brief.rstrip().endswith(NO_BROWSER)
@@ -2297,7 +2298,7 @@ def test_a_plan_announces_its_draft_and_its_end_but_not_each_step(hub, settings)
 
 
 def test_a_plan_that_needs_attention_says_so(hub, monkeypatch, settings):
-    monkeypatch.setattr(main, "tools", {"faketool": BrokenTool()})
+    monkeypatch.setattr(core, "tools", {"faketool": BrokenTool()})
     heard = []
     events.subscribe(lambda event, data: heard.append((event, data)))
     hub.post(f"/projects/1/plans/{make_plan(hub)}/run")
@@ -2347,9 +2348,9 @@ class Fixer(FakeAgent):
 def test_a_failed_tool_step_is_fixed_and_run_again_before_attention(hub, monkeypatch, settings):
     from app import fixretry
     monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(True, 2))
-    monkeypatch.setattr(main, "tools", {"faketool": FailsUntilFixed()})
-    main.adapters["codex"] = Fixer()
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
+    monkeypatch.setattr(core, "tools", {"faketool": FailsUntilFixed()})
+    core.adapters["codex"] = Fixer()
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True, "ollama": True})
     plan_id = make_plan(hub)
     heard = []
     events.subscribe(lambda event, data: event != "run_started" and heard.append(event))     # PA7's, not the phone's
@@ -2375,15 +2376,15 @@ def test_a_failed_tool_step_is_fixed_and_run_again_before_attention(hub, monkeyp
 def test_stopping_a_plan_during_a_fix_starts_no_retry(hub, monkeypatch, settings):
     from app import fixretry
     monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(True, 2))
-    monkeypatch.setattr(main, "tools", {"faketool": FailsUntilFixed()})
+    monkeypatch.setattr(core, "tools", {"faketool": FailsUntilFixed()})
     folder = next(settings.projects_root.glob("*"))
 
     class StopsThePlan(Fixer):
         def run(self, brief, workdir):
             plans.stop(folder, plan_id)          # Dan presses Stop while the fix runs
             return super().run(brief, workdir)
-    main.adapters["codex"] = StopsThePlan()
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
+    core.adapters["codex"] = StopsThePlan()
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True, "ollama": True})
     plan_id = make_plan(hub)
     hub.post(f"/projects/1/plans/{plan_id}/run")
     plan = plans.read_plan(folder, plan_id, 1)
@@ -2395,7 +2396,7 @@ def test_stopping_a_plan_during_a_fix_starts_no_retry(hub, monkeypatch, settings
 
 
 def test_with_auto_off_a_failed_tool_step_still_needs_attention(hub, monkeypatch, settings):
-    monkeypatch.setattr(main, "tools", {"faketool": FailsUntilFixed()})
+    monkeypatch.setattr(core, "tools", {"faketool": FailsUntilFixed()})
     plan_id = make_plan(hub)
     hub.post(f"/projects/1/plans/{plan_id}/run")
     plan = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)
@@ -2405,9 +2406,9 @@ def test_with_auto_off_a_failed_tool_step_still_needs_attention(hub, monkeypatch
 def test_a_fixed_step_run_alone_keeps_its_fixers_through_an_edit(hub, monkeypatch, settings):
     from app import fixretry
     monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(True, 2))
-    monkeypatch.setattr(main, "tools", {"faketool": FailsUntilFixed()})
-    main.adapters["codex"] = Fixer()
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True, "ollama": True})
+    monkeypatch.setattr(core, "tools", {"faketool": FailsUntilFixed()})
+    core.adapters["codex"] = Fixer()
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True, "ollama": True})
     plan_id = make_plan(hub)
     folder = next(settings.projects_root.glob("*"))
     hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")

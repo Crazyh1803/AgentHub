@@ -26,6 +26,7 @@ def _test_local_file(path):
 app_settings.local_file = _test_local_file
 
 from app import main, same_origin
+from app import core
 from app.adapters.base import Adapter, RunResult
 from app.db import connect, init_db
 from app.settings import Settings
@@ -174,16 +175,16 @@ def client(settings, git_identity, monkeypatch):
         init_db(conn)
     settings_file = settings.db_path.parent / "settings.yaml"
     settings_file.write_text("default_theme: comfy   # keep me\n", encoding="utf-8")
-    monkeypatch.setattr(main, "settings", settings)
+    monkeypatch.setattr(core, "settings", settings)
     monkeypatch.setattr(main, "SETTINGS_FILE", settings_file)
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": False})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": False})
     # No usage readings (never stale), so routing never depends on this machine's logs.
     monkeypatch.setattr(main, "_usage", {"at": float("inf"), "readings": {}})
     return UidClient(main.app, settings.db_path)
 
 
 def uid(project_id: int) -> str:
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         return conn.execute("SELECT uid FROM projects WHERE id = ?", (project_id,)).fetchone()["uid"]
 
 

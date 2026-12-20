@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app import main, sketchbook
+from app import core
 from app.adapters.base import RunResult
 from app.db import connect
 from app.projects import ensure_standing, load_types
@@ -48,9 +49,9 @@ def book(client, settings, monkeypatch, tmp_path):
     """The standing projects (Ideas 1, Sketchbook 2), a Game project (3) and a fake ComfyUI."""
     caps = tmp_path / "capabilities.yaml"
     caps.write_text("comfyui:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "tools", {"comfyui": FakeComfy()})
-    monkeypatch.setattr(main, "tool_health", {"comfyui": True})
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "tools", {"comfyui": FakeComfy()})
+    monkeypatch.setattr(core, "tool_health", {"comfyui": True})
     FakeComfy.seen = []
     with closing(connect(settings.db_path)) as conn:
         assert ensure_standing(conn, settings.projects_root, TYPES) == []
@@ -123,7 +124,7 @@ def test_rewrite_with_qwen_fills_the_prompt_and_draws_nothing(client, book, monk
 def test_sketch_errors_come_back_in_the_form(client, book, monkeypatch):
     assert "Write what the image should show" in client.post(
         f"/projects/{book}/sketches", data={"prompt": "  ", "count": "1"}).text
-    monkeypatch.setattr(main, "tool_health", {"comfyui": False})
+    monkeypatch.setattr(core, "tool_health", {"comfyui": False})
     assert "isn't running right now" in client.post(
         f"/projects/{book}/sketches", data={"prompt": "a fox", "count": "1"}).text
 

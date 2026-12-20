@@ -7,6 +7,7 @@ import pytest
 from conftest import FakeAgent
 
 from app import main
+from app import core
 from app.db import connect
 from app.phone import bot, chat as chat_module, commands
 from app.phone.chat import Chat
@@ -101,7 +102,7 @@ class FakeHub:
     def preview_task(self, project, form):
         if project.id in self.gone:
             return None, "that project is gone (deleted or moved)."
-        return form["agent"] if form["agent"] != "auto" else self.agent, (main.BUSY_ERROR if self.busy else None)
+        return form["agent"] if form["agent"] != "auto" else self.agent, (core.BUSY_ERROR if self.busy else None)
 
     def start_task(self, project, form, agent=None):
         if project.id in self.gone:
@@ -289,7 +290,7 @@ def test_commands_from_another_chat_are_ignored(talk):
 
 @pytest.fixture
 def hub(client, settings, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     return main.phone_hub()
 
@@ -321,18 +322,18 @@ def test_the_hub_refuses_a_busy_project_and_shows_it_in_status(hub, settings):
     with closing(connect(settings.db_path)) as conn:
         start_run(conn, create_task(conn, 1, "Slow one", "", "code", "auto"), "claude_code")
     project = hub.projects()[0]
-    assert hub.preview_task(project, main.task_form("Another"))[1] == main.BUSY_ERROR
-    assert hub.start_task(project, main.task_form("Another")) == (None, main.BUSY_ERROR)
-    assert hub.preview_plan(project) == (None, main.BUSY_ERROR)
+    assert hub.preview_task(project, main.task_form("Another"))[1] == core.BUSY_ERROR
+    assert hub.start_task(project, main.task_form("Another")) == (None, core.BUSY_ERROR)
+    assert hub.preview_plan(project) == (None, core.BUSY_ERROR)
     assert hub.status() == ["Run 1 running: Slow one (MyGame, claude_code)"]
 
 
 def test_the_hub_says_a_vanished_project_is_gone(hub):
     gone = Project(99, "Gone", "nope", "C:/nowhere")
-    assert hub.preview_task(gone, main.task_form("x")) == (None, main.PROJECT_GONE)
-    assert hub.start_task(gone, main.task_form("x")) == (None, main.PROJECT_GONE)
-    assert hub.start_plan(gone, "a goal") == (None, main.PROJECT_GONE)
-    assert hub.preview_plan(gone) == (None, main.PROJECT_GONE)
+    assert hub.preview_task(gone, main.task_form("x")) == (None, core.PROJECT_GONE)
+    assert hub.start_task(gone, main.task_form("x")) == (None, core.PROJECT_GONE)
+    assert hub.start_plan(gone, "a goal") == (None, core.PROJECT_GONE)
+    assert hub.preview_plan(gone) == (None, core.PROJECT_GONE)
 
 
 def test_a_project_whose_id_was_reused_is_gone(hub, settings):
@@ -342,14 +343,14 @@ def test_a_project_whose_id_was_reused_is_gone(hub, settings):
     with closing(connect(settings.db_path)) as conn:
         conn.execute("UPDATE projects SET uid = 'someone-else' WHERE id = ?", (shown.id,))
         conn.commit()
-    assert hub.start_task(shown, main.task_form("Say hello")) == (None, main.PROJECT_GONE)
-    assert hub.start_plan(shown, "a goal") == (None, main.PROJECT_GONE)
+    assert hub.start_task(shown, main.task_form("Say hello")) == (None, core.PROJECT_GONE)
+    assert hub.start_plan(shown, "a goal") == (None, core.PROJECT_GONE)
 
 
 def test_the_hub_never_runs_the_installer(hub, monkeypatch):
     class Installer:
         in_plans = False
-    monkeypatch.setattr(main, "tools", {"installer": Installer()})
+    monkeypatch.setattr(core, "tools", {"installer": Installer()})
     form = main.task_form("Install", agent="installer")
     project = hub.projects()[0]
     assert "runs only from the hub's own pages" in hub.preview_task(project, form)[1]

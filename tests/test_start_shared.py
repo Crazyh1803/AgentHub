@@ -6,6 +6,7 @@ import pytest
 from conftest import FakeAgent
 
 from app import main
+from app import core
 from app.db import connect
 from app.runs import create_task, get_run, start_run
 
@@ -26,10 +27,10 @@ class Later:
 
 @pytest.fixture
 def project(client, settings, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     with closing(connect(settings.db_path)) as conn:
-        return main._project_or_404(conn, 1)
+        return core.project_or_404(conn, 1)
 
 
 def test_task_form_has_the_web_forms_defaults():
@@ -58,7 +59,7 @@ def test_a_busy_project_refuses_a_plain_form_task(project, settings):
     later = Later()
     run_id, plan = main._start_task(later, project, main.task_form("Another"))
     assert run_id is None
-    assert plan["error"] == main.BUSY_ERROR
+    assert plan["error"] == core.BUSY_ERROR
     assert later.tasks == []
 
 

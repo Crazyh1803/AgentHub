@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app import build_targets, main
+from app import core
 from app.adapters.base import make_result
 from app.build_targets import Way, read_pick
 from app.tools.windows_build import WindowsBuild
@@ -64,7 +65,7 @@ def test_the_task_is_an_agent_task_with_the_ways_brief():
 
 @pytest.fixture
 def web_project(client, settings, monkeypatch):
-    monkeypatch.setattr(main, "tools", {"windows_build": WindowsBuild()})
+    monkeypatch.setattr(core, "tools", {"windows_build": WindowsBuild()})
     client.post("/projects", data={"name": "Seesaw", "type": "website"})
     (settings.projects_root / "Seesaw" / "index.html").write_text("", encoding="utf-8")
     started = []

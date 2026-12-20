@@ -6,6 +6,7 @@ import pytest
 from conftest import FakeAgent, FakeTool
 
 from app import main, plans, quality
+from app import core
 from app.settings import ROOT
 
 CONFIG = """\
@@ -77,11 +78,11 @@ def hub(client, monkeypatch, tmp_path, config):
     caps = tmp_path / "capabilities.yaml"
     caps.write_text("faketool:\n  can_drive: [hub]\nclaude_code:\n  models: [haiku, sonnet, opus]\n",
                     encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
     monkeypatch.setattr(main, "QUALITY_FILE", config)
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
-    monkeypatch.setattr(main, "tool_health", {"faketool": True})
-    monkeypatch.setattr(main, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool()})
+    monkeypatch.setattr(core, "tool_health", {"faketool": True})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
     client.post("/projects", data={"name": "Farm", "type": "game"})
     return client
 
@@ -100,7 +101,7 @@ def test_a_tool_task_gets_the_position_s_parameters(hub):
     hub.post("/projects/1/tasks", data=data)
     page = hub.get("/runs/1").text
     assert "res=1536" in page               # the parameters the tool ran with
-    log = next(main.settings.projects_root.glob("*/runs/1.md")).read_text(encoding="utf-8")
+    log = next(core.settings.projects_root.glob("*/runs/1.md")).read_text(encoding="utf-8")
     assert "quality: best" in log
 
 
@@ -120,8 +121,8 @@ def test_a_plan_runs_at_its_own_quality(hub, settings, monkeypatch):
                 {"title": "Docs", "worker": "agent", "task_type": "docs"},
             ])
             return result
-    monkeypatch.setattr(main, "adapters", {"claude_code": Planner(), "codex": FakeAgent()})
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": False})
+    monkeypatch.setattr(core, "adapters", {"claude_code": Planner(), "codex": FakeAgent()})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": False})
     plan_id = int(hub.post("/projects/1/plans", data={"description": "x"}).headers["HX-Redirect"].rsplit("/", 1)[1])
     page = hub.post(f"/projects/1/plans/{plan_id}/save", data={
         "quality": "best", "title_1": "Model", "worker_1": "faketool", "input_1": "x=1",

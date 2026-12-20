@@ -4,6 +4,7 @@ import json
 import re
 
 from app import main
+from app import core
 
 
 def test_pages_link_the_manifest_and_have_the_menu_button(client):
@@ -34,7 +35,7 @@ def test_header_links_home_with_the_logo(client):
 
 
 def test_favicon_is_missing_when_the_file_is_absent(client, monkeypatch, tmp_path):
-    monkeypatch.setattr(main, "WEB_DIR", tmp_path)
+    monkeypatch.setattr(core, "WEB_DIR", tmp_path)
     assert client.get("/favicon.ico").status_code == 404
 
 

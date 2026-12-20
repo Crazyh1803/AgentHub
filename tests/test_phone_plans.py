@@ -10,6 +10,7 @@ from test_plans import (BrokenTool, hub, make_plan, plan_waiting_for_check,  # n
                         plan_waiting_for_picture_check)
 
 from app import events, main, plans
+from app import core
 from app.db import connect
 from app.phone import notify
 from app.phone.chat import Chat
@@ -449,7 +450,7 @@ class FailsOnce(FakeTool):
 
 
 def failed_plan(hub, monkeypatch, tool):      # noqa: F811
-    monkeypatch.setattr(main, "tools", {"faketool": tool})
+    monkeypatch.setattr(core, "tools", {"faketool": tool})
     plan_id = make_plan(hub)
     hub.post(f"/projects/1/plans/{plan_id}/run")
     phone = main.phone_hub()
@@ -612,7 +613,7 @@ def test_a_plan_left_running_by_a_restart_can_be_started_from_the_web(hub, setti
                                                                      single, path):
     """Review 2026-12-11: the page reads a plan left `running` as recovered;
     the start must compare against that, not the raw file it claimed."""
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool()})
     plan_id = make_plan(hub)
     folder = Path(main.phone_hub().projects()[0].path)
     left = plans.read_plan(folder, plan_id) | {"status": plans.RUNNING}

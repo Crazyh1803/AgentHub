@@ -5,13 +5,14 @@ from contextlib import closing
 from fastapi.testclient import TestClient
 
 from app import main
+from app import core
 from app.db import connect
 from conftest import link
 
 
 def make(client, name="MyGame"):
     client.post("/projects", data={"name": name, "type": "game"})
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         return conn.execute("SELECT id, uid FROM projects WHERE name = ?", (name,)).fetchone()
 
 
@@ -68,7 +69,7 @@ def test_a_project_replaced_after_the_lookup_is_not_acted_on(client, monkeypatch
     monkeypatch.setattr(uid_paths.UidPaths, "_id_for", lambda self, uid: old["id"])   # the stale lookup
     raw = TestClient(main.app)
     assert raw.post(f"/projects/{old['uid']}/delete", data={"delete_folder": "1"}).status_code == 404
-    assert (main.settings.projects_root / "New").is_dir()
+    assert (core.settings.projects_root / "New").is_dir()
     assert "New" in raw.get(f"/projects/{new['uid']}").text
 
 

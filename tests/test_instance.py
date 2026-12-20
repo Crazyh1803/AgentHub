@@ -8,6 +8,7 @@ from contextlib import closing
 import pytest
 
 from app import autoclose, instance, main
+from app import core
 from app.db import connect
 
 QUIT = "http://127.0.0.1/hub/quit"          # a loopback Host, as the launcher sends
@@ -25,7 +26,7 @@ def test_the_hub_says_who_it_is(client, monkeypatch):
 def test_a_git_action_or_removal_counts_as_busy(client, monkeypatch):
     """A git push or a project removal holds a claim, not a run: the hub
     still says it's busy, so a quit or an auto-close waits for it."""
-    monkeypatch.setattr(main, "_claimed", {7})
+    monkeypatch.setattr(core, "claimed", {7})
     assert client.get("/hub/instance").json()["busy"] is True
     assert client.post(QUIT, headers=MINE).status_code == 409
     assert not instance.quitting.is_set()
@@ -84,8 +85,8 @@ def test_quit_answers_first_then_stops(client, monkeypatch, delayed):
 def test_no_run_starts_once_a_quit_is_accepted(client, delayed):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     client.post(QUIT, headers=MINE)
-    with closing(connect(main.settings.db_path)) as conn:
-        assert main._busy(conn, 1)
+    with closing(connect(core.settings.db_path)) as conn:
+        assert core.busy(conn, 1)
 
 
 def test_a_run_let_in_just_before_the_quit_keeps_the_hub_up(client, monkeypatch, delayed):
@@ -190,7 +191,7 @@ def test_auto_close_waits_for_a_post_in_flight_and_keeps_the_hub_up(client, monk
     presence.opened()
     presence.closed()
     monkeypatch.setattr(main, "presence", presence)
-    monkeypatch.setattr(main, "_claimed", set())
+    monkeypatch.setattr(core, "claimed", set())
     stopped = threading.Event()
     monkeypatch.setattr(instance, "_quit", stopped.set)
     with instance._posts:
@@ -199,14 +200,14 @@ def test_auto_close_waits_for_a_post_in_flight_and_keeps_the_hub_up(client, monk
     try:
         try:
             assert _wait_until(instance.quitting.is_set)    # auto-close holds the gate...
-            main._claimed.add(7)                # ...and the POST claims its project
+            core.claimed.add(7)                # ...and the POST claims its project
         finally:
             with instance._posts:
                 instance._in_flight[0] -= 1
                 instance._posts.notify_all()
         assert _wait_until(lambda: not instance.quitting.is_set())   # the gate reopens
         assert not stopped.wait(0.2)            # the hub keeps running
-        main._claimed.discard(7)                # the Git action ends: now it stops
+        core.claimed.discard(7)                # the Git action ends: now it stops
         assert stopped.wait(2)
         thread.join(2)
     finally:

@@ -8,6 +8,7 @@ from xml.etree.ElementTree import Element, SubElement
 import pytest
 
 from app import launch, main, planner, plans
+from app import core
 from app.db import connect
 from tests.conftest import uid
 
@@ -119,7 +120,7 @@ def test_home_puts_squirrel_bar_in_subheader_and_keeps_htmx_wiring(client):
 def test_project_page_puts_title_bar_in_subheader(client, settings, monkeypatch, agent_available):
     client.post("/projects", data={"name": "My Game", "type": "game"})
     project_uid = uid(1)
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": agent_available})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": agent_available})
     monkeypatch.setattr(
         main,
         "_play_choices",
