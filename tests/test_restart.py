@@ -246,15 +246,23 @@ def test_a_silent_helper_is_ended_and_the_hub_stops_nothing(can_leave_the_job, t
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows process access")
-def test_a_hub_it_may_not_watch_means_no_ready_and_no_start(tmp_path, capsys):
-    marker = tmp_path / "started.txt"
+def test_windows_system_process_may_not_be_watched():
     try:
-        restart.watch(4)
-        pytest.skip("this account may watch every process")     # GitHub's test machines
-    except OSError:
-        pass
+        held = restart.watch(4)
+    except OSError as exc:
+        assert "refused" in str(exc)
+        return
+    restart.wait_for_exit(held, 0)      # lets go of it
+    pytest.skip("this account may watch every process")     # GitHub's test machines
+
+
+def test_a_hub_it_may_not_watch_means_no_ready_and_no_start(tmp_path, capsys, monkeypatch):
+    def refuse(pid):
+        raise OSError("Windows refused")
+    monkeypatch.setattr(restart, "watch", refuse)
+    marker = tmp_path / "started.txt"
     code = restart.main(["4", "127.0.0.1", str(free_port()), str(tmp_path / "log"), "--",
-                         *marker_command(marker)])          # 4: Windows' System process
+                         *marker_command(marker)])
     assert code == 1 and not marker.exists()
     assert restart.READY not in capsys.readouterr().out
     assert "can't watch" in (tmp_path / "log").read_text(encoding="utf-8")

@@ -341,7 +341,11 @@ def start_unchanged(folder: Path, plan_id: int, project_id: int, plan: dict,
                 or (expect is not None and fingerprint(current) != expect)):
             _active.discard(project_id)
             return False
-        write_plan(folder, plan_id, plan)
+        try:
+            write_plan(folder, plan_id, plan)
+        except OSError:             # not started: the project must not stay busy
+            _active.discard(project_id)
+            raise
         return True
 
 

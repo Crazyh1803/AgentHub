@@ -1,6 +1,7 @@
 """Plans (v0.4 steps 3-5): the plan file, running it, and the plan pages."""
 
 import json
+import os
 import re
 import threading
 from contextlib import closing
@@ -336,7 +337,7 @@ def test_a_plan_is_saved_while_a_page_reads_it(tmp_path, monkeypatch):
     plans.write_plan(tmp_path, 1, {"status": "done"})
     assert plans.read_plan(tmp_path, 1) == {"status": "done"}
 
-    tries = []
+    real, tries = os.replace, []
 
     def refuse(*args):
         tries.append(args)
@@ -346,6 +347,30 @@ def test_a_plan_is_saved_while_a_page_reads_it(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):            # not forever
         plans.write_plan(tmp_path, 1, {"status": "draft"})
     assert len(tries) > 1
+
+    answers = iter([PermissionError("in use")])
+
+    def refuse_once(*args):
+        for error in answers:
+            raise error
+        real(*args)
+    monkeypatch.setattr(plans.os, "replace", refuse_once)
+    plans.write_plan(tmp_path, 1, {"status": "draft"})
+    assert plans.read_plan(tmp_path, 1) == {"status": "draft"}
+
+
+def test_a_start_that_cannot_be_saved_leaves_the_project_free(tmp_path, monkeypatch):
+    plan = {"status": "draft", "steps": []}
+    plans.write_plan(tmp_path, 1, plan)
+    real = plans.write_plan
+    assert plans.claim(77)
+    monkeypatch.setattr(plans, "write_plan", lambda *a: (_ for _ in ()).throw(PermissionError("in use")))
+    with pytest.raises(PermissionError):
+        plans.start_unchanged(tmp_path, 1, 77, plan)
+    monkeypatch.setattr(plans, "write_plan", real)
+    assert plans.claim(77)                          # free to start again
+    assert plans.start_unchanged(tmp_path, 1, 77, plan)
+    plans._active.discard(77)
 
 
 def test_make_plan_runs_a_cheap_agent_and_links_the_plan(hub, settings):
