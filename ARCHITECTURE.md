@@ -56,6 +56,7 @@ agent-hub/
       git.py         # the Git panel: branches, merge, push, pull, GitHub repos, pull requests
       runs.py        # a run's page, log, texts, Stop; the task form; replies, answers, Fix and retry, Judge
       sketches.py    # the Sketchbook's sketches, and promoting an idea to a project
+      drawer.py      # the Discovery drawer: found folders, watch, clone, or note as an idea
     settings.py      # (added) loads config/settings.yaml, creates missing folders
     db.py            # SQLite schema + connection; queries live in the module that uses them
     projects.py      # (added) loads types/*.yaml, creates and lists projects

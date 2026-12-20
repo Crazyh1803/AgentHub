@@ -31,6 +31,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import core, engine
+from app.routes import drawer
 from app.routes import sketches
 from app.routes import runs
 from app.routes import git
@@ -256,7 +257,7 @@ async def _running(app: FastAPI):
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
 # Each feature's routes join the app's own list (not include_router, which
 # nests them): the watch guard walks that list (app/watch.py).
-for _feature in (sketches, runs, git, social):
+for _feature in (drawer, sketches, runs, git, social):
     app.router.routes.extend(_feature.router.routes)
 app.add_middleware(watch.Guard, db_path=lambda: core.settings.db_path,   # W5: watched folders stay untouched
                    routes=lambda: app.routes)
@@ -295,7 +296,7 @@ def _workbench_context(conn, swap: dict | None = None, error: str | None = None,
 
 def _bar_ideas(conn) -> dict:
     """The Ideas project's newest open ideas, for its card in the project bar."""
-    ideas_project = _ideas_project(conn)
+    ideas_project = core.ideas_project(conn)
     open_ideas = []
     if ideas_project is not None:
         heads = conn.execute(
@@ -307,17 +308,12 @@ def _bar_ideas(conn) -> dict:
             "ideas_count": len(open_ideas)}
 
 
-def _ideas_project(conn):
-    return conn.execute("SELECT * FROM projects WHERE type = ? ORDER BY id LIMIT 1",
-                        (core.IDEAS_TYPE,)).fetchone()
-
-
 @app.post("/squirrel", response_class=HTMLResponse)
 def squirrel(request: Request, text: str = Form("")) -> HTMLResponse:
     """The Squirrel bar (W2): save a quick idea into the Ideas project with
     no agent call, then return the board; the project bar shows it under Ideas."""
     with closing(connect(core.settings.db_path)) as conn:
-        ideas_project = _ideas_project(conn)
+        ideas_project = core.ideas_project(conn)
         error = None
         if ideas_project is None:
             error = "There is no Ideas project; restart the hub to create it."
@@ -441,101 +437,7 @@ def open_project_folder(project_id: int, target: str = Form(...)) -> HTMLRespons
     return HTMLResponse(f'<span class="saved" role="status">Opened in {opener.TARGETS[target]}</span>')
 
 
-BUCKET_CHOICES = [(k, label) for k, label in workbench.BUCKETS if k != workbench.WORKBENCH]
-
-
 # --- Discovery drawer and scan roots (W5) ----------------------------------------
-
-def _discover_context(conn, error: str | None = None, added: str | None = None) -> dict:
-    """Folders under the scan roots that aren't projects, and GitHub repos
-    nothing here points at (gh is asked each time the drawer opens)."""
-    roots = discover.load_roots()
-    rows = list_projects(conn)
-    found = discover.folders(roots, [row["path"] for row in rows])
-    known = {s for s in (discover.origin_slug(Path(row["path"])) for row in rows) if s}
-    known |= {f["slug"] for f in found if f["slug"]}
-    repos, repo_error = [], None
-    try:
-        repos = discover.unmapped(discover.repos(github.config()["owner"]), known)
-    except github.GitHubError as exc:
-        repo_error = str(exc)
-    types = addable_types(load_types(core.TYPES_DIR))
-    for item in found:
-        item["type"] = ideas.guess_type(item["name"], load_types(core.TYPES_DIR))
-    return {"found_folders": found, "found_repos": repos, "repo_error": repo_error,
-            "roots": roots, "types": types, "bucket_choices": BUCKET_CHOICES,
-            "discover_error": error, "discover_added": added}
-
-
-def _discover_fragment(request: Request, error: str | None = None, added: str | None = None,
-                       changed: bool = False) -> HTMLResponse:
-    with closing(connect(core.settings.db_path)) as conn:
-        context = _discover_context(conn, error, added)
-    response = core.templates.TemplateResponse(request, "_discover.html", context)
-    if changed:
-        response.headers["HX-Trigger"] = "projects-changed"     # the board and the sidebar reload
-    return response
-
-
-@app.get("/discover", response_class=HTMLResponse)
-def discover_drawer(request: Request) -> HTMLResponse:
-    return _discover_fragment(request)
-
-
-def _bucket_or_parked(bucket: str) -> str:
-    return bucket if bucket in dict(BUCKET_CHOICES) else "parked"
-
-
-@app.post("/discover/watch", response_class=HTMLResponse)
-def discover_watch(request: Request, path: str = Form(""), name: str = Form(""),
-                   type: str = Form(""), bucket: str = Form("parked")) -> HTMLResponse:
-    """Watch a folder the drawer found. Only a folder it offers: the path
-    must be one of the found folders."""
-    with closing(connect(core.settings.db_path)) as conn:
-        offered = {f["path"] for f in discover.folders(discover.load_roots(),
-                                                       [row["path"] for row in list_projects(conn)])}
-        if path not in offered:
-            return _discover_fragment(request, error="That folder is not one the drawer offers.")
-        if type not in {t["name"] for t in addable_types(load_types(core.TYPES_DIR))}:
-            return _discover_fragment(request, error="Pick a project type.")
-        try:
-            watch.add(conn, path, name, type, _bucket_or_parked(bucket))
-        except ProjectError as exc:
-            return _discover_fragment(request, error=str(exc))
-    return _discover_fragment(request, added=name or Path(path).name, changed=True)
-
-
-@app.post("/discover/clone", response_class=HTMLResponse)
-def discover_clone(request: Request, slug: str = Form(""), root: str = Form(""),
-                   type: str = Form(""), bucket: str = Form("parked")) -> HTMLResponse:
-    """Clone a GitHub repo into a scan root and watch it."""
-    if root not in discover.load_roots():
-        return _discover_fragment(request, error="Pick one of the scan roots.")
-    if type not in {t["name"] for t in addable_types(load_types(core.TYPES_DIR))}:
-        return _discover_fragment(request, error="Pick a project type.")
-    try:
-        folder = discover.clone(slug, root)
-    except (ValueError, github.GitHubError) as exc:
-        return _discover_fragment(request, error=str(exc))
-    with closing(connect(core.settings.db_path)) as conn:
-        try:
-            watch.add(conn, str(folder), folder.name, type, _bucket_or_parked(bucket))
-        except ProjectError as exc:
-            return _discover_fragment(request, error=f"Cloned to {folder}, but: {exc}")
-    return _discover_fragment(request, added=folder.name, changed=True)
-
-
-@app.post("/discover/idea", response_class=HTMLResponse)
-def discover_idea(request: Request, slug: str = Form("")) -> HTMLResponse:
-    """Park a repo as an idea (no clone): one line in the Parking lot."""
-    if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", slug):
-        return _discover_fragment(request, error="Not a repo name.")
-    with closing(connect(core.settings.db_path)) as conn:
-        ideas_project = _ideas_project(conn)
-        if ideas_project is None:
-            return _discover_fragment(request, error="There is no Ideas project; restart the hub.")
-        ideas.capture(conn, ideas_project["id"], f"GitHub: {slug}\nhttps://github.com/{slug}")
-    return _discover_fragment(request, added=f"{slug} (as an idea)", changed=True)
 
 
 def _scan_roots_context(error: str | None = None) -> dict:

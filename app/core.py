@@ -200,3 +200,9 @@ def disk_low() -> str:
         if free is not None and free < keep:
             return f"Disk low: {free:.0f} GB free at {label}, under the {keep:g} GB kept free."
     return ""
+
+
+
+def ideas_project(conn):
+    return conn.execute("SELECT * FROM projects WHERE type = ? ORDER BY id LIMIT 1",
+                        (IDEAS_TYPE,)).fetchone()
