@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import db, ideas, main, runs
+from app.routes import runs as runs_routes
 
 
 @pytest.fixture
@@ -89,7 +90,7 @@ def test_an_old_tab_does_not_change_a_newer_answer(hub):
 
 
 def test_a_project_deleted_meanwhile_is_not_found(hub, monkeypatch):
-    monkeypatch.setattr(main, "judge", lambda conn, *args: conn.execute("DELETE FROM projects WHERE id = 1"))
+    monkeypatch.setattr(runs_routes, "judge", lambda conn, *args: conn.execute("DELETE FROM projects WHERE id = 1"))
     reply = hub.client.post("/runs/1/judge", data={"verdict": "accept", "project": hub.uid})
     assert reply.status_code == 404
 

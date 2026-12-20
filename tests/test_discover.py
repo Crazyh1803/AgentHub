@@ -133,9 +133,12 @@ def test_the_guard_refuses_work_on_a_watched_folder_but_not_the_board(client, se
 
 def test_the_guard_sees_every_feature_route():
     """RV15: a route moved to app/routes/ is in the list the guard walks."""
-    from app.routes import git as git_routes, social as social_routes
+    import importlib
+    import pkgutil
+    import app.routes
+    modules = [importlib.import_module(f"app.routes.{info.name}") for info in pkgutil.iter_modules(app.routes.__path__)]
     flat = {(route.path, frozenset(route.methods)) for route in main.app.routes if hasattr(route, "methods")}
-    moved = [(route.path, frozenset(route.methods)) for module in (git_routes, social_routes) for route in module.router.routes]
+    moved = [(route.path, frozenset(route.methods)) for module in modules for route in module.router.routes]
     assert moved and all(route in flat for route in moved)
 
 
