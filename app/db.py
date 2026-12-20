@@ -49,7 +49,9 @@ CREATE TABLE IF NOT EXISTS runs (
     tokens_in     INTEGER,
     tokens_out    INTEGER,
     tokens_cached INTEGER,                  -- the part of tokens_in that was cached
-    command       TEXT                      -- tool runs: the command line the hub ran
+    command       TEXT,                     -- tool runs: the command line the hub ran
+    accepted      INTEGER,                  -- Dan's word on the result: 1 accepted, 0 rejected, NULL not said
+    accept_reason TEXT                      -- why, if he said
 );
 
 CREATE TABLE IF NOT EXISTS assets (
@@ -132,6 +134,9 @@ ADDED_COLUMNS = [
     ("runs", "answers", "INTEGER REFERENCES runs(id) ON DELETE SET NULL"),
     # RV6: the cached part of tokens_in. NULL in any of the three: unknown.
     ("runs", "tokens_cached", "INTEGER"),
+    # RV8: Dan's word on the result (1, 0, or NULL: not said), and why.
+    ("runs", "accepted", "INTEGER"),
+    ("runs", "accept_reason", "TEXT"),
 ]
 
 

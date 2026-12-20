@@ -225,6 +225,7 @@ agent-hub/
       run.html       # one run
       _run.html      # the run's details; reloads itself every 2 s while running
       _run_status.html # running / done / failed text
+      _judge.html    # (added, RV8) Accept / Reject on a run's result
       _usage.html    # (added, v0.2) usage strip in the header top row, with the gauge data
       _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
       _ideas.html, _promote.html, _sketchbook.html, _sketch_form.html  # (added) the standing Ideas and Sketchbook pages
@@ -382,7 +383,7 @@ run in progress cannot be deleted.
 | --- | --- |
 | `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`; since 2026-12-09 also written by `app/crumbs.py` after each run or plan), `check_days` (W3: check-in interval in days, NULL: none), `checked_at` (W3: last check, UTC), `watch_only` (W5: 0/1, a folder the hub only watches) |
 | `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
-| `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `tokens_cached` (RV6: the part of `tokens_in` that was cached; NULL in any of the three: unknown), `command` (tool runs: the command line the hub ran; NULL for agents) |
+| `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `tokens_cached` (RV6: the part of `tokens_in` that was cached; NULL in any of the three: unknown), `command` (tool runs: the command line the hub ran; NULL for agents), `accepted` (RV8: Dan's word on the result: 1 accepted, 0 rejected, NULL not said), `accept_reason` |
 | `id_floor` | `one` (always 1: a single row), `runs` (RV2: the highest run number ever used) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
 
@@ -578,6 +579,12 @@ class RunResult:
   "Errors and log"): one line each, tool, command or path (relative to the
   project when inside it) and the error if one failed, at most 40, before
   the retry/error notes so the log's end still says what went wrong.
+- **Accept / Reject** *(RV8, 2026-12-20)*. `POST /runs/<id>/judge` keeps Dan's
+  word on a result, with an optional reason, on the run (`runs.judge()`);
+  Change takes it back. Only a run that ended with exit code 0 can be judged,
+  not one that asked questions or a captured idea. It is a record only:
+  Reject reverts nothing and starts nothing. A step check's OK in a plan is
+  apart from it.
 - **Tokens** *(RV6, 2026-12-20)*. Claude Code and Codex answer in JSON
   (`output_args`, apart from `run_args` because research and the social runs
   swap those). The adapter turns it back into the reply, so plans, questions

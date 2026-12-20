@@ -1733,6 +1733,26 @@ form.git-new {
   white-space: pre-wrap;
 }
 
+.judge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+.judge input[type="text"] {
+  flex: 1 1 12rem;
+  width: auto;
+  min-width: 0;
+}
+
+.judge label,
+.judge p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .chat-bar {
   display: flex;
   max-width: none;
