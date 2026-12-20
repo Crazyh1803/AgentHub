@@ -9,6 +9,7 @@ from conftest import FakeAgent
 from test_hub_project import hub_client, hub_repo, run_in  # noqa: F401 (fixtures)
 
 from app import main
+from app import core
 from app import engine
 from app.db import connect
 
@@ -97,7 +98,7 @@ def test_a_merge_needs_the_panels_button_the_commit_shown_and_a_quiet_hub(hub_cl
     assert "isn&#39;t a commit" in post(hub_client, settings, data=confirm(hub_repo, "main")).text
     assert "isn&#39;t on hub/maintenance" in post(hub_client, settings, data=confirm(hub_repo, "0" * 40)).text
     with monkeypatch.context() as patched:
-        patched.setattr(main, "_hub_working", lambda: True)
+        patched.setattr(core, "hub_working", lambda: True)
         assert "Something is running" in post(hub_client, settings, data=confirm(hub_repo, commit)).text
     old = git(hub_repo, "rev-parse", "main")
     (hub_folder(settings) / "src" / "more.txt").write_text("x", encoding="utf-8")

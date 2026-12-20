@@ -19,12 +19,12 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from app import backup, gdrive, hub_project, install as installer_cli, instance, pipeline, plans, quality, reports, toolfinder, uid_paths, workbench
+from app import backup, gdrive, hub_project, hub_tests, install as installer_cli, instance, pipeline, plans, quality, reports, toolfinder, uid_paths, workbench
 from app.adapters import load_adapters
 from app.assets import scan_project
 from app.db import connect
 from app.projects import get_project, load_types, sidebar_projects
-from app.runs import project_is_busy
+from app.runs import any_run_in_progress, project_is_busy
 from app.settings import load_settings, ROOT
 from app.tools import load_tools, timeout_s
 from app.usage import read_usage, write_usage
@@ -206,3 +206,12 @@ def disk_low() -> str:
 def ideas_project(conn):
     return conn.execute("SELECT * FROM projects WHERE type = ? ORDER BY id LIMIT 1",
                         (IDEAS_TYPE,)).fetchone()
+
+
+
+def hub_working() -> bool:
+    """A run in progress, a plan or pipeline running, or the hub's own tests
+    after a Hub Maintenance run (keep-awake, PA7)."""
+    with closing(connect(settings.db_path)) as conn:
+        running = any_run_in_progress(conn)
+    return running or plans.any_active() or pipeline.any_active() or hub_tests.busy()

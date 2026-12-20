@@ -11,6 +11,7 @@ import pytest
 from test_hub_project import hub_client, hub_repo  # noqa: F401 (fixtures)
 
 from app import instance, main, restart
+from app import core
 from app.db import connect
 
 
@@ -146,7 +147,7 @@ def test_the_button_answers_then_restarts_and_blocks_new_runs(hub_client, monkey
 
 def test_the_button_needs_htmx_and_a_quiet_hub(hub_client, monkeypatch):
     assert hub_client.post("/hub/restart").status_code == 403
-    monkeypatch.setattr(main, "_hub_working", lambda: True)
+    monkeypatch.setattr(core, "hub_working", lambda: True)
     assert "Something is running" in press(hub_client).text
     assert not instance.quitting.is_set()           # the claim was given back
 
@@ -154,7 +155,7 @@ def test_the_button_needs_htmx_and_a_quiet_hub(hub_client, monkeypatch):
 def test_restart_starts_the_helper_then_stops(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(main, "idle_after_starts", lambda timeout_s: True)
-    monkeypatch.setattr(main, "_hub_working", lambda: False)
+    monkeypatch.setattr(core, "hub_working", lambda: False)
     monkeypatch.setattr(main.restart, "start_helper", lambda *a: calls.append(("helper", a[0], a[2])))
     monkeypatch.setattr(main.instance, "request_quit", lambda: calls.append(("quit",)))
     monkeypatch.setenv("HUB_PORT", "8123")
@@ -171,7 +172,7 @@ def test_a_helper_that_cannot_start_means_no_stop(monkeypatch):
         raise OSError("no python")
 
     monkeypatch.setattr(main, "idle_after_starts", lambda timeout_s: True)
-    monkeypatch.setattr(main, "_hub_working", lambda: False)
+    monkeypatch.setattr(core, "hub_working", lambda: False)
     monkeypatch.setattr(main.restart, "start_helper", broken)
     monkeypatch.setattr(main.instance, "request_quit", lambda: calls.append("quit"))
     assert instance.claim("restart")

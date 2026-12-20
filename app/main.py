@@ -31,6 +31,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import core, engine
+from app.routes import hub
 from app.routes import drawer
 from app.routes import sketches
 from app.routes import runs
@@ -226,7 +227,7 @@ async def _running(app: FastAPI):
     threading.Thread(target=_scan_loop, daemon=True).start()         # Tools & disk (G7)
     if core.settings.close_with_browser:
         watch_browser()
-    stop_awake = keep_awake.start(core.settings.keep_awake, _hub_working)     # PA7
+    stop_awake = keep_awake.start(core.settings.keep_awake, core.hub_working)     # PA7
     try:
         stop_phone = phone_bot.start(lambda: hub_url(), hub=phone_hub())   # only with config/telegram.local.yaml (PA4-5)
         stop_crumbs = crumbs.start(core.settings.db_path)     # breadcrumbs after runs and plans
@@ -257,7 +258,7 @@ async def _running(app: FastAPI):
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
 # Each feature's routes join the app's own list (not include_router, which
 # nests them): the watch guard walks that list (app/watch.py).
-for _feature in (drawer, sketches, runs, git, social):
+for _feature in (hub, drawer, sketches, runs, git, social):
     app.router.routes.extend(_feature.router.routes)
 app.add_middleware(watch.Guard, db_path=lambda: core.settings.db_path,   # W5: watched folders stay untouched
                    routes=lambda: app.routes)
@@ -1988,7 +1989,7 @@ def _restart(request: Request, again: list[str] | None = None) -> HTMLResponse:
     if not instance.claim("restart"):           # from now on no new runs start
         return HTMLResponse("Agent Hub is already stopping or restarting.")
     try:
-        busy = _hub_working() or bool(core.claimed)
+        busy = core.hub_working() or bool(core.claimed)
     except BaseException:
         instance.release("restart")
         raise
@@ -2004,7 +2005,7 @@ def _restart(request: Request, again: list[str] | None = None) -> HTMLResponse:
 def _restart_if_idle(again: list[str] | None = None) -> None:
     """Like _quit_if_idle(), with the helper started just before the stop."""
     try:
-        if idle_after_starts(timeout_s=10) and not _hub_working():
+        if idle_after_starts(timeout_s=10) and not core.hub_working():
             port = int(os.environ.get("HUB_PORT", "8000"))
             host = os.environ.get("HUB_HOST", "127.0.0.1")
             host = "127.0.0.1" if host in ("0.0.0.0", "") else host       # where to look, not where to bind
@@ -2053,14 +2054,6 @@ def _run_in_progress() -> bool:
         return True
     with closing(connect(core.settings.db_path)) as conn:
         return any_run_in_progress(conn)
-
-
-def _hub_working() -> bool:
-    """A run in progress, a plan or pipeline running, or the hub's own tests
-    after a Hub Maintenance run (keep-awake, PA7)."""
-    with closing(connect(core.settings.db_path)) as conn:
-        running = any_run_in_progress(conn)
-    return running or plans.any_active() or pipeline.any_active() or hub_tests.busy()
 
 
 def _projects_fragment(request: Request, context: dict) -> HTMLResponse:
@@ -2144,115 +2137,6 @@ def _hub_report_form(conn, hub_id: int, run_id: int) -> dict:
 
 
 # --- Fix and retry (M1, Dan 2026-12-11; app/fixretry.py) --------------------------
-
-
-@app.get("/projects/{project_id}/hub-merge", response_class=HTMLResponse)
-def hub_merge_panel(request: Request, project_id: int) -> HTMLResponse:
-    return _hub_merge_action(request, project_id, None)
-
-
-@app.post("/projects/{project_id}/hub-merge", response_class=HTMLResponse)
-def hub_merge_now(request: Request, project_id: int, commit: str = Form(""), target: str = Form(""),
-                  tip: str = Form("")) -> HTMLResponse:
-    """M4b: merge the confirmed hub/maintenance commit into the confirmed
-    running branch, still at the confirmed tip."""
-    return _hub_merge_action(request, project_id, "merge", (commit, target, tip))
-
-
-@app.post("/projects/{project_id}/hub-merge/bring-in", response_class=HTMLResponse)
-def hub_merge_bring_in(request: Request, project_id: int, target: str = Form(""),
-                       tip: str = Form("")) -> HTMLResponse:
-    """M4b: the running hub's branch, at the tip the page showed, into
-    hub/maintenance, so it can be tested and merged."""
-    return _hub_merge_action(request, project_id, "bring_in", ("", target, tip))
-
-
-@app.post("/projects/{project_id}/hub-merge/test", response_class=HTMLResponse)
-def hub_merge_test(request: Request, background: BackgroundTasks, project_id: int,
-                   commit: str = Form("")) -> HTMLResponse:
-    """Test the changes, from the update panel: the same suite as the run
-    page's button, noted on Hub Maintenance's latest finished run, and only
-    on the commit the panel showed (`commit`)."""
-    if not core.htmx(request):
-        raise HTTPException(status_code=403, detail="Use the panel's buttons.")
-    with closing(connect(core.settings.db_path)) as conn:
-        project = core.project_or_404(conn, project_id)
-        latest = conn.execute("SELECT runs.id FROM runs JOIN tasks ON tasks.id = runs.task_id "
-                              "WHERE tasks.project_id = ? AND runs.finished_at IS NOT NULL "
-                              "ORDER BY runs.id DESC LIMIT 1", (project["id"],)).fetchone()
-    problem = "Hub Maintenance has no finished run yet." if latest is None else None
-    if latest is not None:
-        with core.admission:
-            answer = engine._reserve_hub_tests(background, latest[0], project["uid"], expected=commit)
-        if hub_tests.running() is None:
-            problem = answer.body.decode("utf-8", "replace")
-    return _hub_merge_action(request, project_id, None, problem=problem)
-
-
-def _hub_merge_action(request: Request, project_id: int, action: str | None,
-                      confirmed: tuple[str, str, str] = ("", "", ""), problem: str | None = None) -> HTMLResponse:
-    """Draw Hub Maintenance's Merge into the hub panel, after `action` if any.
-    Merging changes the running hub's own files, so it waits until nothing
-    runs anywhere, and holds the admission lock so nothing starts meanwhile.
-    Bringing in only touches Hub Maintenance's worktree: it waits for that
-    project alone. Actions come only from the panel's htmx buttons."""
-    if action is not None and not core.htmx(request):
-        raise HTTPException(status_code=403, detail="Use the panel's buttons.")
-    context = {"error": problem, "notice": None, "merge": None, "running": None, "merged": False}
-    with core.admission, closing(connect(core.settings.db_path)) as conn:
-        project = core.project_or_404(conn, project_id)
-        if project["type"] != hub_project.TYPE:
-            raise HTTPException(status_code=404, detail="Only Hub Maintenance merges into the hub.")
-        context["project"] = project
-        why = core.hub_why_not(project)
-        busy = core.busy(conn, project_id)
-        if action is not None and why:
-            context["error"] = why
-        elif action == "merge":
-            if busy or _hub_working() or any(core.claimed):
-                context["error"] = ("Something is running (a run, plan, pipeline, the hub's tests or a git "
-                                    "action): merging changes the hub's own files, so wait for it to finish.")
-            else:
-                try:
-                    context["notice"] = hub_merge.merge(hub_project.HUB_ROOT, engine._hub_test_results(), *confirmed)
-                    context["merged"] = hub_merge.full_head(hub_project.HUB_ROOT)   # restart only onto this
-                except ProjectError as exc:
-                    context["error"] = str(exc)
-        elif action == "bring_in":
-            if busy:
-                context["error"] = "A run, plan, pipeline or git action is in progress here. Wait for it to finish."
-            else:
-                core.claimed.add(project_id)
-    if action == "bring_in" and project_id in core.claimed and context["error"] is None:
-        try:
-            context["notice"] = hub_merge.bring_in(Path(project["path"]), hub_project.HUB_ROOT, *confirmed[1:])
-        except ProjectError as exc:
-            context["error"] = str(exc)
-        finally:
-            with core.admission:
-                core.claimed.discard(project_id)
-    try:
-        if why is None:
-            context["merge"] = hub_merge.state(hub_project.HUB_ROOT, engine._hub_test_results())
-            context["merge"]["failures"] = hub_tests.failures(context["merge"]["tests"])
-            context["running"] = _running_code()
-        else:
-            context["error"] = context["error"] or why
-    except ProjectError as exc:
-        context["error"] = context["error"] or str(exc)
-    context["testing"] = hub_tests.running()
-    return core.templates.TemplateResponse(request, "_hub_merge.html", context)
-
-
-def _running_code() -> dict:
-    """M4c: the code this hub started with, and whether its branch has moved
-    on since (Restart hub is offered then)."""
-    started = instance.code_version()                   # "branch (abc1234)", read at startup
-    try:
-        now = hub_merge.short_head(hub_project.HUB_ROOT)
-    except ProjectError:
-        now = ""
-    return {"started": started, "now": now, "stale": bool(now) and f"({now})" not in started}
 
 
 def _fix_plan_step(project, run_id: int, still_running, announce: bool) -> tuple[int | None, list[str]]:

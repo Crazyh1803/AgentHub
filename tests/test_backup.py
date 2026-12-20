@@ -517,7 +517,7 @@ def test_restore_stops_the_hub_and_hands_over(client, settings, monkeypatch):
 
 def test_restore_waits_for_work_to_finish(client, settings, monkeypatch):
     made = backup.make(settings.db_path, "manual")
-    monkeypatch.setattr(main, "_hub_working", lambda: True)
+    monkeypatch.setattr(core, "hub_working", lambda: True)
     said = client.post("/settings/backups/restore", data={"name": made.path.name}, headers={"HX-Request": "true"}).text
     assert "Something is running" in said and not instance.quitting.is_set()
 
