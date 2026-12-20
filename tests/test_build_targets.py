@@ -7,6 +7,7 @@ import pytest
 from app import build_targets, main
 from app import engine
 from app import core
+from app.routes import make as make_routes
 from app.adapters.base import make_result
 from app.build_targets import Way, read_pick
 from app.tools.windows_build import WindowsBuild
@@ -123,7 +124,7 @@ def test_a_recipe_can_say_what_happens_after_it():
 
 
 def test_without_the_module_make_it_stays_greyed(client, web_project, monkeypatch):
-    monkeypatch.setattr(main, "build_targets", None)
+    monkeypatch.setattr(make_routes, "build_targets", None)
     assert "/make/windows" not in client.get("/projects/1").text
     assert "can&#39;t be offered" in client.post("/projects/1/make/windows/ask").text
 

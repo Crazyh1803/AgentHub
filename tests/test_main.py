@@ -8,6 +8,7 @@ import pytest
 from conftest import FakeAgent, FakeTool, link, uid
 
 from app import main
+from app.routes import make as make_routes
 from app import engine
 from app import core
 from app.adapters.base import RunResult
@@ -88,6 +89,7 @@ def test_settings_show_adapter_health_and_the_header_counts_agents_down(client):
 
 def test_recheck_runs_the_checks_again(client, monkeypatch):
     from app import main
+    from app.routes import make as make_routes
     from app import engine
     from app import core
 
@@ -945,12 +947,12 @@ def test_a_recipe_the_type_doesnt_list_never_runs_in_its_pipeline(client, recipe
 def test_the_agent_tools_panel_shows_only_what_mcp_offers(client, recipe_tool, monkeypatch):
     (recipe_tool.parent.parent / "recipes.yaml").write_text(
         "writer:\n  executable: python\n  args: []\n  can_drive: [hub, claude_code]\n", encoding="utf-8")
-    assert "writer" not in str(main._agent_tools_context(_project(1))["agent_tools"])
+    assert "writer" not in str(make_routes._agent_tools_context(_project(1))["agent_tools"])
     recipe_tool.write_text(recipe_tool.read_text(encoding="utf-8").replace("tools: [", "tools: [writer, "),
                            encoding="utf-8")
-    assert "writer" in main._agent_tools_context(_project(1))["agent_tools"]["claude_code"]
+    assert "writer" in make_routes._agent_tools_context(_project(1))["agent_tools"]["claude_code"]
     monkeypatch.setattr(core.tools["writer"], "hub_only", True)
-    assert "writer" not in str(main._agent_tools_context(_project(1))["agent_tools"])
+    assert "writer" not in str(make_routes._agent_tools_context(_project(1))["agent_tools"])
 
 
 def test_a_plan_step_whose_tool_is_gone_fails_instead_of_going_to_an_agent(client, recipe_tool):
