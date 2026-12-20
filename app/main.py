@@ -38,7 +38,7 @@ from fastapi.templating import Jinja2Templates
 from app import access, autoclose, backup, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_results, social_slots, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
-from app import stopping, tokens, uid_paths, watch, workbench
+from app import stopping, tokens, uid_paths, value, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -3727,6 +3727,16 @@ def usage_panel(request: Request, refresh: bool = False, problem: str | None = N
     return templates.TemplateResponse(request, "_usage.html", context)
 
 
+@app.get("/value", response_class=HTMLResponse)
+def value_page(request: Request, days: int = value.DEFAULT_DAYS) -> HTMLResponse:
+    """RV9: what the tokens bought, per project and per agent."""
+    if days not in value.PERIODS:
+        days = value.DEFAULT_DAYS
+    with closing(connect(settings.db_path)) as conn:
+        report = value.report(conn, days, tools)
+    return _page(request, "value.html", {"report": report, "days": days, "periods": value.PERIODS})
+
+
 @app.post("/health/recheck", response_class=HTMLResponse)
 def recheck_health(request: Request) -> HTMLResponse:
     """Run the adapter and tool checks again, then return the header list for htmx."""
@@ -5547,6 +5557,8 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
                 return str(exc)
     error, plan = plans.answer_check(Path(project["path"]), plan_id, project["id"], step["number"],
                                      int(seen), change, new_input, picked)
+    if not error:
+        _judge_at_check(int(seen), action != "change", change or "")
     if error or plan["status"] == plans.RUNNING:
         return error
     draft = plan["status"] == plans.DRAFT
@@ -5559,6 +5571,15 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
     # The answer is saved either way: a draft's step waits for its Run, a plan for Carry on (CK3).
     then = f"Press Run on step {number}." if draft else "Press Carry on."
     return f"Your answer is saved, but the step didn't start: {error} {then}"
+
+
+def _judge_at_check(run_id: int, accepted: bool, reason: str) -> None:
+    """RV9: his answer at a check is his word on that run too (RV8). One he
+    gave on the run's page stays, reason and all, unless this one differs."""
+    with closing(connect(settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+        if run is not None and _can_judge(run) and run["accepted"] != int(accepted):
+            judge(conn, run_id, accepted, reason, run["accepted"])
 
 
 def check_choices(project, run_id: int) -> list:

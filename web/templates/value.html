@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Value · Agent Hub{% endblock %}
+{% block content %}
+{# RV9: what the tokens bought (app/value.py). Says what it doesn't know. #}
+{% macro share(count, pct) %}{{ count }}{% if count and pct is not none %} <span class="muted">({{ pct }}%)</span>{% endif %}{% endmacro %}
+{% macro spent(row) %}{% if row.counted %}{{ row.tokens|short_tokens }}{% if row.unknown %} <span class="muted">+ {{ row.unknown }} unknown</span>{% endif %}{% elif row.unknown %}<span class="muted">unknown</span>{% else %}<span class="muted">none paid</span>{% endif %}{% endmacro %}
+{% macro table(rows, first) %}
+<div class="table-scroll" tabindex="0" role="region" aria-label="Value per {{ first|lower }}">
+  <table class="numbers">
+    <thead>
+      <tr><th>{{ first }}</th><th>Runs</th><th>Tokens</th><th>Accepted</th><th>Rejected</th><th>Tokens per accepted</th><th>Failed</th><th>Redone</th></tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>{% if row.uid %}<a href="/projects/{{ row.uid }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}</td>
+        <td>{{ row.runs }}</td>
+        <td>{{ spent(row) }}</td>
+        <td>{{ row.accepted }}</td>
+        <td>{{ row.rejected }}</td>
+        <td>{% if row.per_accepted is not none %}{{ row.per_accepted|short_tokens }}{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td>{{ share(row.failed, row.failed_pct) }}</td>
+        <td>{{ share(row.redone, row.redone_pct) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endmacro %}
+<section class="panel">
+  <h2>Value <span class="muted">· what your tokens bought</span></h2>
+  <nav class="tabs" aria-label="Period">
+    {% for key, label in periods.items() %}
+    <a href="/value?days={{ key }}" {% if key == days %}class="current" aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% set all = report.total %}
+  {% if all.runs %}
+  <dl>
+    <dt>Tokens</dt><dd>{{ spent(all) }}</dd>
+    <dt>Results</dt><dd>{{ all.worked }} <span class="muted">from {{ all.runs }} agent runs</span></dd>
+    <dt>Your word</dt><dd>{{ all.accepted }} accepted, {{ all.rejected }} rejected <span class="muted">· {{ all.worked - all.judged }} not judged</span></dd>
+    <dt>Per accepted</dt><dd>{% if all.per_accepted is not none %}{{ all.per_accepted|short_tokens }} tokens{% else %}<span class="muted">unknown: no accepted result with a token count yet</span>{% endif %}</dd>
+    <dt>Failed</dt><dd>{{ share(all.failed, all.failed_pct) }}{% if all.stopped %} <span class="muted">· {{ all.stopped }} stopped by you</span>{% endif %}</dd>
+    <dt>Redone</dt><dd>{{ share(all.redone, all.redone_pct) }}</dd>
+  </dl>
+  {% else %}
+  <p class="muted">No agent run finished in this period.</p>
+  {% endif %}
+</section>
+{% if all.runs %}
+<section class="panel">
+  <h2>Per project</h2>
+  {{ table(report.projects, "Project") }}
+</section>
+<section class="panel">
+  <h2>Per agent</h2>
+  {{ table(report.agents, "Agent") }}
+</section>
+<details class="panel">
+  <summary>How this is counted</summary>
+  <ul>
+    <li><strong>Tokens</strong>: everything read and written, cached parts too. Claude and Codex runs from before 20 December 2026 have no count. An agent on this PC's own model spends none.</li>
+    <li><strong>Accepted, Rejected</strong>: your answer on a run's page, or at a plan's check.</li>
+    <li><strong>Tokens per accepted</strong>: the tokens of the runs you judged, rejected ones included, shared over the accepted ones. Judge more results and it tells more.</li>
+    <li><strong>Failed</strong>: of the runs that gave a result or failed. Ones you stopped, or that asked questions, are left out.</li>
+    <li><strong>Redone</strong>: it gave a result, but the same task or plan step ran again later. A reply doesn't count: it may be new work.</li>
+    <li>Tools the hub runs itself are not here: they spend no tokens.</li>
+  </ul>
+</details>
+{% endif %}
+{% endblock %}

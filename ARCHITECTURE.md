@@ -125,6 +125,7 @@ agent-hub/
     mcp_server.py    # (added, v0.3 step 9) the hub's MCP server: agents run the hub's tools
     mcp_config.py    # (added, v0.3 step 9) per-project .mcp.json entry + per-run CLI flags
     access.py        # (added, 2026-12-03) per-project extra folders and commands for agent runs
+    value.py         # (added, RV9) what the tokens bought: the Value page's numbers
     tokens.py        # (added, RV6) what a run spent, in words, or why that is unknown
     usage.py         # (added, v0.2) usage readings from the CLIs' own logs
     usage_tap.py     # (added, v0.2) Claude Code status-line command: saves Claude's quota
@@ -226,6 +227,7 @@ agent-hub/
       _run.html      # the run's details; reloads itself every 2 s while running
       _run_status.html # running / done / failed text
       _judge.html    # (added, RV8) Accept / Reject on a run's result
+      value.html     # (added, RV9) the Value page
       _usage.html    # (added, v0.2) usage strip in the header top row, with the gauge data
       _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
       _ideas.html, _promote.html, _sketchbook.html, _sketch_form.html  # (added) the standing Ideas and Sketchbook pages
@@ -583,8 +585,18 @@ class RunResult:
   word on a result, with an optional reason, on the run (`runs.judge()`);
   Change takes it back. Only a run that ended with exit code 0 can be judged,
   not one that asked questions or a captured idea. It is a record only:
-  Reject reverts nothing and starts nothing. A step check's OK in a plan is
-  apart from it.
+  Reject reverts nothing and starts nothing. An answer at a plan's check is
+  the same word *(RV9, Dan 2026-12-20)*: Looks good or a pick accepts that
+  run, Change it rejects it with his notes as the reason
+  (`_judge_at_check()` in `app/main.py`).
+- **Value page** *(RV9, 2026-12-20)*. `GET /value?days=7|30|90|0` shows, per
+  project and per agent, the tokens, accepted and rejected results, tokens
+  per accepted result, and failure and redo rates (`app/value.py`, a view
+  over tasks and runs). Agents' finished runs only, no tools. Tokens per
+  accepted result is the tokens of the judged runs over the accepted ones;
+  runs without counts are left out of both and shown as unknown. Redone: a
+  run that worked, with a later run of the same task (title and description)
+  or plan step (title) in its project.
 - **Tokens** *(RV6, 2026-12-20)*. Claude Code and Codex answer in JSON
   (`output_args`, apart from `run_args` because research and the social runs
   swap those). The adapter turns it back into the reply, so plans, questions

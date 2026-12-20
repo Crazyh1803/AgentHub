@@ -100,7 +100,7 @@ Goal: the Hub proves its value, and you can always stop it.
 - [x] RV6 (M). Tokens for Claude and Codex, from their machine-readable output. Show "unknown" when missing, never zero.
 - [x] RV7 (M). Stop button on every run. `ProcessTree` in `app/procs.py` already ends a program and its children on timeout; reuse it. Partial changes stay as one revertible commit.
 - [x] RV8 (S). Accept / Reject on a result, with an optional reason. Stored on the run, so no sixth concept.
-- [ ] RV9 (M). A Value page: tokens per project, per agent and per accepted result; failure and redo rates.
+- [x] RV9 (M). A Value page: tokens per project, per agent and per accepted result; failure and redo rates.
 - [ ] RV10 (S). Fix the Claude gauge, or show a plain "no reading since 15:14" with a Refresh button.
 
 **Done when:** every new agent run has tokens or a stated reason, and Stop ends a

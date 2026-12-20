@@ -586,6 +586,7 @@ def test_ok_route_lets_the_dependant_run(hub, plan_waiting_for_check):
     before = plans.read_plan(folder, plan_id, 1)
     seen = before["steps"][0]["tries"][-1]
     hub.post(f"/projects/1/plans/{plan_id}/steps/1/ok", data={"seen": seen})
+    assert "You accepted this result" in hub.get(f"/runs/{seen}").text      # RV9
 
     plan = plans.read_plan(folder, plan_id, 1)
     checked, dependant, _ = plan["steps"]
