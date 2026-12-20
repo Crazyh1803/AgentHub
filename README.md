@@ -474,6 +474,11 @@ to `~/.claude/usage_snapshot.json` (`usage.snapshot` in
 `config/capabilities.yaml`). It only updates while an interactive Claude Code
 session is open; the gauge says how old the reading is. No tokens are used.
 
+The hub also asks Claude Code itself (free) when it starts, after each Claude
+run and when you press **Refresh**. When a window resets, its last percent no
+longer counts: the gauge then says **no reading since 15:14** until the next
+ask. Press the **Refresh** beside it to ask now.
+
 ### Google Drive, for social post media
 
 Metricool only takes a post's video or image as a public link, so the hub

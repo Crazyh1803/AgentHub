@@ -138,6 +138,23 @@ def local_time(stamp: str | None) -> str:
 templates.env.filters["local_time"] = local_time
 
 
+def short_time(stamp: str | None) -> str:
+    """`local_time()` as short as it is clear: "15:14", "Sat 15:14" within the
+    last days, else "2026-12-03 15:14"."""
+    text = local_time(stamp)
+    try:
+        moment = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return text
+    days = (datetime.now().date() - moment.date()).days
+    if days == 0:
+        return moment.strftime("%H:%M")
+    return moment.strftime("%a %H:%M") if 0 < days < 7 else text[:16]
+
+
+templates.env.filters["short_time"] = short_time
+
+
 def run_tokens(run) -> str:
     """What an agent's run spent, or why that is unknown; "" for a tool run."""
     if run["finished_at"] is None or run["agent"] not in adapters:

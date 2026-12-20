@@ -15,10 +15,18 @@
       <span class="meter{% if window.pct_used >= 0.9 %} high{% endif %}"><span style="width: {{ (window.pct_used * 100)|round(0) }}%"></span></span>
       <span>{{ (window.pct_used * 100)|round(0)|int }}%{% if window.resets_at %} <span class="muted">· resets {{ window.resets_at|local_time }}</span>{% endif %}</span>
       {% else %}
-      <span>{{ window.tokens_used|short_tokens }} tokens <span class="muted">· no limit known</span></span>
+      <span>{{ window.tokens_used|short_tokens }} tokens{% if window.name not in reading.unread %} <span class="muted">· no limit known</span>{% endif %}</span>
       {% endif %}
     </div>
     {% endfor %}
+    {% if reading.unread %}
+    {# RV10: said in words, with the button beside it; gauges.js keeps it under the gauges. #}
+    <div class="usage-unread">
+      <span>{{ reading.unread|join(" and ") }}: no reading{% if reading.unread_since %} since {{ reading.unread_since|short_time }}{% endif %}</span>
+      <button class="quiet" hx-post="/usage/refresh" hx-target="#usage" hx-swap="outerHTML" hx-disabled-elt="this"
+        aria-label="Refresh the {{ agent }} reading">Refresh</button>
+    </div>
+    {% endif %}
     <div class="muted">{{ reading.burn_rate_per_hour|short_tokens }}/hour now · {{ reading.tokens_month|short_tokens }} in 30 days</div>
   </div>
   {% else %}

@@ -31,8 +31,11 @@
       const usage = data[el.dataset.agent];
       if (!usage) return;
       el.className = "usage-agent gauges gauges-" + theme.style;
+      // "No reading since ..." and its Refresh (RV10) are the server's, in every style.
+      const unread = el.querySelector(".usage-unread");
       el.replaceChildren();
       style.render(el, usage, theme);
+      if (unread) el.appendChild(unread);
     });
   }
 
@@ -58,6 +61,8 @@
       if (known.length) return known.reduce(function (a, b) { return b.pct_used > a.pct_used ? b : a; });
       return usage.windows[0] || null;
     },
+    // No percent because there is no current reading (RV10), not for want of a limit.
+    unread: function (usage, name) { return (usage.unread || []).includes(name); },
     warning: function (usage) {
       if (!usage.available) return "unavailable";
       if (usage.near_limit) return "near its limit";

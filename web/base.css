@@ -499,6 +499,17 @@ table.files td {
 }
 
 /* Gauges drawn by web/gauges/ (the theme picks them with --gauge-style). */
+.usage-unread {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+
+.usage-unread button {
+  padding: 0.1rem 0.6rem;
+}
+
 .gauge-head {
   display: flex;
   gap: 0.5rem;

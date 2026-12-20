@@ -3947,6 +3947,12 @@ Comfy renders these as soft dials and rings. Hackers renders the same data as te
   open (`claude -p` runs don't drive the status line), so the note gives its
   time. Decision: not polling Anthropic's undocumented OAuth usage endpoint;
   it is unofficial and needs the login token.
+- *(RV10, 2026-12-20)* `unread` names the windows that have neither a
+  current reading nor an estimate, `unread_since` when they last had one. The
+  strip then says "5h: no reading since 15:14" with its own Refresh, also
+  while the week's percent is current: a fuel gauge that shows the week must
+  not hide that the 5-hour window is unknown. The server writes that line;
+  `gauges.js` keeps it under whatever the style draws.
 - The user adds the `statusLine` entry to `~/.claude/settings.json`
   themselves (README); the hub never edits CLI settings.
 - *(Dan 2026-12-11)* **Asked on demand** (`app/claude_quota.py`): the
