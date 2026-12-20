@@ -207,11 +207,20 @@ def _prepare_standing(project_type: dict, folder: Path) -> None:
         hub_project.prepare(folder)
 
 
+start_problem = ""      # why the hub refused to start, in words; "" otherwise
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_folders(settings)
     instance.lock_database(settings.db_path)     # before failing "unfinished" runs
-    backup.before_start(settings.db_path)        # RV2: before new code changes the database
+    global start_problem
+    try:
+        backup.before_start(settings.db_path)    # RV2: before new code changes the database
+    except backup.BackupError as exc:
+        start_problem = str(exc)                # for the desktop window's message
+        instance.unlock_database()
+        raise
     with closing(connect(settings.db_path)) as conn:
         init_db(conn)
         fail_unfinished_runs(conn)
@@ -3751,7 +3760,7 @@ def restore_backup(request: Request, name: str = Form(""), with_settings: str = 
         chosen = backup.find(settings.db_path, name)
     except backup.BackupError as exc:
         return HTMLResponse(escape(str(exc)))
-    return _restart(request, backup.restore_command(chosen.path.name, with_settings == "1", restart.command()))
+    return _restart(request, backup.restore_command(settings.db_path, chosen.path, with_settings == "1", restart.command()))
 
 
 # --- Google Drive (S3 step M1, Dan 2026-12-02) ----------------------------------

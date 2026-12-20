@@ -2003,3 +2003,8 @@ form.git-new {
 .board-month { margin: 0 0 0.5rem; font-size: 0.85rem; }
 .board-time label { display: flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; }
 .board-time select { min-width: 0; }
+
+/* Settings > Backups: a long folder path wraps instead of pushing the page wide. */
+#backups code {
+  overflow-wrap: anywhere;
+}

@@ -319,7 +319,9 @@ code it was made under. Made by `before_start()` in the lifespan, before
 timer; before a restore; and by Settings > Backups (`POST
 /settings/backups/make`). Each is checked (`quick_check`, the zip's sums)
 before it counts, and only then are older ones removed: the newest `keep`
-daily ones stay and as many others. A failed automatic backup shows on every page.
+daily ones stay and as many others. A failed daily backup shows on every
+page. Without the one before new code the hub doesn't start (it first tries
+beside the database when the chosen folder fails): `main.start_problem` says why.
 
 Restore never swaps the file under a running hub: `POST
 /settings/backups/restore` stops it as Restart hub does, and the restart
@@ -327,9 +329,13 @@ helper runs `python -m app.backup restore FILE --then <the hub's command>`.
 That takes the database's lock, checks the backup, backs up the current state
 (a damaged database is moved aside instead), swaps the file, and starts the
 hub whether it worked or not; `last-restore.json` tells the page which.
-`id_floor` then holds the highest run number ever used, and every insert into
-`runs` takes its id from `db.NEXT_RUN_ID`: run numbers name files in the
-projects' folders, so none may be used twice.
+A swap that fails is undone.
+
+`id_floor` holds the highest run number ever used (a trigger raises it with
+every run, a restore to the highest the old database or the projects' folders
+show), and every insert into `runs` takes its id from `db.NEXT_RUN_ID`: run
+numbers name files in the projects' folders, so none may be used twice, not
+even after its project was deleted.
 
 Deleting a project (`POST /projects/<id>/delete`, `delete_project()`)
 removes its row, and the foreign keys remove its tasks, runs and assets. The
@@ -342,7 +348,7 @@ run in progress cannot be deleted.
 | `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`; since 2026-12-09 also written by `app/crumbs.py` after each run or plan), `check_days` (W3: check-in interval in days, NULL: none), `checked_at` (W3: last check, UTC), `watch_only` (W5: 0/1, a folder the hub only watches) |
 | `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
 | `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `command` (tool runs: the command line the hub ran; NULL for agents) |
-| `id_floor` | `runs` (RV2: the highest run number used before a restore; empty until the first one) |
+| `id_floor` | `one` (always 1: a single row), `runs` (RV2: the highest run number ever used) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
 
 A run row is inserted when the run starts, so its id exists for the snapshot

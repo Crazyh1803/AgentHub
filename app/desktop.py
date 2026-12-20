@@ -595,7 +595,7 @@ def main() -> int:
     while not server.started and thread.is_alive():
         time.sleep(0.1)
     if not server.started:
-        tell(f"Agent Hub could not start (is another hub using its database?). "
+        tell(hub.start_problem or f"Agent Hub could not start (is another hub using its database?). "
              f"Its messages are in {data / 'hub.log'}.")
         return 1
 

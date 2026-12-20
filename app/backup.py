@@ -4,7 +4,8 @@ One zip per backup in `<data folder>/backups` (or `backups.folder` in
 settings): hub.db, copied with SQLite's own backup call so it is whole even
 while runs go on, the `config/*.local.yaml` files, and manifest.json. Made
 once a day, when the hub starts on other code than the newest backup's
-(before the database is changed for it), before a restore, and on the
+(before the database is changed for it: without that one the hub doesn't
+start), before a restore, and on the
 button. A new backup is checked before it counts, and only then are older
 ones removed: the newest `keep` daily ones stay, and as many of the rest.
 
@@ -41,6 +42,7 @@ from pathlib import Path
 import yaml
 
 from app import instance, restart
+from app.db import ID_FLOOR, raise_floor
 from app.settings import ROOT, SETTINGS_FILE, load_settings, read_config
 
 CONFIG_DIR = ROOT / "config"
@@ -48,6 +50,7 @@ KEEP = 14
 KINDS = {"daily": "Daily", "upgrade": "Before new hub code", "restore": "Before a restore",
          "manual": "Back up now"}
 CHECK_EVERY_S = 600
+COPY_S = 60                     # a database busy for longer than this fails the backup
 LAST_RESTORE = "last-restore.json"      # beside hub.db: how the last restore went
 _STAMP = "%Y-%m-%d_%H%M%S"
 _NAME = re.compile(rf"(\d{{4}}-\d\d-\d\d_\d{{6}})_({'|'.join(KINDS)})\.zip")
@@ -101,16 +104,23 @@ def load_config(path: Path = SETTINGS_FILE) -> tuple[Path | None, int]:
 
 
 def folder_for(db_path: Path) -> Path:
-    return load_config()[0] or db_path.parent / "backups"
+    return load_config()[0] or _default_folder(db_path)
+
+
+def _default_folder(db_path: Path) -> Path:
+    return db_path.parent / "backups"
 
 
 def backups(db_path: Path) -> list[Backup]:
-    """Every backup, newest first. Other files in the folder are left out."""
-    found = []
-    try:
-        files = list(folder_for(db_path).iterdir())
-    except OSError:
-        return []
+    """Every backup, newest first, also those made beside the database while
+    the chosen folder was missing or before it was chosen. Other files are
+    left out."""
+    found, files = [], []
+    for folder in {folder_for(db_path), _default_folder(db_path)}:
+        try:
+            files += folder.iterdir()
+        except OSError:
+            continue
     for file in files:
         match = _NAME.fullmatch(file.name)
         try:
@@ -130,20 +140,20 @@ def find(db_path: Path, name: str) -> Backup:
 
 # --- making one ------------------------------------------------------------------
 
-def make(db_path: Path, kind: str, now: datetime | None = None) -> Backup:
-    """Make and check one backup, then remove those past `keep`. Raises
-    BackupError, leaving every older backup in place."""
+def make(db_path: Path, kind: str, now: datetime | None = None, folder: Path | None = None) -> Backup:
+    """Make and check one backup (in the chosen folder, or `folder`), then
+    remove those past `keep`. Raises BackupError, leaving every older backup
+    in place."""
     try:
         with _lock:
-            return _make(db_path, kind, now or datetime.now())
+            return _make(db_path, kind, now or datetime.now(), folder or folder_for(db_path))
     except Damaged as exc:
         raise Damaged(f"The backup could not be made: {exc}.") from exc
     except (OSError, sqlite3.Error, zipfile.BadZipFile) as exc:
         raise BackupError(f"The backup could not be made: {exc}") from exc
 
 
-def _make(db_path: Path, kind: str, now: datetime) -> Backup:
-    folder = folder_for(db_path)
+def _make(db_path: Path, kind: str, now: datetime, folder: Path) -> Backup:
     folder.mkdir(parents=True, exist_ok=True)
     _clear_leftovers(folder)
     while (target := folder / f"{now.strftime(_STAMP)}_{kind}.zip").exists():
@@ -171,10 +181,16 @@ def _copy_database(source: Path, target: Path) -> None:
     if not source.is_file():
         raise BackupError(f"There is no database at {source}.")
     # rw, not ro: SQLite may first have to finish what a crash left; never creates the file.
+    deadline = time.monotonic() + COPY_S
+
+    def in_time(*_) -> None:        # called after every try, also while the database is locked
+        if time.monotonic() > deadline:
+            raise BackupError(f"The backup could not be made: the database stayed busy for {COPY_S} seconds.")
+
     try:
-        with closing(sqlite3.connect(f"{source.resolve().as_uri()}?mode=rw", uri=True, timeout=30)) as old, \
+        with closing(sqlite3.connect(f"{source.resolve().as_uri()}?mode=rw", uri=True, timeout=5)) as old, \
                 closing(sqlite3.connect(target)) as new:
-            old.backup(new)
+            old.backup(new, progress=in_time)
     except sqlite3.OperationalError:
         raise
     except sqlite3.DatabaseError as exc:
@@ -199,15 +215,27 @@ def _check(database: Path) -> None:
 
 def _prune(db_path: Path) -> None:
     """Keep the newest `keep` daily backups and the newest `keep` others, so
-    a day of many upgrades never pushes out the daily ones."""
+    a day of many upgrades never pushes out the daily ones. A file that
+    can't be opened as a backup doesn't count and stays."""
     keep = load_config()[1]
-    every = backups(db_path)
+    every = [b for b in backups(db_path) if _opens(b)]
     for group in ([b for b in every if b.kind == "daily"], [b for b in every if b.kind != "daily"]):
         for old in group[keep:]:
             try:
                 old.path.unlink()
             except OSError as exc:      # open elsewhere: next time
                 print(f"Agent Hub: could not remove an old backup: {exc}", file=sys.stderr)
+
+
+def _opens(backup: Backup) -> bool:
+    """Whole enough to list its contents (a cut-off zip can't). Its sums were
+    checked when it was made; reading every backup in full each time would
+    hold up the hub's start."""
+    try:
+        with zipfile.ZipFile(backup.path) as file:
+            return "hub.db" in file.namelist()
+    except (OSError, zipfile.BadZipFile):
+        return False
 
 
 def _clear_leftovers(folder: Path) -> None:
@@ -239,13 +267,29 @@ def _try(db_path: Path, kind: str) -> None:
 
 def before_start(db_path: Path) -> None:
     """Before the hub opens its database: back it up if this is other code
-    than the newest backup was made under (or there is none yet)."""
+    than the newest backup was made under (or there is none yet). Raises
+    BackupError if it can't: new code may change the database for good."""
     if not db_path.is_file() or db_path.stat().st_size == 0:
         return                      # a new hub
     newest = next(iter(backups(db_path)), None)
     now = _commit(instance.code_version())
-    if newest is None or (now and _commit(_made_under(newest)) != now):
-        _try(db_path, "upgrade")
+    if newest is not None and (not now or _commit(_made_under(newest)) == now):
+        return
+    try:
+        make(db_path, "upgrade")
+    except BackupError as exc:
+        if folder_for(db_path) == _default_folder(db_path) or isinstance(exc, Damaged):
+            raise BackupError(_NO_START.format(exc)) from exc
+        try:                        # the chosen folder: a drive that isn't plugged in, say
+            make(db_path, "upgrade", folder=_default_folder(db_path))
+        except BackupError as again:
+            raise BackupError(_NO_START.format(again)) from again
+        print(f"Agent Hub: backed up beside the database instead. {exc}", file=sys.stderr)
+
+
+_NO_START = ("The hub has new code and did not start, because its history could not be backed up first. {} "
+             "Nothing was changed. If the disk is full, free some space; if the database is damaged, restore "
+             "a backup (README, Backups).")
 
 
 def _made_under(backup: Backup) -> str:
@@ -302,8 +346,7 @@ def restore(db_path: Path, file: Path, with_settings: bool = False) -> str:
                      if with_settings and _LOCAL.fullmatch(name)}
         _check(incoming)
         _raise_floor(incoming, db_path)
-        kept = _keep_current(db_path)
-        os.replace(incoming, db_path)
+        kept = _swap(db_path, incoming)
     except (BackupError, OSError, KeyError, RuntimeError, sqlite3.Error, zipfile.BadZipFile) as exc:
         raise BackupError(f"Nothing was restored: {exc}") from exc
     finally:
@@ -317,38 +360,44 @@ def restore(db_path: Path, file: Path, with_settings: bool = False) -> str:
                 part.write_bytes(data)
                 os.replace(part, target)
             said += f" Settings files brought back: {', '.join(sorted(Path(n).name for n in local))}."
-            if load_settings().db_path.resolve() != db_path.resolve():
-                said += " Those settings name another database, so the hub will open that one."
-        except (OSError, KeyError, TypeError, yaml.YAMLError) as exc:
+        except OSError as exc:
             said += f" The settings files were not all brought back: {exc}."
     elif with_settings:
         said += " It held no settings files."
+    try:
+        if load_settings().db_path.resolve() != db_path.resolve():
+            said += " But the settings now name another database, and the hub opens that one."
+    except (OSError, KeyError, TypeError, yaml.YAMLError):
+        pass                        # the hub says so itself when it starts
     return said
 
 
-def _keep_current(db_path: Path) -> str:
-    """Back up what is there now, or move a damaged database aside."""
-    if not db_path.is_file():
-        return "There was no database before."
-    try:
-        saved = make(db_path, "restore")
-        # SQLite has finished any cut-off write by now; a leftover journal must
-        # never be applied to the restored file.
-        _move_aside(db_path, only_side_files=True)
-        return f"The state before it is in {saved.path.name}."
-    except Damaged:                 # anything else, a full disk say, stops the restore
-        aside = _move_aside(db_path)
-        return f"The database before it was damaged; it is kept as {aside}."
-
-
-def _move_aside(db_path: Path, only_side_files: bool = False) -> str:
+def _swap(db_path: Path, incoming: Path) -> str:
+    """Back up what is there now, or set a damaged database aside, and put
+    `incoming` in its place. If that fails, everything is put back."""
+    kept, moving = "There was no database before.", ["-journal", "-wal", "-shm"]
     stamp = datetime.now().strftime(_STAMP)
-    names = ["-journal", "-wal", "-shm"] if only_side_files else ["-journal", "-wal", "-shm", ""]
-    for end in names:
-        old = db_path.with_name(db_path.name + end)
-        if old.exists():
-            os.replace(old, db_path.with_name(f"{db_path.name}.before-{stamp}{end}"))
-    return f"{db_path.name}.before-{stamp}"
+    if db_path.is_file():
+        try:
+            kept = f"The state before it is in {make(db_path, 'restore').path.name}."
+        except Damaged:             # anything else, a full disk say, stops the restore
+            moving.append("")
+            kept = f"The database before it was damaged; it is kept as {db_path.name}.before-{stamp}."
+    moved = []
+    try:
+        # A leftover journal must never be applied to the restored file.
+        for end in moving:
+            old = db_path.with_name(db_path.name + end)
+            if old.exists():
+                aside = db_path.with_name(f"{db_path.name}.before-{stamp}{end}")
+                os.replace(old, aside)
+                moved.append((aside, old))
+        os.replace(incoming, db_path)
+    except OSError:
+        for aside, old in reversed(moved):
+            os.replace(aside, old)
+        raise
+    return kept
 
 
 def _raise_floor(incoming: Path, current: Path) -> None:
@@ -369,8 +418,8 @@ def _raise_floor(incoming: Path, current: Path) -> None:
             continue
         highest = max([highest, *(int(m[1]) for m in map(_RUN_FILE.fullmatch, names) if m)])
     with closing(sqlite3.connect(incoming)) as conn, conn:
-        conn.execute("CREATE TABLE IF NOT EXISTS id_floor (runs INTEGER NOT NULL)")
-        conn.execute("INSERT INTO id_floor (runs) VALUES (?)", (highest,))
+        conn.execute(ID_FLOOR)
+        raise_floor(conn, highest)
 
 
 def _seen(database: Path) -> tuple[int, set[str]]:
@@ -389,9 +438,11 @@ def last_restore(db_path: Path) -> dict | None:
         return None
 
 
-def restore_command(name: str, with_settings: bool, then: list[str]) -> list[str]:
-    """What the restart helper runs in place of the hub: restore, then the hub."""
-    return [restart._python(), "-m", "app.backup", "restore", name,
+def restore_command(db_path: Path, file: Path, with_settings: bool, then: list[str]) -> list[str]:
+    """What the restart helper runs in place of the hub: restore, then the
+    hub. It names this hub's own database: the setting may have changed since
+    the hub started."""
+    return [restart._python(), "-m", "app.backup", "restore", str(file.resolve()), "--database", str(db_path.resolve()),
             *(["--with-settings"] if with_settings else []), "--then", *then]
 
 
@@ -403,10 +454,11 @@ def main(argv: list[str]) -> int:
     again = commands.add_parser("restore", help="put one back; the hub must be closed")
     again.add_argument("file", help="a name from `list`, or the path of a backup")
     again.add_argument("--with-settings", action="store_true", help="also its config/*.local.yaml files")
+    again.add_argument("--database", type=Path, help=argparse.SUPPRESS)
     again.add_argument("--then", nargs=argparse.REMAINDER, default=[], help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
-        db_path = load_settings().db_path
+        db_path = getattr(args, "database", None) or load_settings().db_path
     except (OSError, KeyError, yaml.YAMLError) as exc:
         print(f"The settings can't be read: {exc}")
         return 1

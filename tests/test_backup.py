@@ -96,6 +96,25 @@ def test_a_damaged_database_makes_no_backup_and_removes_none(db, monkeypatch):
     assert names(db) == ["2026-12-20_090000_daily.zip"]
 
 
+def test_a_broken_backup_file_takes_no_good_ones_place(db, monkeypatch):
+    monkeypatch.setattr(backup, "load_config", lambda *a: (None, 2))
+    for n in range(2):
+        backup.make(db, "daily", DAY + timedelta(days=n))
+    (db.parent / "backups" / "2026-12-22_090000_daily.zip").write_bytes(b"PK cut off")
+    backup.make(db, "daily", DAY + timedelta(days=3))
+    assert names(db) == ["2026-12-23_090000_daily.zip", "2026-12-22_090000_daily.zip", "2026-12-21_090000_daily.zip"]
+
+
+def test_a_database_that_stays_locked_fails_in_time(db, monkeypatch):
+    monkeypatch.setattr(backup, "COPY_S", 0.5)
+    with closing(sqlite3.connect(db, isolation_level=None)) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(backup.BackupError, match="stayed busy"):
+            backup.make(db, "daily", DAY)
+        other.execute("ROLLBACK")
+    assert names(db) == []
+
+
 def test_a_missing_database_is_never_created(tmp_path):
     with pytest.raises(backup.BackupError, match="no database"):
         backup.make(tmp_path / "hub.db", "daily")
@@ -133,6 +152,30 @@ def test_new_code_is_backed_up_before_the_hub_starts(db, monkeypatch):
     assert len(names(db)) == 2 and all(n.endswith("_upgrade.zip") for n in names(db))
 
 
+def test_new_code_never_starts_without_a_backup(client, settings, monkeypatch):
+    monkeypatch.setattr(main, "start_problem", "")
+    monkeypatch.setattr(main, "init_db", lambda conn: pytest.fail("changed the database"))
+    monkeypatch.setattr(backup, "_make", lambda *a: (_ for _ in ()).throw(OSError("No space left")))
+    with pytest.raises(backup.BackupError, match="did not start.*No space left"), client:
+        pass
+    assert "No space left" in main.start_problem
+    instance.lock_database(settings.db_path)        # let go again
+    instance.unlock_database()
+
+
+def test_a_missing_chosen_folder_falls_back_beside_the_database(db, tmp_path, monkeypatch):
+    (tmp_path / "file").write_text("", encoding="utf-8")
+    monkeypatch.setattr(backup, "load_config", lambda *a: (tmp_path / "file" / "unplugged", 14))
+    backup.before_start(db)
+    assert [b.path.parent for b in backup.backups(db)] == [db.parent / "backups"]
+
+
+def test_a_damaged_database_stops_the_start_with_the_way_out(db):
+    db.write_bytes(b"garbage" * 1000)
+    with pytest.raises(backup.BackupError, match="restore a backup"):
+        backup.before_start(db)
+
+
 def test_a_new_hub_has_nothing_to_back_up(tmp_path):
     backup.before_start(tmp_path / "hub.db")
     (tmp_path / "hub.db").touch()
@@ -157,11 +200,11 @@ def test_the_backup_comes_before_the_database_changes(client, settings, monkeypa
 def test_a_failed_automatic_backup_shows_on_every_page_until_one_works(client, settings, monkeypatch):
     real = backup.make
     monkeypatch.setattr(backup, "make", lambda *a: (_ for _ in ()).throw(backup.BackupError("The disk is full.")))
-    backup.before_start(settings.db_path)
+    backup._try(settings.db_path, "daily")
     page = client.get("/").text
     assert "The last automatic backup failed." in page and "The disk is full." in page
     monkeypatch.setattr(backup, "make", real)
-    backup.before_start(settings.db_path)
+    backup._try(settings.db_path, "daily")
     assert "automatic backup failed" not in client.get("/").text
 
 
@@ -233,6 +276,45 @@ def test_a_damaged_database_is_replaced_and_kept_aside(db, tmp_path):
     assert not (db.parent / "hub.db-journal").exists()
 
 
+@pytest.mark.parametrize("damaged", [False, True])
+def test_a_failed_swap_puts_everything_back(db, tmp_path, monkeypatch, damaged):
+    add_project(db, tmp_path / "farm")
+    made = backup.make(db, "daily", DAY)
+    if damaged:
+        db.write_bytes(b"garbage" * 1000)
+    before, real = db.read_bytes(), backup.os.replace
+
+    def refuse(old, new):
+        if str(old).endswith(".restoring"):
+            raise PermissionError("in use")
+        real(old, new)
+    monkeypatch.setattr(backup.os, "replace", refuse)
+    with pytest.raises(backup.BackupError, match="Nothing was restored.*in use"):
+        backup.restore(db, made.path)
+    assert db.read_bytes() == before and not list(db.parent.glob("hub.db.*"))
+
+
+def test_a_deleted_projects_run_numbers_are_not_used_again(db, tmp_path):
+    add_project(db, tmp_path / "farm")
+    add_project(db, tmp_path / "shop", "Shop")
+    assert [add_run(db, 1), add_run(db, 2)] == [1, 2]
+    with closing(connect(db)) as conn, conn:
+        conn.execute("DELETE FROM projects WHERE name = 'Shop'")
+    again = add_project(db, tmp_path / "shop", "Shop")
+    assert add_run(db, again) == 3
+
+
+def test_an_older_database_gets_its_highest_run_number_at_start(db, tmp_path):
+    add_project(db, tmp_path / "farm")
+    add_run(db)
+    with closing(connect(db)) as conn:
+        conn.executescript("DROP TRIGGER runs_raise_floor; DROP TABLE id_floor;")
+        init_db(conn)
+        conn.execute("DELETE FROM runs")
+        conn.commit()
+    assert add_run(db) == 2
+
+
 def test_an_empty_database_can_be_restored_over(db, tmp_path):
     add_project(db, tmp_path / "farm")
     made = backup.make(db, "daily", DAY)
@@ -301,18 +383,25 @@ def command(db, tmp_path, monkeypatch):
     return launched
 
 
-def test_the_command_restores_notes_it_and_starts_the_hub(db, tmp_path, command, capsys):
+def test_the_command_restores_the_database_it_was_given(db, tmp_path, command, monkeypatch):
     add_project(db, tmp_path / "farm")
     made = backup.make(db, "daily", DAY)
     add_run(db, title="new")
-    line = backup.restore_command(made.path.name, False, ["python", "-m", "uvicorn", "--port", "8000"])
+    monkeypatch.setattr(backup, "load_settings", lambda: main.settings.__class__(tmp_path, tmp_path / "other.db", "comfy"))
+    line = backup.restore_command(db, made.path, False, ["python", "-m", "uvicorn", "--port", "8000"])
     assert line[1:3] == ["-m", "app.backup"]
     assert backup.main(line[3:]) == 0
     assert titles(db) == [] and command == [["python", "-m", "uvicorn", "--port", "8000"]]
     assert backup.last_restore(db)["ok"] is True
+    assert "another database" in backup.last_restore(db)["message"] and not (tmp_path / "other.db").exists()
     instance.lock_database(db)          # let go again, for the hub that starts
     instance.unlock_database()
+
+
+def test_the_command_lists_and_restores_by_name(db, command, capsys):
+    made = backup.make(db, "daily", DAY)
     assert backup.main(["list"]) == 0 and made.path.name in capsys.readouterr().out
+    assert backup.main(["restore", made.path.name]) == 0 and command == []
 
 
 def test_the_command_refuses_beside_a_running_hub(db, command):
@@ -363,7 +452,8 @@ def test_restore_stops_the_hub_and_hands_over(client, settings, monkeypatch):
         Timers.last()
         assert quits == [1]
         at = started[0].index("--then")
-        assert started[0][1:at] == ["-m", "app.backup", "restore", made.path.name, "--with-settings"]
+        assert started[0][1:at] == ["-m", "app.backup", "restore", str(made.path.resolve()), "--database",
+                                    str(settings.db_path.resolve()), "--with-settings"]
         assert started[0][at + 1:] == main.restart.command()
     finally:
         instance.release("restart")

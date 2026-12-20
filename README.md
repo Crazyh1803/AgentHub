@@ -413,6 +413,10 @@ backups:
   folder: "D:/AgentHubBackups"
 ```
 
+If new code can't be backed up for, the hub doesn't start and says why; with
+your own folder missing (a drive that isn't plugged in) it uses
+`data/backups` for that one.
+
 If the hub can't start, close it and restore by hand, in the hub's folder:
 
 ```

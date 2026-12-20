@@ -60,17 +60,31 @@ CREATE TABLE IF NOT EXISTS assets (
     tags        TEXT NOT NULL DEFAULT '',   -- comma-separated
     UNIQUE (project_id, path)
 );
+"""
 
--- After a restore (app/backup.py): the highest run number ever used.
+# The highest run number ever used, in one row (RV2). Numbers name files in the
+# projects' folders (runs/<id>.md), so one is never used again after its run
+# is gone: its project was deleted, or an older backup was restored.
+ID_FLOOR = """
 CREATE TABLE IF NOT EXISTS id_floor (
+    one         INTEGER PRIMARY KEY CHECK (one = 1),
     runs        INTEGER NOT NULL
 );
 """
-
-# The `id` of a new run, inside an INSERT. Numbers name files in the projects'
-# folders (runs/<id>.md), so one used before a restore is never used again.
+_FLOOR_TRIGGER = """
+CREATE TRIGGER IF NOT EXISTS runs_raise_floor AFTER INSERT ON runs BEGIN
+    INSERT INTO id_floor (one, runs) VALUES (1, NEW.id)
+    ON CONFLICT (one) DO UPDATE SET runs = max(runs, excluded.runs);
+END;
+"""
+# The `id` of a new run, inside an INSERT.
 NEXT_RUN_ID = ("(SELECT max(coalesce((SELECT max(id) FROM runs), 0), "
-               "coalesce((SELECT max(runs) FROM id_floor), 0)) + 1)")
+               "coalesce((SELECT runs FROM id_floor), 0)) + 1)")
+
+
+def raise_floor(conn: sqlite3.Connection, runs: int) -> None:
+    conn.execute("INSERT INTO id_floor (one, runs) VALUES (1, ?) "
+                 "ON CONFLICT (one) DO UPDATE SET runs = max(runs, excluded.runs)", (runs,))
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -83,7 +97,8 @@ def connect(db_path: Path) -> sqlite3.Connection:
 
 def init_db(conn: sqlite3.Connection) -> None:
     """Create any missing tables. Safe to run on every startup."""
-    conn.executescript(SCHEMA)
+    conn.executescript(SCHEMA + ID_FLOOR + _FLOOR_TRIGGER)
+    raise_floor(conn, conn.execute("SELECT coalesce(max(id), 0) FROM runs").fetchone()[0])
     _add_missing_columns(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS runs_answers ON runs(answers)")    # R3's lookup
     _give_projects_uids(conn)
