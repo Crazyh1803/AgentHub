@@ -577,8 +577,80 @@ def test_choose_route_only_accepts_a_picture_the_try_made(hub, plan_waiting_for_
     page = hub.post(f"/projects/1/plans/{plan_id}/steps/1/choose",
                     data={"seen": seen, "picked": picked}).text
 
-    assert "That picture isn't one this step made." in unescape(page)
+    assert "That file isn't one this step made." in unescape(page)
     assert plans.read_plan(folder, plan_id, 1) == before
+
+
+class VideoTool(FakeTool):
+    script = """\
+import sys
+from pathlib import Path
+
+out = Path("out")
+out.mkdir(exist_ok=True)
+(out / "walk.mp4").write_text(sys.argv[1])
+if sys.argv[1] != "prompt=single":
+    (out / "run.webm").write_text(sys.argv[1])
+(out / "params.txt").write_text(sys.argv[1])
+"""
+
+
+@pytest.fixture
+def plan_waiting_for_video_check(hub, monkeypatch, settings):
+    monkeypatch.setitem(main.tools, "faketool", VideoTool())
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Animate", "worker": "faketool", "input": "prompt=walk", "check": True},
+        {"title": "Use the clip", "worker": "agent", "task_type": "code", "after": [1]},
+    ]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    return next(settings.projects_root.glob("*")), plan_id
+
+
+def test_a_video_plays_and_is_picked_at_a_check(hub, plan_waiting_for_video_check):
+    folder, plan_id = plan_waiting_for_video_check
+    url = f"/projects/1/plans/{plan_id}/steps/1"
+    before = plans.read_plan(folder, plan_id, 1)
+    seen = before["steps"][0]["tries"][-1]
+    page = hub.get(f"/runs/{seen}/outputs?plan={plan_id}&step=1").text
+    for name in ("walk.mp4", "run.webm"):
+        assert f'<video controls preload="metadata" src="{link(1)}/play/out/{name}"' in page
+    assert page.count("Use this one") == 2
+    assert "Use this one" not in hub.get(f"/runs/{seen}/outputs").text      # not at a check
+
+    (folder / "out" / "other.mp4").touch()
+    refused = hub.post(f"{url}/choose", data={"seen": seen, "picked": "out/other.mp4"}).text
+    assert "That file isn't one this step made." in unescape(refused)
+    assert plans.read_plan(folder, plan_id, 1) == before
+
+    hub.post(f"{url}/choose", data={"seen": seen, "picked": "out/walk.mp4"})
+    checked, agent = plans.read_plan(folder, plan_id, 1)["steps"][:2]
+    assert (checked["status"], checked["picked"]) == ("done", "out/walk.mp4")
+    assert checked["note"] == f"checked: picked walk.mp4 (run #{seen})"
+    brief = (folder / "runs" / f"{agent['run_id']}-brief.md").read_text(encoding="utf-8")
+    assert "- step 1 (Animate): out/walk.mp4" in brief
+    done = hub.get(f"/runs/{seen}/outputs?plan={plan_id}&step=1").text
+    assert "<video" in done and "Use this one" not in done
+
+
+def test_a_single_video_has_nothing_to_pick(hub, plan_waiting_for_video_check):
+    folder, plan_id = plan_waiting_for_video_check
+    first = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/change", data={"seen": first, "input": "prompt=single"})
+    latest = plans.read_plan(folder, plan_id, 1)["steps"][0]["run_id"]
+    page = hub.get(f"/runs/{latest}/outputs?plan={plan_id}&step=1").text
+    assert latest != first and "<video" in page and "Use this one" not in page
+
+
+@pytest.mark.parametrize("picked, made, problem", [
+    ("out/walk.mp4", [], r"out/walk.mp4, picked at step 2, is a video, and image= needs a picture"),
+    (None, ["out/walk.mp4"], "step 2 made video, not a picture"),
+])
+def test_step_pictures_never_passes_a_video_as_a_picture(monkeypatch, picked, made, problem):
+    plan = {"steps": [{"number": 2, "status": "done", "run_id": 17, "picked": picked}]}
+    monkeypatch.setattr(main, "check_choices", lambda project, run_id: [outputs.Output(p, "video") for p in made])
+    with pytest.raises(plans.StepError, match=problem):
+        main.step_pictures({}, "image=step:2", plan)
 
 
 def test_new_picture_try_drops_the_pick_and_refuses_a_stale_choose(hub, plan_waiting_for_picture_check):
@@ -1101,8 +1173,14 @@ def test_a_draft_loads_what_a_step_made_into_its_own_row(hub, settings):
     hub.post(f"/projects/1/plans/{plan_id}/steps/1/run")
     page = hub.get(f"/projects/1/plans/{plan_id}").text
     assert 'class="plan-form"' in page
-    loader = page[page.index('class="output-loader"'):].split(">", 1)[0]
+    loader = re.search(r'<div [^>]*class="output-loader"[^>]*>', page).group()
     assert 'hx-target="this"' in loader
+    # Not "once": a failed load must be able to run again.
+    assert 'hx-trigger="show-output" hx-sync="this:drop"' in loader
+    # Plan 766: the 2 s refresh must keep what loaded, or the pictures
+    # reload and the page jumps while Dan picks one.
+    run_id = plans.read_plan(next(settings.projects_root.glob("*")), plan_id, 1)["steps"][0]["run_id"]
+    assert f'<div id="plan-out-1-{run_id}-done" hx-preserve="true">' in page
 
 
 def test_edits_keep_a_step_that_ran_and_approve_runs_only_the_rest(hub, settings):

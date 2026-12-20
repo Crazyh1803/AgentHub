@@ -3,7 +3,7 @@
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from conftest import uid
+from conftest import link, uid
 from test_reports import (ASKING_REPLY, AskingAgent, asking_hub, config, make_plan, plan_hub,  # noqa: F401
                           run_plan, send, summary_hub)
 
@@ -53,6 +53,17 @@ def test_detailed_style_puts_the_full_output_in_the_bubble(summary_hub):
     page = summary_hub.get("/runs/1").text
     assert 'class="chat-output"' in page and 'class="chat-summary"' not in page
     assert "<h2>Output</h2>" not in page                              # not twice
+
+
+def test_a_run_s_videos_play_in_its_bubble(summary_hub, settings):
+    send(summary_hub)
+    folder = next(settings.projects_root.glob("*"))
+    (folder / "walk.mp4").write_bytes(b"video")
+    with closing(connect(settings.db_path)) as conn, conn:
+        conn.execute("UPDATE runs SET files_changed = ? WHERE id = 1", ('["walk.mp4", "gone.mp4", "notes.txt"]',))
+    page = summary_hub.get("/runs/1").text
+    assert page.count("<video controls") == 1 and f'src="{link(1)}/play/walk.mp4"' in page
+    assert 'id="turn-videos-1" hx-preserve="true"' in page      # a refresh keeps it playing
 
 
 def test_an_empty_or_stale_reply_starts_nothing(summary_hub):

@@ -76,7 +76,7 @@ agent-hub/
     chat.py          # (added, C1) a run's follow-up thread as chat turns
     play.py          # (added, v0.4 W3) which project files the Play button may serve
     launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
-    outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, sounds, text
+    outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, videos, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
     fixretry.py      # (added, M1-M2, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again; automatic by default
@@ -2065,10 +2065,16 @@ Steps panel.
 *(added, v0.4 L6, Dan 2026-11-27)* **What a step made.** A step with a
 run (not while it runs) has **Show**, which opens a row under it (the same
 toggle as ▸, `web/plan.js`) that loads `GET /runs/<id>/outputs` the first
-time it opens (`plan.js` sends the `show-output` event; `hx-trigger="show-output once"`). `app/outputs.py` turns the
+time it opens (`plan.js` sends the `show-output` event; `hx-trigger="show-output"`). What loads replaces
+the loader, so it loads once; a load that fails says so and the next Show or
+refresh tries again (`hx-sync="this:drop"`: never two at a time, and one gives up after 30 s). The loader sits in
+`<div id="plan-out-<step>-<run>-<status>" hx-preserve>`, so the plan's
+2-second refresh keeps what loaded instead of reloading it (the page jumped
+while Dan picked a picture in plan 766); a new try or status loads afresh. `app/outputs.py` turns the
 run's `files_changed` into: images shown; a model (`.glb`, `.blend`,
 `.stl`...) as its preview PNG (next to it, `assets/previews/<name>.png`,
-or its first sprite), or a note that it has none; sounds with an
+or its first sprite), or a note that it has none; videos (`.mp4`, `.webm`,
+`.mov`) with a `<video>` player, on the run page's chat too; sounds with an
 `<audio>` player; text as its first 12 lines; a deleted file as removed;
 anything else by name. At most 40 files; `runs/` and `.git` are left
 out, and Godot's `.import`/`.uid` sidecars are only counted. Every file
@@ -2232,7 +2238,7 @@ last 200 check message ids, filled by `bind()`).
 
 *(IP2)* Picking one picture. A check can also say which picture to use.
 `outputs.choices()` lists what a run made that can be picked: its images,
-and its models that have a preview. Under a checking step whose latest try
+its models that have a preview, and its videos. Under a checking step whose latest try
 made two or more, the output view (`/runs/<id>/outputs?plan=&step=`) gives
 each one **Use this one**, which posts `choose` (form: seen, picked) to
 `plan_step()`. `_answer_check()` refuses a file that try didn't make
@@ -2244,6 +2250,7 @@ or through others: "use the one he picked, not the others". On the phone,
 a check that sent two or more pictures numbers them (their captions), and
 `plan_offer()` lists what each number picks (`pictures`). Replying 1, 2 or
 3 picks that one through `Hub.plan_check("choose")`, single-use like ok.
+Videos are picked on the plan page only: the phone neither sends nor numbers them.
 
 *(IP3)* Picture steps stop for a check. A tool sets `looked_at = True` when
 what it makes is for Dan to see before later steps use it: ComfyUI (and
@@ -2272,7 +2279,8 @@ The sidecar records the image and strength. In a plan, a tool step may
 write `image=step:N`. `main.step_pictures()` swaps that line, before the
 step runs, for the picture Dan picked at step N's check, or for step N's
 only picture. It fails the step if step N isn't done, or made several
-pictures and none was picked. The planner brief (with ComfyUI available)
+pictures and none was picked, or if the pick (or all it made) is a video.
+The planner brief (with ComfyUI available)
 says to use these whenever a picture must match existing art, because
 text alone invents a new character.
 

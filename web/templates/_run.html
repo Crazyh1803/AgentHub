@@ -33,6 +33,12 @@
         </div>
         {% if is_sketch %}<p><a class="button" href="/projects/{{ run.project_uid }}#sketches">Open in Sketchbook</a> <span class="muted">Again, Change prompt and Send to project are there.</span></p>{% endif %}
         {% endif %}
+        {% if t.videos %}
+        {# kept while a later turn refreshes every 2 s, so a playing video goes on #}
+        <div class="chat-pictures" id="turn-videos-{{ t.run.id }}" hx-preserve="true">
+          {% for rel in t.videos %}<video controls preload="metadata" src="/projects/{{ run.project_uid }}/play/{{ rel|urlencode }}" aria-label="{{ rel }}"></video>{% endfor %}
+        </div>
+        {% endif %}
         {% if t.plan_id %}<p><a class="button" href="/projects/{{ run.project_uid }}/plans/{{ t.plan_id }}">Open plan #{{ t.plan_id }}</a></p>{% endif %}
         {% if t.files and not t.working %}<p class="muted">Changed: {{ t.files|join(", ") }}</p>{% endif %}
       </li>

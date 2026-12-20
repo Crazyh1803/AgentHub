@@ -1,8 +1,8 @@
 """What a run made, ready to show (v0.4 L6).
 
 For each file a run changed: an image is shown, a 3D model as its rendered
-preview PNG when there is one, a sound with a player, text as its first
-lines, anything else by name. Files are served through the Play route
+preview PNG when there is one, a video or a sound with a player, text as its
+first lines, anything else by name. Files are served through the Play route
 (app/play.py), so `runs/` and `.git` never show. Godot's `.import` and
 `.uid` sidecars are counted, not listed.
 """
@@ -11,6 +11,7 @@ from pathlib import Path
 
 IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 MODELS = {".glb", ".gltf", ".blend", ".fbx", ".obj", ".stl"}
+VIDEOS = {".mp4", ".webm", ".mov"}
 SOUNDS = {".wav", ".ogg", ".mp3", ".flac"}
 TEXT = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".js", ".ts", ".html", ".css",
         ".gd", ".gdshader", ".tscn", ".tres", ".cfg", ".godot", ".cs", ".scad", ".toml", ".ini"}
@@ -18,15 +19,20 @@ SIDECARS = {".import", ".uid", ".gitkeep"}
 TEXT_LINES = 12
 TEXT_BYTES = 4000
 MAX_FILES = 40
-ORDER = ["image", "model", "sound", "text", "other", "removed"]
+ORDER = ["image", "model", "video", "sound", "text", "other", "removed"]
 
 
 @dataclass
 class Output:
     path: str                   # relative to the project folder
-    kind: str                   # image, model, sound, text, removed, other
+    kind: str                   # image, model, video, sound, text, removed, other
     picture: str | None = None  # the image to show (for a model: its preview)
     lines: list[str] = field(default_factory=list)
+
+    @property
+    def can_pick(self) -> bool:
+        """IP2: whether a check can pick it: it shows a picture or plays as a video."""
+        return self.kind == "video" or self.picture is not None
 
 
 @dataclass
@@ -66,6 +72,8 @@ def describe(folder: Path, rel: str) -> Output:
         return Output(rel, "image", picture=rel)
     if suffix in MODELS:
         return Output(rel, "model", picture=preview_of(folder, rel))
+    if suffix in VIDEOS:
+        return Output(rel, "video")
     if suffix in SOUNDS:
         return Output(rel, "sound")
     if suffix in TEXT:
@@ -95,5 +103,5 @@ def first_lines(path: Path) -> list[str]:
 
 def choices(folder: Path, changed: list[str]) -> list[Output]:
     """IP2: what a check can pick one of, in the order shown: the run's
-    pictures, and its models that have a preview picture."""
-    return [o for o in outputs(folder, changed).files if o.picture]
+    pictures, its models that have a preview picture, and its videos."""
+    return [o for o in outputs(folder, changed).files if o.can_pick]

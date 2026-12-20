@@ -8,13 +8,36 @@
     if (!row) return;
     row.hidden = !on;
     button.setAttribute("aria-expanded", on ? "true" : "false");
-    if (button.classList.contains("show-toggle")) {      // L6: load what the step made the first time
-      button.textContent = on ? "Hide" : "Show";
-      const loader = row.querySelector(".output-loader");
-      if (on && loader && window.htmx) window.htmx.trigger(loader, "show-output");
-    }
+    if (button.classList.contains("show-toggle")) button.textContent = on ? "Hide" : "Show";
     else button.textContent = on ? "▾" : "▸";
   }
+
+  // L6: load what the step made. The loader goes once that worked.
+  function load(button) {
+    const row = document.getElementById(button.getAttribute("aria-controls"));
+    const loader = row && row.querySelector(".output-loader");
+    if (loader && window.htmx) window.htmx.trigger(loader, "show-output");
+  }
+  function loadOpen() {
+    document.querySelectorAll(".show-toggle").forEach(function (button) {
+      if (open.has(button.dataset.row)) load(button);
+    });
+  }
+
+  // A load that failed says so; the loader is still there, so the next
+  // Show or refresh of the plan tries again.
+  function loadFailed(event) {
+    const loader = event.detail.elt;
+    if (!loader || !loader.matches(".output-loader")) return;
+    const note = document.createElement("p");
+    note.className = "error";
+    note.setAttribute("role", "alert");
+    note.textContent = "Couldn't load what this step made. Press Hide, then Show, to try again.";
+    loader.replaceChildren(note);
+  }
+  document.addEventListener("htmx:responseError", loadFailed);
+  document.addEventListener("htmx:sendError", loadFailed);
+  document.addEventListener("htmx:timeout", loadFailed);
 
   document.addEventListener("click", function (event) {
     const button = event.target.closest(".row-toggle, .show-toggle");
@@ -23,6 +46,7 @@
     const on = !open.has(key);
     if (on) open.add(key); else open.delete(key);
     show(button, on);
+    if (on) load(button);
   });
 
   // L5: the plan's Details stay as you left them while the page refreshes.
@@ -48,7 +72,10 @@
     document.querySelectorAll(".show-toggle").forEach(function (button) {
       if (open.has(button.dataset.row)) show(button, true);
     });
+    loadOpen();
   });
+  // Not at afterSwap: htmx hasn't set up a new loader's trigger yet.
+  document.addEventListener("htmx:afterSettle", loadOpen);
 
   // CK3: what Dan is typing in a check box survives the 2-second refresh
   // (kept per step and try; a new try starts empty).

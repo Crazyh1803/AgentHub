@@ -12,12 +12,12 @@ def test_each_file_type_gets_its_preview(tmp_path):
     for rel in ("assets/concepts/mug.png", "assets/models/mug.glb", "assets/previews/mug.png",
                 "stl/bracket.stl", "stl/bracket.png", "assets/models/barn.glb",
                 "assets/sprites/barn/barn_000.png", "assets/models/rock.blend",
-                "assets/audio/hit.ogg", "build/game.pck"):
+                "assets/audio/hit.ogg", "out/walk.mp4", "out/idle.WEBM", "out/run.mov", "build/game.pck"):
         write(tmp_path, rel)
     write(tmp_path, "notes/items.md", "\n".join(f"line {i}" for i in range(30)).encode())
     changed = ["assets/concepts/mug.png", "assets/models/mug.glb", "stl/bracket.stl",
                "assets/models/barn.glb", "assets/models/rock.blend", "assets/audio/hit.ogg",
-               "notes/items.md", "build/game.pck", "src/gone.gd"]
+               "notes/items.md", "out/walk.mp4", "out/idle.WEBM", "out/run.mov", "build/game.pck", "src/gone.gd"]
     found = {o.path: o for o in outputs(tmp_path, changed).files}
     assert (found["assets/concepts/mug.png"].kind, found["assets/concepts/mug.png"].picture) == ("image", "assets/concepts/mug.png")
     assert found["assets/models/mug.glb"].picture == "assets/previews/mug.png"
@@ -25,6 +25,9 @@ def test_each_file_type_gets_its_preview(tmp_path):
     assert found["assets/models/barn.glb"].picture == "assets/sprites/barn/barn_000.png"
     assert (found["assets/models/rock.blend"].kind, found["assets/models/rock.blend"].picture) == ("model", None)
     assert found["assets/audio/hit.ogg"].kind == "sound"
+    for rel in ("out/walk.mp4", "out/idle.WEBM", "out/run.mov"):
+        assert (found[rel].kind, found[rel].picture, found[rel].can_pick) == ("video", None, True)
+    assert not found["assets/audio/hit.ogg"].can_pick
     assert found["notes/items.md"].lines == [f"line {i}" for i in range(12)]
     assert found["build/game.pck"].kind == "other"
     assert found["src/gone.gd"].kind == "removed"
