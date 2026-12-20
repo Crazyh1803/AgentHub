@@ -301,6 +301,24 @@ same parameters. Every attempt shows in one thread on the run page.
 - In a plan, a failed tool step is fixed and run again the same way
   before the plan stops to ask you.
 
+## Versions: what your daily hub runs
+
+The hub you use runs from this folder, on branch `main`. Known good versions
+of `main` are tagged (`v0.4.0` is the first): the full test suite passed on
+exactly that commit. Keep this folder on `main`. Work on the hub itself goes
+in Hub Maintenance or another git worktree, so your daily hub never runs half
+a change.
+
+If a newer `main` gives trouble, close the hub and go back to a version:
+
+```
+git switch --detach v0.4.0
+```
+
+Start the hub as usual. If its history is the trouble, also restore the
+"Before new hub code" backup in **Settings > Backups**. `git switch main`
+brings you back to the newest code.
+
 ## Hub Maintenance: changing the hub itself
 
 **Hub Maintenance** is a project that is always there, like Ideas and
