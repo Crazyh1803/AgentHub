@@ -1,3 +1,4 @@
+{% from "_long_text.html" import long_text %}
 {# While the run (or its pipeline) is going this section reloads itself every 2 seconds. #}
 <div id="run" {% if run.finished_at is none or pipeline_running %}hx-get="/runs/{{ run.id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   {# C1: the thread as a chat, oldest turn first; the record of this run folds below. #}
@@ -25,7 +26,7 @@
         </dl>
         {% else %}
         {% if t.failed %}<p class="failed">{% if t.run.exit_code == 130 %}Stopped.{% else %}Failed (exit code {{ t.run.exit_code }}).{% endif %}</p>{% endif %}
-        <pre class="chat-output">{{ t.output or "(no output)" }}</pre>
+        {{ long_text(t.run.id, "stdout", t.output or "(no output)", "chat-output") }}
         {% endif %}
         {% if t.pictures %}
         <div class="chat-pictures">
@@ -158,30 +159,9 @@
     {% endif %}
   </section>
 
-  {% if run.finished_at is not none %}
-  {% if summary or questions %}{# otherwise the output is already in the chat #}
-  <section class="panel">
-    <h2>Output</h2>
-    <pre class="block">{{ run.stdout or "(no output)" }}</pre>
-  </section>
-  {% endif %}
-  {% if run.diff %}
-  <section class="panel">
-    <h2>Diff</h2>
-    <pre class="block">{{ run.diff }}</pre>
-  </section>
-  {% endif %}
-  {% if run.stderr %}
-  <section class="panel">
-    <h2>Errors and log (stderr)</h2>
-    <pre class="block">{{ run.stderr }}</pre>
-  </section>
-  {% endif %}
-  {% endif %}
-
-  <section class="panel">
-    <h2>{{ "Parameters" if is_tool else "Brief sent" }}</h2>
-    <pre class="block">{{ brief or "(not written yet)" }}</pre>
-  </section>
+  {# RV12: the long texts are read when the details are opened. #}
+  <div hx-get="/runs/{{ run.id }}/record" hx-trigger="intersect once, again" hx-request='{"timeout": 30000}' hx-swap="outerHTML">
+    <section class="panel"><p class="muted">Reading the record...</p></section>
+  </div>
   </details>
 </div>

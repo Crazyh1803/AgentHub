@@ -9,13 +9,14 @@ over the defaults, `save_local()` writes it.
 import json
 import os
 import re
-import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 from urllib.parse import urlsplit
+
+from app.log import log
 
 ROOT = Path(__file__).resolve().parent.parent
 SETTINGS_FILE = ROOT / "config" / "settings.yaml"
@@ -53,8 +54,7 @@ def _keep_awake(phone) -> str:
     bare `off` as false, so false means off too. A `phone:` that isn't a
     section is reported and ignored, never a hub that won't start."""
     if phone is not None and not isinstance(phone, dict):
-        print("Agent Hub: settings.yaml: phone: should hold keep_awake: on its own line; ignored",
-              file=sys.stderr)
+        log.warning("settings.yaml: phone: should hold keep_awake: on its own line; ignored")
         phone = {}
     value = (phone or {}).get("keep_awake")
     if value is None:

@@ -167,7 +167,7 @@ def test_saving_a_next_action_updates_the_collapsed_line(client, settings):
 
 def test_capture_saves_a_finished_note_thread_with_no_agent(conn):
     from app import ideas
-    from app.runs import get_run, list_runs
+    from app.runs import get_run, whole_runs
     project = add(conn, "Ideas", type="ideas")
     run_id = ideas.capture(conn, project, "  Lo-fi seesaw wallpaper  ")
     run = get_run(conn, run_id)
@@ -175,7 +175,7 @@ def test_capture_saves_a_finished_note_thread_with_no_agent(conn):
         ("note", 0, "Lo-fi seesaw wallpaper", "")
     assert run["finished_at"] is not None
     assert conn.execute("SELECT status FROM tasks").fetchone()[0] == "done"
-    (thread,) = ideas.threads(list_runs(conn, project))
+    (thread,) = ideas.threads(whole_runs(conn, project))
     assert thread["root"] == run_id
 
 

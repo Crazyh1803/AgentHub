@@ -58,19 +58,31 @@
     return target(under);
   }
 
+  async function put(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      return fallbackCopy(text);
+    }
+  }
+
+  // A plain button with data-copy="<selector>" copies that block (RV14).
+  document.addEventListener("click", async function (event) {
+    const own = event.target.closest("[data-copy]");
+    const block = own && document.querySelector(own.dataset.copy);
+    if (!block) return;
+    const label = own.dataset.label = own.dataset.label || own.textContent;
+    own.textContent = await put(block.textContent) ? "✓ Copied" : "Copy failed";
+    setTimeout(function () { own.textContent = label; }, 2000);
+  });
+
   async function copy(event) {
     event.preventDefault();
     const el = liveTarget();
     if (!el) { hide(); return; }
     current = el;
-    const text = el.innerText;
-    let ok = false;
-    try {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    } catch (_) {
-      ok = fallbackCopy(text);
-    }
+    const ok = await put(el.innerText);
     if (current === el) button.textContent = ok ? "✓ Copied" : "Copy failed";  // mouse may have moved on
   }
 

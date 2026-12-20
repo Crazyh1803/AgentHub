@@ -9,7 +9,6 @@ Dan's own chat gets the commands of app/phone/chat.py (PA5) when the hub
 passes a `Hub`; button presses count only from that chat too.
 """
 
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -19,6 +18,7 @@ from pathlib import Path
 import yaml
 
 from app import events
+from app.log import log
 from app.phone.chat import Chat
 from app.phone.commands import Hub
 from app.phone.notify import DEFAULT_KINDS, KINDS, Notifier
@@ -46,8 +46,7 @@ def load_config(path: Path | None = None) -> BotConfig | None:
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, ValueError, yaml.YAMLError) as exc:      # ValueError: not UTF-8
-        print(f"Agent Hub: Telegram is off: {path.name} can't be read ({type(exc).__name__})",
-              file=sys.stderr)
+        log.warning(f"Telegram is off: {path.name} can't be read ({type(exc).__name__})")
         return None
     if not isinstance(raw, dict) or not str(raw.get("token") or "").strip():
         return None
@@ -85,7 +84,7 @@ class Bot:
                 self._client.send(chat_id, "Agent Hub is connected. You'll get a message when a "
                                            "run finishes or a plan needs you.")
             return
-        print(f"Agent Hub: Telegram: ignored a message from chat {chat_id}", file=sys.stderr)
+        log.warning(f"Telegram: ignored a message from chat {chat_id}")
         if not self._chat_id and text.startswith("/start") and chat_id not in self._told:
             self._client.send(chat_id, f"This chat's id is {chat_id}. Put it in "
                                        "config/telegram.local.yaml as chat_id, then restart the hub.")
@@ -97,7 +96,7 @@ class Bot:
         if (self._chat is None or not self._chat_id or chat.get("type") != "private"
                 or chat.get("id") != self._chat_id
                 or (callback.get("from") or {}).get("id") != self._chat_id):
-            print(f"Agent Hub: Telegram: ignored a button from chat {chat.get('id')}", file=sys.stderr)
+            log.warning(f"Telegram: ignored a button from chat {chat.get('id')}")
             return
         self._chat.on_button(callback)
 
@@ -109,7 +108,7 @@ class Bot:
             try:
                 self.handle(update)
             except TelegramError as exc:
-                print(f"Agent Hub: Telegram: {exc}", file=sys.stderr)
+                log.warning(f"Telegram: {exc}")
 
     def run_forever(self, sleep=time.sleep) -> None:
         """Poll until stopped. Failures wait longer each time (capped), or
@@ -121,13 +120,13 @@ class Bot:
                 backoff = BACKOFF_S
             except TelegramError as exc:
                 if exc.permanent:
-                    print(f"Agent Hub: Telegram is off: the token was refused ({exc})", file=sys.stderr)
+                    log.warning(f"Telegram is off: the token was refused ({exc})")
                     return
-                print(f"Agent Hub: Telegram: {exc}", file=sys.stderr)
+                log.warning(f"Telegram: {exc}")
                 sleep(exc.retry_after or backoff)      # Telegram's own wait in full
                 backoff = min(backoff * 2, MAX_BACKOFF_S)
             except Exception as exc:         # the poller never dies on a surprise
-                print(f"Agent Hub: Telegram: polling failed ({type(exc).__name__})", file=sys.stderr)
+                log.warning(f"Telegram: polling failed ({type(exc).__name__})")
                 sleep(backoff)
                 backoff = min(backoff * 2, MAX_BACKOFF_S)
 
@@ -149,7 +148,7 @@ def start(hub_url: Callable[[], str], path: Path | None = None,
     poller = Bot(client, config.chat_id, chat)
     threading.Thread(target=poller.run_forever, daemon=True, name="telegram-poll").start()
     state = "on" if config.chat_id else "waiting for /start to learn your chat id"
-    print(f"Agent Hub: Telegram bot {state}", file=sys.stderr)
+    log.warning(f"Telegram bot {state}")
 
     def stop() -> None:
         events.unsubscribe(notifier)

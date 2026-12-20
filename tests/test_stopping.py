@@ -223,7 +223,7 @@ def game(client, settings, monkeypatch):
 def row(settings, run_id):
     conn = db.connect(settings.db_path)
     try:
-        return conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        return runs.get_run(conn, run_id)
     finally:
         conn.close()
 

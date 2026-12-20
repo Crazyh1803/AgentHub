@@ -170,7 +170,7 @@ def test_changes_to_made_content_rewrite_then_make_again(client, social, setting
                 data={"seen": card.revision, "note": "Shorter line 2"})
     assert "Shorter line 2" in FakeClaude.seen[-1]["brief"]
     with closing(connect(settings.db_path)) as conn:
-        notes = [r["stderr"] for r in conn.execute("SELECT stderr FROM runs ORDER BY id")]
+        notes = [r["stderr"] for r in conn.execute("SELECT unpack(stderr) AS stderr FROM run_texts ORDER BY run_id")]
     assert len(made["dan_voice"].seen) == 2, notes
     assert made["dan_voice"].seen[-1].endswith("lines=2")                  # only the changed take
     card = _card(folder, "dan_video")

@@ -8,10 +8,11 @@ the auto-close; the hub then runs until its window is closed by hand.
 """
 
 import signal
-import sys
 import threading
 import time
 from collections.abc import Callable
+
+from app.log import log
 
 
 class Presence:
@@ -75,7 +76,7 @@ def watch(
                     stop()
                     return
             except Exception as exc:        # noqa: BLE001 (a watcher thread: report, keep watching)
-                print(f"Agent Hub: auto-close could not check for work: {exc}", file=sys.stderr)
+                log.warning(f"auto-close could not check for work: {exc}")
             cancel()
 
     thread = threading.Thread(target=loop, name="autoclose", daemon=True)

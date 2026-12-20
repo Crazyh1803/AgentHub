@@ -92,7 +92,7 @@ def test_send_to_project_copies_into_generated_never_final(client, settings, boo
     assert "assets/generated/sketchbook/pic_101_2.png" in answer
     copied_to = answer.split('href="')[1].split('"')[0]
     assert copied_to == link(3) and TestClient(main.app).get(copied_to).status_code == 200
-    assert "assets/generated/sketchbook/pic_101.png" in client.get("/projects/3").text   # indexed
+    assert "assets/generated/sketchbook/pic_101.png" in client.get("/projects/3/assets/folder?path=assets/generated/sketchbook").text   # indexed
     refused = client.post(f"/projects/{book}/sketches/send",
                           data={"image": "sketches/pic_101.png", "target": uid(book)}).text
     assert "Pick a project" in refused

@@ -10,10 +10,8 @@ import os
 import re
 import subprocess
 import sqlite3
-import sys
 import tempfile
 import threading
-import traceback
 import time
 import urllib.parse
 import contextlib
@@ -32,14 +30,14 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import access, autoclose, backup, gdrive, github, gitops, ideas, pulls, launch, publish_record, sketchbook, social_calendar, social_content, social_create, social_post, social_results, social_slots, social_scripts, social_trends, social_schedule, limits, mcp_config, tool_rewrite, outputs, pipeline, planner, play, plans, quality, reports, toolfinder
 from app import install as installer_cli, instance, inventory, keep_awake, proposals, research, restart, same_origin
 from app import chat, claude_quota, crumbs, discover, events, fixretry, hub_merge, hub_project, hub_report, hub_tests, opener, scanner
-from app import stopping, tokens, uid_paths, value, watch, workbench
+from app import diagnostics, log as hub_log, stopping, tokens, uid_paths, value, watch, workbench
 from app.phone import bot as phone_bot
 from app.phone.commands import Hub as PhoneHub, Project as PhoneProject
 try:                    # optional (Android version line in the Play menu)
@@ -48,9 +46,10 @@ except ImportError:     # pragma: no cover
     android_version = None
 from app.adapters.base import RunResult
 from app.adapters import check_health, load_adapters, model_choices, run_model, run_timeout_s
-from app.assets import UploadError, asset_tree, list_assets, save_upload, scan_project
-from app.db import TASK_TYPES, connect, init_db
+from app.assets import UploadError, asset_folder, asset_tree, count_assets, list_assets, save_upload, scan_project
+from app.db import TASK_TYPES, NewerDatabase, connect, init_db
 from app.heavy_lock import run_with_lock
+from app.log import log
 from app.packer import OUTPUT_RULES, budget_for, build_brief
 from app.projects import (
     ProjectError,
@@ -69,12 +68,13 @@ from app.projects import (
 )
 from app.router import AUTO, load_routing, pick_agent, pick_tool
 from app.runs import (
+    LIST_QUERY,
     QUESTIONS,
-    RUN_QUERY,
     add_note,
     answering_run,
     any_run_in_progress,
     commit_paths,
+    count_runs,
     create_task,
     execute_run,
     fail_run,
@@ -90,6 +90,7 @@ from app.runs import (
     RunError,
     start_run,
     thread_for,
+    whole_runs,
 )
 from app.usage import read_usage, write_usage
 from app.settings import (ROOT, SETTINGS_FILE, clean_hub_url, ensure_folders, load_settings,
@@ -214,7 +215,7 @@ def _check_hub_projects(conn) -> None:
         except ProjectError as exc:
             why = str(exc)
         if why:
-            print(f"Agent Hub: {why}", file=sys.stderr)
+            log.warning(f"{why}")
 
 
 def _prepare_standing(project_type: dict, folder: Path) -> None:
@@ -224,13 +225,29 @@ def _prepare_standing(project_type: dict, folder: Path) -> None:
         hub_project.prepare(folder)
 
 
+MIGRATION_FAILED = ("The hub did not start, because its database could not be brought up to date ({}). "
+                    "Your history is as it was. Free some disk space if it is full and start again, or restore "
+                    "a backup (README, Backups).")
 start_problem = ""      # why the hub refused to start, in words; "" otherwise
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        async with _running(app):
+            yield
+    except Exception:
+        log.exception("the hub could not start, or failed as it stopped")
+        raise
+    finally:
+        hub_log.stop()      # also after a start that failed
+
+
+@asynccontextmanager
+async def _running(app: FastAPI):
     ensure_folders(settings)
     instance.lock_database(settings.db_path)     # before failing "unfinished" runs
+    hub_log.start(settings.db_path)              # it holds the database, so the log is its own
     global start_problem
     try:
         backup.before_start(settings.db_path)    # RV2: before new code changes the database
@@ -239,13 +256,18 @@ async def lifespan(app: FastAPI):
         instance.unlock_database()
         raise
     with closing(connect(settings.db_path)) as conn:
-        init_db(conn)
+        try:
+            init_db(conn)
+        except (NewerDatabase, sqlite3.Error) as exc:       # RV13: a migration is whole or not at all
+            start_problem = str(exc) if isinstance(exc, NewerDatabase) else MIGRATION_FAILED.format(exc)
+            instance.unlock_database()
+            raise
         fail_unfinished_runs(conn)
         # Ideas, Sketchbook and Hub Maintenance always exist (Dan, 2026-12-02; M3).
         for problem in ensure_standing(conn, settings.projects_root, load_types(TYPES_DIR), _prepare_standing):
-            print(f"Agent Hub: could not create a standing project: {problem}", file=sys.stderr)
+            log.warning(f"could not create a standing project: {problem}")
         _check_hub_projects(conn)
-    instance.code_version()      # the checkout this hub started from
+    log.info(f"started: {instance.code_version() or 'code version unknown'}")      # the checkout this hub started from
     health.update(check_health(adapters, CAPABILITIES_FILE))
     tool_health.update(check_tools(tools))
     threading.Thread(target=toolfinder.warm, daemon=True).start()   # nvidia-smi, off the request path
@@ -277,6 +299,7 @@ async def lifespan(app: FastAPI):
     finally:            # never left holding sleep off
         if stop_awake:
             stop_awake()
+        log.info("stopped")
 
 
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
@@ -821,8 +844,8 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
         context = {
             "project": project,
             "current_project_id": project_id,
-            "assets": list_assets(conn, project_id),
-            "runs": list_runs(conn, project_id),
+            "asset_count": count_assets(conn, project_id),
+            "run_count": count_runs(conn, project_id),
             **_task_context(form, project),
             **_pipeline_context(project),
             **_plans_context(project),
@@ -885,14 +908,14 @@ def _ideas_context(conn, project) -> dict:
     """The Ideas page: its threads, and which became projects (name -> uid)."""
     made = ideas.promoted(Path(project["path"]))
     ids = {row["name"]: row["uid"] for row in list_projects(conn)}
-    return {"idea_threads": ideas.threads(list_runs(conn, project["id"])),
+    return {"idea_threads": ideas.threads(whole_runs(conn, project["id"])),
             "promoted": {root: (name, ids.get(name)) for root, name in made.items()},
             "qwen_up": health.get("ollama", False)}
 
 
 def _idea_or_404(conn, project_id: int, root: int):
     project = _project_or_404(conn, project_id)
-    thread = ideas.find(list_runs(conn, project_id), root)
+    thread = ideas.find(whole_runs(conn, project_id), root)
     if project["type"] != IDEAS_TYPE or thread is None:
         raise HTTPException(status_code=404, detail="Idea not found")
     return project, thread
@@ -1249,10 +1272,10 @@ def _announce_card(project_id: int, folder: Path, name: str, problem: str = "") 
                 break
             data = again
         else:
-            print(f"Agent Hub: no message for {name}: it keeps changing", file=sys.stderr)
+            log.warning(f"no message for {name}: it keeps changing")
             return
     except (OSError, ValueError) as exc:        # the card is on the board either way
-        print(f"Agent Hub: no message for {name}: {exc}", file=sys.stderr)
+        log.warning(f"no message for {name}: {exc}")
         return
     if data is not None:
         events.emit("card_ready", **data, problem=problem)
@@ -1685,8 +1708,8 @@ def _calendar_loop(stop: threading.Event) -> None:
     while not stop.wait(60):
         try:
             _calendar_tick(datetime.now())
-        except Exception:                       # never let the timer die; say why in the console
-            traceback.print_exc()
+        except Exception:                       # never let the timer die
+            log.exception("the calendar check failed")
 
 
 def _calendar_context(project) -> dict:
@@ -2956,7 +2979,7 @@ def phone_hub() -> PhoneHub:
 
     def status() -> list[str]:
         with closing(connect(settings.db_path)) as conn:
-            running = conn.execute(RUN_QUERY + "WHERE runs.finished_at IS NULL ORDER BY runs.id").fetchall()
+            running = conn.execute(LIST_QUERY + "WHERE runs.finished_at IS NULL ORDER BY runs.id").fetchall()
             names = {row["id"]: row["name"] for row in list_projects(conn)}
         lines = [f"Run {r['id']} running: {r['title']} ({r['project_name']}, {r['agent']})" for r in running]
         busy = {r["project_id"] for r in running}
@@ -2966,7 +2989,7 @@ def phone_hub() -> PhoneHub:
 
     def runs(project_id: int | None, count: int) -> list[dict]:
         with closing(connect(settings.db_path)) as conn:
-            rows = recent_runs(conn, count) if project_id is None else list_runs(conn, project_id)[:count]
+            rows = recent_runs(conn, count) if project_id is None else list_runs(conn, project_id, count)
         return [dict(row) for row in rows]
 
     def run(run_id: int) -> dict | None:
@@ -3451,6 +3474,62 @@ def _can_judge(run) -> bool:
             and run["agent"] != ideas.NOTE_AGENT)
 
 
+# RV12: how much of a long list or text a page shows at first.
+ROWS_PAGE = 50
+FILES_PAGE = 200
+SHOWN_CHARS = 100_000
+# Read at each use: a template that is imported keeps the globals it first saw.
+templates.env.globals.update(files_page=lambda: FILES_PAGE, shown_chars=lambda: SHOWN_CHARS)
+
+
+@app.get("/projects/{project_id}/runs", response_class=HTMLResponse)
+def run_log(request: Request, project_id: int, before: int | None = None) -> HTMLResponse:
+    """RV12: the Run log tab, read when it is first shown; with `before`,
+    the next page of it, as table rows."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        found = list_runs(conn, project_id, ROWS_PAGE + 1, before if before is None else max(0, min(before, 2**63 - 1)))
+    context = {"project": project, "runs": found[:ROWS_PAGE], "older": len(found) > ROWS_PAGE}
+    return templates.TemplateResponse(request, "_runs.html" if before is None else "_run_rows.html", context)
+
+
+@app.get("/projects/{project_id}/assets", response_class=HTMLResponse)
+def assets_panel(request: Request, project_id: int) -> HTMLResponse:
+    """RV12: the Assets tab, read when it is first shown."""
+    with closing(connect(settings.db_path)) as conn:
+        context = {"project": _project_or_404(conn, project_id), "assets": list_assets(conn, project_id)}
+    return templates.TemplateResponse(request, "_assets.html", context)
+
+
+@app.get("/projects/{project_id}/assets/folder", response_class=HTMLResponse)
+def assets_folder(request: Request, project_id: int, path: str = "", skip: int = 0) -> HTMLResponse:
+    """RV12: one folder of the Assets tab, read when it is opened."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+        folder = asset_folder(asset_tree(list_assets(conn, project_id, path)), path)
+    if folder is None:
+        return HTMLResponse('<p class="muted">This folder is gone. Press Rescan.</p>')
+    context = {"project": project, "folder": folder, "skip": max(0, skip)}
+    return templates.TemplateResponse(request, "_asset_folder.html", context)
+
+
+@app.get("/runs/{run_id}/record", response_class=HTMLResponse)
+def run_record(request: Request, run_id: int) -> HTMLResponse:
+    """RV12: the long texts under a run's Details, read when they are opened."""
+    return templates.TemplateResponse(request, "_run_record.html",
+                                      _run_context(run_id, with_thread=False, with_diff=True))
+
+
+@app.get("/runs/{run_id}/text/{part}")
+def run_text(run_id: int, part: str) -> PlainTextResponse:
+    """RV12: the whole of one of a run's texts, for what a page cuts."""
+    context = _run_context(run_id, with_thread=False, with_diff=part == "diff")
+    if part not in ("stdout", "stderr", "diff", "brief"):
+        raise HTTPException(status_code=404, detail="No such text")
+    text = context["brief"] if part == "brief" else context["run"][part]
+    return PlainTextResponse(text or "", headers={"X-Content-Type-Options": "nosniff"})
+
+
 @app.post("/projects/{project_id}/rescan", response_class=HTMLResponse)
 def rescan(request: Request, project_id: int) -> HTMLResponse:
     """Rescan the project folder, then return the assets section for htmx."""
@@ -3769,7 +3848,7 @@ def recheck_health(request: Request) -> HTMLResponse:
 
 
 SETTINGS_TABS = {"general": "General", "agents": "Agents and tools", "tools": "Tools & disk",
-                 "backups": "Backups",
+                 "backups": "Backups", "diagnostics": "Diagnostics",
                  "project": "This project"}
 
 
@@ -3795,12 +3874,23 @@ def settings_page(request: Request, tab: str = "general", project: str = "",
         context |= _inventory_context()
     if tab == "backups":
         context |= _backups_context()
+    if tab == "diagnostics":
+        context |= {"report": _diagnostics(), "log_file": hub_log.path_for(settings.db_path)}
     if tab == "general":
         context |= _scan_roots_context() | {"reports": reports.load(REPORTS_FILE)}
     if tab == "project" and not row["watch_only"]:
         context |= _agent_tools_context(row)
         context["standing"] = is_standing(load_types(TYPES_DIR).get(row["type"]))
     return _page(request, "settings.html", context)
+
+
+def _diagnostics() -> str:
+    """RV14 (app/diagnostics.py)."""
+    newest = next(iter(backup.backups(settings.db_path)), None)
+    with closing(connect(settings.db_path)) as conn:
+        return diagnostics.report(
+            conn, settings.db_path, instance.code_version(), dict(health), dict(tool_health),
+            f"{newest.made:%Y-%m-%d %H:%M} ({newest.label}, {newest.mb})" if newest else "")
 
 
 # --- Backups (RV2, app/backup.py) -------------------------------------------------
@@ -4060,9 +4150,9 @@ def _restart_if_idle(again: list[str] | None = None) -> None:
                                  settings.db_path.parent / "hub-restart.log")
             instance.request_quit()
             return
-        print("Agent Hub: not restarting: something started meanwhile.", file=sys.stderr)
+        log.warning("not restarting: something started meanwhile.")
     except Exception as exc:        # noqa: BLE001 (a timer thread: report, don't stay half-stopped)
-        print(f"Agent Hub: could not restart: {exc}", file=sys.stderr)
+        log.warning(f"could not restart: {exc}")
     instance.release("restart")
 
 
@@ -4074,7 +4164,7 @@ def _quit_if_idle() -> None:
             instance.request_quit()
             return
     except Exception as exc:        # noqa: BLE001 (a timer thread: report, don't stay half-stopped)
-        print(f"Agent Hub: could not stop: {exc}", file=sys.stderr)
+        log.warning(f"could not stop: {exc}")
     instance.cancel_quit()
 
 
@@ -4524,9 +4614,9 @@ def _run_and_rescan(run_id: int, project_id: int, adapter, brief: str, folder: P
     _auto_fix(run_id)
 
 
-def _run_context(run_id: int, with_thread: bool = True) -> dict:
+def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False) -> dict:
     with closing(connect(settings.db_path)) as conn:
-        run = get_run(conn, run_id)
+        run = get_run(conn, run_id, diff=with_diff)
         next_runs = followed_by(conn, run_id) if run is not None else []
         answered_by = answering_run(conn, run_id) if run is not None and run["task_status"] == QUESTIONS else None
         limited = run is not None and _limited(run)
@@ -4824,7 +4914,7 @@ def _auto_fix(run_id: int) -> None:
             with closing(connect(settings.db_path)) as conn:
                 add_note(conn, run_id, f"Automatic fix and retry didn't start: {error}")
     except Exception as exc:
-        print(f"Agent Hub: automatic fix of run {run_id} failed: {exc}", file=sys.stderr)
+        log.warning(f"automatic fix of run {run_id} failed: {exc}")
 
 
 @app.post("/runs/{run_id}/hub-tests", response_class=HTMLResponse)
@@ -5073,7 +5163,7 @@ def _fix_plan_step(project, run_id: int, still_running, announce: bool) -> tuple
                 return None, fixers
             run_id = retry_id
     except Exception as exc:
-        print(f"Agent Hub: fixing plan step run {run_id} failed: {exc}", file=sys.stderr)
+        log.warning(f"fixing plan step run {run_id} failed: {exc}")
         return None, fixers
 
 
@@ -5155,8 +5245,25 @@ def _retry_agents(spent: str) -> list[str]:
 def _plans_context(project) -> dict:
     """The Plans tab and the Make a plan form: the project's plans, newest first."""
     folder = Path(project["path"])
-    found = plans.list_plans(folder, project["id"]) if folder.is_dir() else []
-    return {"plans": found, "plan_error": None, "plan_description": ""}
+    ids = plans.plan_ids(folder)
+    return {**_plan_rows(project, ids), "plan_count": len(ids),
+            "plan_error": None, "plan_description": ""}
+
+
+@app.get("/projects/{project_id}/plans", response_class=HTMLResponse)
+def older_plans(request: Request, project_id: int, before: int) -> HTMLResponse:
+    """RV12: the next page of the Plans tab, as table rows."""
+    with closing(connect(settings.db_path)) as conn:
+        project = _project_or_404(conn, project_id)
+    ids = [number for number in plans.plan_ids(Path(project["path"])) if number < before]
+    return templates.TemplateResponse(request, "_plan_rows.html", {"project": project, **_plan_rows(project, ids)})
+
+
+def _plan_rows(project, ids: list[int]) -> dict:
+    """The first page of these plans: only those are read. `older_plans`: where the next page starts."""
+    page = ids[:ROWS_PAGE]
+    return {"plans": plans.list_plans(Path(project["path"]), project["id"], page),
+            "older_plans": page[-1] if len(ids) > len(page) else None}
 
 
 def _plan_or_404(project, plan_id: int) -> dict:
@@ -5603,7 +5710,7 @@ def _judge_at_check(project_id: int, run_id: int, accepted: bool, reason: str) -
                     and run["accepted"] != int(accepted)):
                 judge(conn, run_id, accepted, reason, run["accepted"])
     except sqlite3.Error as exc:
-        print(f"Agent Hub: the answer at the check was not kept on run {run_id}: {exc}", file=sys.stderr)
+        log.warning(f"the answer at the check was not kept on run {run_id}: {exc}")
 
 
 def check_choices(project, run_id: int) -> list:
@@ -5725,7 +5832,7 @@ def _summarize_plan(project, folder: Path, plan_id: int, plan: dict) -> int | No
                     f"sums up plan {plan_id}, read-only; {route.reason}", announce=False)
         return run_id
     except Exception as exc:    # a summary is a nicety: never let it stop the plan settling
-        print(f"Agent Hub: plan {plan_id}'s summary failed: {exc}", file=sys.stderr)
+        log.warning(f"plan {plan_id}'s summary failed: {exc}")
         if run_id is not None:      # recorded but never finished: don't leave the project busy
             try:
                 with closing(connect(settings.db_path)) as conn:
@@ -6111,7 +6218,7 @@ def _scan_loop() -> None:
         try:
             _scan_if_stale()
         except Exception as exc:     # a scan must never stop the hub; try again later
-            print(f"Agent Hub: the Tools & disk scan failed: {exc}", file=sys.stderr)
+            log.warning(f"the Tools & disk scan failed: {exc}")
         time.sleep(600)
 
 

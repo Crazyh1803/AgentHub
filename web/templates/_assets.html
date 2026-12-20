@@ -1,29 +1,3 @@
-{# One folder's contents: its sub-folders (collapsed) and then its files. #}
-{% macro folder_contents(folder) %}
-  {% for sub in folder.folders %}
-  <details class="folder">
-    <summary>
-      <span class="folder-name">{{ sub.name }}/</span>
-      <span class="muted">{{ sub.count }} file{{ "" if sub.count == 1 else "s" }}, {{ sub.size|filesizeformat }}</span>
-    </summary>
-    <div class="folder-body">{{ folder_contents(sub) }}</div>
-  </details>
-  {% endfor %}
-  {% if folder.files %}
-  <table class="files">
-    <tbody>
-      {% for asset in folder.files %}
-      <tr>
-        <td><code title="{{ asset.path }}">{{ asset.path.rsplit("/", 1)[-1] }}</code></td>
-        <td class="muted">{{ asset.type }}</td>
-        <td class="muted">{{ asset.size|filesizeformat }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
-{% endmacro %}
-
 <section id="assets" class="panel">
   <div class="row">
     <h2>Assets</h2>
@@ -57,7 +31,7 @@
     Files git ignores (build output, caches) are left out. To include a file in a task, write its path,
     as shown when you point at its name.
   </p>
-  {{ folder_contents(tree) }}
+  {% set folder, skip = tree, 0 %}{% include "_asset_folder.html" %}
   {% else %}
   <p class="muted">No files indexed yet. Press Rescan to scan the folder.</p>
   {% endif %}

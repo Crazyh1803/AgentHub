@@ -58,6 +58,7 @@ def test_project_page_lists_the_assets_indexed_at_creation(client):
 
     page = client.get("/projects/1").text
     assert "MyGame" in page
+    page = client.get("/projects/1/assets").text
     assert "project.yaml" in page
     assert "decisions.md" in page
     assert ".gitkeep" not in page
@@ -67,11 +68,11 @@ def test_rescan_picks_up_new_files(client, settings):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     texture = settings.projects_root / "MyGame" / "assets" / "textures" / "wall.png"
     texture.write_bytes(b"12345")
-    assert "wall.png" not in client.get("/projects/1").text
+    textures = "/projects/1/assets/folder?path=assets/textures"
+    assert "wall.png" not in client.get(textures).text
 
-    section = client.post("/projects/1/rescan").text
-    assert "assets/textures/wall.png" in section
-    assert "wall.png" in client.get("/projects/1").text
+    assert '<section id="assets"' in client.post("/projects/1/rescan").text
+    assert "assets/textures/wall.png" in client.get(textures).text
 
 
 def test_settings_show_adapter_health_and_the_header_counts_agents_down(client):
@@ -184,13 +185,14 @@ def test_sending_a_task_runs_it_and_the_run_page_shows_the_result(client, fake_a
     assert "Run #1: Say hello" in page
     assert "done" in page
     assert "src/hello.txt" in page
-    assert "+hello" in page
-    assert "# Task: Say hello" in page
     assert 'hx-get="/runs/1/status"' not in page     # finished: no more polling
+    record = client.get("/runs/1/record").text
+    assert "+hello" in record
+    assert "# Task: Say hello" in record
 
-    project = client.get("/projects/1").text
+    project = client.get("/projects/1/runs").text
     assert 'href="/runs/1"' in project
-    assert "src/hello.txt" in project       # the asset index was rescanned
+    assert "src/hello.txt" in client.get("/projects/1/assets/folder?path=src").text       # the asset index was rescanned
 
 
 def test_a_run_in_progress_polls_and_blocks_a_second_task(client, settings, fake_agent):
@@ -277,7 +279,7 @@ def test_a_timed_out_run_says_so_in_the_log(client, settings, fake_agent):
         )
         conn.commit()
     assert "timed out (exit code 124)" in client.get(f"/runs/{run_id}").text
-    assert "timed out (exit code 124)" in client.get("/projects/1").text
+    assert "timed out (exit code 124)" in client.get("/projects/1/runs").text
 
 
 def test_times_are_shown_in_local_time():
@@ -408,7 +410,7 @@ def test_follow_up_from_a_run_page_carries_the_thread(client, fake_agent, settin
     client.post("/projects/1/tasks", data=form)
     run2 = client.get("/runs/2").text
     assert 'href="/runs/1">run #1</a>' in run2
-    assert "↳ #1" in client.get("/projects/1").text
+    assert "↳ #1" in client.get("/projects/1/runs").text
     report = (settings.projects_root / "MyGame" / "runs" / "2.md").read_text(encoding="utf-8")
     assert "- Follows: run 1" in report
 
@@ -430,7 +432,7 @@ def test_adding_an_existing_folder_from_the_home_page(client, tmp_path):
 
     section = client.post("/projects/import", data={"folder": str(folder), "type": "utility"}).text
     assert "Old App" in section
-    assert "src/app.kt" in client.get("/projects/1").text
+    assert "src/app.kt" in client.get("/projects/1/assets/folder?path=src").text
 
     again = client.post("/projects/import", data={"folder": str(folder), "type": "utility"}).text
     assert "already the project" in again

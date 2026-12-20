@@ -40,8 +40,8 @@ def capture(conn: sqlite3.Connection, project_id: int, text: str) -> int:
             "VALUES (?, ?, ?, 'docs', ?, 'done', ?)",
             (project_id, title, description, NOTE_AGENT, now)).lastrowid
         run = conn.execute(
-            "INSERT INTO runs (id, task_id, agent, started_at, finished_at, duration_s, exit_code, stdout) "
-            f"VALUES ({NEXT_RUN_ID}, ?, ?, ?, ?, 0, 0, '')",
+            "INSERT INTO runs (id, task_id, agent, started_at, finished_at, duration_s, exit_code) "
+            f"VALUES ({NEXT_RUN_ID}, ?, ?, ?, ?, 0, 0)",
             (task, NOTE_AGENT, now, now)).lastrowid
     return run
 
@@ -54,7 +54,7 @@ def open_ideas(threads_: list[dict], promoted_: dict) -> list[dict]:
 def threads(runs) -> list[dict]:
     """The project's runs grouped into idea threads, newest idea first.
 
-    `runs` are run rows (runs.list_runs). Each thread is {"root": run id of
+    `runs` are run rows (runs.whole_runs). Each thread is {"root": run id of
     the idea, "title", "runs": oldest first, "last": the newest run}."""
     by_id = {run["id"]: run for run in runs}
     groups: dict[int, list] = {}

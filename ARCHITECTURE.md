@@ -62,6 +62,8 @@ agent-hub/
     procs.py         # (added) NO_WINDOW: console programs start without a window;
                      #   ProcessTree: a timeout stops the child and all it started
     router.py        # reads routing.yaml, picks the agent for a task
+    log.py           # (added, RV14) the hub's own log, with run numbers, in <data folder>/logs
+    diagnostics.py   # (added, RV14) Settings > Diagnostics: a report to copy
     limits.py        # (added, v0.4) agents resting after an "out of usage" reply; in memory
     state.py         # (added, v0.4) STATE.md: the template and the hub's Recent runs section
     tool_rewrite.py  # (added, v0.4) Qwen turns plain words into a tool's name=value parameters
@@ -223,6 +225,10 @@ agent-hub/
       _outputs.html  # (added, v0.4 L6) what a run made, loaded under a plan step
       plan.html      # (added, v0.4) one plan; _plan.html is its section (edit, approve, follow)
       _runs.html     # run log table on the project page
+      _run_rows.html  # one page of it (RV12); _plan_rows.html: the same for the plans
+      _asset_folder.html # one folder of the Assets tab, read when it is opened (RV12)
+      _run_record.html # a run's output, diff, log and brief, read when Details is opened (RV12)
+      _long_text.html # one long text, cut, with a link to all of it (RV12)
       run.html       # one run
       _run.html      # the run's details; reloads itself every 2 s while running
       _run_status.html # running / done / failed text
@@ -251,6 +257,7 @@ agent-hub/
     gitpanel.js      # (added, GH6 finding) the Git panel: nothing redraws it while an action waits
     restart.js       # (added, M4c 2026-12-13) after Restart hub: reload once another hub process answers
     plan.js          # (added, v0.4 W4) the plan table's rows that open in place
+    lazy.js          # (RV12) "Try again" on a part that could not be read when opened
     copy.js          # (added, 2026-12-15) hover "Copy" button on output blocks (pre, .idea-reply, .copyable)
     manifest.webmanifest # (added) the name and icons when a phone installs the hub as an app
   tests/             # (added) pytest tests, one file per core module
@@ -330,7 +337,12 @@ links (`?tab=general|agents|project`, no script):
 small type), then **What next?**: two tabs, Make a plan (the default) and
 One task (the default when following up a run, `?follow=`). Then the 3D
 print pipeline and printer, when the type has them, and three tabs:
-Plans, Run log and Assets, each with its count. Tabs are `[data-tabs]`
+Plans, Run log and Assets, each with its count. *(RV12, 2026-12-20)* Only
+the Plans come with the page; the other tabs, each asset folder and a run's
+Details are read when first shown (`hx-trigger="intersect once, again"`: a
+hidden part never intersects; `web/lazy.js` sends `again` from its Try again). Run log and plans show 50 rows and a folder 200
+files, with a button for more; a long text shows its first 100,000
+characters and links to `/runs/<id>/text/<part>` for all of it. Tabs are `[data-tabs]`
 groups with `[data-tab]` buttons and `[data-panel]` sections; the server
 renders the default with `hidden`, and `web/tabs.js` switches them and,
 with `data-remember`, keeps the last one picked in `localStorage`
@@ -341,8 +353,14 @@ that the Make plan form is its own `_plan_form.html` (`#plan-form`, what
 ## Database *(added)*
 
 One SQLite file at `db_path`, created on startup by `app/db.py` (plain
-`sqlite3`, foreign keys on). A column added later is listed in `ADDED_COLUMNS`
-and added to an older database at startup. Timestamps are ISO 8601 text in UTC; pages
+`sqlite3`, foreign keys on). *(RV13, 2026-12-20)* It changes by the numbered
+`MIGRATIONS` in `app/db.py`: `PRAGMA user_version` says how many a database
+has had, and each runs once at startup, in one transaction. Add to the end;
+never change a released one. (`ADDED_COLUMNS` did this before RV13 and only
+serves older databases.) `backup.before_start()` makes a backup whenever one
+is due, a failed one leaves the database as it was, and a database with more
+migrations than this code knows is refused (`NewerDatabase`). A file that is
+mostly empty afterwards is compacted. Timestamps are ISO 8601 text in UTC; pages
 show them in the computer's local time (the `local_time` template filter).
 
 *(R3)* `runs.may_ask` (the hub let the run ask first) and `runs.answers`
@@ -385,7 +403,8 @@ run in progress cannot be deleted.
 | --- | --- |
 | `projects` | `id`, `name` (unique), `type`, `status` (the workbench bucket: `workbench`, `parked` (default), `ice`, `live`; W1 moved the old `active` to `parked` at startup), `pinned` (0/1, default 0: kept at the top of the sidebar), `path` (unique), `created_at`, `uid` (GH1: 32 hex characters, unique, never reused; set on create/import, by a trigger for any insert without one, and at startup for older rows), `next_action`, `breadcrumb` (W1: Dan's own notes, default `''`; since 2026-12-09 also written by `app/crumbs.py` after each run or plan), `check_days` (W3: check-in interval in days, NULL: none), `checked_at` (W3: last check, UTC), `watch_only` (W5: 0/1, a folder the hub only watches) |
 | `tasks` | `id`, `project_id`, `title`, `description`, `type` (`code`, `review`, `docs`, `other`), `agent` (adapter or tool name, or `auto`), `status` (`pending`, `running`, `done`, `failed`), `created_at`, `follows_run_id` (the run a follow-up continues; NULL for a new thread) |
-| `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `stdout`, `stderr`, `brief_path`, `diff`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `tokens_cached` (RV6: the part of `tokens_in` that was cached; NULL in any of the three: unknown), `command` (tool runs: the command line the hub ran; NULL for agents), `accepted` (RV8: Dan's word on the result: 1 accepted, 0 rejected, NULL not said), `accept_reason` |
+| `runs` | `id`, `task_id`, `agent`, `started_at`, `finished_at`, `duration_s`, `exit_code`, `model` (NULL: the CLI default), `brief_path`, `files_changed` (JSON list), `tokens_in`, `tokens_out`, `tokens_cached` (RV6: the part of `tokens_in` that was cached; NULL in any of the three: unknown), `command` (tool runs: the command line the hub ran; NULL for agents), `accepted` (RV8: Dan's word on the result: 1 accepted, 0 rejected, NULL not said), `accept_reason` |
+| `run_texts` | `run_id`, `stdout`, `stderr`, `diff` (RV13: a run's long texts, compressed; written by `save_texts()`, read in SQL as `unpack(stdout)` on a `db.connect()` connection. A diff over 1,000,000 characters is cut with a note; the project's git history has all of it) |
 | `id_floor` | `one` (always 1: a single row), `runs` (RV2: the highest run number ever used) |
 | `assets` | `id`, `project_id`, `path` (relative, unique per project), `type`, `size`, `tags` (comma-separated) |
 
@@ -762,7 +781,27 @@ agent, the reason, and who was skipped and why (for the UI and the run log).
   re-routed), the page links to it instead. A follow-up of a run whose
   agent is resting starts with the agent set to auto and says why.
 
+## Log and Diagnostics *(RV14, 2026-12-20)*
+
+A module says something with `from app.log import log` and
+`log.warning("...")`: to the console as "Agent Hub: ..." (warnings and worse)
+and to `<data folder>/logs/agent-hub.log`, opened by the lifespan once the hub
+holds its database (so a failed backup or migration is in it), 1 MB a file with five older ones kept. `execute_run()`
+runs inside `about_run(id)`, so each line logged there carries `[run 12]`.
+`uvicorn.error` goes to the file too: the traceback of a page that failed.
+Name runs by number in a message, not by title. Settings > Diagnostics
+(`app/diagnostics.py`) shows a report that is safe to post: counts, failed
+runs by number, and of the log's last lines only when, where in the code and
+which error (`safe_lines()`), never a message, which may quote anything: in
+the file an error's places start with `  @ `, its kind with `  = `, and every
+further line of a message with `    | `, so none can pass for another. The desktop's `hub.log` stays as it was:
+everything its console would show.
+
 ## Tasks and runs *(added)*
+
+*(RV11, 2026-12-20)* The run lists (`list_runs()`, `recent_runs()`) read
+`LIST_QUERY`: every column they show, never the output, log, diff or task
+text. `get_run()` and `whole_runs()` (the Ideas page) read everything.
 
 `app/runs.py` holds the task and run queries and `execute_run()`. In v0.1
 sending a task creates one task and one run.

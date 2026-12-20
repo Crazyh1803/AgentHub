@@ -5,7 +5,8 @@ from contextlib import closing
 import pytest
 from conftest import FakeAgent
 
-from app.db import connect, init_db
+from app import runs
+from app.db import connect, init_db, save_texts
 from app.projects import create_project, load_types
 from app.runs import (
     EXIT_HUB_ERROR,
@@ -15,7 +16,9 @@ from app.runs import (
     get_run,
     list_runs,
     project_is_busy,
+    recent_runs,
     start_run,
+    whole_runs,
 )
 from app.settings import ROOT
 
@@ -130,6 +133,17 @@ def test_runs_are_listed_newest_first_with_their_task(conn, settings, folder):
     execute_run(settings.db_path, new_run(conn, "First"), FakeAgent(), "b", folder)
     execute_run(settings.db_path, new_run(conn, "Second"), FakeAgent(), "b", folder)
     assert [run["title"] for run in list_runs(conn, 1)] == ["Second", "First"]
+    assert [run["title"] for run in list_runs(conn, 1, 1)] == ["Second"]
+
+
+def test_the_run_lists_leave_the_big_text_out(conn, settings, folder):
+    """RV11: a list reads what it shows, so a long history stays quick."""
+    execute_run(settings.db_path, new_run(conn, "First"), FakeAgent(), "b", folder)
+    big = {"stdout", "stderr", "diff", "description"}
+    for (row,) in (list_runs(conn, 1), recent_runs(conn)):
+        assert not big & set(row.keys())
+    (whole,) = whole_runs(conn, 1)
+    assert big < set(whole.keys())
 
 
 def test_thread_for_walks_back_through_follow_ups(conn, folder):
@@ -138,8 +152,9 @@ def test_thread_for_walks_back_through_follow_ups(conn, folder):
     from app.runs import create_task, start_run, thread_for
 
     first = start_run(conn, create_task(conn, 1, "One", "", "code", "auto"), "codex")
-    conn.execute("UPDATE runs SET stdout = 'did one', files_changed = ?, exit_code = 0 WHERE id = ?",
+    conn.execute("UPDATE runs SET files_changed = ?, exit_code = 0 WHERE id = ?",
                  (_json.dumps(["a.py"]), first))
+    save_texts(conn, first, stdout="did one")
     second = start_run(conn, create_task(conn, 1, "Two", "", "code", "auto", first), "codex")
     third = start_run(conn, create_task(conn, 1, "Three", "", "code", "auto", second), "codex", "gpt-a")
     fourth = start_run(conn, create_task(conn, 1, "Four", "", "code", "auto", third), "codex")
@@ -186,3 +201,30 @@ def test_each_run_rewrites_state_md_recent_runs_without_counting_it(conn, settin
                          "- #1 Say hello: fake, done; src/hello.txt\n")
     assert json.loads(get_run(conn, first)["files_changed"]) == ["src/hello.txt"]
     assert git(folder, "status", "--porcelain") == ""   # in the run's commit
+
+
+def test_a_huge_diff_is_cut_and_says_where_the_rest_is(conn, settings, folder, monkeypatch):
+    """RV13: the page and the database keep the start; git has all of it."""
+    monkeypatch.setattr(runs, "DIFF_LIMIT", 120)
+    run_id = new_run(conn, "Big")
+    execute_run(settings.db_path, run_id, FakeAgent(), "b", folder)
+    run = get_run(conn, run_id)
+    assert "Agent Hub cut this diff here" in run["diff"] and f'"hub: run {run_id} - ..."' in run["diff"]
+    assert run["diff"].index("\n\n[Agent Hub") < 121 and json.loads(run["files_changed"])
+    assert runs._cut_diff("x" * 120, 1) == "x" * 120
+    assert runs._cut_diff("x" * 121, 1).startswith("x" * 120 + "\n[Agent Hub")
+
+
+def test_a_huge_diff_stays_whole_when_git_could_not_keep_it(conn, settings, folder, monkeypatch):
+    monkeypatch.setattr(runs, "DIFF_LIMIT", 120)
+    real = runs._commit
+
+    def refuse(git, where, message):
+        if message.startswith("hub: run "):
+            raise runs.RunError("no commit")
+        return real(git, where, message)
+    monkeypatch.setattr(runs, "_commit", refuse)
+    run_id = new_run(conn, "Big")
+    execute_run(settings.db_path, run_id, FakeAgent(), "b", folder)
+    run = get_run(conn, run_id)
+    assert run["exit_code"] == EXIT_HUB_ERROR and len(run["diff"]) > 120 and "cut this diff" not in run["diff"]

@@ -203,7 +203,7 @@ def test_a_retry_that_cannot_start_says_why_on_the_fix(broken, monkeypatch):
     fix(broken, 1)
     assert row(3) is None
     assert "faketool was not run again: tool is gone" in row(2)["stderr"]
-    assert "was not run again" in broken.get("/runs/2").text
+    assert "was not run again" in broken.get("/runs/2/record").text
 
 
 def _refuse_second(real):
@@ -335,7 +335,7 @@ def test_automatic_fixes_stop_at_the_cap_with_a_note(automatic, monkeypatch):
     titles = [row(n)["title"] for n in range(1, 6)]
     assert titles == ["Render", "Fix: Render", "Retry: Render", "Fix: Render", "Retry: Render"]
     assert row(6) is None
-    assert "stopped after 2 fixes" in automatic.get("/runs/5").text
+    assert "stopped after 2 fixes" in automatic.get("/runs/5/record").text
 
 
 def test_with_auto_off_nothing_starts_but_the_button_stays(automatic, monkeypatch):
@@ -351,7 +351,7 @@ def test_a_fix_that_cannot_start_says_why_on_the_failed_run(automatic, monkeypat
     monkeypatch.setattr(main, "health", {"claude_code": False, "codex": False})
     render(automatic)
     assert row(2) is None
-    assert "Automatic fix and retry didn&#39;t start" in automatic.get("/runs/1").text
+    assert "Automatic fix and retry didn&#39;t start" in automatic.get("/runs/1/record").text
 
 
 def test_a_retry_replays_the_failed_runs_parameters_exactly(broken, monkeypatch):

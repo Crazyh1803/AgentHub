@@ -1,0 +1,6 @@
+{# A run's text, cut to what a page shows well (RV12); the link has all of it. #}
+{% macro long_text(run_id, part, text, class="block") %}
+<pre class="{{ class }}">{{ text[:shown_chars()] }}</pre>
+{% if text|length > shown_chars() %}<p class="muted">The first {{ shown_chars()|short_tokens }} of {{ text|length|short_tokens }} characters.
+  <a href="/runs/{{ run_id }}/text/{{ part }}" target="_blank" rel="noopener">Open all of it</a></p>{% endif %}
+{% endmacro %}

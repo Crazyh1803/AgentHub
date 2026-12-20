@@ -1,0 +1,28 @@
+{# The long texts under a run's Details (RV12): output, diff, log and brief. #}
+{% from "_long_text.html" import long_text %}
+<div>
+  {% if run.finished_at is not none %}
+  {% if summary or questions %}{# otherwise the output is already in the chat #}
+  <section class="panel">
+    <h2>Output</h2>
+    {{ long_text(run.id, "stdout", run.stdout or "(no output)") }}
+  </section>
+  {% endif %}
+  {% if run.diff %}
+  <section class="panel">
+    <h2>Diff</h2>
+    {{ long_text(run.id, "diff", run.diff) }}
+  </section>
+  {% endif %}
+  {% if run.stderr %}
+  <section class="panel">
+    <h2>Errors and log (stderr)</h2>
+    {{ long_text(run.id, "stderr", run.stderr) }}
+  </section>
+  {% endif %}
+  {% endif %}
+  <section class="panel">
+    <h2>{{ "Parameters" if is_tool else "Brief sent" }}</h2>
+    {{ long_text(run.id, "brief", brief or "(not written yet)") }}
+  </section>
+</div>

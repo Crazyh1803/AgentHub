@@ -136,16 +136,16 @@ def _swap_in(temp: Path, path: Path) -> None:
             time.sleep(0.02)
 
 
-def list_plans(folder: Path, project_id: int | None = None) -> list[tuple[int, dict]]:
-    """(id, plan) for every plan in the project, newest first."""
-    plans = []
-    for path in (folder / "runs").glob("*-plan.json"):
-        number = path.name.removesuffix("-plan.json")
-        if number.isdigit():
-            plan = read_plan(folder, int(number), project_id)
-            if plan is not None:
-                plans.append((int(number), plan))
-    return sorted(plans, key=lambda item: item[0], reverse=True)
+def plan_ids(folder: Path) -> list[int]:
+    """The numbers of the project's plan files, newest first, without reading them."""
+    names = (path.name.removesuffix("-plan.json") for path in (folder / "runs").glob("*-plan.json"))
+    return sorted((int(name) for name in names if name.isdigit()), reverse=True)
+
+
+def list_plans(folder: Path, project_id: int | None = None, ids: list[int] | None = None) -> list[tuple[int, dict]]:
+    """(id, plan) for every plan in the project, newest first, or for these `ids`."""
+    found = ((number, read_plan(folder, number, project_id)) for number in (plan_ids(folder) if ids is None else ids))
+    return [(number, plan) for number, plan in found if plan is not None]
 
 
 def new_plan(description: str, steps: list[Step], planned_by: dict) -> dict:

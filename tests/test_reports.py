@@ -175,7 +175,7 @@ def test_detailed_style_asks_for_no_summary_and_shows_the_full_page(summary_hub)
     assert "END SUMMARY" not in SummaryAgent.last_brief
     page = summary_hub.get("/runs/1").text     # the output has a block, but Detailed wins
     assert "Run #1: Jump higher" in page and 'class="chat-output"' in page
-    assert 'class="chat-summary"' not in page and "<h2>Output</h2>" not in page
+    assert 'class="chat-summary"' not in page and "<h2>Output</h2>" not in summary_hub.get("/runs/1/record").text
 
 
 def test_a_tool_run_never_gets_the_summary_layout(client, config, monkeypatch):
@@ -186,7 +186,7 @@ def test_a_tool_run_never_gets_the_summary_layout(client, config, monkeypatch):
            "stdout": AGENT_REPLY, "project_path": "nowhere", "project_id": 1, "files_changed": "[]",
            "task_status": "done", "exit_code": 0,
            "title": "Render", "follows_run_id": None}
-    monkeypatch.setattr(main, "get_run", lambda conn, run_id: run)
+    monkeypatch.setattr(main, "get_run", lambda conn, run_id, **kw: run)
     monkeypatch.setattr(main, "followed_by", lambda conn, run_id: [])
     assert main._run_context(1)["summary"] is None
 
@@ -196,7 +196,8 @@ def test_summary_style_asks_for_the_block_and_puts_it_on_top(summary_hub, config
     send(summary_hub)
     assert "END SUMMARY" in SummaryAgent.last_brief
     page = summary_hub.get("/runs/1").text
-    assert page.index('class="chat-summary"') < page.index('id="run-details"') < page.index("<h2>Output</h2>")
+    assert page.index('class="chat-summary"') < page.index('id="run-details"') < page.index("/runs/1/record")
+    assert "<h2>Output</h2>" in summary_hub.get("/runs/1/record").text
     assert "Needs you</dt><dd>try it on the phone" in page
     assert 'hx-post="/runs/1/reply"' in page
 
@@ -294,7 +295,7 @@ def test_questions_then_answers_start_the_task_once_more_without_asking(asking_h
     page = asking_hub.get("/runs/1").text
     assert "it asks:" in page and "<li>Keep the old sprite?</li>" in page
     assert 'placeholder="Answer the questions…"' in page
-    assert "has questions" in asking_hub.get(link(1)).text      # the project's run log
+    assert "has questions" in asking_hub.get(f"{link(1)}/runs").text      # the project's run log
 
     assert "Write your answers" in asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": " "}).text
     answer = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. level 2\n2. yes\n3. no"})
@@ -362,7 +363,8 @@ def test_a_run_that_asked_but_changed_files_fails_and_says_why(asking_hub, confi
         run = get_run(conn, 1)
     assert run["task_status"] == "failed" and run["exit_code"] == 1
     page = asking_hub.get("/runs/1").text
-    assert "it asks:" not in page and "asked questions but also changed files" in page
+    assert "it asks:" not in page
+    assert "asked questions but also changed files" in asking_hub.get("/runs/1/record").text
 
 
 def test_an_ordinary_follow_up_is_not_an_answer(asking_hub, config):
@@ -484,7 +486,7 @@ def test_a_planner_that_was_not_let_ask_still_fails_on_questions(planning_hub, m
         duration_s=1.0, exit_code=0, stdout=ASKING_REPLY, stderr=""))
     run_id = make_plan(planning_hub)
     page = planning_hub.get(f"/runs/{run_id}").text
-    assert "Plan error" in page and "it asks:" not in page
+    assert "Plan error" in planning_hub.get(f"/runs/{run_id}/record").text and "it asks:" not in page
 
 
 def test_a_planner_that_asked_but_changed_files_fails(planning_hub, config, settings, monkeypatch):
@@ -499,7 +501,7 @@ def test_a_planner_that_asked_but_changed_files_fails(planning_hub, config, sett
     run_id = make_plan(planning_hub)
     with closing(connect(settings.db_path)) as conn:
         assert get_run(conn, run_id)["task_status"] == "failed"
-    assert "asked questions but also changed files" in planning_hub.get(f"/runs/{run_id}").text
+    assert "asked questions but also changed files" in planning_hub.get(f"/runs/{run_id}/record").text
 
 
 # One summary for a whole plan (R5).

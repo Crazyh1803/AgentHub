@@ -1,7 +1,12 @@
 """SQLite schema + connection. Queries are added by the steps that need them."""
 
 import sqlite3
+import zlib
+from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
+
+from app.log import log
 
 TASK_TYPES = ("code", "review", "docs", "other")
 
@@ -95,11 +100,17 @@ def connect(db_path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.create_function("pack", 1, pack, deterministic=True)
+    conn.create_function("unpack", 1, unpack, deterministic=True)
     return conn
 
 
 def init_db(conn: sqlite3.Connection) -> None:
-    """Create any missing tables. Safe to run on every startup."""
+    """Create any missing tables and bring an older database up to date
+    (MIGRATIONS). Safe to run on every startup; backup.before_start() has
+    made its backup before. Raises NewerDatabase, changing nothing."""
+    if schema_version(conn) > len(MIGRATIONS):
+        raise NewerDatabase(NEWER)
     conn.executescript(SCHEMA + ID_FLOOR + _FLOOR_TRIGGER)
     raise_floor(conn, conn.execute("SELECT coalesce(max(id), 0) FROM runs").fetchone()[0])
     _add_missing_columns(conn)
@@ -108,6 +119,8 @@ def init_db(conn: sqlite3.Connection) -> None:
     # Workbench home (W1): the old 'active' status means "not sorted yet".
     conn.execute("UPDATE projects SET status = 'parked' WHERE status = 'active'")
     conn.commit()
+    _migrate(conn)
+    _give_room_back(conn)
 
 
 # Columns added after a table was first created: (table, column, type).
@@ -157,3 +170,97 @@ def _add_missing_columns(conn: sqlite3.Connection) -> None:
         existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
         if column not in existing:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
+
+
+# --- numbered migrations (RV13) ---------------------------------------------------
+#
+# The database's `user_version` says how many of MIGRATIONS it has had. Each
+# runs once, whole or not at all. Never change or reorder one that was
+# released: add the next. Everything above stays as databases older than RV13
+# need it.
+
+NEWER = ("This database was made by a newer Agent Hub, so this one did not open it. Nothing was changed. "
+         "Update the hub, or restore a backup made before the update (README, Backups).")
+
+
+class NewerDatabase(Exception):
+    """The database has had migrations this code doesn't know."""
+
+
+def schema_version(conn: sqlite3.Connection) -> int:
+    return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def needs_migration(db_path: Path) -> bool:
+    with closing(sqlite3.connect(db_path)) as conn:
+        return schema_version(conn) < len(MIGRATIONS)
+
+
+def pack(text: str | None) -> bytes | None:
+    """A long text as it is kept in run_texts; unpack() gives it back."""
+    return None if text is None else zlib.compress(text.encode("utf-8", "replace"))
+
+
+def unpack(data: bytes | None) -> str | None:
+    return None if data is None else zlib.decompress(data).decode("utf-8")
+
+
+RUN_TEXTS = ("stdout", "stderr", "diff")
+
+
+def save_texts(conn: sqlite3.Connection, run_id: int, **texts: str | None) -> None:
+    """Keep some of a run's RUN_TEXTS; the others stay as they are."""
+    assert texts.keys() <= set(RUN_TEXTS)
+    conn.execute("INSERT OR IGNORE INTO run_texts (run_id) VALUES (?)", (run_id,))
+    conn.execute(f"UPDATE run_texts SET {', '.join(f'{name} = ?' for name in texts)} WHERE run_id = ?",
+                 (*map(pack, texts.values()), run_id))
+
+
+def _move_texts_out_of_runs(conn: sqlite3.Connection) -> None:
+    """1: output, log and diff were nearly the whole database, in the table
+    every page reads. They get their own, compressed."""
+    conn.execute("CREATE TABLE run_texts (run_id INTEGER PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, "
+                 "stdout BLOB, stderr BLOB, diff BLOB)")
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
+    had = [name for name in RUN_TEXTS if name in columns]       # a very old table lacks some
+    for (run_id,) in conn.execute("SELECT id FROM runs").fetchall() if had else ():
+        row = conn.execute(f"SELECT {', '.join(had)} FROM runs WHERE id = ?", (run_id,)).fetchone()
+        save_texts(conn, run_id, **dict(zip(had, row)))
+        kept = conn.execute(f"SELECT {', '.join(had)} FROM run_texts WHERE run_id = ?", (run_id,)).fetchone()
+        if any(unpack(data) != text for data, text in zip(kept, row)):
+            raise sqlite3.DataError(f"run {run_id}'s texts could not be moved")
+    for name in had:
+        conn.execute(f"ALTER TABLE runs DROP COLUMN {name}")
+
+
+def _index_the_history(conn: sqlite3.Connection) -> None:
+    """2: one project's runs without reading everyone's."""
+    conn.execute("CREATE INDEX tasks_project ON tasks(project_id)")
+    conn.execute("CREATE INDEX runs_task ON runs(task_id)")
+
+
+MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_move_texts_out_of_runs, _index_the_history]
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for number in range(schema_version(conn) + 1, len(MIGRATIONS) + 1):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            MIGRATIONS[number - 1](conn)
+            conn.execute(f"PRAGMA user_version = {number}")
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+
+
+def _give_room_back(conn: sqlite3.Connection) -> None:
+    """Shrink the file when most of it is empty, as after migration 1.
+    It needs free disk space for a moment; without it, the next start tries again."""
+    pages, free = (conn.execute(f"PRAGMA {name}").fetchone()[0] for name in ("page_count", "freelist_count"))
+    if free <= pages // 2:
+        return
+    try:
+        conn.execute("VACUUM")
+    except sqlite3.OperationalError as exc:
+        log.warning(f"the database file could not be made smaller: {exc}")

@@ -6,7 +6,7 @@ import pytest
 from test_hub_project import hub_client, hub_repo  # noqa: F401 (fixtures)
 
 from app import hub_report, main
-from app.db import connect
+from app.db import connect, save_texts
 from app.projects import create_project, load_types
 from app.runs import create_task, get_run, start_run
 from app.settings import ROOT
@@ -58,8 +58,9 @@ def failed_run(settings, exit_code=125, stderr="Hub error: git failed", command=
         create_project(conn, settings.projects_root, load_types(ROOT / "types")["utility"], "Tool")
         project = conn.execute("SELECT id, uid FROM projects WHERE name = 'Tool'").fetchone()
         run_id = start_run(conn, create_task(conn, project["id"], "Build it", "", "code", "auto"), "android_build")
-        conn.execute("UPDATE runs SET finished_at = '2026-12-13T10:00:00', exit_code = ?, stderr = ?, "
-                     "command = ?, stdout = '', duration_s = 1.0 WHERE id = ?", (exit_code, stderr, command, run_id))
+        conn.execute("UPDATE runs SET finished_at = '2026-12-13T10:00:00', exit_code = ?, "
+                     "command = ?, duration_s = 1.0 WHERE id = ?", (exit_code, command, run_id))
+        save_texts(conn, run_id, stdout="", stderr=stderr)
         conn.commit()
         hub = conn.execute("SELECT uid FROM projects WHERE type = 'hub'").fetchone()[0]
     return run_id, hub

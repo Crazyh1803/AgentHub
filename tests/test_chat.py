@@ -52,7 +52,7 @@ def test_detailed_style_puts_the_full_output_in_the_bubble(summary_hub):
     send(summary_hub)
     page = summary_hub.get("/runs/1").text
     assert 'class="chat-output"' in page and 'class="chat-summary"' not in page
-    assert "<h2>Output</h2>" not in page                              # not twice
+    assert "<h2>Output</h2>" not in summary_hub.get("/runs/1/record").text                              # not twice
 
 
 def test_a_run_s_videos_play_in_its_bubble(summary_hub, settings):

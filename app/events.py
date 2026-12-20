@@ -15,8 +15,9 @@ Events:
     card_ready     a script or made content waits for Dan's OK (SP8, main._announce_card())
 """
 
-import sys
 from collections.abc import Callable
+
+from app.log import log
 
 Listener = Callable[[str, dict], None]
 
@@ -38,4 +39,4 @@ def emit(event: str, **data) -> None:
         try:
             listener(event, data)
         except Exception as exc:      # a listener never breaks the hub
-            print(f"Agent Hub: a listener for {event} failed: {type(exc).__name__}", file=sys.stderr)
+            log.warning(f"a listener for {event} failed: {type(exc).__name__}")
