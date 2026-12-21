@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RV20 mockups: Home, Project, Run, Plan, phone</title>
+<link id="theme" rel="stylesheet" href="../../themes/comfy.css">
+<style>
+/* RV20 mockups. Colours come only from the theme's variables; the scale below
+   is the RV21 proposal (5 text sizes, 6 spacing steps). */
+:root {
+  --t1: 0.8125rem; --t2: 0.9375rem; --t3: 1.0625rem; --t4: 1.375rem; --t5: 1.75rem;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 40px;
+  --line: color-mix(in srgb, var(--text) 16%, transparent);
+  --soft: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  --faint: color-mix(in srgb, var(--text) 6%, var(--panel));
+  --r: var(--radius, 8px);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: var(--t2)/1.5 var(--font-ui); }
+body::after { content: ""; position: fixed; inset: 0; pointer-events: none; background: var(--overlay, none); }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: var(--t5); line-height: 1.2; }
+h2 { font-size: var(--t4); line-height: 1.25; }
+h3 { font-size: var(--t3); }
+small, .meta { font-size: var(--t1); color: var(--muted); }
+code, .mono { font-family: var(--font-mono); font-size: var(--t1); }
+a { color: var(--accent); }
+
+/* The mockup's own switcher: not part of the design. */
+.switch { position: sticky; top: 0; z-index: 9; display: flex; flex-wrap: wrap; gap: var(--s4); align-items: center;
+  padding: var(--s2) var(--s4); background: var(--text); color: var(--bg); font: var(--t1)/1.4 var(--font-ui); }
+.switch b { margin-right: var(--s1); }
+.switch button { font: inherit; padding: 2px var(--s2); border: 1px solid var(--bg); background: transparent; color: var(--bg); border-radius: 4px; cursor: pointer; }
+.switch button[aria-pressed="true"] { background: var(--bg); color: var(--text); }
+.switch .note { margin-left: auto; opacity: .8; }
+.pitch { max-width: 72rem; margin: var(--s4) auto 0; padding: 0 var(--s4); color: var(--muted); font-size: var(--t1); }
+
+/* Shared parts (what RV21 would put in base.css). */
+.app { display: grid; grid-template-columns: 13rem 1fr; min-height: calc(100vh - 40px); }
+.side { border-right: 1px solid var(--line); padding: var(--s4); display: flex; flex-direction: column; gap: var(--s2); background: var(--sidebar-bg, var(--panel)); }
+.side .brand { font-weight: 700; font-size: var(--t3); margin-bottom: var(--s2); }
+.side a { color: var(--text); text-decoration: none; padding: var(--s1) var(--s2); border-radius: var(--r); display: flex; gap: var(--s2); align-items: center; }
+.side a.on { background: var(--sidebar-current-bg, var(--faint)); font-weight: 600; }
+.side .group { margin-top: var(--s4); font-size: var(--t1); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+main { padding: var(--s5) var(--s6); max-width: 72rem; width: 100%; display: flex; flex-direction: column; gap: var(--s5); }
+.top { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; }
+.search { flex: 1; min-width: 16rem; display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--muted); }
+.search kbd, kbd { margin-left: auto; font: var(--t1) var(--font-mono); border: 1px solid var(--line); border-radius: 4px; padding: 0 var(--s1); color: var(--muted); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: var(--s4); }
+.card.hot { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.stack { display: flex; flex-direction: column; gap: var(--s3); }
+.row { display: flex; gap: var(--s3); align-items: center; }
+.row.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.between { justify-content: space-between; }
+.sec { display: flex; align-items: baseline; gap: var(--s2); }
+.sec .count { font-size: var(--t1); color: var(--muted); }
+.btn { font: 600 var(--t2) var(--font-ui); padding: var(--s2) var(--s4); border-radius: var(--r); border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; white-space: nowrap; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.btn.quiet { border-color: transparent; background: transparent; color: var(--muted); }
+.btn.small { font-size: var(--t1); padding: var(--s1) var(--s3); }
+.chip { display: inline-flex; align-items: center; gap: var(--s1); font-size: var(--t1); padding: 1px var(--s2); border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.chip.accent { border-color: var(--accent); color: var(--accent); }
+.dot { width: 8px; height: 8px; border-radius: var(--dot-radius, 50%); background: var(--muted); display: inline-block; flex: none; }
+.dot.go { background: var(--accent); animation: pulse 1.4s infinite; }
+.dot.need { background: var(--accent); }
+@keyframes pulse { 50% { opacity: .3; } }
+.bar { height: 6px; border-radius: 999px; background: var(--faint); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.input { width: 100%; font: var(--t2) var(--font-ui); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); color: var(--text); }
+textarea.input { min-height: 4.5rem; resize: vertical; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.seg span { padding: var(--s1) var(--s3); font-size: var(--t1); }
+.seg span.on { background: var(--accent); color: var(--bg); font-weight: 600; }
+.tabs { display: flex; gap: var(--s4); border-bottom: 1px solid var(--line); }
+.tabs span { padding: var(--s2) 0; color: var(--muted); }
+.tabs span.on { color: var(--text); border-bottom: 2px solid var(--accent); font-weight: 600; }
+.empty { border: 1px dashed var(--line); border-radius: var(--r); padding: var(--s4); color: var(--muted); text-align: center; font-size: var(--t1); }
+.error { border: 1px solid var(--accent); border-radius: var(--r); padding: var(--s3) var(--s4); background: var(--soft); }
+.gauge { display: flex; align-items: center; gap: var(--s2); font-size: var(--t1); color: var(--muted); }
+.gauge .bar { width: 4.5rem; }
+.list > * + * { border-top: 1px solid var(--line); }
+.list > * { padding: var(--s3) 0; }
+.thumbs { display: flex; gap: var(--s2); }
+.thumb { width: 5.5rem; aspect-ratio: 1; border-radius: var(--r); border: 2px solid var(--line); background:
+  repeating-linear-gradient(45deg, var(--faint) 0 6px, transparent 6px 12px); display: grid; place-items: end start; padding: var(--s1); font-size: var(--t1); color: var(--muted); }
+.thumb.pick { border-color: var(--accent); color: var(--accent); }
+.diffline { font: var(--t1)/1.6 var(--font-mono); white-space: pre; overflow: hidden; }
+.diffline .add { color: var(--accent); }
+.diffline .del { color: var(--muted); text-decoration: line-through; }
+.cols4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s4); align-items: start; }
+.col { background: var(--faint); border-radius: var(--r); padding: var(--s3); display: flex; flex-direction: column; gap: var(--s3); min-height: 22rem; }
+.col > h3 { font-size: var(--t2); display: flex; gap: var(--s2); align-items: center; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; gap: var(--s5); align-items: start; }
+.two.left { grid-template-columns: 21rem minmax(0, 1fr); }
+.sticky { position: sticky; top: 56px; }
+.steps { counter-reset: step; }
+.step { display: grid; grid-template-columns: 2rem 1fr auto; gap: var(--s3); align-items: start; }
+.step .n { width: 1.75rem; height: 1.75rem; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-size: var(--t1); }
+.step.done .n { background: var(--muted); color: var(--bg); border-color: var(--muted); }
+.step.now .n { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.crumb { font-size: var(--t1); color: var(--muted); }
+
+/* Phone frames. */
+.phones { display: flex; gap: var(--s5); flex-wrap: wrap; }
+.phone { width: 375px; height: 740px; border: 10px solid var(--text); border-radius: 36px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; position: relative; }
+.phone header { padding: var(--s4) var(--s4) var(--s2); display: flex; align-items: center; gap: var(--s2); }
+.phone .body { flex: 1; overflow: hidden; padding: 0 var(--s4) var(--s4); display: flex; flex-direction: column; gap: var(--s3); }
+.phone nav { display: flex; border-top: 1px solid var(--line); background: var(--panel); }
+.phone nav span { flex: 1; text-align: center; padding: var(--s3) 0 var(--s4); font-size: var(--t1); color: var(--muted); }
+.phone nav span.on { color: var(--accent); font-weight: 700; }
+.phone .btn { padding: var(--s3) var(--s4); }          /* 44px touch targets */
+.phone .actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.cap { font-size: var(--t1); color: var(--muted); margin-top: var(--s2); max-width: 375px; }
+
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+
+<div class="switch" role="toolbar" aria-label="Mockup switcher">
+  <span><b>Page</b>
+    <button data-set="page" data-v="home">Home</button>
+    <button data-set="page" data-v="project">Project</button>
+    <button data-set="page" data-v="run">Run</button>
+    <button data-set="page" data-v="plan">Plan</button>
+    <button data-set="page" data-v="phone">Phone</button></span>
+  <span><b>Direction</b>
+    <button data-set="dir" data-v="a">A · Inbox</button>
+    <button data-set="dir" data-v="b">B · Board</button></span>
+  <span><b>Theme</b>
+    <button data-set="theme" data-v="comfy">Comfy</button>
+    <button data-set="theme" data-v="hackers">Hackers</button></span>
+  <span class="note">Mockup only: nothing here is wired.</span>
+</div>
+
+<p class="pitch" data-dir="a"><b>A · Inbox.</b> One column, read top to bottom: what needs you first, each with its one action right there. Calm, list-like, the same shape on desktop and phone.</p>
+<p class="pitch" data-dir="b"><b>B · Board.</b> Side by side: everything at a glance in columns and panels, the decision always in view. Denser, more like a control room; on the phone it becomes tabs.</p>
+
+<!-- ============================ HOME ============================ -->
+<div data-page="home">
+<div class="app">
+  <nav class="side" aria-label="Projects">
+    <div class="brand">Agent Hub</div>
+    <a class="on" href="#">⌂ Home</a>
+    <a href="#">◷ Value</a>
+    <a href="#">⚙ Settings</a>
+    <div class="group">Workbench</div>
+    <a href="#"><span class="dot need"></span>Farm Game</a>
+    <a href="#"><span class="dot go"></span>Desk Bracket</a>
+    <a href="#"><span class="dot"></span>Weekly Shorts</a>
+    <div class="group">Live</div>
+    <a href="#"><span class="dot"></span>Recipe Site</a>
+    <div class="group">Standing</div>
+    <a href="#">💡 Ideas</a><a href="#">✎ Sketchbook</a><a href="#">🛠 Hub Maintenance</a>
+  </nav>
+
+  <!-- Direction A -->
+  <main data-dir="a">
+    <div class="top">
+      <div class="search">⌕ Search projects, runs, plans, ideas <kbd>Ctrl K</kbd></div>
+      <div class="gauge">Claude <div class="bar"><i style="width:62%"></i></div> 62%</div>
+      <div class="gauge">Codex <div class="bar"><i style="width:28%"></i></div> 28%</div>
+      <div class="gauge">Qwen <span class="chip">local</span></div>
+    </div>
+    <form class="row" onsubmit="return false">
+      <input class="input grow" placeholder="Park an idea… (goes to Ideas, nothing runs)">
+      <button class="btn">Park it</button>
+    </form>
+
+    <section class="stack" aria-labelledby="needs-a">
+      <div class="sec"><h2 id="needs-a">Needs you</h2><span class="count">3</span></div>
+      <article class="card hot row">
+        <div class="grow"><h3>Approve plan: Farm Game, “crops and seasons”</h3>
+          <p class="meta">7 steps · about 40k tokens · Claude Code and Qwen · planned 10 min ago</p></div>
+        <button class="btn quiet">Open</button><button class="btn primary">Approve and start</button>
+      </article>
+      <article class="card hot row">
+        <div class="grow"><h3>Answer: Desk Bracket run #812 asks 2 questions</h3>
+          <p class="meta">“Wall thickness 2 mm or 3 mm?” · “Keep the screw holes?”</p></div>
+        <button class="btn primary">Answer</button>
+      </article>
+      <article class="card hot row">
+        <div class="grow"><h3>Accept result: Weekly Shorts, “script for Tuesday”</h3>
+          <p class="meta">Codex · done 3 min ago · 1 file · Done / Needs you / Next ready</p></div>
+        <button class="btn quiet">Look</button><button class="btn primary">Accept</button>
+      </article>
+    </section>
+
+    <section class="stack" aria-labelledby="run-a">
+      <div class="sec"><h2 id="run-a">Running now</h2><span class="count">1</span></div>
+      <div class="card row"><span class="dot go"></span>
+        <div class="grow"><b>Desk Bracket</b> · step 3 of 5, “print-ready STL” <span class="meta">· Sculta · 2 min</span></div>
+        <button class="btn small">Stop</button></div>
+    </section>
+
+    <section class="stack" aria-labelledby="wb-a">
+      <div class="sec"><h2 id="wb-a">Workbench</h2><span class="count">3 projects</span></div>
+      <div class="card list">
+        <div class="row"><b class="grow">Farm Game</b><span class="meta">Next: approve the seasons plan</span><span class="chip accent">needs you</span></div>
+        <div class="row"><b class="grow">Desk Bracket</b><span class="meta">Next: print and check fit</span><span class="chip">running</span></div>
+        <div class="row"><b class="grow">Weekly Shorts</b><span class="meta">Next: Tuesday’s script</span><span class="chip">check in Fri</span></div>
+      </div>
+    </section>
+
+    <section class="stack" aria-labelledby="live-a">
+      <div class="sec"><h2 id="live-a">Live</h2><span class="count">1</span></div>
+      <div class="card row"><b class="grow">Recipe Site</b><span class="meta">Last run 2 days ago · all good</span></div>
+    </section>
+  </main>
+
+  <!-- Direction B -->
+  <main data-dir="b" style="max-width:none">
+    <div class="top">
+      <h1 class="grow">Good morning</h1>
+      <input class="input" style="max-width:22rem" placeholder="Park an idea…">
+      <div class="search" style="flex:none;width:16rem">⌕ Search <kbd>Ctrl K</kbd></div>
+    </div>
+    <div class="row wrap">
+      <span class="chip">Claude 62% left · resets 4:10pm</span><span class="chip">Codex 28% left</span><span class="chip">Qwen local · up</span>
+    </div>
+    <div class="cols4">
+      <div class="col"><h3><span class="dot need"></span>Needs you <span class="count meta">3</span></h3>
+        <div class="card hot stack"><b>Approve plan</b><span class="meta">Farm Game · 7 steps · ~40k tokens</span>
+          <div class="row"><button class="btn small primary">Approve</button><button class="btn small quiet">Open</button></div></div>
+        <div class="card hot stack"><b>2 questions</b><span class="meta">Desk Bracket · run #812</span>
+          <div class="row"><button class="btn small primary">Answer</button></div></div>
+        <div class="card hot stack"><b>Accept result</b><span class="meta">Weekly Shorts · Tuesday script</span>
+          <div class="row"><button class="btn small primary">Accept</button><button class="btn small quiet">Look</button></div></div>
+      </div>
+      <div class="col"><h3><span class="dot go"></span>Running now <span class="count meta">1</span></h3>
+        <div class="card stack"><b>Desk Bracket</b><span class="meta">Step 3/5 · Sculta · 2 min</span>
+          <div class="bar"><i style="width:55%"></i></div><button class="btn small" style="align-self:start">Stop</button></div>
+        <div class="empty">Nothing else running</div>
+      </div>
+      <div class="col"><h3>Workbench <span class="count meta">3</span></h3>
+        <div class="card stack"><b>Farm Game</b><span class="meta">Next: approve the seasons plan</span></div>
+        <div class="card stack"><b>Desk Bracket</b><span class="meta">Next: print and check fit</span></div>
+        <div class="card stack"><b>Weekly Shorts</b><span class="meta">Check in Friday</span></div>
+      </div>
+      <div class="col"><h3>Live <span class="count meta">1</span></h3>
+        <div class="card stack"><b>Recipe Site</b><span class="meta">Last run 2 days ago</span></div>
+      </div>
+    </div>
+  </main>
+</div>
+</div>
+
+<!-- ============================ PROJECT ============================ -->
+<div data-page="project">
+<div class="app">
+  <nav class="side" aria-label="Projects">
+    <div class="brand">Agent Hub</div>
+    <a href="#">⌂ Home</a>
+    <div class="group">Workbench</div>
+    <a class="on" href="#"><span class="dot need"></span>Farm Game</a>
+    <a href="#"><span class="dot go"></span>Desk Bracket</a>
+    <a href="#"><span class="dot"></span>Weekly Shorts</a>
+  </nav>
+
+  <main data-dir="a">
+    <p class="crumb">Home › Workbench › Farm Game</p>
+    <div class="row between"><div><h1>Farm Game</h1><p class="meta">Game · Godot · ~/Projects/FarmGame</p></div>
+      <div class="row"><span class="chip accent">needs you</span><button class="btn">▶ Play</button><button class="btn quiet">⋯</button></div></div>
+
+    <div class="card stack">
+      <div class="row"><span class="meta" style="width:5rem">Now</span><span class="grow">Walking, planting and a day clock work. No seasons yet.</span></div>
+      <div class="row"><span class="meta" style="width:5rem">Next</span><b class="grow">Approve the “crops and seasons” plan</b><button class="btn primary small">Review plan</button></div>
+      <div class="row"><span class="meta" style="width:5rem">Broken</span><span class="grow">Saving loses the inventory (run #790)</span></div>
+    </div>
+
+    <form class="card stack" onsubmit="return false">
+      <div class="row between"><h2>Ask for work</h2>
+        <div class="seg" role="radiogroup" aria-label="How"><span class="on">Single task</span><span>Plan it first</span></div></div>
+      <textarea class="input" placeholder="What should happen? e.g. Fix saving so the inventory comes back"></textarea>
+      <div class="row"><span class="meta grow">Routes to Codex (code, Claude resting) · about 8k tokens</span>
+        <button class="btn quiet">Preview brief</button><button class="btn primary">Send</button></div>
+    </form>
+
+    <div class="tabs"><span class="on">Activity</span><span>Plans 3</span><span>Assets 214</span><span>Git</span></div>
+    <div class="card list">
+      <div class="row"><span class="dot need"></span><span class="grow">Plan “crops and seasons” waiting for your OK</span><span class="meta">10 min</span></div>
+      <div class="row"><span class="dot"></span><span class="grow">#801 Add a day clock <span class="chip">accepted</span></span><span class="meta">Claude · yesterday</span></div>
+      <div class="row"><span class="dot"></span><span class="grow">#790 Save the game <span class="chip">rejected: loses inventory</span></span><span class="meta">Codex · Mon</span></div>
+      <div class="row"><span class="dot"></span><span class="grow">#782 Player walking</span><span class="meta">Claude · Sun</span></div>
+    </div>
+  </main>
+
+  <main data-dir="b" style="max-width:none">
+    <div class="row between"><h1>Farm Game</h1><div class="search" style="flex:none;width:16rem">⌕ Search <kbd>Ctrl K</kbd></div></div>
+    <div class="two left">
+      <div class="stack sticky">
+        <div class="card stack">
+          <span class="chip accent" style="align-self:start">needs you</span>
+          <div><p class="meta">Now</p><p>Walking, planting and a day clock work.</p></div>
+          <div><p class="meta">Next</p><b>Approve the “crops and seasons” plan</b></div>
+          <button class="btn primary">Review plan</button>
+          <div class="row wrap"><button class="btn small">▶ Play</button><button class="btn small">Git</button><button class="btn small">Assets</button></div>
+        </div>
+        <form class="card stack" onsubmit="return false">
+          <h3>Ask for work</h3>
+          <textarea class="input" placeholder="What should happen?"></textarea>
+          <div class="seg"><span class="on">Single task</span><span>Plan it first</span></div>
+          <button class="btn primary">Send</button>
+        </form>
+      </div>
+      <div class="stack">
+        <h2>Timeline</h2>
+        <div class="card hot row"><div class="grow"><b>Plan: crops and seasons</b><p class="meta">7 steps · waiting for your OK</p></div><button class="btn small primary">Review</button></div>
+        <div class="card row"><div class="grow"><b>#801 Add a day clock</b><p class="meta">Claude · yesterday · 3 files · accepted</p></div></div>
+        <div class="card row"><div class="grow"><b>#790 Save the game</b><p class="meta">Codex · Mon · rejected: loses inventory</p></div><button class="btn small">Fix it</button></div>
+        <div class="card row"><div class="grow"><b>#782 Player walking</b><p class="meta">Claude · Sun · accepted</p></div></div>
+      </div>
+    </div>
+  </main>
+</div>
+</div>
+
+<!-- ============================ RUN ============================ -->
+<div data-page="run">
+<div class="app">
+  <nav class="side" aria-label="Projects"><div class="brand">Agent Hub</div><a href="#">⌂ Home</a>
+    <div class="group">Workbench</div><a href="#"><span class="dot"></span>Farm Game</a><a href="#"><span class="dot"></span>Desk Bracket</a><a class="on" href="#"><span class="dot need"></span>Weekly Shorts</a></nav>
+
+  <main data-dir="a">
+    <p class="crumb">Weekly Shorts › Run #815</p>
+    <div class="row between"><div><h1>Script for Tuesday</h1><p class="meta">Codex · gpt-5 · 4 min · 12.4k tokens · finished 3 min ago</p></div><span class="chip accent">waiting for your decision</span></div>
+
+    <section class="card stack" aria-labelledby="result-a">
+      <h2 id="result-a">Result</h2>
+      <div class="row" style="align-items:start"><span class="meta" style="width:6rem">Done</span><p class="grow">Wrote a 45-second script on “three tools under $20”, with a hook, three beats and a call to action.</p></div>
+      <div class="row" style="align-items:start"><span class="meta" style="width:6rem">Needs you</span><p class="grow">Check the price of the clamp: it may have gone up.</p></div>
+      <div class="row" style="align-items:start"><span class="meta" style="width:6rem">Next</span><p class="grow">Make the video from this script.</p></div>
+    </section>
+
+    <section class="card stack" aria-label="Decision" style="position:sticky;top:48px;z-index:2">
+      <div class="row wrap">
+        <button class="btn primary">✓ Accept</button>
+        <input class="input grow" placeholder="Ask for changes… (sends a follow-up to Codex)">
+        <button class="btn">Ask for changes</button>
+        <button class="btn quiet">↺ Revert files</button>
+      </div>
+    </section>
+
+    <section class="stack" aria-labelledby="ev-a">
+      <h2 id="ev-a">Evidence</h2>
+      <div class="card stack">
+        <div class="row"><b class="grow">1 file changed</b><span class="meta">scripts/2026-12-22-tools.md · +38</span></div>
+        <div class="diffline"><span class="add">+ HOOK: “Three tools under twenty dollars that fixed my desk.”</span>
+<span class="add">+ BEAT 1: the cable clamp ($6)…</span></div>
+      </div>
+      <details class="card"><summary>Brief sent (2.1k tokens)</summary></details>
+      <details class="card"><summary>Full log</summary></details>
+    </section>
+  </main>
+
+  <main data-dir="b" style="max-width:none">
+    <div class="row between"><div><p class="crumb">Weekly Shorts › Run #815</p><h1>Script for Tuesday</h1></div></div>
+    <div class="two">
+      <div class="stack">
+        <div class="tabs"><span class="on">Changes 1</span><span>Brief</span><span>Log</span><span>Thread</span></div>
+        <div class="card stack">
+          <div class="row"><code class="grow">scripts/2026-12-22-tools.md</code><span class="meta">+38</span></div>
+          <div class="diffline"><span class="add">+ HOOK: “Three tools under twenty dollars that fixed my desk.”</span>
+<span class="add">+ BEAT 1: the cable clamp ($6)…</span>
+<span class="add">+ BEAT 2: the monitor riser ($14)…</span></div>
+        </div>
+        <div class="error"><b>Couldn’t load the full log.</b> <span class="meta">The run’s record is missing on disk.</span> <button class="btn small">Try again</button></div>
+      </div>
+      <aside class="card stack sticky" aria-label="Decision">
+        <span class="chip accent" style="align-self:start">waiting for you</span>
+        <div><p class="meta">Done</p><p>45-second script, hook, three beats, call to action.</p></div>
+        <div><p class="meta">Needs you</p><p>Check the clamp’s price.</p></div>
+        <div><p class="meta">Next</p><p>Make the video.</p></div>
+        <p class="meta">Codex · 4 min · 12.4k tokens</p>
+        <button class="btn primary">✓ Accept</button>
+        <textarea class="input" placeholder="What should change?"></textarea>
+        <button class="btn">Ask for changes</button>
+        <button class="btn quiet">↺ Revert files</button>
+      </aside>
+    </div>
+  </main>
+</div>
+</div>
+
+<!-- ============================ PLAN ============================ -->
+<div data-page="plan">
+<div class="app">
+  <nav class="side" aria-label="Projects"><div class="brand">Agent Hub</div><a href="#">⌂ Home</a>
+    <div class="group">Workbench</div><a class="on" href="#"><span class="dot need"></span>Farm Game</a><a href="#"><span class="dot"></span>Desk Bracket</a></nav>
+
+  <main data-dir="a">
+    <p class="crumb">Farm Game › Plan 4</p>
+    <div class="row between"><div><h1>Crops and seasons</h1><p class="meta">7 steps · ~40k tokens · planned by Claude Code</p></div></div>
+    <div class="card stack">
+      <div class="row"><span class="grow">2 of 7 done · stopped at a check</span><span class="meta">step 3 needs your pick</span></div>
+      <div class="bar"><i style="width:29%"></i></div>
+    </div>
+    <div class="stack steps">
+      <div class="card step done"><span class="n">✓</span><div><b>Season data model</b><p class="meta">Codex · run #803 · accepted</p></div><span class="meta">4 min</span></div>
+      <div class="card step done"><span class="n">✓</span><div><b>Day-to-season clock</b><p class="meta">Codex · run #804</p></div><span class="meta">3 min</span></div>
+      <div class="card hot step now"><span class="n">3</span>
+        <div class="stack"><b>Crop sprites, four seasons</b><p class="meta">ComfyUI · 4 pictures · check: pick one</p>
+          <div class="thumbs"><div class="thumb">1</div><div class="thumb pick">2 ✓</div><div class="thumb">3</div><div class="thumb">4</div></div>
+          <div class="row wrap"><button class="btn primary">Use picture 2 and carry on</button><input class="input grow" placeholder="Or ask for changes…"><button class="btn">Ask</button></div></div>
+        <span class="chip accent">check</span></div>
+      <div class="card step"><span class="n">4</span><div><b>Crops grow by season</b><p class="meta">Agent · waits for 1, 3</p></div><span class="meta">—</span></div>
+      <div class="card step"><span class="n">5</span><div><b>Winter: nothing grows</b><p class="meta">Agent · waits for 4</p></div><span class="meta">—</span></div>
+      <div class="empty">Steps 6–7 · show</div>
+    </div>
+    <div class="row"><button class="btn quiet">Stop the plan</button><button class="btn quiet">Edit steps</button></div>
+  </main>
+
+  <main data-dir="b" style="max-width:none">
+    <div class="row between"><div><p class="crumb">Farm Game › Plan 4</p><h1>Crops and seasons</h1></div>
+      <div class="row"><span class="chip">2/7 done</span><span class="chip accent">check at step 3</span><button class="btn quiet">Stop</button></div></div>
+    <div class="two">
+      <div class="card list">
+        <div class="row"><span class="dot"></span><span class="grow">1 · Season data model</span><span class="meta">Codex · ✓</span></div>
+        <div class="row"><span class="dot"></span><span class="grow">2 · Day-to-season clock</span><span class="meta">Codex · ✓</span></div>
+        <div class="row" style="background:var(--soft);margin:0 calc(-1*var(--s4));padding-left:var(--s4);padding-right:var(--s4)"><span class="dot need"></span><b class="grow">3 · Crop sprites, four seasons</b><span class="meta">ComfyUI · check</span></div>
+        <div class="row"><span class="dot"></span><span class="grow">4 · Crops grow by season</span><span class="meta">Agent · waits 1, 3</span></div>
+        <div class="row"><span class="dot"></span><span class="grow">5 · Winter: nothing grows</span><span class="meta">Agent · waits 4</span></div>
+        <div class="row"><span class="dot"></span><span class="grow">6 · Harvest and sell</span><span class="meta">Agent</span></div>
+        <div class="row"><span class="dot"></span><span class="grow">7 · Test a full year</span><span class="meta">Agent</span></div>
+      </div>
+      <aside class="card stack sticky" aria-label="Step 3">
+        <h3>Step 3 · Crop sprites</h3>
+        <p class="meta">ComfyUI made 4 pictures. Pick one to carry on.</p>
+        <div class="thumbs" style="flex-wrap:wrap"><div class="thumb">1</div><div class="thumb pick">2 ✓</div><div class="thumb">3</div><div class="thumb">4</div></div>
+        <button class="btn primary">Use 2 and carry on</button>
+        <textarea class="input" placeholder="Or what should change?"></textarea>
+        <button class="btn">Ask for changes</button>
+      </aside>
+    </div>
+  </main>
+</div>
+</div>
+
+<!-- ============================ PHONE ============================ -->
+<div data-page="phone">
+<main style="max-width:none">
+  <div class="phones" data-dir="a">
+    <div><div class="phone">
+      <header><h2 class="grow">Needs you</h2><span class="chip accent">3</span></header>
+      <div class="body">
+        <input class="input" placeholder="Park an idea…">
+        <article class="card hot stack"><b>Approve plan · Farm Game</b><span class="meta">7 steps · ~40k tokens</span>
+          <div class="actions"><button class="btn">Open</button><button class="btn primary">Approve</button></div></article>
+        <article class="card hot stack"><b>2 questions · Desk Bracket</b><span class="meta">Wall 2 mm or 3 mm?</span>
+          <div class="actions"><button class="btn primary" style="grid-column:span 2">Answer</button></div></article>
+        <article class="card hot stack"><b>Accept · Tuesday script</b><span class="meta">Weekly Shorts · Codex</span>
+          <div class="actions"><button class="btn">Look</button><button class="btn primary">Accept</button></div></article>
+        <h3>Running</h3>
+        <div class="card row"><span class="dot go"></span><span class="grow">Desk Bracket · step 3/5</span><button class="btn small">Stop</button></div>
+      </div>
+    </div><p class="cap">Inbox: one list, each item with its action. Thumb-sized buttons, no sideways scrolling.</p></div>
+
+    <div><div class="phone">
+      <header><span class="meta">‹ Needs you</span></header>
+      <div class="body">
+        <h2>Desk Bracket asks</h2><p class="meta">Run #812 · Claude Code</p>
+        <div class="card stack"><b>1. Wall thickness?</b>
+          <div class="seg"><span>2 mm</span><span class="on">3 mm</span></div></div>
+        <div class="card stack"><b>2. Keep the screw holes?</b>
+          <div class="seg"><span class="on">Yes</span><span>No</span></div></div>
+        <textarea class="input" placeholder="Anything else…"></textarea>
+        <button class="btn primary">Send answers</button>
+      </div>
+    </div><p class="cap">Answer: the questions as choices, one Send.</p></div>
+  </div>
+
+  <div class="phones" data-dir="b">
+    <div><div class="phone">
+      <header><h2 class="grow">Hub</h2><span class="chip">Claude 62%</span></header>
+      <div class="body">
+        <div class="seg" style="align-self:start"><span class="on">Needs you 3</span><span>Running 1</span></div>
+        <article class="card hot stack"><span class="meta">Farm Game · plan</span><b>Crops and seasons</b>
+          <div class="actions"><button class="btn">Open</button><button class="btn primary">Approve</button></div></article>
+        <article class="card hot stack"><span class="meta">Desk Bracket · questions</span><b>Wall thickness, screw holes</b>
+          <div class="actions"><button class="btn primary" style="grid-column:span 2">Answer</button></div></article>
+        <article class="card hot stack"><span class="meta">Weekly Shorts · result</span><b>Tuesday script</b>
+          <div class="actions"><button class="btn">Look</button><button class="btn primary">Accept</button></div></article>
+      </div>
+      <nav><span class="on">Inbox</span><span>Projects</span><span>Ideas</span><span>Search</span></nav>
+    </div><p class="cap">Tabs at the bottom: Inbox, Projects, Ideas, Search.</p></div>
+
+    <div><div class="phone">
+      <header><span class="meta">‹ Inbox</span></header>
+      <div class="body">
+        <p class="meta">Weekly Shorts · run #815 · Codex</p><h2>Script for Tuesday</h2>
+        <div class="card stack"><p class="meta">Done</p><p>45-second script, three beats.</p><p class="meta">Needs you</p><p>Check the clamp’s price.</p></div>
+        <details class="card"><summary>1 file changed</summary></details>
+        <div style="flex:1"></div>
+        <input class="input" placeholder="Ask for changes…">
+        <div class="actions"><button class="btn">Revert</button><button class="btn primary">Accept</button></div>
+      </div>
+      <nav><span class="on">Inbox</span><span>Projects</span><span>Ideas</span><span>Search</span></nav>
+    </div><p class="cap">Result: the decision pinned at the bottom, under your thumb.</p></div>
+  </div>
+</main>
+</div>
+
+<script>
+const state = { page: "home", dir: "a", theme: "comfy" };
+function fromHash() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  for (const key of Object.keys(state)) if (params.get(key)) state[key] = params.get(key);
+}
+function show() {
+  document.getElementById("theme").href = `../../themes/${state.theme}.css`;
+  document.querySelectorAll("[data-page]").forEach(el => el.hidden = el.dataset.page !== state.page);
+  document.querySelectorAll("[data-dir]").forEach(el => el.hidden = el.dataset.dir !== state.dir);
+  document.querySelectorAll(".switch button").forEach(b => b.setAttribute("aria-pressed", state[b.dataset.set] === b.dataset.v));
+  history.replaceState(null, "", "#" + new URLSearchParams(state));
+}
+document.querySelectorAll(".switch button").forEach(b => b.addEventListener("click", () => { state[b.dataset.set] = b.dataset.v; show(); }));
+addEventListener("hashchange", () => { fromHash(); show(); });
+fromHash();
+show();
+</script>
+</body>
+</html>
