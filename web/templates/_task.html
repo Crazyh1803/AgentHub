@@ -84,6 +84,7 @@
     <button type="button" class="quiet" data-nudge-plan>Make a plan instead</button>
   </p>
   {% endif %}
+  <div data-carry-stale>{# RV23: a preview of an older description, hidden once a tab switch changes it #}
   {% if command %}
   <p class="muted">Would run <strong>{{ route.agent }}</strong> ({{ route.reason }}). No agent tokens are spent.</p>
   <pre class="block">{{ command }}</pre>
@@ -101,4 +102,5 @@
   {% endif %}
   <pre class="block">{{ brief.text }}</pre>
   {% endif %}
+  </div>
 </section>

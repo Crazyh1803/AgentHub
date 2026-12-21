@@ -21,19 +21,24 @@
     try { localStorage.setItem(group.dataset.remember, key); } catch (e) {}
   }
 
-  // RV23: with data-carry="name", what was typed in the shown panel's field of
-  // that name goes to the next panel's, if that one is empty or still holds what
-  // was last carried (so edits keep following back and forth, but text typed
-  // only in the other field is never overwritten).
+  // RV23: with data-carry="name", one draft: what is in the shown panel's field
+  // of that name goes to the next panel's, if that one is empty or still holds
+  // what was last carried (kept on the group, so it survives a form swapped by
+  // htmx). Clearing it carries too; text typed only in the other field is never
+  // overwritten. A changed panel hides its [data-carry-stale] preview.
   function carry(group, key) {
     const name = group.dataset.carry;
     if (!name) return;
     const shown = group.querySelector(":scope > [data-panel]:not([hidden]) [name='" + name + "']");
     const next = group.querySelector(":scope > [data-panel='" + key + "'] [name='" + name + "']");
-    if (!shown || !next || shown === next || !shown.value.trim()) return;
-    if (next.value.trim() && next.value !== next.dataset.carried) return;
-    next.value = shown.value;
-    shown.dataset.carried = next.dataset.carried = shown.value;
+    if (!shown || !next || shown === next || shown.value === next.value) return;
+    const last = group.dataset.carried || "";
+    if (next.value.trim() && next.value !== last) return;
+    if (!shown.value.trim() && !last) return;
+    next.value = group.dataset.carried = shown.value;
+    group.querySelectorAll(":scope > [data-panel='" + key + "'] [data-carry-stale]").forEach(function (old) {
+      old.hidden = true;
+    });
   }
 
   document.addEventListener("click", function (event) {

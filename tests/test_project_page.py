@@ -70,6 +70,7 @@ def test_a_preview_leaves_the_title_field_as_dan_left_it(client):
     response = client.post("/projects/1/brief", data={"title": "", "agent": "codex", "description": "Add jumping"})
     assert "# Task" in response.text and "Add jumping" in response.text
     assert 'name="title" value=""' in response.text
+    assert "<div data-carry-stale>" in response.text           # a tab switch can hide this preview
 
 
 def test_more_than_three_needs_open_in_place(client, monkeypatch):
@@ -81,3 +82,15 @@ def test_more_than_three_needs_open_in_place(client, monkeypatch):
     page = client.get("/projects/1").text
     assert "<summary class=\"muted\">And 2 more</summary>" in page and page.count("Accept: Job") == 5
     assert 'href="/">Home</a>' not in page.split('project-state')[1].split('</section>')[0]
+
+
+def test_an_unreadable_state_file_reads_as_empty_and_is_logged(tmp_path, caplog):
+    import logging
+    logger = logging.getLogger("agenthub")
+    logger.addHandler(caplog.handler)                          # the hub's logger keeps to itself
+    try:
+        (tmp_path / state.FILE).mkdir()                        # a folder where the file should be
+        assert state.summary(tmp_path) == {"now": [], "broken": [], "next": []}
+    finally:
+        logger.removeHandler(caplog.handler)
+    assert "could not read" in caplog.text
