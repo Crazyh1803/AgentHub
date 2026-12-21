@@ -132,7 +132,7 @@ a working hub.
 ### Phase 4: Make it feel designed
 Goal: open the Hub and know what to do within five seconds.
 
-- [ ] RV20 (M). Mockups first: Home, Project, Run, Plan and phone, in both themes. You pick before any code.
+- [x] RV20 (M). Mockups first: Home, Project, Run, Plan and phone, in both themes. You pick before any code. Done 2026-12-21: `.ai/mockups/rv20.html`. Dan picked direction A (Inbox: one column, what needs you first, each with its action) for every page.
 - [ ] RV21 (M). Design system in `base.css`: 5 text sizes, 6 spacing steps, shared buttons, chips, empty and error states. A style page shows them all.
 - [ ] RV22 (L). New Home: Needs you, Running now, Workbench, Live. Compact gauges.
 - [ ] RV23 (M). New Project page: current state and next action on top; one box to ask for work, with plan or single task as a choice.
