@@ -82,6 +82,25 @@
     {% if plan.status == "attention" %}<span class="failed">{{ "paused: you stopped a step" if you_stopped else "needs attention: a step failed" }}</span>{% elif plan.status == "checking" %}<strong>waiting for your check</strong>{% elif running and plan.single %}draft, running step {{ plan.single }}…{% elif running %}running…{% else %}{{ plan.status }}{% endif %}
     <span class="muted">· <a href="/projects/{{ project.uid }}">{{ project.name }}</a></span>
   </p>
+  {# RV24: the decision beside the status, not under the steps. #}
+  {% set checking = plan.steps|selectattr("status", "equalto", "checking")|first %}
+  {% if draft or (plan.status in ("running", "attention", "checking") and not plan.single) %}
+  <div class="decision actions">
+    {% if checking %}<a class="button" href="#step-{{ checking.number }}">Check step {{ checking.number }}</a>{% endif %}
+    {% if draft %}
+    <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/run" hx-target="#plan" hx-swap="outerHTML"
+            hx-confirm="Run the rest of this plan now? Agent steps use tokens." hx-disabled-elt="this">Approve and run</button>
+    <span class="muted">Runs the saved plan. To change it, edit the steps below, then Save and check.</span>
+    {% else %}
+    {% if carry_on %}
+    <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/carry-on" hx-target="#plan" hx-swap="outerHTML"
+            hx-disabled-elt="this">Carry on</button>
+    {% endif %}
+    <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/stop" hx-target="#plan" hx-swap="outerHTML"
+            hx-confirm="Stop this plan? The step running now finishes; nothing after it starts.">Stop the plan</button>
+    {% endif %}
+  </div>
+  {% endif %}
   <details id="plan-details">
     <summary>Details</summary>
     <dl>
@@ -117,7 +136,7 @@
       {% for step in plan.steps %}
       {% set n = step.number %}
       {% set ran = step.status in ("done", "failed", "running", "skipped", "cancelled", "checking") %}
-      <tr class="{% if step.status == 'dropped' %}dropped{% endif %}">
+      <tr id="step-{{ n }}" class="{% if step.status == 'dropped' %}dropped{% endif %}">
         <td>{% if step.status != "dropped" %}{{ row_toggle(n, "step " ~ n) }}{% endif %}</td>
         <td>{{ n }}. {{ step.title }}{% if step.check %} <span class="muted" title="Stops after it runs, for your OK or changes">· check</span>{% endif %}</td>
         <td>{{ step.worker }}<br><span class="muted">{{ costs[n] }}</span></td>
@@ -350,18 +369,7 @@
   {% if draft %}
   <div class="actions">
     <button type="submit" hx-disabled-elt="this">Save and check</button>
-    <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/run" hx-target="#plan" hx-swap="outerHTML"
-            hx-confirm="Run the rest of this plan now? Agent steps use tokens." hx-disabled-elt="this">Approve and run</button>
-    <span class="muted">Save first if you changed anything: Run and Approve use the saved plan.</span>
-  </div>
-  {% elif plan.status in ("running", "attention", "checking") and not plan.single %}
-  <div class="actions">
-    {% if carry_on %}
-    <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/carry-on" hx-target="#plan" hx-swap="outerHTML"
-            hx-disabled-elt="this">Carry on</button>
-    {% endif %}
-    <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/stop" hx-target="#plan" hx-swap="outerHTML"
-            hx-confirm="Stop this plan? The step running now finishes; nothing after it starts.">Stop the plan</button>
+    <span class="muted">Then approve at the top: it runs the saved plan.</span>
   </div>
   {% endif %}
 </section>

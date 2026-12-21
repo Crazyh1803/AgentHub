@@ -1,0 +1,16 @@
+{# RV24: the decision on a result, together: Accept or Reject, Ask for changes, Revert. #}
+{% if can_judge %}
+<section id="decision" class="decision stack" aria-label="Your decision">
+  {% include "_judge.html" %}
+  <div class="actions">
+    {% if can_reply %}<a class="button quiet" href="#reply-message" hx-on:click="document.getElementById('reply-message').focus()">Ask for changes</a>{% endif %}
+    {% if can_revert %}
+    <button type="button" class="quiet" hx-post="/runs/{{ run.id }}/revert" hx-vals='{"project": "{{ run.project_uid }}"}'
+            hx-target="#decision" hx-swap="outerHTML" hx-disabled-elt="this" hx-sync="this:drop"
+            hx-confirm="Revert run #{{ run.id }}? A new commit undoes the files it changed; its record stays, and the result is marked rejected. Nothing is deleted from git history.">Revert</button>
+    {% elif revert_why_not %}<span class="muted">Revert: {{ revert_why_not }}</span>{% endif %}
+  </div>
+  {% if revert_notice %}<p role="status">{{ revert_notice }}</p>{% endif %}
+  {% if revert_error %}<p class="error" role="alert">{{ revert_error }}</p>{% endif %}
+</section>
+{% endif %}

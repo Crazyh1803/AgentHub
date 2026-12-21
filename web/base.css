@@ -2247,3 +2247,17 @@ a.button.quiet {
   cursor: pointer;
   margin-bottom: var(--s2);
 }
+
+/* RV24: a result's evidence line and decision bar. */
+.evidence {
+  margin: var(--s3) 0 var(--s2);
+}
+
+.decision {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s3);
+}
+
+.decision .judge {
+  margin: 0;
+}

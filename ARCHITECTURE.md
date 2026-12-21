@@ -120,6 +120,7 @@ agent-hub/
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, videos, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     inbox.py         # (RV22) Home's Needs you (questions, checks, plans, results, cut-off runs) and Running now
+    revert.py        # (RV24) Revert a run: a new commit undoing the files it changed, whole or not at all
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
     fixretry.py      # (added, M1-M2, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again; automatic by default
     hub_project.py   # (added, M3, 2026-12-13) Hub Maintenance: a worktree of the hub's repo, its records excluded
@@ -273,6 +274,7 @@ agent-hub/
       _run.html      # the run's details; reloads itself every 2 s while running
       _run_status.html # running / done / failed text
       _judge.html    # (added, RV8) Accept / Reject on a run's result
+      _decision.html # (RV24) a result's decision bar: Accept or Reject, Ask for changes, Revert
       value.html     # (added, RV9) the Value page
       style.html     # (RV21) the style page, /style: every part of the design system in the current theme
       _usage.html    # (added, v0.2) usage strip in the header top row, with the gauge data
@@ -434,6 +436,7 @@ page here in the same change; a decision with its date and reasons goes to
 - [Workbench board](docs/features/workbench-board.md)
 - [Home](docs/features/home.md)
 - [Project page](docs/features/project-page.md)
+- [Run and plan pages](docs/features/run-and-plan-pages.md)
 - [Closing with the browser](docs/features/closing-with-the-browser.md)
 - [Desktop window](docs/features/desktop-window.md)
 - [Usage gauges (v0.2)](docs/features/usage-gauges.md)

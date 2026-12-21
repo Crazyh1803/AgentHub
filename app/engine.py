@@ -518,6 +518,7 @@ def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False)
         "stopping": stopping.asked(run_id),
         "in_plan": plans.is_active(run["project_id"]),
         "can_judge": _can_judge(run),
+        **_revert_context(run),
         "sends": run["title"].startswith("Schedule ") and run["title"].endswith(" in Metricool"),
         "files_changed": json.loads(run["files_changed"] or "[]"),
         "next_runs": next_runs,
@@ -553,6 +554,29 @@ def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False)
         # M4a: Run the hub's tests, on Hub Maintenance's runs (button only).
         "hub_run": run["finished_at"] is not None and _project_type(run) == hub_project.TYPE,
     }
+
+
+def _revert_context(run) -> dict:
+    """RV24: whether Revert is offered, and why not. Git is asked only for a
+    finished result that changed files (a running page's poll never asks)."""
+    revert = core.optional("app.revert")
+    if revert is None or not _can_judge(run) or not json.loads(run["files_changed"] or "[]"):
+        return {"can_revert": False, "revert_why_not": None}
+    try:
+        why = revert.why_not(Path(run["project_path"]), run["id"])
+    except revert.GitError as exc:
+        why = str(exc)
+    return {"can_revert": why is None, "revert_why_not": why}
+
+
+def _decision_context(run_id: int) -> dict:
+    """The decision bar alone (after a Revert)."""
+    with closing(connect(core.settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return {"run": run, "can_judge": _can_judge(run), **_revert_context(run),
+            "can_reply": run["agent"] != ideas.NOTE_AGENT and not _is_tool(run)}
 
 
 def _project_type(run) -> str | None:
