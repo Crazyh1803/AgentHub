@@ -474,8 +474,8 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             **_menus_context(project),
             # RV23: where it stands and what needs Dan, on top.
             "standing": state.summary(Path(project["path"])),
-            "project_needs": inbox.for_project(conn, project, set(core.tools)),
         }
+        context["project_needs"] = inbox.for_project(conn, project, set(core.tools), context["plans"])
         if project["type"] == core.IDEAS_TYPE:
             context |= _ideas_context(conn, project)
         elif project["type"] == core.SKETCHBOOK_TYPE:

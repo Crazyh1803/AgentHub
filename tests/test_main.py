@@ -794,11 +794,11 @@ def test_close_with_browser_is_saved_for_the_next_start(client):
 
 # --- the project page (v0.4 L4) ----------------------------------------------------
 
-def test_what_next_starts_on_make_a_plan_and_the_tabs_count_their_items(client):
+def test_ask_for_work_starts_on_a_single_task_and_the_tabs_count_their_items(client):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     page = client.get("/projects/1").text
-    assert 'data-tab="plan" aria-selected="true"' in page
-    assert '<div data-panel="task" hidden>' in page
+    assert 'data-tab="task" aria-selected="true"' in page       # RV23: Single task first
+    assert '<div data-panel="plan" hidden>' in page
     assert f'hx-post="{link(1)}/plans"' in page and f'hx-post="{link(1)}/brief"' in page
     for tab in ("plans", "runs", "assets"):
         assert f'data-tab="{tab}"' in page

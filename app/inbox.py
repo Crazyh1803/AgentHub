@@ -43,34 +43,38 @@ def _since(days: int, now: datetime | None) -> str:
     return ((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
 
 
-def _runs(conn: sqlite3.Connection, where: str, args: tuple) -> list[sqlite3.Row]:
+def _runs(conn: sqlite3.Connection, where: str, args: tuple, project_id: int | None = None) -> list[sqlite3.Row]:
     """Every eligible run, newest finished first: Home lists the first SHOWN
-    of all kinds and counts the rest, so nothing is cut off before that."""
+    of all kinds and counts the rest, so nothing is cut off before that.
+    With project_id, only that project's (RV23's project page)."""
+    if project_id is not None:
+        where, args = f"tasks.project_id = ? AND ({where})", (project_id, *args)
     return conn.execute(LIST_QUERY + "WHERE " + where + " ORDER BY runs.finished_at DESC, runs.id DESC", args).fetchall()
 
 
-def questions(conn: sqlite3.Connection) -> list[Item]:
+def questions(conn: sqlite3.Connection, project_id: int | None = None) -> list[Item]:
     rows = _runs(conn, "tasks.status = ? AND runs.finished_at IS NOT NULL AND NOT EXISTS "
                        "(SELECT 1 FROM runs AS a WHERE a.answers = runs.id "
-                       "AND NOT (a.exit_code IS ? AND a.duration_s IS NULL))", (QUESTIONS, EXIT_HUB_ERROR))
+                       "AND NOT (a.exit_code IS ? AND a.duration_s IS NULL))", (QUESTIONS, EXIT_HUB_ERROR), project_id)
     return [Item("questions", f"Answer: {row['title']}", f"{row['agent']} asked before going on",
                  row["project_name"], row["project_uid"], f"/runs/{row['id']}", row["finished_at"])
             for row in rows]
 
 
-def results(conn: sqlite3.Connection, tools: set[str], now: datetime | None = None) -> list[Item]:
+def results(conn: sqlite3.Connection, tools: set[str], now: datetime | None = None,
+            project_id: int | None = None) -> list[Item]:
     marks = ",".join("?" * len(tools)) or "''"
     rows = _runs(conn, "runs.finished_at >= ? AND runs.exit_code = 0 AND runs.accepted IS NULL "
                        f"AND runs.agent != 'note' AND runs.agent NOT IN ({marks}) "
                        "AND COALESCE(runs.command, '') = '' AND tasks.status != ? "
                        "AND NOT EXISTS (SELECT 1 FROM tasks AS f WHERE f.follows_run_id = runs.id)",
-                 (_since(RESULT_DAYS, now), *sorted(tools), QUESTIONS))
+                 (_since(RESULT_DAYS, now), *sorted(tools), QUESTIONS), project_id)
     return [Item("result", f"Accept: {row['title']}", f"{row['agent']} · done", row["project_name"],
                  row["project_uid"], f"/runs/{row['id']}", row["finished_at"], run_id=row["id"])
             for row in rows]
 
 
-def cut_off(conn: sqlite3.Connection, now: datetime | None = None) -> list[Item]:
+def cut_off(conn: sqlite3.Connection, now: datetime | None = None, project_id: int | None = None) -> list[Item]:
     """In one query: only stderr is read (runs.was_cut_off()), and a run sent
     again is left out as runs.retried_as() tells it."""
     rows = _runs(conn, "runs.exit_code = ? AND runs.finished_at >= ? "
@@ -78,16 +82,17 @@ def cut_off(conn: sqlite3.Connection, now: datetime | None = None) -> list[Item]
                        "AND NOT EXISTS (SELECT 1 FROM runs AS r JOIN tasks AS t ON t.id = r.task_id "
                        "WHERE t.project_id = tasks.project_id AND t.title = tasks.title "
                        "AND t.description = tasks.description AND r.id > runs.id AND r.agent != 'note')",
-                 (EXIT_HUB_ERROR, _since(CUT_OFF_DAYS, now), len(CUT_OFF), CUT_OFF))
+                 (EXIT_HUB_ERROR, _since(CUT_OFF_DAYS, now), len(CUT_OFF), CUT_OFF), project_id)
     return [Item("cut_off", f"Cut off: {row['title']}", CUT_OFF.removeprefix("Hub error: "),
                  row["project_name"], row["project_uid"], f"/runs/{row['id']}", row["finished_at"])
             for row in rows]
 
 
-def plan_items(projects: list[sqlite3.Row]) -> list[Item]:
+def plan_items(projects: list[sqlite3.Row], read: list[tuple[int, dict]] | None = None) -> list[Item]:
+    """With `read` (one project's plans, already read), only those are looked at."""
     items = []
     for project in projects:
-        for plan_id, plan in plans.list_plans(Path(project["path"]), project["id"]):
+        for plan_id, plan in read if read is not None else plans.list_plans(Path(project["path"]), project["id"]):
             status = plan.get("status")
             first = (plan.get("description") or "").strip().splitlines()
             name = first[0][:80] if first else f"plan {plan_id}"
@@ -124,10 +129,12 @@ def needs_you(conn: sqlite3.Connection, tools: set[str], standing_types: set[str
 
 
 def for_project(conn: sqlite3.Connection, project: sqlite3.Row, tools: set[str],
-                now: datetime | None = None) -> list[Item]:
-    """RV23: what needs Dan in one project, for the top of its page."""
-    items = [item for item in questions(conn) + results(conn, tools, now) + cut_off(conn, now)
-             if item.project_uid == project["uid"]] + plan_items([project])
+                read: list[tuple[int, dict]], now: datetime | None = None) -> list[Item]:
+    """RV23: what needs Dan in one project, for the top of its page. Plans:
+    only those the Plans tab's first page read (RV12 reads no more)."""
+    pid = project["id"]
+    items = (questions(conn, pid) + results(conn, tools, now, pid) + cut_off(conn, now, pid)
+             + plan_items([project], read))
     items.sort(key=lambda item: item.when or "", reverse=True)
     items.sort(key=lambda item: ORDER.index(item.kind))
     return items

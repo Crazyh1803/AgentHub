@@ -62,3 +62,22 @@ def test_one_box_asks_for_a_task_or_a_plan_and_a_task_needs_no_title(client, set
                                            "type": "code", "agent": "codex"})
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT title, description FROM tasks").fetchone()[:] == ("Add jumping", "Add jumping\nSpace jumps.")
+
+
+def test_a_preview_leaves_the_title_field_as_dan_left_it(client):
+    """Codex's RV23 review: a worked-out title written into the field went stale when the description changed."""
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    response = client.post("/projects/1/brief", data={"title": "", "agent": "codex", "description": "Add jumping"})
+    assert "# Task" in response.text and "Add jumping" in response.text
+    assert 'name="title" value=""' in response.text
+
+
+def test_more_than_three_needs_open_in_place(client, monkeypatch):
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    for n in range(1, 6):
+        client.post("/projects/1/tasks", data={"title": f"Job {n}", "type": "code", "agent": "codex"})
+    page = client.get("/projects/1").text
+    assert "<summary class=\"muted\">And 2 more</summary>" in page and page.count("Accept: Job") == 5
+    assert 'href="/">Home</a>' not in page.split('project-state')[1].split('</section>')[0]

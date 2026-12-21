@@ -37,7 +37,7 @@ def add_runs(settings, project, count, **columns):
 
 
 def test_the_project_page_leaves_the_other_tabs_for_later(client, settings, project):
-    add_runs(settings, project, 3)
+    add_runs(settings, project, 3, accepted=1)       # RV23: an unjudged result would show on top
     page = client.get(f"/projects/{project['uid']}").text
     assert 'Run log <span class="muted">3</span>' in page and "Task 1." not in page
     for part in ("runs", "assets", "git"):

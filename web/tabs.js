@@ -22,13 +22,18 @@
   }
 
   // RV23: with data-carry="name", what was typed in the shown panel's field of
-  // that name goes to the next panel's, if that one is still empty.
+  // that name goes to the next panel's, if that one is empty or still holds what
+  // was last carried (so edits keep following back and forth, but text typed
+  // only in the other field is never overwritten).
   function carry(group, key) {
     const name = group.dataset.carry;
     if (!name) return;
     const shown = group.querySelector(":scope > [data-panel]:not([hidden]) [name='" + name + "']");
     const next = group.querySelector(":scope > [data-panel='" + key + "'] [name='" + name + "']");
-    if (shown && next && shown !== next && shown.value.trim() && !next.value.trim()) next.value = shown.value;
+    if (!shown || !next || shown === next || !shown.value.trim()) return;
+    if (next.value.trim() && next.value !== next.dataset.carried) return;
+    next.value = shown.value;
+    shown.dataset.carried = next.dataset.carried = shown.value;
   }
 
   document.addEventListener("click", function (event) {

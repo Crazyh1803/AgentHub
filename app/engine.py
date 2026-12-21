@@ -73,7 +73,7 @@ def _start_task(background: BackgroundTasks, project, form: dict,
             core.still_there(conn, project)
             if not plan_owned and core.busy(conn, project_id):
                 return None, plan | {"error": core.BUSY_ERROR}
-            task_id = create_task(conn, project_id, form["title"], description, form["type"], form["agent"], follows)
+            task_id = create_task(conn, project_id, plan["task_title"], description, form["type"], form["agent"], follows)
             run_id = start_run(conn, task_id, route.agent, plan["model"], plan.get("may_ask", False), answers)
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     try:
@@ -336,10 +336,12 @@ def _plan_task(conn, project, form: dict) -> dict:
     if hub_error:
         return plan | {"error": hub_error}
     folder = Path(project["path"])
-    if not form["title"].strip():       # RV23: one box: what to do, its first line the title
-        form["title"] = _first_line(form["description"])
-    if not form["title"].strip():
+    # RV23: one box. With no title the description's first line is the title, for
+    # this brief and task only: the form's Title field stays as Dan left it.
+    title = form["title"].strip() or _first_line(form["description"])
+    if not title:
         return plan | {"error": "Say what should happen."}
+    plan["task_title"] = title
     if form["type"] not in TASK_TYPES:
         return plan | {"error": "Pick a task type."}
     if not folder.is_dir():
@@ -365,7 +367,7 @@ def _plan_task(conn, project, form: dict) -> dict:
     # A fix (app/fixretry.py) runs unattended: it never stops to ask.
     may_ask = not form.get("no_ask") and _may_ask(route.agent, followed)
     brief = build_brief(
-        form["title"],
+        title,
         form["description"],
         folder,
         list_assets(conn, project["id"]),
@@ -373,7 +375,7 @@ def _plan_task(conn, project, form: dict) -> dict:
         thread_for(conn, followed["id"], core.THREAD_RUNS) if followed is not None else (),
         _output_rules(route.agent, may_ask),
         project_type.get("checklist") if route.agent != "ollama" else (),     # Ollama only writes text
-        tool_guides(core.tools, project_type.get("tools"), f"{form['title']}\n{form['description']}")
+        tool_guides(core.tools, project_type.get("tools"), f"{title}\n{form['description']}")
         if route.agent != "ollama" else None,
     )
     return plan | {"brief": brief, "model": model, "model_notes": notes, "may_ask": may_ask}
