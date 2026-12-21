@@ -58,7 +58,7 @@
     {% if run.finished_at is not none and not pipeline_running %}
     <p class="evidence muted">
       {% if files_changed %}Changed {{ files_changed|length }} file{{ "s" if files_changed|length != 1 }}: {{ files_changed[:4]|join(", ") }}{% if files_changed|length > 4 %} and {{ files_changed|length - 4 }} more{% endif %}{% else %}Changed no files{% endif %}
-      {% if run.duration_s is not none %}· {{ run.duration_s|round|int }} s{% endif %}{% if run|run_tokens %} · {{ run|run_tokens }} tokens{% endif %}
+      {% if run.duration_s is not none %}· {{ run.duration_s|round|int }} s{% endif %}{% if run.tokens_in is not none %} · {{ run|run_tokens }} tokens{% endif %}
       · <a href="#run-details" hx-on:click="document.getElementById('run-details').open = true">See the diff and brief</a>
     </p>
     {% include "_decision.html" %}
