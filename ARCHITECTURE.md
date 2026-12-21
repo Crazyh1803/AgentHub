@@ -279,9 +279,7 @@ agent-hub/
       _decision.html # (RV24) a result's decision bar: Accept or Reject, Ask for changes, Revert
       value.html     # (added, RV9) the Value page
       style.html     # (RV21) the style page, /style: every part of the design system in the current theme
-      search.html    # (RV25) the search page, for a phone or without JavaScript
-      _search_hits.html # (RV25) search hits, on the page and in the palette
-      _palette.html  # (RV25) the Ctrl+K search palette, a <dialog> in every page
+      search.html, _search_hits.html, _palette.html # (RV25) the search page, its hits, the Ctrl+K palette
       _usage.html    # (added, v0.2) usage strip in the header top row, with the gauge data
       _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
       _ideas.html, _promote.html, _sketchbook.html, _sketch_form.html  # (added) the standing Ideas and Sketchbook pages
