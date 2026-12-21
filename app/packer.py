@@ -1,6 +1,6 @@
 """Builds the brief for a task: plain markdown, under a size budget.
 
-Sections, in order (see ARCHITECTURE.md, "Context packer"):
+Sections, in order (see docs/features/context-packer.md):
 task, earlier runs in the thread (follow-ups and plan steps), project
 summary, project state (STATE.md), recent decisions, named files, guides
 for the tools the task names, the project type's checklist, output rules.

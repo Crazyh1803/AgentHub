@@ -115,16 +115,18 @@ def test_save_local_keeps_comments_around_the_changed_entry(pair):
 
 def test_two_saves_at_once_leave_the_running_hub_and_the_file_agreeing(client, monkeypatch):
     from app import main
-    real, first_in, go = main.save_theme, threading.Event(), threading.Event()
+    from app.routes import hub_settings as hub_settings_routes
+    from app import core
+    real, first_in, go = hub_settings_routes.save_theme, threading.Event(), threading.Event()
 
     def slow(theme, path):
         real(theme, path)
         if theme == "hackers":
             first_in.set()
             go.wait(10)
-    monkeypatch.setattr(main, "save_theme", slow)
-    one = threading.Thread(target=main.set_theme, args=("hackers",))
-    two = threading.Thread(target=main.set_theme, args=("comfy",))
+    monkeypatch.setattr(hub_settings_routes, "save_theme", slow)
+    one = threading.Thread(target=hub_settings_routes.set_theme, args=("hackers",))
+    two = threading.Thread(target=hub_settings_routes.set_theme, args=("comfy",))
     one.start()
     assert first_in.wait(10)
     two.start()
@@ -132,7 +134,7 @@ def test_two_saves_at_once_leave_the_running_hub_and_the_file_agreeing(client, m
     go.set()
     one.join(10)
     two.join(10)
-    assert main.settings.default_theme == read_config(main.SETTINGS_FILE)["default_theme"] == "comfy"
+    assert core.settings.default_theme == read_config(hub_settings_routes.SETTINGS_FILE)["default_theme"] == "comfy"
 
 
 def test_git_ignores_every_local_file():
@@ -149,11 +151,13 @@ def test_the_shipped_settings_hold_no_phone_address():
 
 def test_the_settings_page_says_when_a_local_file_is_broken(client):
     from app import main
-    local_file(main.SETTINGS_FILE).write_text("a: [unclosed", encoding="utf-8")
+    from app.routes import hub_settings as hub_settings_routes
+    from app import core
+    local_file(hub_settings_routes.SETTINGS_FILE).write_text("a: [unclosed", encoding="utf-8")
     assert client.get("/settings").status_code == 200
     for url, data in (("/settings/hub-url", {"url": "https://x.example.net"}),
                       ("/settings/close-with-browser", {"on": "1"})):
         assert "Not saved: settings.local.yaml" in client.post(url, data=data).text
-    assert main.hub_url() == ""
+    assert core.hub_url() == ""
     refused = client.post("/settings/theme", data={"theme": "hackers"})
     assert refused.status_code == 409 and "settings.local.yaml" in refused.json()["detail"]   # web/pickers.js shows it

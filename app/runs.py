@@ -1,6 +1,6 @@
 """Tasks and runs: records them, and executes one run wrapped in git commits.
 
-See ARCHITECTURE.md, "Tasks and runs" and decision 11.
+See docs/features/tasks-and-runs.md, and decision 11 in docs/archive/decisions.md.
 """
 
 import dataclasses
@@ -25,6 +25,7 @@ from app.settings import ROOT
 from app.procs import NO_WINDOW, is_running
 
 EXIT_HUB_ERROR = 125    # the hub itself failed (git, files), not the agent
+CUT_OFF = "Hub error: the hub stopped while this run was in progress."
 QUESTIONS = "questions"     # a task's status when its run asked before starting (R3)
 DIFF_LIMIT = 1_000_000      # characters of a run's diff that are kept
 DIFF_ATTRIBUTES = ROOT / "config" / "gitattributes"    # file types whose text never goes in a diff
@@ -201,6 +202,12 @@ def answering_run(conn: sqlite3.Connection, run_id: int) -> int | None:
     return row["id"] if row else None
 
 
+def was_cut_off(run) -> bool:
+    """RV17: the hub stopped while this run was going (fail_unfinished_runs).
+    Nothing starts it again by itself: its page offers Run again."""
+    return run["exit_code"] == EXIT_HUB_ERROR and (run["stderr"] or "").startswith(CUT_OFF)
+
+
 def fail_run(conn: sqlite3.Connection, run_id: int, reason: str) -> None:
     """End a run that never started (its job could not be scheduled), so the
     project is not left busy."""
@@ -236,7 +243,7 @@ def fail_unfinished_runs(conn: sqlite3.Connection) -> int:
     cut_off = [row[0] for row in conn.execute("SELECT id FROM runs WHERE finished_at IS NULL")]
     for run_id in cut_off:
         conn.execute("UPDATE runs SET finished_at = ?, exit_code = ? WHERE id = ?", (_now(), EXIT_HUB_ERROR, run_id))
-        save_texts(conn, run_id, stderr="Hub error: the hub stopped while this run was in progress.")
+        save_texts(conn, run_id, stderr=CUT_OFF)
     conn.execute("UPDATE tasks SET status = 'failed' WHERE status = 'running'")
     conn.commit()
     return len(cut_off)

@@ -223,10 +223,11 @@ def test_without_a_snapshot_set_up_nothing_is_called_unread(tmp_path):
 
 def test_the_strip_says_what_has_no_reading_with_a_refresh(client, monkeypatch):
     from app import main, usage
+    from app import core
 
     reading = usage.Usage("claude_code", "measured", [usage.Window("5h"), usage.Window("week", 0.08)],
                           unread=["5h"], unread_since="2026-11-23T09:14:00+00:00")
-    monkeypatch.setattr(main, "current_usage", lambda force=False: {"claude_code": reading})
+    monkeypatch.setattr(core, "current_usage", lambda force=False: {"claude_code": reading})
     page = client.get("/usage").text
     assert f"5h: no reading since {main.short_time(reading.unread_since)}<" in page and "no limit known" not in page
     assert 'aria-label="Refresh the claude_code reading"' in page

@@ -8,6 +8,12 @@ import pytest
 from conftest import FakeAgent, FakeTool, link, uid
 
 from app import main
+from app import phone_view
+from app.routes import planning as planning_routes
+from app.routes import hub_settings as hub_settings_routes
+from app.routes import make as make_routes
+from app import engine
+from app import core
 from app.adapters.base import RunResult
 from app.db import connect
 from app.settings import read_config
@@ -86,8 +92,14 @@ def test_settings_show_adapter_health_and_the_header_counts_agents_down(client):
 
 def test_recheck_runs_the_checks_again(client, monkeypatch):
     from app import main
+    from app import phone_view
+    from app.routes import planning as planning_routes
+    from app.routes import hub_settings as hub_settings_routes
+    from app.routes import make as make_routes
+    from app import engine
+    from app import core
 
-    monkeypatch.setattr(main, "check_health", lambda adapters, *_: {"claude_code": False, "codex": True})
+    monkeypatch.setattr(hub_settings_routes, "check_health", lambda adapters, *_: {"claude_code": False, "codex": True})
     section = client.post("/health/recheck").text
     assert "claude_code: unavailable" in section
     assert "codex: available" in section
@@ -130,7 +142,7 @@ def test_brief_preview_shows_the_packed_brief(client):
 
 
 def test_a_codex_brief_says_not_to_start_a_browser(client, monkeypatch):
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     response = client.post("/projects/1/brief",
                            data={"title": "Check it", "description": "Look.", "agent": "codex"})
@@ -158,7 +170,7 @@ def test_brief_preview_needs_a_title(client):
 def fake_agent(monkeypatch):
     """Replace the real CLIs with a stand-in that writes one file."""
     agent = FakeAgent()
-    monkeypatch.setattr(main, "adapters", {"claude_code": agent, "codex": agent})
+    monkeypatch.setattr(core, "adapters", {"claude_code": agent, "codex": agent})
     return agent
 
 
@@ -212,7 +224,7 @@ def test_a_run_in_progress_polls_and_blocks_a_second_task(client, settings, fake
 
 
 def test_no_available_agent_is_an_error_not_a_run(client, monkeypatch, fake_agent):
-    monkeypatch.setattr(main, "health", {"claude_code": False, "codex": False})
+    monkeypatch.setattr(core, "health", {"claude_code": False, "codex": False})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     response = client.post("/projects/1/tasks", data={"title": "Anything", "type": "code"})
     assert "No agent is available" in response.text
@@ -236,8 +248,8 @@ def test_settings_offer_every_theme(client):
 def test_picking_a_theme_saves_it_and_later_pages_use_it(client):
     assert client.post("/settings/theme", data={"theme": "hackers"}).status_code == 204
     assert "/themes/hackers.css" in client.get("/").text
-    assert read_config(main.SETTINGS_FILE)["default_theme"] == "hackers"
-    assert main.SETTINGS_FILE.read_text(encoding="utf-8") == "default_theme: comfy   # keep me\n"    # RV1
+    assert read_config(hub_settings_routes.SETTINGS_FILE)["default_theme"] == "hackers"
+    assert hub_settings_routes.SETTINGS_FILE.read_text(encoding="utf-8") == "default_theme: comfy   # keep me\n"    # RV1
 
 
 def test_an_unknown_theme_is_refused(client):
@@ -249,7 +261,7 @@ def test_pages_report_opening_and_closing(client, monkeypatch):
     from app.autoclose import Presence
 
     presence = Presence()
-    monkeypatch.setattr(main, "presence", presence)
+    monkeypatch.setattr(core, "presence", presence)
     assert "/static/autoclose.js" in client.get("/").text
     assert client.post("/window/open").status_code == 204
     assert presence.open_pages == 1
@@ -260,7 +272,7 @@ def test_pages_report_opening_and_closing(client, monkeypatch):
 def test_a_run_gets_the_time_limit_set_for_its_agent(client, monkeypatch, tmp_path, fake_agent):
     capabilities = tmp_path / "capabilities.yaml"
     capabilities.write_text("claude_code:\n  run_timeout_minutes: 45\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", capabilities)
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", capabilities)
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
     assert type(fake_agent).last_timeout_s == 2700
@@ -335,7 +347,7 @@ def test_uploading_files_saves_and_lists_them(client, settings):
 def test_a_run_uses_the_model_set_for_its_agent(client, monkeypatch, tmp_path, fake_agent):
     capabilities = tmp_path / "capabilities.yaml"
     capabilities.write_text("claude_code:\n  model: sonnet\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", capabilities)
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", capabilities)
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
     assert type(fake_agent).last_model == "sonnet"
@@ -350,7 +362,7 @@ def model_config(monkeypatch, tmp_path):
         "codex:\n  models: [gpt-a]\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", capabilities)
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", capabilities)
 
 
 def test_model_list_follows_the_agent(client, model_config):
@@ -442,8 +454,8 @@ def test_adding_an_existing_folder_from_the_home_page(client, tmp_path):
 def test_usage_panel_shows_each_agents_reading(client, monkeypatch, tmp_path, settings):
     caps = tmp_path / "caps.yaml"
     caps.write_text(f"codex:\n  usage:\n    reader: codex_logs\n    logs: {tmp_path / 'none'}\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "_usage", {"at": None, "readings": {}})
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "_usage", {"at": None, "readings": {}})
     assert 'hx-get="/usage"' in client.get("/").text
     panel = client.get("/usage").text
     assert "<strong>codex</strong>" in panel
@@ -461,8 +473,8 @@ def test_usage_panel_carries_gauge_data_and_pages_load_the_gauges(client, monkey
 
     caps = tmp_path / "caps.yaml"
     caps.write_text(f"codex:\n  usage:\n    reader: codex_logs\n    logs: {tmp_path / 'none'}\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "_usage", {"at": None, "readings": {}})
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "_usage", {"at": None, "readings": {}})
     page = client.get("/").text
     for name in ("gauges", "dial", "terminal"):
         assert f"/static/gauges/{name}.js?v=" in page
@@ -474,17 +486,17 @@ def test_usage_panel_carries_gauge_data_and_pages_load_the_gauges(client, monkey
 
 
 def test_every_theme_names_a_gauge_style_that_exists(client):
-    for theme in main._themes():
+    for theme in core.themes():
         css = client.get(f"/themes/{theme}.css").text
         style = re.search(r"--gauge-style:\s*([\w-]+)", css).group(1)
-        assert (main.WEB_DIR / "gauges" / f"{style}.js").is_file()
+        assert (core.WEB_DIR / "gauges" / f"{style}.js").is_file()
 
 
 def test_preview_passes_over_an_agent_low_on_quota(client, monkeypatch):
     from app.usage import Usage, Window
 
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True})
-    monkeypatch.setattr(main, "_usage", {"at": float("inf"), "readings": {
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True})
+    monkeypatch.setattr(core, "_usage", {"at": float("inf"), "readings": {
         "codex": Usage(agent="codex", windows=[Window(name="5h", pct_used=0.96)])}})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     page = client.post("/projects/1/brief", data={"title": "Add jumping", "type": "code", "agent": "auto"}).text
@@ -620,9 +632,9 @@ def fake_tool(client, monkeypatch, tmp_path):
     """A hub tool, available and allowed to run with no agent."""
     caps = tmp_path / "capabilities.yaml"
     caps.write_text("faketool:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
-    monkeypatch.setattr(main, "tool_health", {"faketool": True})
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool()})
+    monkeypatch.setattr(core, "tool_health", {"faketool": True})
     client.post("/projects", data={"name": "Bracket", "type": "3d-print"})
     return caps
 
@@ -678,7 +690,7 @@ def test_a_tool_not_allowed_for_the_hub_or_missing_never_falls_back(client, fake
     assert "add hub to its can_drive" in client.post("/projects/1/tasks", data=data).text
 
     fake_tool.write_text("faketool:\n  can_drive: [hub]\n", encoding="utf-8")
-    monkeypatch.setattr(main, "tool_health", {"faketool": False})
+    monkeypatch.setattr(core, "tool_health", {"faketool": False})
     assert "Faketool is unavailable" in client.post("/projects/1/tasks", data=data).text
     assert client.get("/runs/1").status_code == 404
 
@@ -729,7 +741,7 @@ def test_a_projects_access_entry_reaches_its_agent_runs(client, fake_agent, sett
 
 def test_a_3d_print_project_shows_the_printer_panel(client, monkeypatch):
     from app.tools.printer import Printer
-    monkeypatch.setattr(main, "tools", {"printer": Printer()})      # no address set
+    monkeypatch.setattr(core, "tools", {"printer": Printer()})      # no address set
     client.post("/projects", data={"name": "Bracket", "type": "3d-print"})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     assert 'id="printer"' in client.get("/projects/1").text
@@ -764,9 +776,9 @@ def test_the_project_page_leaves_agent_tools_and_delete_to_settings(client):
 def test_close_with_browser_is_saved_for_the_next_start(client):
     response = client.post("/settings/close-with-browser", data={"on": "0"})
     assert "takes effect when the hub starts again" in response.text
-    assert read_config(main.SETTINGS_FILE)["close_with_browser"] is False
+    assert read_config(hub_settings_routes.SETTINGS_FILE)["close_with_browser"] is False
     client.post("/settings/close-with-browser", data={"on": "1"})
-    assert read_config(main.SETTINGS_FILE)["close_with_browser"] is True
+    assert read_config(hub_settings_routes.SETTINGS_FILE)["close_with_browser"] is True
 
 
 # --- the project page (v0.4 L4) ----------------------------------------------------
@@ -813,8 +825,8 @@ class RewritingQwen(FakeAgent):
 
 
 def test_a_tool_follow_up_in_plain_words_is_rewritten_by_qwen(client, fake_tool, monkeypatch, settings):
-    monkeypatch.setattr(main, "adapters", {**main.adapters, "ollama": RewritingQwen()})
-    monkeypatch.setattr(main, "health", {**main.health, "ollama": True})
+    monkeypatch.setattr(core, "adapters", {**core.adapters, "ollama": RewritingQwen()})
+    monkeypatch.setattr(core, "health", {**core.health, "ollama": True})
     client.post("/projects/1/tasks", data={
         "title": "Render", "description": "width=40\nheight=10", "type": "other", "agent": "faketool"})
     page = client.get("/projects/1?follow=1").text
@@ -834,7 +846,7 @@ def test_a_tool_follow_up_in_plain_words_is_rewritten_by_qwen(client, fake_tool,
 
 
 def test_without_qwen_plain_words_still_get_the_name_value_error(client, fake_tool, monkeypatch):
-    monkeypatch.setattr(main, "health", {**main.health, "ollama": False})
+    monkeypatch.setattr(core, "health", {**core.health, "ollama": False})
     response = client.post("/projects/1/brief", data={
         "title": "Render", "description": "forty wide", "type": "other", "agent": "faketool"})
     assert "Line 1 is not name=value" in response.text and "Rewrite with Qwen" not in response.text
@@ -851,8 +863,8 @@ class SpentAgent(FakeAgent):
 
 
 def test_a_run_that_hit_the_usage_limit_offers_another_agent(client, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": SpentAgent(), "codex": FakeAgent()})
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True})
+    monkeypatch.setattr(core, "adapters", {"claude_code": SpentAgent(), "codex": FakeAgent()})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     client.post("/projects/1/tasks", data={"title": "Add jumping", "description": "Space jumps.",
                                            "type": "code", "agent": "claude_code"})
@@ -874,8 +886,8 @@ def test_a_run_that_hit_the_usage_limit_offers_another_agent(client, monkeypatch
 
 
 def test_a_failed_run_without_a_usage_limit_offers_no_retry(client, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FakeAgent(exit_code=1), "codex": FakeAgent()})
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeAgent(exit_code=1), "codex": FakeAgent()})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     client.post("/projects/1/tasks", data={"title": "Hi", "type": "docs", "agent": "claude_code"})
     assert "Retry with" not in client.get("/runs/1").text
@@ -895,14 +907,14 @@ def recipe_tool(client, monkeypatch, tmp_path):
     (tmp_path / "recipes.yaml").write_text(
         "writer:\n  executable: python\n  args: []\n  can_drive: [hub]\n  run_timeout_minutes: 2\n",
         encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "tools", {"writer": writer})
-    monkeypatch.setattr(main, "tool_health", {"writer": True})
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "tools", {"writer": writer})
+    monkeypatch.setattr(core, "tool_health", {"writer": True})
     types = tmp_path / "types"
     types.mkdir()
-    for path in main.TYPES_DIR.glob("*.yaml"):
+    for path in core.TYPES_DIR.glob("*.yaml"):
         (types / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
-    monkeypatch.setattr(main, "TYPES_DIR", types)
+    monkeypatch.setattr(core, "TYPES_DIR", types)
     client.post("/projects", data={"name": "Bracket", "type": "3d-print"})
     return types / "3d-print.yaml"
 
@@ -920,7 +932,7 @@ def test_a_listed_recipe_runs_with_its_own_time_limit(client, recipe_tool, monke
                            encoding="utf-8")
     assert '<option value="writer"' in client.get("/projects/1").text
     seen = {}
-    monkeypatch.setattr(main, "_run_and_rescan",
+    monkeypatch.setattr(engine, "_run_and_rescan",
                         lambda run_id, project_id, runner, *rest: seen.update(timeout=runner.run_timeout_s))
     response = client.post("/projects/1/tasks", data={
         "title": "Make", "description": "", "type": "other", "agent": "writer"})
@@ -941,26 +953,26 @@ def test_a_recipe_the_type_doesnt_list_never_runs_in_its_pipeline(client, recipe
 def test_the_agent_tools_panel_shows_only_what_mcp_offers(client, recipe_tool, monkeypatch):
     (recipe_tool.parent.parent / "recipes.yaml").write_text(
         "writer:\n  executable: python\n  args: []\n  can_drive: [hub, claude_code]\n", encoding="utf-8")
-    assert "writer" not in str(main._agent_tools_context(_project(1))["agent_tools"])
+    assert "writer" not in str(make_routes._agent_tools_context(_project(1))["agent_tools"])
     recipe_tool.write_text(recipe_tool.read_text(encoding="utf-8").replace("tools: [", "tools: [writer, "),
                            encoding="utf-8")
-    assert "writer" in main._agent_tools_context(_project(1))["agent_tools"]["claude_code"]
-    monkeypatch.setattr(main.tools["writer"], "hub_only", True)
-    assert "writer" not in str(main._agent_tools_context(_project(1))["agent_tools"])
+    assert "writer" in make_routes._agent_tools_context(_project(1))["agent_tools"]["claude_code"]
+    monkeypatch.setattr(core.tools["writer"], "hub_only", True)
+    assert "writer" not in str(make_routes._agent_tools_context(_project(1))["agent_tools"])
 
 
 def test_a_plan_step_whose_tool_is_gone_fails_instead_of_going_to_an_agent(client, recipe_tool):
     from app import plans
     step = {"worker": "gone_recipe", "input": "", "title": "Make it"}
     with pytest.raises(plans.StepError, match="not a hub tool any more"):
-        main._prepare_step(_project(1), step, {"quality": None, "steps": [step]})
+        planning_routes._prepare_step(_project(1), step, {"quality": None, "steps": [step]})
     step["worker"] = "writer"                      # exists, but the type doesn't list it
     with pytest.raises(plans.StepError):
-        main._prepare_step(_project(1), step, {"quality": None, "steps": [step]})
+        planning_routes._prepare_step(_project(1), step, {"quality": None, "steps": [step]})
 
 
 def _project(project_id: int):
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         return conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
 
 
@@ -969,7 +981,7 @@ def nudge_rules(monkeypatch):
     from app.planner import PlannerConfig, Rule
     config = PlannerConfig()
     config.rules = {"3d-print": [Rule("faketool", ("render",)), Rule("agent", ("code",))]}
-    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    monkeypatch.setattr(phone_view.planner, "load_config", lambda: config)
 
 
 def _preview(agent="auto", title="Render the bracket"):
@@ -993,7 +1005,7 @@ def test_no_tool_hint_otherwise(client, fake_tool, nudge_rules, data):
 
 
 def test_no_tool_hint_for_a_tool_that_is_down(client, fake_tool, nudge_rules, monkeypatch):
-    monkeypatch.setattr(main, "tool_health", {"faketool": False})
+    monkeypatch.setattr(core, "tool_health", {"faketool": False})
     assert "data-nudge-tool" not in client.post("/projects/1/brief", data=_preview()).text
 
 
@@ -1011,7 +1023,7 @@ def test_no_tool_hint_for_a_recipe_the_type_doesnt_list(client, recipe_tool, mon
     from app.planner import PlannerConfig, Rule
     config = PlannerConfig()
     config.rules = {"3d-print": [Rule("writer", ("write",))]}
-    monkeypatch.setattr(main.planner, "load_config", lambda: config)
+    monkeypatch.setattr(phone_view.planner, "load_config", lambda: config)
     data = _preview(title="Write the notes")
     assert "data-nudge-tool" not in client.post("/projects/1/brief", data=data).text
     recipe_tool.write_text(recipe_tool.read_text(encoding="utf-8").replace("tools: [", "tools: [writer, "),
@@ -1027,12 +1039,12 @@ def test_a_model_picked_on_the_form_is_checked_when_the_default_is_missing(monke
         def available(self):
             return self.model == "installed:1"
 
-    monkeypatch.setattr(main, "adapters", {"ollama": Local()})
-    monkeypatch.setattr(main, "health", {"ollama": False})   # its default model is missing
-    assert main._task_health({"agent": "ollama", "model": "installed:1"}) == {"ollama": True}
-    assert main._task_health({"agent": "ollama", "model": "missing:1"}) == {"ollama": False}
-    assert main._task_health({"agent": "ollama", "model": ""}) == {"ollama": False}
-    assert main._task_health({"agent": "auto", "model": ""}) == {"ollama": False}
+    monkeypatch.setattr(core, "adapters", {"ollama": Local()})
+    monkeypatch.setattr(core, "health", {"ollama": False})   # its default model is missing
+    assert engine._task_health({"agent": "ollama", "model": "installed:1"}) == {"ollama": True}
+    assert engine._task_health({"agent": "ollama", "model": "missing:1"}) == {"ollama": False}
+    assert engine._task_health({"agent": "ollama", "model": ""}) == {"ollama": False}
+    assert engine._task_health({"agent": "auto", "model": ""}) == {"ollama": False}
 
 
 def test_a_missing_model_picked_on_the_form_is_caught_when_the_default_is_fine(monkeypatch):
@@ -1043,9 +1055,9 @@ def test_a_missing_model_picked_on_the_form_is_caught_when_the_default_is_fine(m
         def available(self):
             return self.model == "installed:1"
 
-    monkeypatch.setattr(main, "adapters", {"ollama": Local()})
-    monkeypatch.setattr(main, "health", {"ollama": True})    # its default model is installed
-    assert main._task_health({"agent": "ollama", "model": "missing:1"}) == {"ollama": False}
+    monkeypatch.setattr(core, "adapters", {"ollama": Local()})
+    monkeypatch.setattr(core, "health", {"ollama": True})    # its default model is installed
+    assert engine._task_health({"agent": "ollama", "model": "missing:1"}) == {"ollama": False}
 
 
 def test_a_runs_tokens_reach_the_pages_and_its_report(client, fake_agent, settings, monkeypatch):

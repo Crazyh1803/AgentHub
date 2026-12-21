@@ -1,4 +1,4 @@
-"""Picks the agent for a task (see ARCHITECTURE.md, decision 10).
+"""Picks the agent for a task (see docs/archive/decisions.md, decision 10).
 
 Candidates, in order: the agent set on the task, then the project type's
 default for the task type, then routing.yaml's default, then routing.yaml's

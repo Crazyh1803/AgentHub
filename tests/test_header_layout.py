@@ -8,6 +8,8 @@ from xml.etree.ElementTree import Element, SubElement
 import pytest
 
 from app import launch, main, planner, plans
+from app.routes import make as make_routes
+from app import core
 from app.db import connect
 from tests.conftest import uid
 
@@ -65,7 +67,7 @@ def _header(client, url, *, has_subheader):
     home_link = brand.find("h1/a")
     assert home_link.get("href") == "/"
     logo = home_link.find("img[@class='header-logo']")
-    assert logo.get("src") == f"/static/icons/logo.png?v={main.ASSET_VERSION}"
+    assert logo.get("src") == f"/static/icons/logo.png?v={core.ASSET_VERSION}"
     assert logo.get("alt") == "Agent Hub"
     assert (logo.get("width"), logo.get("height")) == ("448", "500")
     assert usage.attrib == {
@@ -78,7 +80,7 @@ def _header(client, url, *, has_subheader):
 
 
 def test_persistent_header_holds_brand_usage_utility_and_disk_banner_above_layout(client, monkeypatch):
-    monkeypatch.setattr(main, "_disk_low", lambda: "Low disk space.")
+    monkeypatch.setattr(core, "disk_low", lambda: "Low disk space.")
     page_header, shell, layout = _header(client, "/", has_subheader=True)
     utility = shell[-1]
     menu = utility.find("button[@class='button quiet menu-button']")
@@ -119,9 +121,9 @@ def test_home_puts_squirrel_bar_in_subheader_and_keeps_htmx_wiring(client):
 def test_project_page_puts_title_bar_in_subheader(client, settings, monkeypatch, agent_available):
     client.post("/projects", data={"name": "My Game", "type": "game"})
     project_uid = uid(1)
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": agent_available})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": agent_available})
     monkeypatch.setattr(
-        main,
+        make_routes,
         "_play_choices",
         lambda project: [
             launch.Choice(key="web", label="Open & play <web>", url="/play"),

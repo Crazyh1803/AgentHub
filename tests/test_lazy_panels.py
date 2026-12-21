@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from app import main
+from app import core
 from app.assets import asset_folder, asset_tree, list_assets
 from app.db import RUN_TEXTS, connect, save_texts
 
@@ -47,7 +48,7 @@ def test_the_project_page_leaves_the_other_tabs_for_later(client, settings, proj
 
 
 def test_the_run_log_comes_in_pages_with_no_run_twice_or_missing(client, settings, project, monkeypatch):
-    monkeypatch.setattr(main, "ROWS_PAGE", 2)
+    monkeypatch.setattr(core, "ROWS_PAGE", 2)
     last = add_runs(settings, project, 5)
     url, seen = f"/projects/{project['uid']}/runs", []
     while url:
@@ -61,7 +62,7 @@ def test_the_run_log_comes_in_pages_with_no_run_twice_or_missing(client, setting
 
 
 def test_the_plans_come_in_pages(client, project, monkeypatch):
-    monkeypatch.setattr(main, "ROWS_PAGE", 2)
+    monkeypatch.setattr(core, "ROWS_PAGE", 2)
     read = []
     monkeypatch.setattr(main.plans, "plan_ids", lambda folder: [9, 7, 4])
     monkeypatch.setattr(main.plans, "read_plan", lambda folder, n, pid=None: read.append(n) or {

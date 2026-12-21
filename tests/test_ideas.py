@@ -5,12 +5,13 @@ from contextlib import closing
 from pathlib import Path
 
 from app import ideas, main
+from app import core
 from app.db import connect, save_texts
 from app.projects import ensure_standing, load_types
 from app.runs import create_task, start_run, whole_runs
 from conftest import link, uid
 
-TYPES = load_types(main.TYPES_DIR)
+TYPES = load_types(core.TYPES_DIR)
 
 
 def _ideas_project(settings) -> int:

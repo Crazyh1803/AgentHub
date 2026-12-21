@@ -75,6 +75,21 @@
       {% endif %}
     </div>
     {% endif %}
+    {% if cut_off %}
+    <div class="limit-retry">
+      <p class="error" role="alert">The hub stopped while this run was going, so it did not finish.
+        Nothing starts it again by itself.
+        {% if retried %}It was sent again as <a href="/runs/{{ retried.id }}">run #{{ retried.id }}</a> ({{ retried.agent }}).
+        {% elif not run_again %}Start it again where it came from: its plan or pipeline, the Content board, or the task form for a tool.{% endif %}</p>
+      {% if run_again %}
+      <form hx-post="/runs/{{ run.id }}/run-again" hx-target="#run-again-result" hx-swap="innerHTML">
+        <input type="hidden" name="project" value="{{ run.project_uid }}">
+        <button type="submit">Run again with {{ run.agent }}</button>
+      </form>
+      <div id="run-again-result"></div>
+      {% endif %}
+    </div>
+    {% endif %}
     {% if failed_tool and can_fix and not next_runs %}
     <form class="fix-retry" hx-post="/runs/{{ run.id }}/fix" hx-target="#fix-result" hx-swap="innerHTML"
       hx-disabled-elt="find button" hx-sync="this:drop">

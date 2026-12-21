@@ -6,6 +6,9 @@ from pathlib import Path
 import pytest
 
 from app import discover, github, main, watch
+from app import phone_view
+from app import engine
+from app import core
 from app.db import connect, init_db
 from app.projects import ProjectError, delete_project
 from conftest import link, uid
@@ -129,20 +132,31 @@ def test_the_guard_refuses_work_on_a_watched_folder_but_not_the_board(client, se
     assert snapshot(folder) == before
 
 
+def test_the_guard_sees_every_feature_route():
+    """RV15: a route moved to app/routes/ is in the list the guard walks."""
+    import importlib
+    import pkgutil
+    import app.routes
+    modules = [importlib.import_module(f"app.routes.{info.name}") for info in pkgutil.iter_modules(app.routes.__path__)]
+    flat = {(route.path, frozenset(route.methods)) for route in main.app.routes if hasattr(route, "methods")}
+    moved = [(route.path, frozenset(route.methods)) for module in modules for route in module.router.routes]
+    assert moved and all(route in flat for route in moved)
+
+
 def test_planner_and_tasks_refuse_a_watched_project_from_the_phone_too(client, settings, tmp_path):
     project, _ = watched(settings, tmp_path)
     with closing(connect(settings.db_path)) as conn:
         row = conn.execute("SELECT * FROM projects WHERE id = ?", (project,)).fetchone()
     scheduled = []
     background = type("B", (), {"add_task": lambda self, *a: scheduled.append(a)})()
-    run_id, error = main.start_planner(background, row, "Build it")
-    assert run_id is None and error == main.WATCH_ONLY_ERROR
-    run_id, plan = main._start_task(background, row, main.task_form("Build it", agent="fake"))
-    assert run_id is None and plan["error"] == main.WATCH_ONLY_ERROR
+    run_id, error = engine.start_planner(background, row, "Build it")
+    assert run_id is None and error == core.WATCH_ONLY_ERROR
+    run_id, plan = engine._start_task(background, row, engine.task_form("Build it", agent="fake"))
+    assert run_id is None and plan["error"] == core.WATCH_ONLY_ERROR
     assert scheduled == []
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
-    assert all(p.id != project for p in main.phone_hub().projects())
+    assert all(p.id != project for p in phone_view.phone_hub().projects())
 
 
 def test_a_watched_projects_page_offers_make_it_a_hub_project(client, settings, tmp_path):

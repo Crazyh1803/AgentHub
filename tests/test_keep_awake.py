@@ -4,6 +4,7 @@ import ctypes
 import time
 
 from app import events, keep_awake, main, settings as settings_module
+from app import core
 from app.keep_awake import ES_CONTINUOUS, ES_SYSTEM_REQUIRED, KeepAwake
 
 
@@ -153,10 +154,10 @@ def test_the_hub_is_working_while_a_run_is_in_progress(client, settings):
     from app.db import connect
     from app.runs import create_task, start_run
     client.post("/projects", data={"name": "MyGame", "type": "game"})
-    assert main._hub_working() is False
+    assert core.hub_working() is False
     with closing(connect(settings.db_path)) as conn:
         start_run(conn, create_task(conn, 1, "Slow one", "", "code", "auto"), "claude_code")
-    assert main._hub_working() is True
+    assert core.hub_working() is True
 
 
 def test_a_run_starting_wakes_the_watcher_at_once(client, settings):
@@ -167,7 +168,7 @@ def test_a_run_starting_wakes_the_watcher_at_once(client, settings):
     from app.runs import create_task, start_run
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     power = FakePower()
-    keeper_ = KeepAwake(main._hub_working, power, interval_s=3600)
+    keeper_ = KeepAwake(core.hub_working, power, interval_s=3600)
     events.subscribe(keeper_.nudge)
     thread = __import__("threading").Thread(target=keeper_.run, daemon=True)
     thread.start()

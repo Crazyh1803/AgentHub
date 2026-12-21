@@ -6,6 +6,7 @@ import urllib.parse
 import pytest
 
 from app import gdrive, main
+from app import core
 from app.gdrive import Drive, DriveError, Response
 
 
@@ -116,7 +117,7 @@ def test_settings_show_drive_setup_and_connect(client, settings, monkeypatch):
     folder = settings.db_path.parent / "gdrive"
     folder.mkdir()
     (folder / "client_secret.json").write_text(json.dumps({"installed": {"client_id": "cid"}}))
-    monkeypatch.setattr(main, "_drive", None)
+    monkeypatch.setattr(core, "_drive", None)
     assert "Connect Google Drive" in client.get("/settings?tab=agents").text
 
     start = client.get("/settings/gdrive/connect", follow_redirects=False)
