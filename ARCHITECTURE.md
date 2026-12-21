@@ -79,6 +79,7 @@ agent-hub/
                      #   and phone_view load it with core.optional(), and page_context() is the project page's
       git.py         # the Git panel: branches, merge, push, pull, GitHub repos, pull requests
       runs.py        # a run's page, log, texts, Stop; the task form; replies, answers, Fix and retry, Judge
+      search.py      # (RV25, optional) /search: the page, and the Ctrl+K palette's hits
       sketches.py    # the Sketchbook's sketches, and promoting an idea to a project
       drawer.py      # the Discovery drawer: found folders, watch, clone, or note as an idea
       hub.py         # Hub Maintenance's update panel: bring in, test and merge the hub's branch
@@ -121,6 +122,7 @@ agent-hub/
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     inbox.py         # (RV22) Home's Needs you (questions, checks, plans, results, cut-off runs) and Running now
     revert.py        # (RV24) Revert a run: a new commit undoing the files it changed, whole or not at all
+    search.py        # (RV25, optional) projects, runs, plans and files by words, from the database only
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
     fixretry.py      # (added, M1-M2, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again; automatic by default
     hub_project.py   # (added, M3, 2026-12-13) Hub Maintenance: a worktree of the hub's repo, its records excluded
@@ -277,6 +279,9 @@ agent-hub/
       _decision.html # (RV24) a result's decision bar: Accept or Reject, Ask for changes, Revert
       value.html     # (added, RV9) the Value page
       style.html     # (RV21) the style page, /style: every part of the design system in the current theme
+      search.html    # (RV25) the search page, for a phone or without JavaScript
+      _search_hits.html # (RV25) search hits, on the page and in the palette
+      _palette.html  # (RV25) the Ctrl+K search palette, a <dialog> in every page
       _usage.html    # (added, v0.2) usage strip in the header top row, with the gauge data
       _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
       _ideas.html, _promote.html, _sketchbook.html, _sketch_form.html  # (added) the standing Ideas and Sketchbook pages
@@ -292,6 +297,7 @@ agent-hub/
     base.css         # (added) layout CSS; uses theme variables only. RV21: 5 text sizes (--t1..--t5) and 6 spacing
                      #   steps (--s1..--s6) at its top, and the shared parts: buttons, .chip, .empty, .error, .stack
     autoclose.js     # (added) reports page open/close to the server
+    palette.js       # (RV25) Ctrl+K or / opens the search palette; arrows and Enter pick a hit
     sidebar.js       # (added) collapses the sidebar; remembered in the browser
     dialogs.js       # (added) opens the pop-up forms (<dialog>)
     chat.js          # (added, C1) the run page's chat bar: Enter sends, the box grows
@@ -437,6 +443,7 @@ page here in the same change; a decision with its date and reasons goes to
 - [Home](docs/features/home.md)
 - [Project page](docs/features/project-page.md)
 - [Run and plan pages](docs/features/run-and-plan-pages.md)
+- [Search](docs/features/search.md)
 - [Closing with the browser](docs/features/closing-with-the-browser.md)
 - [Desktop window](docs/features/desktop-window.md)
 - [Usage gauges (v0.2)](docs/features/usage-gauges.md)

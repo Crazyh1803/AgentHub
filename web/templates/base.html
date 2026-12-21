@@ -37,6 +37,8 @@
       </div>
       {% endif %}
       <div class="header-utility">
+        {% if has_search %}<a class="button quiet search-button" href="/search" data-open-palette
+           title="Search projects, runs, plans and files (Ctrl+K)" aria-keyshortcuts="Control+K">&#8981; Search <kbd>Ctrl K</kbd></a>{% endif %}
         <button type="button" class="button quiet menu-button" onclick="toggleMenu()"
                 aria-controls="sidebar" aria-expanded="false">&#9776; Parking lot</button>
         {% set agents_down = health.values()|reject|list|length %}
@@ -47,6 +49,7 @@
     {% if disk_low %}<p class="disk-low-banner" role="status">{{ disk_low }} <a href="/settings?tab=tools">Tools &amp; disk</a></p>{% endif %}
     {% if backup_problem %}<p class="disk-low-banner" role="status">The last automatic backup failed. {{ backup_problem }} <a href="/settings?tab=backups">Backups</a></p>{% endif %}
   </div>
+  {% if has_search %}{% include "_palette.html" %}<script src="/static/palette.js?v={{ asset_version }}" defer></script>{% endif %}
   <div class="layout">
     {% include "_sidebar.html" %}
     <div class="content">

@@ -1,0 +1,52 @@
+// RV25: the search palette. Ctrl+K (Cmd+K) anywhere, or "/" outside a text
+// box, opens it; Esc closes it (the dialog does that itself). Up and Down
+// move through the hits, Enter opens the one picked, or the first.
+(function () {
+  function palette() { return document.getElementById("palette"); }
+
+  function open() {
+    const dialog = palette();
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    const box = document.getElementById("palette-q");
+    box.select();
+  }
+
+  function typing(target) {
+    return target.closest("input, textarea, select, [contenteditable]") !== null;
+  }
+
+  document.addEventListener("keydown", function (event) {
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && key === "k") {
+      event.preventDefault();
+      open();
+      return;
+    }
+    if (key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && !typing(event.target)) {
+      event.preventDefault();
+      open();
+      return;
+    }
+    const dialog = palette();
+    if (!dialog || !dialog.open || !dialog.contains(event.target)) return;
+    const hits = Array.from(dialog.querySelectorAll(".search-hit"));
+    if (!hits.length) return;
+    const at = hits.indexOf(document.activeElement);
+    if (key === "arrowdown" || key === "arrowup") {
+      event.preventDefault();
+      const step = key === "arrowdown" ? 1 : -1;
+      const next = at === -1 ? (step === 1 ? 0 : hits.length - 1) : (at + step + hits.length) % hits.length;
+      hits[next].focus();
+    } else if (key === "enter" && at === -1 && event.target.id === "palette-q") {
+      event.preventDefault();
+      hits[0].click();
+    }
+  });
+
+  document.addEventListener("click", function (event) {
+    if (event.target.closest("[data-open-palette]")) open();
+    const dialog = palette();
+    if (dialog && event.target === dialog) dialog.close();       // a click outside the box
+  });
+})();
