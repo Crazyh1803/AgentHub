@@ -71,16 +71,17 @@ def results(conn: sqlite3.Connection, tools: set[str], now: datetime | None = No
 
 
 def cut_off(conn: sqlite3.Connection, now: datetime | None = None) -> list[Item]:
-    from app.runs import get_run, retried_as, was_cut_off       # get_run reads the texts: only for these few
-    rows = _runs(conn, "runs.exit_code = ? AND runs.finished_at >= ?",
-                 (EXIT_HUB_ERROR, _since(CUT_OFF_DAYS, now)))
-    items = []
-    for row in rows:
-        run = get_run(conn, row["id"])
-        if run is not None and was_cut_off(run) and retried_as(conn, run) is None:
-            items.append(Item("cut_off", f"Cut off: {row['title']}", CUT_OFF.removeprefix("Hub error: "),
-                              row["project_name"], row["project_uid"], f"/runs/{row['id']}", row["finished_at"]))
-    return items
+    """In one query: only stderr is read (runs.was_cut_off()), and a run sent
+    again is left out as runs.retried_as() tells it."""
+    rows = _runs(conn, "runs.exit_code = ? AND runs.finished_at >= ? "
+                       "AND substr((SELECT unpack(stderr) FROM run_texts WHERE run_texts.run_id = runs.id), 1, ?) = ? "
+                       "AND NOT EXISTS (SELECT 1 FROM runs AS r JOIN tasks AS t ON t.id = r.task_id "
+                       "WHERE t.project_id = tasks.project_id AND t.title = tasks.title "
+                       "AND t.description = tasks.description AND r.id > runs.id AND r.agent != 'note')",
+                 (EXIT_HUB_ERROR, _since(CUT_OFF_DAYS, now), len(CUT_OFF), CUT_OFF))
+    return [Item("cut_off", f"Cut off: {row['title']}", CUT_OFF.removeprefix("Hub error: "),
+                 row["project_name"], row["project_uid"], f"/runs/{row['id']}", row["finished_at"])
+            for row in rows]
 
 
 def plan_items(projects: list[sqlite3.Row]) -> list[Item]:

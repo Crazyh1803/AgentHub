@@ -12,7 +12,7 @@
     {% if item.kind == "result" %}
     <a class="button quiet" href="{{ item.href }}">Look</a>
     <button type="button" hx-post="/home/accept/{{ item.run_id }}" hx-vals='{"project": "{{ item.project_uid }}"}'
-            hx-target="#inbox" hx-swap="outerHTML" hx-sync="#inbox:replace" hx-disabled-elt="this">Accept</button>
+            hx-target="#inbox" hx-swap="outerHTML" hx-sync="#inbox:drop" hx-disabled-elt="this">Accept</button>
     {% else %}
     <a class="button" href="{{ item.href }}">{{ {"questions": "Answer", "check": "Check", "plan": "Review plan", "cut_off": "Look"}[item.kind] }}</a>
     {% endif %}
@@ -31,7 +31,7 @@
       <p class="muted">{{ run.agent }} · started {{ run.started_at|short_time }}</p>
     </div>
     <button type="button" class="quiet small" hx-post="/home/stop/{{ run.id }}" hx-vals='{"project": "{{ run.project_uid }}"}'
-            hx-target="#inbox" hx-swap="outerHTML" hx-sync="#inbox:replace" hx-disabled-elt="this">Stop</button>
+            hx-target="#inbox" hx-swap="outerHTML" hx-sync="#inbox:drop" hx-disabled-elt="this">Stop</button>
   </article>
   {% else %}
   <p class="empty">Nothing running.</p>

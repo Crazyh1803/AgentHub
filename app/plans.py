@@ -108,8 +108,8 @@ def _recover(plan: dict) -> None:
     """A plan left `running` by a hub restart, as it reads (read_plan)."""
     if plan.get("status") == RUNNING:
         plan["status"] = DRAFT if plan.pop("single", None) else ATTENTION
-        for step in plan["steps"]:
-            if step["status"] == RUNNING:
+        for step in plan.get("steps", []):
+            if step.get("status") == RUNNING:
                 step["status"], step["note"] = FAILED, "the hub stopped while this step ran"
 
 

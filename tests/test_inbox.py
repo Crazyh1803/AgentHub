@@ -101,6 +101,8 @@ def test_a_plan_file_of_the_wrong_shape_leaves_home_working(client, settings, mo
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         assert plans.read_plan(Path(folder), plan_id) is None
+    plans.plan_path(Path(folder), 93).write_text('{"status": "running", "steps": [{}]}', encoding="utf-8")
+    assert plans.read_plan(Path(folder), 93, project_id=1)["status"] == plans.ATTENTION   # recovered, no KeyError
     response = client.get("/")
     assert response.status_code == 200 and "Accept: Add jumping" in response.text
 
@@ -110,4 +112,24 @@ def test_accept_and_stop_interrupt_a_poll_rather_than_wait_behind_it(client, set
     client.post("/projects/1/tasks", data={"title": "Going", "type": "code", "agent": "codex"})
     _sql(settings, "UPDATE runs SET finished_at = NULL, exit_code = NULL WHERE id = 2")
     page = client.get("/home/inbox").text
-    assert page.count('hx-sync="#inbox:replace"') == 2        # Accept on run 1, Stop on run 2
+    assert page.count('hx-sync="#inbox:drop"') == 2           # Accept on run 1, Stop on run 2
+    assert 'hx-sync="this:abort"' in page                      # the poll is the one that gives way
+
+
+def test_every_eligible_result_is_counted_newest_finished_first(client, settings, monkeypatch):
+    """Codex's RV22 review: more than the old 50-row cut, and finish order unlike id order."""
+    _project_with_run(client, monkeypatch, "Result 1")
+    with closing(connect(settings.db_path)) as conn:
+        task = conn.execute("SELECT task_id FROM runs WHERE id = 1").fetchone()[0]
+        start = datetime.now(timezone.utc) - timedelta(hours=2)
+        for n in range(2, 61):
+            new_task = conn.execute("INSERT INTO tasks (project_id, title, type, agent, status, created_at) "
+                                    "SELECT project_id, ?, type, agent, 'done', created_at FROM tasks WHERE id = ?",
+                                    (f"Result {n}", task)).lastrowid
+            finished = start + timedelta(minutes=(61 - n))           # a higher id finished earlier
+            conn.execute("INSERT INTO runs (task_id, agent, started_at, finished_at, duration_s, exit_code) "
+                         "VALUES (?, 'codex', ?, ?, 60, 0)", (new_task, start.isoformat(), finished.isoformat()))
+        conn.commit()
+    page = client.get("/home/inbox").text
+    assert "And 52 more" in page                                # 60 results, 8 shown
+    assert page.index("Accept: Result 1<") < page.index("Accept: Result 2<") < page.index("Accept: Result 3<")
