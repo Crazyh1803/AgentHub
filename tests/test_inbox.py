@@ -87,3 +87,27 @@ def test_the_compact_usage_strip_is_one_line_per_agent(client):
     compact = client.get("/usage", params={"compact": 1}).text
     assert 'class="usage compact"' in compact and "usage-data" not in compact
     assert "usage-data" in client.get("/usage").text                  # the other pages keep the full gauges
+
+
+def test_a_plan_file_of_the_wrong_shape_leaves_home_working(client, settings, monkeypatch):
+    """Codex's RV22 review: valid JSON that is no plan (null, a list) once made Home a 500."""
+    _project_with_run(client, monkeypatch)
+    _sql(settings, "UPDATE projects SET status = 'workbench' WHERE id = 1")
+    with closing(connect(settings.db_path)) as conn:
+        folder = conn.execute("SELECT path FROM projects WHERE id = 1").fetchone()[0]
+    from pathlib import Path
+    for plan_id, text in ((90, "null"), (91, "[1, 2]"), (92, '{"steps": [3]}')):
+        path = plans.plan_path(Path(folder), plan_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        assert plans.read_plan(Path(folder), plan_id) is None
+    response = client.get("/")
+    assert response.status_code == 200 and "Accept: Add jumping" in response.text
+
+
+def test_accept_and_stop_interrupt_a_poll_rather_than_wait_behind_it(client, settings, monkeypatch):
+    _project_with_run(client, monkeypatch)
+    client.post("/projects/1/tasks", data={"title": "Going", "type": "code", "agent": "codex"})
+    _sql(settings, "UPDATE runs SET finished_at = NULL, exit_code = NULL WHERE id = 2")
+    page = client.get("/home/inbox").text
+    assert page.count('hx-sync="#inbox:replace"') == 2        # Accept on run 1, Stop on run 2

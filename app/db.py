@@ -115,6 +115,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     raise_floor(conn, conn.execute("SELECT coalesce(max(id), 0) FROM runs").fetchone()[0])
     _add_missing_columns(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS runs_answers ON runs(answers)")    # R3's lookup
+    conn.execute("CREATE INDEX IF NOT EXISTS tasks_follows ON tasks(follows_run_id)")   # RV22: Home's results
     _give_projects_uids(conn)
     # Workbench home (W1): the old 'active' status means "not sorted yet".
     conn.execute("UPDATE projects SET status = 'parked' WHERE status = 'active'")

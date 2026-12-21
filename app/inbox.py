@@ -44,7 +44,9 @@ def _since(days: int, now: datetime | None) -> str:
 
 
 def _runs(conn: sqlite3.Connection, where: str, args: tuple) -> list[sqlite3.Row]:
-    return conn.execute(LIST_QUERY + "WHERE " + where + " ORDER BY runs.id DESC LIMIT 50", args).fetchall()
+    """Every eligible run, newest finished first: Home lists the first SHOWN
+    of all kinds and counts the rest, so nothing is cut off before that."""
+    return conn.execute(LIST_QUERY + "WHERE " + where + " ORDER BY runs.finished_at DESC, runs.id DESC", args).fetchall()
 
 
 def questions(conn: sqlite3.Connection) -> list[Item]:
@@ -57,13 +59,15 @@ def questions(conn: sqlite3.Connection) -> list[Item]:
 
 
 def results(conn: sqlite3.Connection, tools: set[str], now: datetime | None = None) -> list[Item]:
+    marks = ",".join("?" * len(tools)) or "''"
     rows = _runs(conn, "runs.finished_at >= ? AND runs.exit_code = 0 AND runs.accepted IS NULL "
-                       "AND runs.agent != 'note' AND COALESCE(runs.command, '') = '' AND tasks.status != ? "
+                       f"AND runs.agent != 'note' AND runs.agent NOT IN ({marks}) "
+                       "AND COALESCE(runs.command, '') = '' AND tasks.status != ? "
                        "AND NOT EXISTS (SELECT 1 FROM tasks AS f WHERE f.follows_run_id = runs.id)",
-                 (_since(RESULT_DAYS, now), QUESTIONS))
+                 (_since(RESULT_DAYS, now), *sorted(tools), QUESTIONS))
     return [Item("result", f"Accept: {row['title']}", f"{row['agent']} · done", row["project_name"],
                  row["project_uid"], f"/runs/{row['id']}", row["finished_at"], run_id=row["id"])
-            for row in rows if row["agent"] not in tools]
+            for row in rows]
 
 
 def cut_off(conn: sqlite3.Connection, now: datetime | None = None) -> list[Item]:
