@@ -246,7 +246,12 @@ def revert_run(request: Request, run_id: int, project: str = Form("")) -> HTMLRe
             files = revert.revert(Path(run["project_path"]), run_id, run["title"])
             notice = f"Reverted {len(files)} file{'s' if len(files) != 1 else ''} in a new commit."
             with closing(connect(core.settings.db_path)) as conn:
-                judge(conn, run_id, False, "Reverted", run["accepted"])
+                # Against what is recorded now, not before git ran: a tab may have judged meanwhile.
+                now = get_run(conn, run_id)
+                judge(conn, run_id, False, "Reverted", now["accepted"] if now is not None else None)
+                saved = get_run(conn, run_id)
+            if saved is None or saved["accepted"] != 0:
+                notice += " Its verdict changed meanwhile, so mark it rejected yourself."
         except revert.GitError as exc:
             error = str(exc)
         finally:

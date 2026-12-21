@@ -86,3 +86,54 @@ def test_the_run_page_works_without_the_revert_module(client, ran, monkeypatch):
     page = client.get("/runs/1").text
     assert ">Accept</button>" in page and ">Revert</button>" not in page
     assert revert.find_commit(ran[0], 1) is not None
+
+
+def _commit_all(folder: Path, message: str) -> None:
+    subprocess.run(["git", "add", "-A"], cwd=folder, check=True)
+    subprocess.run(["git", "commit", "-qm", message], cwd=folder, check=True)
+
+
+def _fake_run(folder: Path, run_id: int, change) -> None:
+    """The two commits a run makes (app/runs.py), around `change(folder)`."""
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", f"hub: snapshot before run {run_id}"], cwd=folder, check=True)
+    change(folder)
+    _commit_all(folder, f"hub: run {run_id} - Fake")
+
+
+def test_a_rename_is_undone_whole_and_paths_are_never_patterns(ran):
+    """Codex's RV24 review: renames, `[S]TATE.md`, and a name git quotes."""
+    folder, _ = ran
+    (folder / "old name.txt").write_text("kept\n", encoding="utf-8")
+    (folder / "STATE.md").write_text("hub's state\n", encoding="utf-8")
+    _commit_all(folder, "setup")
+
+    def change(f):
+        (f / "old name.txt").rename(f / "new näme.txt")
+        (f / "[S]TATE.md").write_text("a file with brackets\n", encoding="utf-8")
+        (f / "STATE.md").write_text("hub's state, after the run\n", encoding="utf-8")
+    _fake_run(folder, 7, change)
+    assert revert.revert(folder, 7, "Fake")
+    assert (folder / "old name.txt").read_text(encoding="utf-8") == "kept\n"
+    assert not (folder / "new näme.txt").exists() and not (folder / "[S]TATE.md").exists()
+    assert (folder / "STATE.md").read_text(encoding="utf-8") == "hub's state, after the run\n"     # the hub's, kept
+    assert not subprocess.run(["git", "status", "--porcelain"], cwd=folder, capture_output=True, text=True).stdout
+
+
+def test_a_refused_commit_leaves_the_project_as_it_was(ran):
+    folder, _ = ran
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=folder, capture_output=True, text=True).stdout
+    hook = folder / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho no commits today >&2\nexit 1\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    with pytest.raises(revert.GitError, match="refused, so nothing changed"):
+        revert.revert(folder, 1, "Say hello")
+    assert (folder / "src" / "hello.txt").is_file()
+    assert subprocess.run(["git", "rev-parse", "HEAD"], cwd=folder, capture_output=True, text=True).stdout == head
+    assert not subprocess.run(["git", "status", "--porcelain"], cwd=folder, capture_output=True, text=True).stdout
+
+
+def test_an_unfinished_merge_stops_a_revert(ran):
+    folder, _ = ran
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=folder, capture_output=True, text=True).stdout.strip()
+    (folder / ".git" / "MERGE_HEAD").write_text(head + "\n", encoding="utf-8")
+    assert "merge is unfinished" in revert.why_not(folder, 1)

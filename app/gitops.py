@@ -385,6 +385,11 @@ def _changes(folder: Path) -> int:
     return count
 
 
+def unfinished(folder: Path) -> str | None:
+    """For app/revert.py: the git operation left half done here, or None."""
+    return _unfinished(folder)
+
+
 def _unfinished(folder: Path) -> str | None:
     """The git operation left half done here (a merge with conflicts...), or None."""
     markers = {"MERGE_HEAD": "merge", "CHERRY_PICK_HEAD": "cherry-pick", "REVERT_HEAD": "revert",
