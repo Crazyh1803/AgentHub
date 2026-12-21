@@ -107,6 +107,12 @@ def value_page(request: Request, days: int = value.DEFAULT_DAYS) -> HTMLResponse
     return core.page(request, "value.html", {"report": report, "days": days, "periods": value.PERIODS})
 
 
+@router.get("/style", response_class=HTMLResponse)
+def style_page(request: Request) -> HTMLResponse:
+    """RV21: every part of the design system, in the current theme."""
+    return core.page(request, "style.html", {})
+
+
 @router.post("/health/recheck", response_class=HTMLResponse)
 def recheck_health(request: Request) -> HTMLResponse:
     """Run the adapter and tool checks again, then return the header list for htmx."""

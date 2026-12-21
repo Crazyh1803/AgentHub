@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Style · Agent Hub{% endblock %}
+{% block content %}
+{# RV21: every part of the design system (web/base.css), in the current theme. Nothing here does anything. #}
+<section class="panel stack">
+  <h2>Style</h2>
+  <p class="muted">The parts every page is built from. Change the theme in <a href="/settings">Settings</a> to see it there.</p>
+</section>
+
+<section class="panel stack" aria-labelledby="style-text">
+  <h2 id="style-text">Text: 5 sizes</h2>
+  <p style="font-size: var(--t5)">--t5 · a page’s title</p>
+  <p style="font-size: var(--t4)">--t4 · a section</p>
+  <p style="font-size: var(--t3)">--t3 · a card’s heading</p>
+  <p style="font-size: var(--t2)">--t2 · body text, the default</p>
+  <p style="font-size: var(--t1)">--t1 · small print: times, counts, hints</p>
+  <p class="muted">Muted text, for what can be skipped. <code>code and paths</code></p>
+</section>
+
+<section class="panel stack" aria-labelledby="style-space">
+  <h2 id="style-space">Space: 6 steps</h2>
+  {% for step, px in [("--s1", 4), ("--s2", 8), ("--s3", 12), ("--s4", 16), ("--s5", 24), ("--s6", 32)] %}
+  <div class="style-step"><code>{{ step }}</code><span class="muted">{{ px }}px</span><i style="width: var({{ step }})"></i></div>
+  {% endfor %}
+</section>
+
+<section class="panel stack" aria-labelledby="style-buttons">
+  <h2 id="style-buttons">Buttons</h2>
+  <div class="style-row">
+    <button type="button">Primary</button>
+    <button type="button" class="quiet">Quiet</button>
+    <button type="button" class="danger">Danger</button>
+    <button type="button" disabled>Disabled</button>
+    <button type="button" class="small">Small</button>
+    <button type="button" class="small quiet">Small quiet</button>
+    <a class="button" href="#style-buttons">A link as a button</a>
+    <a class="button quiet" href="#style-buttons">Quiet link</a>
+  </div>
+  <p class="muted">One primary button per decision; the others are quiet.</p>
+</section>
+
+<section class="panel stack" aria-labelledby="style-chips">
+  <h2 id="style-chips">Chips</h2>
+  <div class="style-row">
+    <span class="chip">running</span><span class="chip accent">needs you</span><span class="chip">check in Fri</span><span class="badge">badge</span>
+  </div>
+</section>
+
+<section class="panel stack" aria-labelledby="style-states">
+  <h2 id="style-states">Empty and error states</h2>
+  <div class="empty">Nothing running. Runs you start show here.</div>
+  <p class="error" role="alert">Couldn’t save: the project folder is read-only.</p>
+  <div class="error box" role="alert"><span><b>Couldn’t load the full log.</b> <span class="muted">The run’s record is missing on disk.</span></span>
+    <button type="button" class="small">Try again</button></div>
+</section>
+
+<section class="panel stack" aria-labelledby="style-forms">
+  <h2 id="style-forms">Forms</h2>
+  <label>A field <input placeholder="Type here"></label>
+  <label>A choice <select><option>One</option><option>Two</option></select></label>
+  <label>Longer text <textarea placeholder="What should happen?"></textarea></label>
+</section>
+{% endblock %}

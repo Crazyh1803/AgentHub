@@ -271,6 +271,7 @@ agent-hub/
       _run_status.html # running / done / failed text
       _judge.html    # (added, RV8) Accept / Reject on a run's result
       value.html     # (added, RV9) the Value page
+      style.html     # (RV21) the style page, /style: every part of the design system in the current theme
       _usage.html    # (added, v0.2) usage strip in the header top row, with the gauge data
       _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
       _ideas.html, _promote.html, _sketchbook.html, _sketch_form.html  # (added) the standing Ideas and Sketchbook pages
@@ -283,7 +284,8 @@ agent-hub/
     icons/           # logo.png (header), agent-hub.ico (graphic-only: /favicon.ico, desktop window/taskbar, shortcut), web/PWA PNG icons (favicon-32, apple-touch, home-screen)
     vendor/
       htmx.min.js    # (added) htmx 2.0.4, vendored, no build step
-    base.css         # (added) layout CSS; uses theme variables only
+    base.css         # (added) layout CSS; uses theme variables only. RV21: 5 text sizes (--t1..--t5) and 6 spacing
+                     #   steps (--s1..--s6) at its top, and the shared parts: buttons, .chip, .empty, .error, .stack
     autoclose.js     # (added) reports page open/close to the server
     sidebar.js       # (added) collapses the sidebar; remembered in the browser
     dialogs.js       # (added) opens the pop-up forms (<dialog>)
