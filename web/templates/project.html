@@ -22,15 +22,17 @@
 {% elif sketches is defined %}
 {% include "_sketchbook.html" %}
 {% else %}
-{% set next = "task" if form.follows or form.report else "plan" %}
-<div class="tab-group" data-tabs="next">
-  <nav class="tabs" role="tablist" aria-label="What next?">
-    <strong class="tabs-label">What next?</strong>
-    <button type="button" role="tab" data-tab="plan" aria-selected="{{ 'true' if next == 'plan' else 'false' }}">Make a plan</button>
-    <button type="button" role="tab" data-tab="task" aria-selected="{{ 'true' if next == 'task' else 'false' }}">{% if form.follows %}Follow-up task{% else %}One task{% endif %}</button>
+{% include "_project_state.html" %}
+{# RV23: one box to ask for work; a single task or a plan is the choice, and what is typed carries over. #}
+{% set next = "plan" if plan_description and not (form.follows or form.report) else "task" %}
+<div class="tab-group ask" data-tabs="next" data-carry="description">
+  <nav class="tabs" role="tablist" aria-label="Ask for work">
+    <h2 class="tabs-label">Ask for work</h2>
+    <button type="button" role="tab" data-tab="task" aria-selected="{{ 'true' if next == 'task' else 'false' }}">{% if form.follows %}Follow-up task{% else %}Single task{% endif %}</button>
+    <button type="button" role="tab" data-tab="plan" aria-selected="{{ 'true' if next == 'plan' else 'false' }}">Plan it first</button>
   </nav>
-  <div data-panel="plan" {% if next != "plan" %}hidden{% endif %}>{% include "_plan_form.html" %}</div>
   <div data-panel="task" {% if next != "task" %}hidden{% endif %}>{% include "_task.html" %}</div>
+  <div data-panel="plan" {% if next != "plan" %}hidden{% endif %}>{% include "_plan_form.html" %}</div>
 </div>
 {% endif %}
 

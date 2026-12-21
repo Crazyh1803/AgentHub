@@ -79,6 +79,7 @@ agent-hub/
                      #   and phone_view load it with core.optional(), and page_context() is the project page's
       git.py         # the Git panel: branches, merge, push, pull, GitHub repos, pull requests
       runs.py        # a run's page, log, texts, Stop; the task form; replies, answers, Fix and retry, Judge
+      search.py      # (RV25, optional) /search: the page, and the Ctrl+K palette's hits
       sketches.py    # the Sketchbook's sketches, and promoting an idea to a project
       drawer.py      # the Discovery drawer: found folders, watch, clone, or note as an idea
       hub.py         # Hub Maintenance's update panel: bring in, test and merge the hub's branch
@@ -119,6 +120,9 @@ agent-hub/
     launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, videos, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
+    inbox.py         # (RV22) Home's Needs you (questions, checks, plans, results, cut-off runs) and Running now
+    revert.py        # (RV24) Revert a run: a new commit undoing the files it changed, whole or not at all
+    search.py        # (RV25, optional) projects, runs, plans and files by words, from the database only
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
     fixretry.py      # (added, M1-M2, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again; automatic by default
     hub_project.py   # (added, M3, 2026-12-13) Hub Maintenance: a worktree of the hub's repo, its records excluded
@@ -236,7 +240,9 @@ agent-hub/
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
-      index.html     # home page: the workbench board (W1), the add-project forms, then recent runs
+      index.html     # home page (RV22): Needs you and Running now, the workbench board (W1), the add-project forms, recent runs
+      _inbox.html    # (RV22) Home's Needs you and Running now, with Accept, Stop and each item's own action
+      _project_state.html # (RV23) a project page's top: what needs Dan there, then Now, Next and Broken from STATE.md
       _workbench.html, _workbench_notes.html  # (added, W1) the board and a card's notes
       _parking_ideas.html, _next_line.html    # (added, W2/W1) the open ideas (under Ideas in the bar since B1), a collapsed card's Next line
       _bar_item.html, _bar_card.html, _bar_swap.html  # (added, B1) a project in the bar, its opened card, the swap question
@@ -270,7 +276,10 @@ agent-hub/
       _run.html      # the run's details; reloads itself every 2 s while running
       _run_status.html # running / done / failed text
       _judge.html    # (added, RV8) Accept / Reject on a run's result
+      _decision.html # (RV24) a result's decision bar: Accept or Reject, Ask for changes, Revert
       value.html     # (added, RV9) the Value page
+      style.html     # (RV21) the style page, /style: every part of the design system in the current theme
+      search.html, _search_hits.html, _palette.html # (RV25) the search page, its hits, the Ctrl+K palette
       _usage.html    # (added, v0.2) usage strip in the header top row, with the gauge data
       _sidebar.html  # (added) project bar on every page, the Parking lot since B1; htmx refreshes it
       _ideas.html, _promote.html, _sketchbook.html, _sketch_form.html  # (added) the standing Ideas and Sketchbook pages
@@ -283,8 +292,10 @@ agent-hub/
     icons/           # logo.png (header), agent-hub.ico (graphic-only: /favicon.ico, desktop window/taskbar, shortcut), web/PWA PNG icons (favicon-32, apple-touch, home-screen)
     vendor/
       htmx.min.js    # (added) htmx 2.0.4, vendored, no build step
-    base.css         # (added) layout CSS; uses theme variables only
+    base.css         # (added) layout CSS; uses theme variables only. RV21: 5 text sizes (--t1..--t5) and 6 spacing
+                     #   steps (--s1..--s6) at its top, and the shared parts: buttons, .chip, .empty, .error, .stack
     autoclose.js     # (added) reports page open/close to the server
+    palette.js       # (RV25) Ctrl+K or / opens the search palette; arrows and Enter pick a hit
     sidebar.js       # (added) collapses the sidebar; remembered in the browser
     dialogs.js       # (added) opens the pop-up forms (<dialog>)
     chat.js          # (added, C1) the run page's chat bar: Enter sends, the box grows
@@ -427,6 +438,11 @@ page here in the same change; a decision with its date and reasons goes to
 - [Themes](docs/features/themes.md)
 - [Projects sidebar](docs/features/projects-sidebar.md)
 - [Workbench board](docs/features/workbench-board.md)
+- [Home](docs/features/home.md)
+- [Project page](docs/features/project-page.md)
+- [Run and plan pages](docs/features/run-and-plan-pages.md)
+- [Search](docs/features/search.md)
+- [Phone and keyboard](docs/features/phone-and-keyboard.md)
 - [Closing with the browser](docs/features/closing-with-the-browser.md)
 - [Desktop window](docs/features/desktop-window.md)
 - [Usage gauges (v0.2)](docs/features/usage-gauges.md)

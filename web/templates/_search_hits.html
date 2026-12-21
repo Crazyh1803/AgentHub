@@ -1,0 +1,20 @@
+{# RV25: search hits, grouped by kind in the order found. Each is a link; the palette moves through them with the arrows. #}
+{# hits_id: palette-hits in the palette, search-hits on the page (never both ids at once). data-q: the words these are for. #}
+<div id="{{ hits_id|default('search-hits') }}" class="search-hits" data-q="{{ q }}" role="region" aria-live="polite" aria-label="Search results">
+  {% if hits %}
+  <ul class="search-list">
+    {% for hit in hits %}
+    <li><a class="search-hit" href="{{ hit.href }}">
+      <span class="chip">{{ hit.kind }}</span>
+      <span class="search-text"><strong>{{ hit.title }}</strong><span class="muted">{{ hit.detail }}</span></span>
+    </a></li>
+    {% endfor %}
+  </ul>
+  {% elif too_short %}
+  <p class="muted">Type at least two letters.</p>
+  {% elif q.strip() %}
+  <p class="empty">Nothing found for “{{ q }}”. Search looks in project names, run and plan titles and descriptions, and file paths.</p>
+  {% else %}
+  <p class="muted">Projects, runs, plans and files. Every word must match.</p>
+  {% endif %}
+</div>

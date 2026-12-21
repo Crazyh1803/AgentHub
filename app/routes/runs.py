@@ -1,6 +1,6 @@
 """A run's routes: its page, log, record and texts, status, Stop, the task form
 (send a task, preview the brief, tool parameters, the model list), replies and
-answers, Fix and retry, Judge, and the hub's own tests (v0.1-v0.4, M1-M4)."""
+answers, Fix and retry, Judge, Revert (RV24), and the hub's own tests (v0.1-v0.4, M1-M4)."""
 
 import json
 import re
@@ -216,6 +216,51 @@ def judge_run(request: Request, run_id: int, verdict: str = Form(""), reason: st
             if run is None:     # its project was deleted meanwhile
                 raise HTTPException(status_code=404, detail="Run not found")
     return core.templates.TemplateResponse(request, "_judge.html", {"run": run, "can_judge": engine._can_judge(run)})
+
+
+@router.post("/runs/{run_id}/revert", response_class=HTMLResponse)
+def revert_run(request: Request, run_id: int, project: str = Form(""), branch: str = Form(""),
+               tip: str = Form("")) -> HTMLResponse:
+    """RV24: undo the files a result changed, in a new commit, and record it
+    as rejected. Claimed as a git action is (app/routes/git.py): no run commits
+    meanwhile. `branch` and `tip`: what the page showed; if the checkout
+    moved since, nothing changes. Returns the decision bar, with what happened."""
+    revert = core.optional("app.revert")
+    if revert is None:
+        raise HTTPException(status_code=404, detail="Revert is not installed")
+    if not core.htmx(request):
+        raise HTTPException(status_code=403, detail="Use the run page's Revert button.")
+    error = notice = None
+    with core.admission, closing(connect(core.settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        claimed = (run["project_uid"] == project and engine._can_judge(run)
+                   and not core.busy(conn, run["project_id"]))
+        if claimed:
+            core.claimed.add(run["project_id"])
+    if run["project_uid"] != project or not engine._can_judge(run):
+        error = "That run changed since the page was opened: reload it."
+    elif not claimed:
+        error = "A run, plan, pipeline or git action is in progress. Wait for it to finish."
+    else:
+        try:
+            files = revert.revert(Path(run["project_path"]), run_id, run["title"], branch, tip)
+            notice = f"Reverted {len(files)} file{'s' if len(files) != 1 else ''} in a new commit."
+            with closing(connect(core.settings.db_path)) as conn:
+                # Against what is recorded now, not before git ran: a tab may have judged meanwhile.
+                now = get_run(conn, run_id)
+                judge(conn, run_id, False, "Reverted", now["accepted"] if now is not None else None)
+                saved = get_run(conn, run_id)
+            if saved is None or saved["accepted"] != 0:
+                notice += " Its verdict changed meanwhile, so mark it rejected yourself."
+        except revert.GitError as exc:
+            error = str(exc)
+        finally:
+            with core.admission:
+                core.claimed.discard(run["project_id"])
+    return core.templates.TemplateResponse(request, "_decision.html", {
+        **engine._decision_context(run_id), "revert_notice": notice, "revert_error": error})
 
 
 @router.get("/projects/{project_id}/runs", response_class=HTMLResponse)

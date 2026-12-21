@@ -10,6 +10,7 @@ The packer reads it (app/packer.py); nothing else depends on it.
 """
 
 import json
+import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -36,6 +37,38 @@ TEMPLATE = f"""# State
 
 {RECENT}
 """
+
+
+SHOWN = {"now": "## Where things stand", "broken": "## Broken or unfinished", "next": "## Next"}
+
+
+def summary(folder: Path, lines: int = 2) -> dict[str, list[str]]:
+    """RV23: the first lines of the sections the project page shows on top
+    (SHOWN), without list marks or comments; empty lists when there is no file."""
+    path = Path(folder) / FILE
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        text = ""
+    except OSError as error:        # unreadable is not missing: say so in the log
+        logging.getLogger("agenthub").warning("could not read %s: %s", path, error)
+        text = ""
+    found = {key: [] for key in SHOWN}
+    heading = None
+    in_comment = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("<!--"):
+            in_comment = "-->" not in line
+            continue
+        if in_comment:
+            in_comment = "-->" not in line
+            continue
+        if line.startswith("## "):
+            heading = next((key for key, title in SHOWN.items() if line == title), None)
+        elif heading and line and len(found[heading]) < lines:
+            found[heading].append(line.lstrip("-* ").strip())
+    return found
 
 
 def ensure(folder: Path) -> Path:

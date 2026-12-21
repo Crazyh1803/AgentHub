@@ -1,4 +1,32 @@
-/* Layout only. Colour and type come from the theme variables, never raw values. */
+/* Layout only. Colour and type come from the theme variables, never raw values.
+
+   The design system (RV21; every part is on the style page, /style):
+   - text: 5 sizes, --t1 (small print) to --t5 (a page title). Nothing else.
+   - space: 6 steps, --s1 (4px) to --s6 (32px), for padding, margin and gap.
+     Nudges under 4px (hairlines, chip padding) may stay as they are.
+   - --line, --soft, --faint: borders and tints mixed from the theme's colours.
+   - parts: buttons (plain = primary, .quiet, .danger, .small), .chip,
+     .empty and .error, and .stack for a column of them. */
+:root {
+  --t1: 0.8125rem;
+  --t2: 1rem;
+  --t3: 1.125rem;
+  --t4: 1.375rem;
+  --t5: 1.75rem;
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.5rem;
+  --s6: 2rem;
+  --line: color-mix(in srgb, var(--text) 16%, transparent);
+  --soft: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  --faint: color-mix(in srgb, var(--text) 6%, var(--panel));
+}
+
+h1 { font-size: var(--t5); }
+h2 { font-size: var(--t4); }
+h3 { font-size: var(--t3); }
 * {
   box-sizing: border-box;
 }
@@ -7,7 +35,7 @@ body {
   margin: 0 auto;
   max-width: var(--page-max, none);
   min-height: 100vh;
-  padding: 0 2rem 1rem;
+  padding: 0 var(--s6) var(--s4);
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
@@ -15,7 +43,7 @@ body {
 
 h1,
 h2 {
-  margin: 0 0 1rem;
+  margin: 0 0 var(--s4);
 }
 
 code,
@@ -28,8 +56,8 @@ a {
 }
 
 .panel {
-  margin-bottom: 1.5rem;
-  padding: 1.5rem;
+  margin-bottom: var(--s5);
+  padding: var(--s5);
   background: var(--panel);
   border-radius: var(--radius);
 }
@@ -38,13 +66,13 @@ a {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 1rem;
+  gap: var(--s4);
 }
 
 dl {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 0.25rem 1rem;
+  gap: var(--s1) var(--s4);
   margin: 0;
 }
 
@@ -65,7 +93,7 @@ h1 a {
 .page-header {
   position: relative;
   z-index: 1;   /* Above the panes, below the theme overlay and modal dialogs. */
-  padding: 0.5rem 0 0.75rem;
+  padding: var(--s2) 0 var(--s3);
   background: var(--bg);
 }
 
@@ -75,7 +103,7 @@ h1 a {
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "brand usage utility";
   align-items: center;
-  gap: 0.5rem 0.75rem;
+  gap: var(--s2) var(--s3);
 }
 
 /* Two-row shell for pages with a subheader (Home, Project): brand spans both
@@ -135,7 +163,7 @@ h1 a {
 .subheader > :is(.squirrel, .title-bar) {
   margin: 0;
   min-height: 4.85rem;
-  padding: 0.6rem 0.9rem;
+  padding: var(--s2) var(--s4);
   border: 1px solid var(--sidebar-border, transparent);   /* Hackers draws a pane edge; Comfy stays borderless. */
   border-radius: var(--radius);
   background: var(--panel);
@@ -146,7 +174,7 @@ h1 a {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.5rem;
+  gap: var(--s2);
   align-self: center;
 }
 
@@ -175,7 +203,7 @@ h1 a {
   .settings-link .badge {
     display: block;
     margin-left: 0;
-    font-size: 0.75em;
+    font-size: var(--t1);
   }
 }
 
@@ -196,11 +224,11 @@ h1 a {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--s2);
 }
 
 .agent {
-  padding: 0.25rem 0.75rem;
+  padding: var(--s1) var(--s3);
   border: 1px solid var(--accent);
   border-radius: var(--radius);
   background: var(--panel);
@@ -213,7 +241,7 @@ h1 a {
 }
 
 button.quiet {
-  padding: 0.25rem 0.75rem;
+  padding: var(--s1) var(--s3);
   border-color: var(--muted);
   background: transparent;
   color: var(--text);
@@ -224,7 +252,7 @@ button.quiet {
 }
 
 .error {
-  padding: 0.75rem 1rem;
+  padding: var(--s3) var(--s4);
   border: 1px solid var(--accent);
   border-radius: var(--radius);
   color: var(--accent);
@@ -239,7 +267,7 @@ table {
 
 th,
 td {
-  padding: 0.5rem 0.75rem 0.5rem 0;
+  padding: var(--s2) var(--s3) var(--s2) 0;
   border-bottom: 1px solid var(--bg);
   text-align: left;
 }
@@ -250,7 +278,7 @@ th {
 }
 
 .value-total {
-  margin-top: 1rem;
+  margin-top: var(--s4);
 }
 
 .table-scroll {
@@ -263,7 +291,7 @@ table.numbers {
 
 table.numbers th:not(:first-child),
 table.numbers td:not(:first-child) {
-  padding-left: 0.5rem;
+  padding-left: var(--s2);
   padding-right: 0;
   text-align: right;
   vertical-align: bottom;
@@ -284,19 +312,19 @@ td code {
 
 form {
   display: grid;
-  gap: 1rem;
+  gap: var(--s4);
   max-width: 28rem;
 }
 
 label {
   display: grid;
-  gap: 0.25rem;
+  gap: var(--s1);
 }
 
 input,
 select,
 button {
-  padding: 0.5rem 0.75rem;
+  padding: var(--s2) var(--s3);
   border: 1px solid var(--muted);
   border-radius: var(--radius);
   background: var(--bg);
@@ -324,12 +352,12 @@ form.upload {
   flex-wrap: wrap;
   align-items: end;
   max-width: none;
-  margin-bottom: 1rem;
+  margin-bottom: var(--s4);
 }
 
 a.button {
   display: inline-block;
-  padding: 0.5rem 0.75rem;
+  padding: var(--s2) var(--s3);
   border: 1px solid var(--accent);
   border-radius: var(--radius);
   background: var(--accent);
@@ -338,7 +366,7 @@ a.button {
 }
 
 p.thread {
-  padding: 0.75rem 1rem;
+  padding: var(--s3) var(--s4);
   border-left: 3px solid var(--accent);
   background: var(--bg);
 }
@@ -351,7 +379,7 @@ button.danger {
 label.check {
   display: flex;
   align-items: baseline;
-  gap: 0.5rem;
+  gap: var(--s2);
 }
 
 label.check code {
@@ -359,7 +387,7 @@ label.check code {
 }
 
 textarea {
-  padding: 0.5rem 0.75rem;
+  padding: var(--s2) var(--s3);
   border: 1px solid var(--muted);
   border-radius: var(--radius);
   background: var(--bg);
@@ -370,8 +398,8 @@ textarea {
 
 pre.block {
   max-height: 32rem;
-  margin: 1rem 0 0;
-  padding: 1rem;
+  margin: var(--s4) 0 0;
+  padding: var(--s4);
   overflow: auto;
   border: 1px solid var(--muted);
   border-radius: var(--radius);
@@ -391,12 +419,12 @@ body::before {
 }
 
 .theme-picker {
-  padding: 0.25rem 0.5rem;
+  padding: var(--s1) var(--s2);
 }
 
 .actions {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--s3);
 }
 
 .failed {
@@ -405,27 +433,27 @@ body::before {
 
 /* Asset index as a folder tree: folders collapse, files sit in small tables. */
 details.folder {
-  margin: 0.25rem 0;
+  margin: var(--s1) 0;
 }
 
 details.folder > summary {
   cursor: pointer;
-  padding: 0.25rem 0;
+  padding: var(--s1) 0;
 }
 
 .folder-name {
   font-family: var(--font-mono);
-  margin-right: 0.5rem;
+  margin-right: var(--s2);
 }
 
 .folder-body {
-  margin-left: 1.25rem;
-  padding-left: 0.75rem;
+  margin-left: var(--s4);
+  padding-left: var(--s3);
   border-left: 1px solid var(--muted);
 }
 
 table.files td {
-  padding: 0.25rem 0.75rem 0.25rem 0;
+  padding: var(--s1) var(--s3) var(--s1) 0;
 }
 
 /* Usage strip (v0.2): keep each agent together in a single scrolling row.
@@ -441,14 +469,14 @@ table.files td {
 .usage {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--s3);
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  padding: 0.4rem 0.55rem;
+  padding: var(--s2) var(--s2);
   border: 1px solid var(--sidebar-border, transparent);
   border-radius: var(--radius);
   background: var(--panel);
-  font-size: 0.8rem;
+  font-size: var(--t1);
   line-height: 1.25;
 }
 
@@ -470,7 +498,7 @@ table.files td {
 .usage-window {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--s2);
 }
 
 .usage-label {
@@ -502,23 +530,23 @@ table.files td {
 .usage-unread {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--s2);
   white-space: nowrap;
 }
 
 .usage-unread button {
-  padding: 0.1rem 0.6rem;
+  padding: 0.1rem var(--s2);
 }
 
 .gauge-head {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--s2);
   align-items: baseline;
 }
 
 .gauge-row {
   display: flex;
-  gap: 0.4rem;
+  gap: var(--s2);
   align-items: end;
 }
 
@@ -539,11 +567,11 @@ table.files td {
 }
 
 .gauge-title {
-  font-size: 0.7rem;
+  font-size: var(--t1);
 }
 
 .odometer {
-  padding: 0.1rem 0.35rem;
+  padding: 0.1rem var(--s1);
   border: 1px solid var(--muted);
   border-radius: calc(var(--radius) / 3);
   background: var(--bg);
@@ -620,7 +648,7 @@ table.files td {
   z-index: 0;
   display: flex;
   align-items: start;
-  gap: 1rem;
+  gap: var(--s4);
 }
 
 .content {
@@ -633,7 +661,7 @@ table.files td {
   order: var(--sidebar-order, -1);
   flex: 0 0 var(--sidebar-width, 15rem);
   min-width: 0;
-  padding: 0.75rem;
+  padding: var(--s3);
   border: 1px solid var(--sidebar-border, transparent);
   border-radius: var(--radius);
   background: var(--sidebar-bg, var(--panel));
@@ -674,7 +702,7 @@ table.files td {
   }
 
   .content {
-    padding: 0.25rem;
+    padding: var(--s1);
   }
 
   /* Only exceptionally tall project controls need their own scroll area. */
@@ -691,8 +719,8 @@ table.files td {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  margin-bottom: 0.5rem;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
 }
 
 .sidebar-title {
@@ -701,7 +729,7 @@ table.files td {
 }
 
 .sidebar button {
-  padding: 0.1rem 0.4rem;
+  padding: 0.1rem var(--s2);
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
@@ -730,16 +758,16 @@ table.files td {
 /* Project groups (Games, Apps, ...): each a <details>, open by default. */
 .sidebar-groups {
   display: grid;
-  gap: 0.5rem;
+  gap: var(--s2);
 }
 
 .sidebar-group-head {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.2rem 0.5rem;
+  gap: var(--s2);
+  padding: 0.2rem var(--s2);
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: var(--t1);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   cursor: pointer;
@@ -782,9 +810,9 @@ table.files td {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--s2);
   min-width: 0;
-  padding: 0.35rem 0.5rem;
+  padding: var(--s1) var(--s2);
   color: inherit;
   text-decoration: none;
 }
@@ -806,8 +834,8 @@ table.files td {
 .side-project > summary {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0.5rem;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
   cursor: pointer;
   list-style: none;
 }
@@ -823,9 +851,9 @@ table.files td {
 
 .side-card {
   display: grid;
-  gap: 0.6rem;
-  padding: 0.25rem 0.5rem 0.75rem;
-  font-size: 0.9em;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2) var(--s3);
+  font-size: var(--t1);
 }
 
 .side-card p {
@@ -834,16 +862,16 @@ table.files td {
 
 .side-card .move {
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: var(--s2);
 }
 
 .sidebar .side-card button {
-  padding: 0.2rem 0.45rem;
+  padding: 0.2rem var(--s2);
   border: 1px solid var(--sidebar-border, var(--muted));
 }
 
 .sidebar-standing {
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--s2);
 }
 
 /* A card needs room for its notes: the bar widens while one is open.
@@ -904,7 +932,7 @@ table.files td {
 /* Collapsed: a thin strip of initials and dots. */
 .sidebar-collapsed .sidebar {
   flex-basis: var(--sidebar-collapsed-width, 3.25rem);
-  padding: 0.5rem 0.25rem;
+  padding: var(--s2) var(--s1);
 }
 
 .sidebar-collapsed .sidebar-head {
@@ -941,7 +969,7 @@ table.files td {
 .sidebar-collapsed .side-project > summary,
 .sidebar-collapsed .sidebar-item > a {
   justify-content: center;
-  padding: 0.35rem 0;
+  padding: var(--s1) 0;
 }
 
 .sidebar-collapsed .sidebar-toggle::before {
@@ -951,7 +979,7 @@ table.files td {
 /* Narrow windows: the sidebar sits above the content; collapsed hides the list. */
 @media (max-width: 48rem) {
   body {
-    padding: 0 1rem 1rem;
+    padding: 0 var(--s4) var(--s4);
   }
 
   .layout {
@@ -1013,7 +1041,7 @@ dialog.panel::backdrop {
 
 dialog .row {
   align-items: center;
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--s2);
 }
 
 dialog .row h2 {
@@ -1021,7 +1049,7 @@ dialog .row h2 {
 }
 
 #projects > .actions {
-  margin-bottom: 1.5rem;
+  margin-bottom: var(--s5);
 }
 
 p.created {
@@ -1030,7 +1058,7 @@ p.created {
 
 .sidebar-add {
   margin-left: auto;
-  padding: 0.1rem 0.4rem;
+  padding: 0.1rem var(--s2);
   color: var(--muted);
   text-decoration: none;
 }
@@ -1069,8 +1097,8 @@ form.plan-form {
 .plan-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-  gap: 0.75rem;
-  margin-bottom: 0.75rem;
+  gap: var(--s3);
+  margin-bottom: var(--s3);
 }
 
 .plan-fields .wide {
@@ -1078,13 +1106,13 @@ form.plan-form {
 }
 
 .row-toggle {
-  padding: 0 0.4rem;
+  padding: 0 var(--s2);
 }
 
 label.inline {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--s2);
 }
 
 /* The project's Play menu (v0.4 L2). */
@@ -1093,7 +1121,7 @@ label.inline {
   flex-wrap: wrap;
   align-items: flex-start;   /* an open menu never moves the other button */
   justify-content: flex-end;
-  gap: 0.5rem;
+  gap: var(--s2);
   min-width: 0;
   padding: 0;
 }
@@ -1116,7 +1144,7 @@ label.inline {
   align-items: center;
   justify-content: center;
   min-height: 2.35rem;
-  padding: 0.4rem 0.75rem;
+  padding: var(--s2) var(--s3);
   border: 1px solid var(--accent);
   border-radius: var(--radius);
   background: var(--accent);
@@ -1133,8 +1161,8 @@ label.inline {
 
 .play-menu .version-form > summary {
   display: inline-block;
-  margin-top: 0.25rem;
-  padding: 0.25rem 0.6rem;
+  margin-top: var(--s1);
+  padding: var(--s1) var(--s2);
   border: 1px solid var(--muted);
   border-radius: var(--radius);
   background: transparent;
@@ -1147,19 +1175,19 @@ label.inline {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 0.5rem;
-  margin-top: 0.4rem;
+  gap: var(--s2);
+  margin-top: var(--s2);
 }
 
 .play-menu ul {
-  margin: 0.4rem 0 0;
-  padding: 0.5rem 0.75rem;
+  margin: var(--s2) 0 0;
+  padding: var(--s2) var(--s3);
   border: 1px solid var(--muted);
   border-radius: var(--radius);
   background: var(--bg);
   list-style: none;
   display: grid;
-  gap: 0.4rem;
+  gap: var(--s2);
 }
 
 .play-menu ul li {
@@ -1176,19 +1204,19 @@ label.inline {
 
 .play-menu #play-status,
 .play-menu #make-asking {
-  font-size: 0.875rem;
+  font-size: var(--t1);
 }
 
 .play-menu #play-status .error {
   display: inline-block;
-  padding: 0.4rem 0.75rem;
+  padding: var(--s2) var(--s3);
 }
 
 .make-target {
   max-width: 40rem;
   display: grid;
-  gap: 0.5rem;
-  padding: 0.75rem 1rem;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
   border: 1px solid var(--muted);
   border-radius: var(--radius);
   background: var(--bg);
@@ -1201,7 +1229,7 @@ label.inline {
 
 .make-target fieldset {
   display: grid;
-  gap: 0.5rem;
+  gap: var(--s2);
   min-width: 0;
 }
 
@@ -1209,12 +1237,12 @@ label.inline {
 nav.tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--s2);
   border-bottom: 1px solid var(--muted);
 }
 
 nav.tabs a {
-  padding: 0.4rem 0.8rem;
+  padding: var(--s2) var(--s3);
   border: 1px solid transparent;
   border-bottom: none;
   border-radius: var(--radius) var(--radius) 0 0;
@@ -1239,13 +1267,13 @@ a.button.quiet {
 }
 
 .badge {
-  margin-left: 0.4rem;
+  margin-left: var(--s2);
   color: var(--accent);
 }
 
 .settings-general {
   display: grid;
-  gap: 1rem;
+  gap: var(--s4);
   max-width: 32rem;
 }
 
@@ -1255,7 +1283,7 @@ a.button.quiet {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem 1rem;
+  gap: var(--s2) var(--s4);
 }
 
 .title-bar:has(.play-menu details[open], #play-status:not(:empty), #make-asking.htmx-request, #make-panel:not(:empty)) {
@@ -1271,20 +1299,20 @@ a.button.quiet {
 
 .title-bar h2 {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: var(--t3);
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
 
 .title-bar h2 .muted {
-  font-size: 0.78em;
+  font-size: var(--t1);
   font-weight: normal;
   white-space: nowrap;
 }
 
 .title-bar .folder {
   margin: 0;
-  font-size: 0.82rem;
+  font-size: var(--t1);
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
@@ -1294,7 +1322,7 @@ a.button.quiet {
   display: flex;
   align-items: flex-start;
   justify-content: flex-end;
-  gap: 0.5rem;
+  gap: var(--s2);
   min-width: 0;
   max-width: 100%;
   margin-left: auto;
@@ -1307,7 +1335,7 @@ a.button.quiet {
   justify-content: center;
   min-width: 2.35rem;
   min-height: 2.35rem;
-  padding: 0.4rem 0.6rem;
+  padding: var(--s2) var(--s2);
   line-height: 1.2;
   white-space: nowrap;
 }
@@ -1324,11 +1352,11 @@ a.button.quiet {
 }
 
 .tabs-label {
-  margin-right: 0.5rem;
+  margin-right: var(--s2);
 }
 
 nav.tabs button[role="tab"] {
-  padding: 0.4rem 0.8rem;
+  padding: var(--s2) var(--s3);
   border: 1px solid transparent;
   border-bottom: none;
   border-radius: var(--radius) var(--radius) 0 0;
@@ -1349,11 +1377,11 @@ nav.tabs button[aria-selected="true"] {
 
 /* The plan page (v0.4 L5): the one line and status; details fold. */
 .plan-head h2 {
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--s1);
 }
 
 .plan-status {
-  margin: 0 0 0.5rem;
+  margin: 0 0 var(--s2);
 }
 
 #plan-details summary,
@@ -1366,7 +1394,7 @@ nav.tabs button[aria-selected="true"] {
 .output-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
-  gap: 1rem;
+  gap: var(--s4);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1388,7 +1416,7 @@ nav.tabs button[aria-selected="true"] {
 .output pre.block {
   max-height: 14rem;
   overflow: auto;
-  font-size: 0.85em;
+  font-size: var(--t1);
 }
 
 .output audio {
@@ -1396,28 +1424,28 @@ nav.tabs button[aria-selected="true"] {
 }
 
 .output-name {
-  margin: 0.25rem 0 0;
+  margin: var(--s1) 0 0;
   overflow-wrap: anywhere;
-  font-size: 0.85em;
+  font-size: var(--t1);
 }
 
 /* Ideas (standing project, Dan 2026-12-02) */
 .idea {
   border-top: 1px solid var(--muted);
-  padding: 0.75rem 0;
+  padding: var(--s3) 0;
 }
 .idea-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--s2);
 }
 .idea-head h3 { margin: 0; }
 .idea-reply {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  margin: 0.25rem 0 0.75rem;
+  margin: var(--s1) 0 var(--s3);
 }
 .idea-reply.mine { color: var(--muted); }
 
@@ -1425,7 +1453,7 @@ nav.tabs button[aria-selected="true"] {
 .sketch-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
-  gap: 1rem;
+  gap: var(--s4);
 }
 .sketch { margin: 0; }
 .sketch img {
@@ -1434,21 +1462,21 @@ nav.tabs button[aria-selected="true"] {
   height: auto;
   border-radius: var(--radius);
 }
-.sketch figcaption p { margin: 0.4rem 0; overflow-wrap: anywhere; }
+.sketch figcaption p { margin: var(--s2) 0; overflow-wrap: anywhere; }
 .sketch .actions { flex-wrap: wrap; }
 
 /* Publish panel (social projects, S3 M3) */
-.post { border-top: 1px solid var(--muted); padding-top: 0.75rem; margin-top: 0.75rem; }
-.post h3 { margin: 0 0 0.25rem; }
-.post-media { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.post { border-top: 1px solid var(--muted); padding-top: var(--s3); margin-top: var(--s3); }
+.post h3 { margin: 0 0 var(--s1); }
+.post-media { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .post-media img, .post-media video { max-height: 240px; max-width: 100%; border-radius: var(--radius); }
-.post-caption { white-space: pre-wrap; margin: 0.25rem 0 0.5rem; font-family: inherit; }
+.post-caption { white-space: pre-wrap; margin: var(--s1) 0 var(--s2); font-family: inherit; }
 
 /* Tools & disk (G7) */
 .disk-low, .disk-low-banner { color: var(--dot-failed); }
 .disk-low-banner {
-  margin: 0.4rem 0 0;
-  font-size: 0.85rem;
+  margin: var(--s2) 0 0;
+  font-size: var(--t1);
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
@@ -1472,7 +1500,7 @@ fieldset.github-choice {
 form.git-new {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--s2);
   max-width: none;
 }
 
@@ -1480,23 +1508,23 @@ form.git-new {
 .board {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: 1.5rem;
+  gap: var(--s5);
   align-items: start;
 }
 
 .bucket-col h3 {
-  margin: 0 0 0.75rem;
+  margin: 0 0 var(--s3);
 }
 
 .bucket-side .bucket-col + .bucket-col {
-  margin-top: 1.5rem;
+  margin-top: var(--s5);
 }
 
 .card {
   display: grid;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-  padding: 1rem;
+  gap: var(--s3);
+  margin-bottom: var(--s4);
+  padding: var(--s4);
   border-left: 3px solid var(--muted);
 }
 
@@ -1511,12 +1539,12 @@ form.git-new {
 
 .card .move {
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--s2);
 }
 
 .card .move button {
-  padding: 0.25rem 0.5rem;
-  font-size: 0.85em;
+  padding: var(--s1) var(--s2);
+  font-size: var(--t1);
 }
 
 .note input,
@@ -1559,14 +1587,14 @@ form.git-new {
 /* Squirrel bar and the Parking lot's ideas (W2). */
 .squirrel {
   display: grid;
-  gap: 0.4rem;
+  gap: var(--s2);
   width: 100%;
   max-width: 48rem;   /* Keeps the input from stretching across ultra-wide screens. */
 }
 
 .squirrel label {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: var(--t1);
   font-weight: 600;
   line-height: 1.2;
 }
@@ -1578,7 +1606,7 @@ form.git-new {
 .squirrel-row {
   display: flex;
   align-items: stretch;   /* Input and Park it button share one height. */
-  gap: 0.5rem;
+  gap: var(--s2);
 }
 
 .squirrel-row input,
@@ -1598,12 +1626,12 @@ form.git-new {
 }
 
 .parking-ideas {
-  margin: 0 0 1rem;
-  padding-left: 1.25rem;
+  margin: 0 0 var(--s4);
+  padding-left: var(--s4);
 }
 
 .parking-ideas li + li {
-  margin-top: 0.35rem;
+  margin-top: var(--s1);
 }
 
 /* Live check-ins (W3): the badge differs by words as well as colour. */
@@ -1611,11 +1639,11 @@ form.git-new {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--s2);
 }
 
 .checkin {
-  padding: 0.1rem 0.4rem;
+  padding: 0.1rem var(--s2);
   border: 1px solid var(--muted);
   border-radius: var(--radius);
   color: var(--muted);
@@ -1634,13 +1662,13 @@ form.git-new {
 }
 
 .checkin-days select {
-  padding: 0.25rem 0.5rem;
+  padding: var(--s1) var(--s2);
 }
 
 /* A card's folder line (W4). */
 .folder-health {
   display: grid;
-  gap: 0.5rem;
+  gap: var(--s2);
 }
 
 .folder-health p {
@@ -1654,12 +1682,12 @@ form.git-new {
 .open-in {
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--s2);
 }
 
 .open-in button {
-  padding: 0.25rem 0.5rem;
-  font-size: 0.85em;
+  padding: var(--s1) var(--s2);
+  font-size: var(--t1);
 }
 
 /* While a board action is out, the board takes no more input (W3 review):
@@ -1686,8 +1714,8 @@ form.git-new {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
-  padding: 0.5rem 0;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) 0;
   border-bottom: 1px solid var(--bg);
 }
 
@@ -1700,26 +1728,26 @@ form.git-new {
 
 .found select,
 .found button {
-  padding: 0.25rem 0.5rem;
+  padding: var(--s1) var(--s2);
 }
 
 .scan-roots li + li {
-  margin-top: 0.35rem;
+  margin-top: var(--s1);
 }
 
 /* C1: a run's thread as a chat. */
 .chat-thread {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  margin: 1rem 0;
+  gap: var(--s3);
+  margin: var(--s4) 0;
   padding: 0;
   list-style: none;
 }
 
 .bubble {
   max-width: min(46rem, 90%);
-  padding: 0.75rem 1rem;
+  padding: var(--s3) var(--s4);
   border-radius: var(--radius);
   overflow-wrap: anywhere;
 }
@@ -1741,9 +1769,9 @@ form.git-new {
 
 .bubble .who {
   display: block;
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--s1);
   color: var(--muted);
-  font-size: 0.85em;
+  font-size: var(--t1);
 }
 
 .bubble .said {
@@ -1761,7 +1789,7 @@ form.git-new {
 }
 
 .chat-summary dd {
-  margin: 0 0 0.5rem;
+  margin: 0 0 var(--s2);
 }
 
 .chat-output {
@@ -1769,7 +1797,7 @@ form.git-new {
   margin: 0;
   overflow: auto;
   font-family: var(--font-mono);
-  font-size: 0.9em;
+  font-size: var(--t1);
   white-space: pre-wrap;
 }
 
@@ -1777,8 +1805,8 @@ form.git-new {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  margin: 1rem 0;
+  gap: var(--s2);
+  margin: var(--s4) 0;
 }
 
 .judge input[type="text"] {
@@ -1797,9 +1825,9 @@ form.git-new {
   display: flex;
   max-width: none;
   align-items: flex-end;
-  gap: 0.5rem;
-  margin-top: 1rem;
-  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  gap: var(--s2);
+  margin-top: var(--s4);
+  padding: var(--s2) var(--s2) var(--s2) var(--s4);
   border: 1px solid var(--muted);
   border-radius: calc(var(--radius) * 1.5);
   background: var(--bg);
@@ -1814,7 +1842,7 @@ form.git-new {
   min-width: 0;
   min-height: 1.5rem;
   max-height: 14rem;
-  padding: 0.25rem 0;
+  padding: var(--s1) 0;
   border: none;
   outline: none;
   background: transparent;
@@ -1826,8 +1854,8 @@ form.git-new {
 .chat-pictures {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 0.5rem 0;
+  gap: var(--s2);
+  margin: var(--s2) 0;
 }
 
 .chat-pictures img,
@@ -1839,13 +1867,13 @@ form.git-new {
 }
 
 .chat-steps {
-  margin: 0.5rem 0 0;
-  padding-left: 1.25rem;
+  margin: var(--s2) 0 0;
+  padding-left: var(--s4);
 }
 
 .chat-hint {
-  margin: 0.25rem 0 0;
-  font-size: 0.85em;
+  margin: var(--s1) 0 0;
+  font-size: var(--t1);
 }
 
 /* Settings > Backups: a long folder path wraps instead of pushing the page wide. */
@@ -1862,7 +1890,7 @@ form.git-new {
 
 @media (max-width: 700px) {
   body {
-    padding: 0 0.75rem 0.75rem;
+    padding: 0 var(--s3) var(--s3);
   }
 
   .header-shell {
@@ -1872,7 +1900,7 @@ form.git-new {
       "brand utility"
       "usage usage";
     align-items: center;
-    gap: 0.4rem 0.5rem;
+    gap: var(--s2) var(--s2);
     reading-flow: grid-rows;   /* Keyboard focus follows the visual rows on phones. */
   }
 
@@ -1884,7 +1912,7 @@ form.git-new {
       "usage usage"
       "subheader subheader";
     align-items: center;
-    gap: 0.4rem 0.5rem;
+    gap: var(--s2) var(--s2);
   }
 
   .page-header.has-subheader .header-brand,
@@ -1923,7 +1951,7 @@ form.git-new {
 
   .header-utility {
     flex-wrap: wrap;
-    gap: 0.4rem;
+    gap: var(--s2);
     justify-self: end;
   }
 
@@ -1940,8 +1968,8 @@ form.git-new {
     height: auto;
     max-height: none;
     min-height: 2.75rem;   /* A comfortable tap target. */
-    padding: 0.3rem 0.65rem;
-    font-size: 0.875rem;
+    padding: var(--s1) var(--s3);
+    font-size: var(--t1);
     line-height: 1.2;
     white-space: nowrap;
   }
@@ -1949,11 +1977,11 @@ form.git-new {
   .settings-link .badge {
     display: block;
     margin-left: 0;
-    font-size: 0.75em;
+    font-size: var(--t1);
   }
 
   .page-header.has-subheader {
-    padding-bottom: 0.5rem;
+    padding-bottom: var(--s2);
   }
 
   code {
@@ -1965,7 +1993,7 @@ form.git-new {
   }
 
   .panel {
-    padding: 1rem;
+    padding: var(--s4);
   }
 
   .menu-button {
@@ -1975,7 +2003,7 @@ form.git-new {
   .layout {
     flex-direction: column;
     align-items: stretch;
-    gap: 0.75rem;
+    gap: var(--s3);
   }
 
   .sidebar {
@@ -1995,7 +2023,7 @@ form.git-new {
   }
 
   dd {
-    margin: 0 0 0.5rem;
+    margin: 0 0 var(--s2);
   }
 
   main table {
@@ -2022,8 +2050,8 @@ form.git-new {
 .copy-button {
   position: absolute;
   z-index: 20;
-  padding: 0.15rem 0.45rem;
-  font-size: 0.8rem;
+  padding: 0.15rem var(--s2);
+  font-size: var(--t1);
   line-height: 1.4;
   border: 1px solid var(--muted);
   border-radius: var(--radius);
@@ -2036,35 +2064,338 @@ form.git-new {
 .copy-button[hidden] { display: none; }
 
 /* Content board (social projects, social pipeline SP1): stage columns that scroll sideways when narrow. */
-.content-board { display: grid; grid-template-columns: repeat(6, minmax(11rem, 1fr)); gap: 0.75rem; overflow-x: auto; }
-.board-column h3 { margin: 0 0 0.5rem; font-size: 0.95rem; }
-.board-card { background: var(--bg); border-radius: var(--radius); padding: 0.6rem; margin-bottom: 0.5rem; }
-.board-card h4 { margin: 0 0 0.25rem; font-size: 0.9rem; overflow-wrap: anywhere; }
-.board-card p { margin: 0.2rem 0; font-size: 0.85rem; }
-.board-card .actions { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.4rem; }
+.content-board { display: grid; grid-template-columns: repeat(6, minmax(11rem, 1fr)); gap: var(--s3); overflow-x: auto; }
+.board-column h3 { margin: 0 0 var(--s2); font-size: var(--t1); }
+.board-card { background: var(--bg); border-radius: var(--radius); padding: var(--s2); margin-bottom: var(--s2); }
+.board-card h4 { margin: 0 0 var(--s1); font-size: var(--t1); overflow-wrap: anywhere; }
+.board-card p { margin: 0.2rem 0; font-size: var(--t1); }
+.board-card .actions { display: flex; flex-wrap: wrap; gap: var(--s1); margin-top: var(--s2); }
 .board-card .actions input[type="text"] { flex: 1 1 8rem; min-width: 0; }
-.board-dropped { margin-top: 0.75rem; }
+.board-dropped { margin-top: var(--s3); }
 .board-dropped .board-card { max-width: 24rem; }
-.board-trends { margin-bottom: 1rem; }
+.board-trends { margin-bottom: var(--s4); }
 .board-trends p { margin: 0.2rem 0; }
 .board-brief { white-space: pre-wrap; font-family: inherit; max-height: 28rem; overflow-y: auto; }
-.board-script ol { margin: 0.25rem 0; padding-left: 1.2rem; font-size: 0.85rem; }
+.board-script ol { margin: var(--s1) 0; padding-left: var(--s4); font-size: var(--t1); }
 .board-card textarea { width: 100%; }
-.board-trends .actions { display: inline-block; margin-right: 0.5rem; }
-.board-timeline { margin-bottom: 1rem; }
-.timeline-form { display: grid; gap: 0.5rem; max-width: 32rem; margin-top: 0.5rem; }
+.board-trends .actions { display: inline-block; margin-right: var(--s2); }
+.board-timeline { margin-bottom: var(--s4); }
+.timeline-form { display: grid; gap: var(--s2); max-width: 32rem; margin-top: var(--s2); }
 .timeline-form fieldset { border: 1px solid var(--muted); border-radius: var(--radius); }
-.board-preview .phone { aspect-ratio: 9 / 16; max-width: 14rem; display: flex; flex-direction: column; border: 2px solid var(--muted); border-radius: calc(var(--radius) * 3); overflow: hidden; background: var(--panel); margin: 0.4rem 0; }
+.board-preview .phone { aspect-ratio: 9 / 16; max-width: 14rem; display: flex; flex-direction: column; border: 2px solid var(--muted); border-radius: calc(var(--radius) * 3); overflow: hidden; background: var(--panel); margin: var(--s2) 0; }
 .board-preview .phone-media { flex: 1 1 auto; min-height: 0; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; }
 .board-preview .phone-media img, .board-preview .phone-media video { flex: 0 0 100%; width: 100%; height: 100%; object-fit: contain; scroll-snap-align: start; background: var(--bg); }
-.board-preview .phone-caption { padding: 0.35rem 0.5rem; font-size: 0.8rem; overflow-wrap: anywhere; }
-.board-picks { display: flex; flex-wrap: wrap; gap: 0.3rem; border: 1px solid var(--muted); border-radius: var(--radius); padding: 0.3rem; margin: 0.3rem 0; }
-.board-picks legend { font-size: 0.8rem; }
+.board-preview .phone-caption { padding: var(--s1) var(--s2); font-size: var(--t1); overflow-wrap: anywhere; }
+.board-picks { display: flex; flex-wrap: wrap; gap: var(--s1); border: 1px solid var(--muted); border-radius: var(--radius); padding: var(--s1); margin: var(--s1) 0; }
+.board-picks legend { font-size: var(--t1); }
 .board-picks form { display: contents; }
 .board-picks .pick { padding: 0.15rem; background: var(--bg); border: 2px solid var(--muted); }
 .board-picks .pick.picked { border-color: var(--accent); }
 .board-picks .pick img { display: block; width: 3.5rem; aspect-ratio: 4 / 5; object-fit: cover; }
-.board-results ul { margin: 0.2rem 0; padding-left: 1.2rem; font-size: 0.85rem; }
-.board-month { margin: 0 0 0.5rem; font-size: 0.85rem; }
-.board-time label { display: flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; }
+.board-results ul { margin: 0.2rem 0; padding-left: var(--s4); font-size: var(--t1); }
+.board-month { margin: 0 0 var(--s2); font-size: var(--t1); }
+.board-time label { display: flex; align-items: center; gap: var(--s1); font-size: var(--t1); }
 .board-time select { min-width: 0; }
+
+/* RV21: the shared parts. */
+button.small,
+a.button.small {
+  padding: var(--s1) var(--s3);
+  font-size: var(--t1);
+}
+
+a.button.quiet {
+  border-color: var(--muted);
+  background: transparent;
+  color: var(--text);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: 0.1rem var(--s2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: var(--t1);
+  white-space: nowrap;
+}
+
+.chip.accent {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.empty {
+  padding: var(--s4);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: var(--t1);
+  text-align: center;
+}
+
+.error.box {            /* an error with a way out: its words, then a button */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  background: var(--soft);
+  color: var(--text);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.stack > * {            /* the gap alone spaces a stack, whatever its parts' own margins */
+  margin: 0;
+}
+
+/* The style page (/style). */
+.style-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.style-step {
+  display: grid;
+  grid-template-columns: 4rem 3rem 1fr;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.style-step i {
+  height: var(--s4);
+  background: var(--accent);
+}
+
+/* RV22: Home's Needs you and Running now, and the compact usage strip. */
+.inbox {
+  margin-bottom: var(--s5);
+}
+
+.inbox h2 {
+  margin: var(--s2) 0 0;
+}
+
+.inbox h3 {
+  margin: 0;
+  font-size: var(--t2);
+}
+
+.inbox p {
+  margin: 0;
+}
+
+.inbox-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin: 0;
+  padding: var(--s3) var(--s4);
+}
+
+.inbox-item .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.inbox .count {
+  font-size: var(--t1);
+  font-weight: normal;
+}
+
+.usage.compact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+
+.usage.compact .gauge {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t1);
+}
+
+/* RV23: the top of a project page, and its Ask for work box. */
+.project-state .needs {
+  padding: 0;
+}
+
+.state-lines {
+  grid-template-columns: 4.5rem 1fr;
+}
+
+.ask > .tabs .tabs-label {
+  margin: 0 var(--s3) 0 0;
+  font-size: var(--t3);
+}
+
+.task-options {
+  margin: var(--s2) 0;
+}
+
+.task-options > summary {
+  cursor: pointer;
+  margin-bottom: var(--s2);
+}
+
+/* RV24: a result's evidence line and decision bar. */
+.evidence {
+  margin: var(--s3) 0 var(--s2);
+}
+
+.decision {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s3);
+}
+
+.decision .judge {
+  margin: 0;
+}
+
+/* RV25: search, on its page and in the Ctrl+K palette. */
+.palette {
+  width: min(40rem, calc(100vw - var(--s5)));
+  max-height: min(32rem, calc(100vh - var(--s6)));
+  padding: var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  margin-top: var(--s6);
+}
+
+.palette::backdrop {
+  background: color-mix(in oklab, var(--bg) 60%, transparent);
+}
+
+.palette input[type="search"],
+.search-box {
+  width: 100%;
+  font-size: var(--t3);
+}
+
+.search-hits {
+  margin-top: var(--s3);
+  overflow-y: auto;
+  max-height: 22rem;
+}
+
+.palette .search-hits {
+  max-height: min(22rem, calc(100vh - 12rem));
+}
+
+.search-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.search-hit {
+  display: flex;
+  gap: var(--s3);
+  align-items: baseline;
+  padding: var(--s2) var(--s3);
+  border-radius: var(--radius);
+  text-decoration: none;
+  color: inherit;
+}
+
+.search-hit:hover,
+.search-hit:focus {
+  background: var(--soft);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.search-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.palette-keys {
+  margin: var(--s3) 0 0;
+  font-size: var(--t1);
+}
+
+.search-button kbd {
+  font-size: var(--t1);
+}
+
+@media (max-width: 700px) {
+  .search-button kbd,
+  .palette-keys {
+    display: none;
+  }
+}
+
+/* RV26: keyboard and phone. A clear focus ring on everything Dan can
+   reach with Tab; a skip link first; on a phone, targets a finger can hit
+   (44px) and inbox actions under their text, never squeezing it. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+main:focus {
+  outline: none;
+}
+
+.chat-bar:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: var(--s2);
+  top: -10rem;
+  z-index: 100;
+  padding: var(--s2) var(--s3);
+  background: var(--panel);
+  color: var(--text);
+  border: 2px solid var(--accent);
+}
+
+.skip-link:focus {
+  top: var(--s2);
+}
+
+@media (max-width: 700px) {
+  button,
+  a.button,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  select,
+  summary {
+    min-height: 44px;
+  }
+
+  .chat-bar textarea,
+  .play-menu > details > summary,
+  .title-bar .project-settings {
+    min-height: 44px;
+  }
+
+  .title-bar .project-settings {
+    min-width: 44px;
+  }
+
+  .inbox-item {
+    flex-wrap: wrap;
+  }
+
+  .inbox-item .grow {
+    flex-basis: 100%;
+  }
+}

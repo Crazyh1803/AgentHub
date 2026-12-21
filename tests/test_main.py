@@ -159,11 +159,22 @@ def test_a_task_brief_carries_the_project_types_checklist(client):
     assert "- Playable build runs" in response.text      # from types/game.yaml
 
 
-def test_brief_preview_needs_a_title(client):
+def test_brief_preview_needs_something_to_do(client):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     response = client.post("/projects/1/brief", data={"title": " ", "agent": "codex"})
-    assert "Give the task a title." in response.text
+    assert "Say what should happen." in response.text
     assert "# Task" not in response.text
+
+
+def test_without_a_title_the_first_line_is_the_title(client):
+    """RV23: one box. A long first line is cut at a word."""
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    response = client.post("/projects/1/brief", data={"title": "", "agent": "codex",
+                                                      "description": "\nAdd jumping\nSpace makes the player jump."})
+    assert "# Task" in response.text and "Add jumping" in response.text
+    from app.engine import _first_line
+    long = "word " * 30
+    assert _first_line(long).endswith("…") and len(_first_line(long)) <= 81
 
 
 @pytest.fixture
@@ -456,7 +467,7 @@ def test_usage_panel_shows_each_agents_reading(client, monkeypatch, tmp_path, se
     caps.write_text(f"codex:\n  usage:\n    reader: codex_logs\n    logs: {tmp_path / 'none'}\n", encoding="utf-8")
     monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
     monkeypatch.setattr(core, "_usage", {"at": None, "readings": {}})
-    assert 'hx-get="/usage"' in client.get("/").text
+    assert 'hx-get="/usage"' in client.get("/settings").text       # Home asks for the compact one (RV22)
     panel = client.get("/usage").text
     assert "<strong>codex</strong>" in panel
     assert "no limit known" in panel
@@ -783,11 +794,11 @@ def test_close_with_browser_is_saved_for_the_next_start(client):
 
 # --- the project page (v0.4 L4) ----------------------------------------------------
 
-def test_what_next_starts_on_make_a_plan_and_the_tabs_count_their_items(client):
+def test_ask_for_work_starts_on_a_single_task_and_the_tabs_count_their_items(client):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     page = client.get("/projects/1").text
-    assert 'data-tab="plan" aria-selected="true"' in page
-    assert '<div data-panel="task" hidden>' in page
+    assert 'data-tab="task" aria-selected="true"' in page       # RV23: Single task first
+    assert '<div data-panel="plan" hidden>' in page
     assert f'hx-post="{link(1)}/plans"' in page and f'hx-post="{link(1)}/brief"' in page
     for tab in ("plans", "runs", "assets"):
         assert f'data-tab="{tab}"' in page

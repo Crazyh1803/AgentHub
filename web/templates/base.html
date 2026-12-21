@@ -23,6 +23,7 @@
   {% if close_with_browser %}<script src="/static/autoclose.js" defer></script>{% endif %}
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   {% set _subheader %}{% block subheader %}{% endblock %}{% endset %}
   {% set has_subheader = _subheader|trim %}
   <div class="page-header{% if has_subheader %} has-subheader{% endif %}">
@@ -30,13 +31,15 @@
       <div class="header-brand">
         <h1><a href="/"><img class="header-logo" src="/static/icons/logo.png?v={{ asset_version }}" alt="Agent Hub" width="448" height="500"></a></h1>
       </div>
-      <div id="usage" hx-get="/usage" hx-trigger="load" hx-swap="outerHTML"></div>
+      <div id="usage" hx-get="/usage{% block usage_query %}{% endblock %}" hx-trigger="load" hx-swap="outerHTML"></div>
       {% if has_subheader %}
       <div class="subheader">
         {{ _subheader }}
       </div>
       {% endif %}
       <div class="header-utility">
+        {% if has_search %}<a class="button quiet search-button" href="/search" data-open-palette
+           title="Search projects, runs, plans and files (Ctrl+K)" aria-keyshortcuts="Control+K">&#8981; Search <kbd>Ctrl K</kbd></a>{% endif %}
         <button type="button" class="button quiet menu-button" onclick="toggleMenu()"
                 aria-controls="sidebar" aria-expanded="false">&#9776; Parking lot</button>
         {% set agents_down = health.values()|reject|list|length %}
@@ -47,10 +50,11 @@
     {% if disk_low %}<p class="disk-low-banner" role="status">{{ disk_low }} <a href="/settings?tab=tools">Tools &amp; disk</a></p>{% endif %}
     {% if backup_problem %}<p class="disk-low-banner" role="status">The last automatic backup failed. {{ backup_problem }} <a href="/settings?tab=backups">Backups</a></p>{% endif %}
   </div>
+  {% if has_search %}{% include "_palette.html" %}<script src="/static/palette.js?v={{ asset_version }}" defer></script>{% endif %}
   <div class="layout">
     {% include "_sidebar.html" %}
     <div class="content">
-      <main>
+      <main id="main" tabindex="-1">
         {% block content %}{% endblock %}
       </main>
     </div>

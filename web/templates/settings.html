@@ -16,6 +16,7 @@
 {% if tab == "general" %}
 <section class="panel settings-general">
   <h2>General</h2>
+  <p class="muted">How every page is built, in this theme: <a href="/style">the style page</a>.</p>
   <label>Theme
     <select class="theme-picker" name="theme" hx-post="/settings/theme" hx-trigger="change" hx-swap="none" hx-sync="this:queue last"
             data-saved="{{ theme }}" data-status="theme-status" data-theme-href="/themes/THEME.css?v={{ asset_version }}">

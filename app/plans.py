@@ -41,6 +41,7 @@ notes (`change`) or a tool's new input, following its last try (`redo_of`).
 import dataclasses
 import hashlib
 import json
+import logging
 import os
 import threading
 import time
@@ -89,9 +90,14 @@ def read_summarizing(folder: Path, plan_id: int, project_id: int) -> tuple[dict 
 def read_plan(folder: Path, plan_id: int, project_id: int | None = None) -> dict | None:
     """The plan, or None. A plan left `running` by a hub restart (its project
     is not active) reads as `attention`, its running step as failed."""
+    path = plan_path(folder, plan_id)
     try:
-        plan = json.loads(plan_path(folder, plan_id).read_text(encoding="utf-8"))
+        plan = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return None
+    if not (isinstance(plan, dict) and isinstance(plan.get("steps", []), list)
+            and all(isinstance(step, dict) for step in plan.get("steps", []))):
+        logging.getLogger("agenthub").warning("plan file %s is not a plan: left out", path)
         return None
     if project_id is not None and not is_active(project_id):
         _recover(plan)
@@ -102,8 +108,8 @@ def _recover(plan: dict) -> None:
     """A plan left `running` by a hub restart, as it reads (read_plan)."""
     if plan.get("status") == RUNNING:
         plan["status"] = DRAFT if plan.pop("single", None) else ATTENTION
-        for step in plan["steps"]:
-            if step["status"] == RUNNING:
+        for step in plan.get("steps", []):
+            if step.get("status") == RUNNING:
                 step["status"], step["note"] = FAILED, "the hub stopped while this step ran"
 
 

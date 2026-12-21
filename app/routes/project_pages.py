@@ -11,14 +11,14 @@ import yaml
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse
 
-from app import core, engine, github, gitops, hub_project, hub_report, ideas, launch, limits, opener, scanner, sketchbook, watch, workbench
+from app import core, engine, github, gitops, hub_project, hub_report, ideas, inbox, launch, limits, opener, plans, scanner, sketchbook, state, watch, workbench
 from app.adapters import model_choices
 from app.assets import asset_folder, asset_tree, count_assets, list_assets, save_upload, scan_project, UploadError
 from app.db import connect
 from app.projects import addable_types, create_project, delete_project, get_project, get_project_by_uid, import_project, is_standing, list_projects, load_types, ProjectError, set_pinned
 from app.router import AUTO
 from app.routes import make, planning
-from app.runs import count_runs, get_run, recent_runs, whole_runs
+from app.runs import count_runs, get_run, judge, recent_runs, whole_runs
 
 social = core.optional("app.routes.social")       # RV18: deletable
 
@@ -27,12 +27,60 @@ router = APIRouter()
 
 @router.get("/", response_class=HTMLResponse)
 def index(request: Request) -> HTMLResponse:
-    """Home: the workbench board, the forms to add a project, then the
-    latest runs across all projects."""
+    """Home (RV22): what needs Dan and what is running, then the workbench
+    board, then the forms to add a project and the latest runs."""
     with closing(connect(core.settings.db_path)) as conn:
         context = (_projects_context(conn) | {"recent": recent_runs(conn)}
-                   | _workbench_context(conn))
+                   | _workbench_context(conn) | _inbox_context(conn))
     return core.page(request, "index.html", context)
+
+
+def _inbox_context(conn) -> dict:
+    standing = {name for name, kind in load_types(core.TYPES_DIR).items() if is_standing(kind)}
+    items = inbox.needs_you(conn, set(core.tools), standing)
+    return {"needs_you": items[:inbox.SHOWN], "needs_more": max(0, len(items) - inbox.SHOWN),
+            "running": inbox.running(conn)}
+
+
+def _inbox(request: Request, error: str = "") -> HTMLResponse:
+    with closing(connect(core.settings.db_path)) as conn:
+        context = _inbox_context(conn) | {"inbox_error": error}
+    return core.templates.TemplateResponse(request, "_inbox.html", context)
+
+
+@router.get("/home/inbox", response_class=HTMLResponse)
+def home_inbox(request: Request) -> HTMLResponse:
+    """Needs you and Running now, as they are: Home reloads it every 20 seconds."""
+    return _inbox(request)
+
+
+@router.post("/home/accept/{run_id}", response_class=HTMLResponse)
+def home_accept(request: Request, run_id: int, project: str = Form("")) -> HTMLResponse:
+    """Accept a result from Home, as its run page's Accept does (RV8)."""
+    with closing(connect(core.settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+        if run is None or run["project_uid"] != project or not engine._can_judge(run):
+            return _inbox(request, "That result changed since Home was opened: open it to decide.")
+        if run["accepted"] is None:
+            judge(conn, run_id, True, "", None)
+    return _inbox(request)
+
+
+@router.post("/home/stop/{run_id}", response_class=HTMLResponse)
+def home_stop(request: Request, run_id: int, project: str = Form("")) -> HTMLResponse:
+    """Stop a run from Home, as its run page's Stop does (RV7)."""
+    with closing(connect(core.settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+
+    def going() -> bool:
+        with closing(connect(core.settings.db_path)) as conn:
+            now = get_run(conn, run_id)
+        return now is not None and now["finished_at"] is None
+
+    if run is None or run["project_uid"] != project:
+        return _inbox(request, "That run changed since Home was opened.")
+    plans.stop_run(run["project_id"], run_id, going)
+    return _inbox(request)
 
 
 PARKING_IDEAS = 8       # W2: the newest open ideas, under Ideas in the project bar
@@ -424,7 +472,10 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             **planning._plans_context(project),
             "has_printer": make._has_printer(project),
             **_menus_context(project),
+            # RV23: where it stands and what needs Dan, on top.
+            "standing": state.summary(Path(project["path"])),
         }
+        context["project_needs"] = inbox.for_project(conn, project, set(core.tools), context["plans"])
         if project["type"] == core.IDEAS_TYPE:
             context |= _ideas_context(conn, project)
         elif project["type"] == core.SKETCHBOOK_TYPE:

@@ -21,6 +21,9 @@ OPTIONAL = {
     "phone": ["app/phone", "app/phone_view.py"],
     "make it": ["app/build_targets.py"],
     "android version": ["app/android_version.py"],
+    "search": ["app/search.py", "app/routes/search.py"],
+    "search, its module alone": ["app/search.py"],
+    "search, its routes alone": ["app/routes/search.py"],
 }
 
 START = r'''

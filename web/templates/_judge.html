@@ -11,7 +11,7 @@
   <button type="submit" hidden disabled></button>
   <span class="nowrap"><button type="submit" name="verdict" value="accept">Accept</button>
   <button type="submit" name="verdict" value="reject">Reject</button></span>
-  <span class="muted">Only recorded: the changes stay either way.</span>
+  <span class="muted">Only recorded: nothing is undone.</span>
   {% else %}
   <p role="status">You {{ "accepted" if run.accepted else "rejected" }} this result{% if run.accept_reason %}: {{ run.accept_reason }}{% endif %}</p>
   <button type="submit" name="verdict" value="clear">Change</button>

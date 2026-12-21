@@ -54,7 +54,15 @@
       <button type="submit">Stop</button>
     </form>
     {% endif %}
-    {% if not pipeline_running %}{% include "_judge.html" %}{% endif %}
+    {# RV24: the evidence in one line, then the decision. #}
+    {% if run.finished_at is not none and not pipeline_running %}
+    <p class="evidence muted">
+      {% if files_changed %}Changed {{ files_changed|length }} file{{ "s" if files_changed|length != 1 }}: {{ files_changed[:4]|join(", ") }}{% if files_changed|length > 4 %} and {{ files_changed|length - 4 }} more{% endif %}{% else %}Changed no files{% endif %}
+      {% if run.duration_s is not none %}· {{ run.duration_s|round|int }} s{% endif %}{% if run.tokens_in is not none %} · {{ run|run_tokens }} tokens{% endif %}
+      · <a href="#run-details" hx-on:click="document.getElementById('run-details').open = true">See the diff and brief</a>
+    </p>
+    {% include "_decision.html" %}
+    {% endif %}
     {% if limited %}
     <div class="limit-retry">
       <p class="error" role="alert">{{ run.agent }} hit its usage limit, so this task did not run.
@@ -123,7 +131,7 @@
     <form class="chat-bar" hx-post="/runs/{{ run.id }}/reply" hx-target="#reply-result" hx-swap="innerHTML"
       hx-disabled-elt="find button" hx-sync="this:drop">
       <input type="hidden" name="project" value="{{ run.project_uid }}">
-      <textarea name="message" rows="1" required aria-label="Your reply"
+      <textarea id="reply-message" name="message" rows="1" required aria-label="Your reply"
         placeholder="{{ 'Answer the questions…' if questions else 'Reply to ' ~ run.agent ~ '…' }}"></textarea>
       <button type="submit">{{ "Answer" if questions else "Send" }}</button>
     </form>

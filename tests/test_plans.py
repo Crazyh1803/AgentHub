@@ -389,6 +389,9 @@ def test_make_plan_runs_a_cheap_agent_and_links_the_plan(hub, settings):
     assert 'value="Crop sprites"' in page
     assert "uses tokens:" in page and "no tokens" in page
     assert "Approve and run" in page
+    # RV24: the decision sits by the status, above the steps; Save and check stays below them.
+    assert page.index("Approve and run") < page.index("<h2>Steps</h2>") < page.index("Save and check</button>")
+    assert page.count("Approve and run</button>") == 1
     assert f'href="{link(1)}/plans/{plan_id}"' in hub.get("/projects/1").text
     with closing(connect(settings.db_path)) as conn:
         assert get_run(conn, plan_id)["title"] == "Plan: A farming game"

@@ -49,7 +49,7 @@ def _start_task(background: BackgroundTasks, project, form: dict,
     `plan_owned`: a running plan holds the project and starts this run itself
     (M2's fix of a failed step), so its busy state doesn't count."""
     project_id = project["id"]
-    title, description = form["title"], form["description"]
+    description = form["description"]
     with closing(connect(core.settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
         if not plan["error"] and watch.is_watch_only(get_project(conn, project_id)):
@@ -73,7 +73,7 @@ def _start_task(background: BackgroundTasks, project, form: dict,
             core.still_there(conn, project)
             if not plan_owned and core.busy(conn, project_id):
                 return None, plan | {"error": core.BUSY_ERROR}
-            task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
+            task_id = create_task(conn, project_id, plan["task_title"], description, form["type"], form["agent"], follows)
             run_id = start_run(conn, task_id, route.agent, plan["model"], plan.get("may_ask", False), answers)
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     try:
@@ -336,8 +336,12 @@ def _plan_task(conn, project, form: dict) -> dict:
     if hub_error:
         return plan | {"error": hub_error}
     folder = Path(project["path"])
-    if not form["title"].strip():
-        return plan | {"error": "Give the task a title."}
+    # RV23: one box. With no title the description's first line is the title, for
+    # this brief and task only: the form's Title field stays as Dan left it.
+    title = form["title"].strip() or _first_line(form["description"])
+    if not title:
+        return plan | {"error": "Say what should happen."}
+    plan["task_title"] = title
     if form["type"] not in TASK_TYPES:
         return plan | {"error": "Pick a task type."}
     if not folder.is_dir():
@@ -363,7 +367,7 @@ def _plan_task(conn, project, form: dict) -> dict:
     # A fix (app/fixretry.py) runs unattended: it never stops to ask.
     may_ask = not form.get("no_ask") and _may_ask(route.agent, followed)
     brief = build_brief(
-        form["title"],
+        title,
         form["description"],
         folder,
         list_assets(conn, project["id"]),
@@ -371,7 +375,7 @@ def _plan_task(conn, project, form: dict) -> dict:
         thread_for(conn, followed["id"], core.THREAD_RUNS) if followed is not None else (),
         _output_rules(route.agent, may_ask),
         project_type.get("checklist") if route.agent != "ollama" else (),     # Ollama only writes text
-        tool_guides(core.tools, project_type.get("tools"), f"{form['title']}\n{form['description']}")
+        tool_guides(core.tools, project_type.get("tools"), f"{title}\n{form['description']}")
         if route.agent != "ollama" else None,
     )
     return plan | {"brief": brief, "model": model, "model_notes": notes, "may_ask": may_ask}
@@ -514,6 +518,8 @@ def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False)
         "stopping": stopping.asked(run_id),
         "in_plan": plans.is_active(run["project_id"]),
         "can_judge": _can_judge(run),
+        # RV24: git is asked only when the decision bar shows (not while a pipeline goes on).
+        **(_revert_context(run) if not pipeline.is_active(run["project_id"]) else {"can_revert": False, "revert_why_not": None}),
         "sends": run["title"].startswith("Schedule ") and run["title"].endswith(" in Metricool"),
         "files_changed": json.loads(run["files_changed"] or "[]"),
         "next_runs": next_runs,
@@ -549,6 +555,32 @@ def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False)
         # M4a: Run the hub's tests, on Hub Maintenance's runs (button only).
         "hub_run": run["finished_at"] is not None and _project_type(run) == hub_project.TYPE,
     }
+
+
+def _revert_context(run) -> dict:
+    """RV24: whether Revert is offered, and why not. Git is asked only for a
+    finished result that changed files (a running page's poll never asks)."""
+    revert = core.optional("app.revert")
+    if revert is None or not _can_judge(run) or not json.loads(run["files_changed"] or "[]"):
+        return {"can_revert": False, "revert_why_not": None}
+    folder, branch, tip = Path(run["project_path"]), None, ""
+    try:
+        why = revert.why_not(folder, run["id"])
+        if why is None:
+            branch, tip = revert.where(folder)
+    except revert.GitError as exc:
+        why = str(exc)
+    return {"can_revert": why is None, "revert_why_not": why, "revert_branch": branch, "revert_tip": tip}
+
+
+def _decision_context(run_id: int) -> dict:
+    """The decision bar alone (after a Revert)."""
+    with closing(connect(core.settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return {"run": run, "can_judge": _can_judge(run), **_revert_context(run),
+            "can_reply": run["agent"] != ideas.NOTE_AGENT and not _is_tool(run)}
 
 
 def _project_type(run) -> str | None:
@@ -848,6 +880,12 @@ def _plain_task(run) -> bool:
     steps = (step for _, plan in plans.list_plans(Path(run["project_path"]), run["project_id"])
              for step in plan.get("steps", []))
     return not any(step.get("run_id") == run["id"] for step in steps)
+
+
+def _first_line(text: str, size: int = 80) -> str:
+    """A task's title from what Dan wrote: its first line, cut at a word."""
+    line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    return line if len(line) <= size else line[:size].rsplit(" ", 1)[0] + "…"
 
 
 def _hub_only(run) -> bool:

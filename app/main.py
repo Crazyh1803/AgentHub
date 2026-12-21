@@ -25,6 +25,8 @@ from app.routes import drawer, git, hub, hub_settings, make, planning, project_p
 social = core.optional("app.routes.social")
 phone_bot = core.optional("app.phone.bot")
 phone_view = core.optional("app.phone_view")
+# RV25: search and the Ctrl+K palette; its routes only with its module (either file may be deleted).
+search = core.optional("app.routes.search") if core.optional("app.search") is not None else None
 from app.runs import fail_unfinished_runs
 from app.settings import ensure_folders
 from app.tools import check_tools
@@ -52,7 +54,7 @@ core.templates.env.filters["local_time"] = local_time
 
 def short_time(stamp: str | None) -> str:
     """`local_time()` as short as it is clear: "15:14", "Sat 15:14" within the
-    last days, else "2026-12-03 15:14"."""
+    last days or the coming ones (a quota's reset), else "2026-12-03 15:14"."""
     text = local_time(stamp)
     try:
         moment = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
@@ -61,7 +63,7 @@ def short_time(stamp: str | None) -> str:
     days = (datetime.now().date() - moment.date()).days
     if days == 0:
         return moment.strftime("%H:%M")
-    return moment.strftime("%a %H:%M") if 0 < days < 7 else text[:16]
+    return moment.strftime("%a %H:%M") if 0 < abs(days) < 7 else text[:16]
 
 
 core.templates.env.filters["short_time"] = short_time
@@ -188,7 +190,7 @@ async def _running(app: FastAPI):
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
 # Each feature's routes join the app's own list (not include_router, which
 # nests them): the watch guard walks that list (app/watch.py).
-for _feature in (project_pages, planning, hub_settings, make, hub, drawer, sketches, runs, git, social):
+for _feature in (project_pages, planning, hub_settings, make, hub, drawer, sketches, runs, git, social, search):
     if _feature is None:
         continue
     app.router.routes.extend(_feature.router.routes)
@@ -205,7 +207,8 @@ app.mount("/themes", StaticFiles(directory=core.THEMES_DIR), name="themes")
 FILES_PAGE = 200
 SHOWN_CHARS = 100_000
 # Read at each use: a template that is imported keeps the globals it first saw.
-core.templates.env.globals.update(files_page=lambda: FILES_PAGE, shown_chars=lambda: SHOWN_CHARS)
+core.templates.env.globals.update(files_page=lambda: FILES_PAGE, shown_chars=lambda: SHOWN_CHARS,
+                                  has_search=search is not None)
 
 
 def watch_browser(interval_s: float = 1.0):
