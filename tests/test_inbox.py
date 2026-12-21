@@ -1,0 +1,89 @@
+"""RV22: Home's Needs you and Running now (app/inbox.py), and the compact usage strip."""
+
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+
+from conftest import FakeAgent
+
+from app import core, inbox, plans
+from app.db import connect
+from app.runs import QUESTIONS, fail_unfinished_runs
+
+
+def _sql(settings, query: str, args: tuple = ()) -> None:
+    with closing(connect(settings.db_path)) as conn:
+        conn.execute(query, args)
+        conn.commit()
+
+
+def _project_with_run(client, monkeypatch, title: str = "Add jumping"):
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True})
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    client.post("/projects/1/tasks", data={"title": title, "type": "code", "agent": "codex"})
+
+
+def test_home_says_when_nothing_needs_you(client):
+    page = client.get("/").text
+    assert "Nothing needs you" in page and "Nothing running" in page
+    assert 'hx-get="/usage?compact=1"' in page                  # Home's gauges are the compact ones
+
+
+def test_a_result_is_accepted_from_home_and_leaves_the_list(client, settings, monkeypatch):
+    _project_with_run(client, monkeypatch)
+    page = client.get("/").text
+    assert "Accept: Add jumping" in page
+    with closing(connect(settings.db_path)) as conn:
+        uid = conn.execute("SELECT uid FROM projects WHERE id = 1").fetchone()[0]
+    assert "changed since Home was opened" in client.post("/home/accept/1", data={"project": "wrong"}).text
+    after = client.post("/home/accept/1", data={"project": uid}).text
+    assert "Accept: Add jumping" not in after and "Nothing needs you" in after
+    with closing(connect(settings.db_path)) as conn:
+        assert conn.execute("SELECT accepted FROM runs WHERE id = 1").fetchone()[0] == 1
+
+
+def test_an_old_result_or_one_followed_up_is_not_listed(client, settings, monkeypatch):
+    _project_with_run(client, monkeypatch)
+    with closing(connect(settings.db_path)) as conn:
+        later = datetime.now(timezone.utc) + timedelta(days=inbox.RESULT_DAYS + 1)
+        assert inbox.results(conn, set(), now=later) == []
+        assert [item.run_id for item in inbox.results(conn, set())] == [1]
+        assert inbox.results(conn, {"codex"}) == []                 # a tool's run is no result to accept
+    client.post("/projects/1/tasks", data={"title": "Follow-up", "type": "code", "agent": "codex",
+                                           "follows_run_id": "1"})
+    with closing(connect(settings.db_path)) as conn:
+        assert [item.run_id for item in inbox.results(conn, set())] == [2]
+
+
+def test_questions_come_first_and_a_cut_off_run_is_listed(client, settings, monkeypatch):
+    _project_with_run(client, monkeypatch, "Ask me")
+    client.post("/projects/1/tasks", data={"title": "Cut me", "type": "code", "agent": "codex"})
+    _sql(settings, "UPDATE tasks SET status = ? WHERE title = 'Ask me'", (QUESTIONS,))
+    _sql(settings, "UPDATE runs SET finished_at = NULL, exit_code = NULL WHERE id = 2")
+    with closing(connect(settings.db_path)) as conn:
+        assert [row["id"] for row in inbox.running(conn)] == [2]
+    assert "Stop" in client.get("/home/inbox").text
+    with closing(connect(settings.db_path)) as conn:
+        fail_unfinished_runs(conn)
+    page = client.get("/home/inbox").text
+    assert page.index("Answer: Ask me") < page.index("Cut off: Cut me")
+    assert "Nothing running" in page
+
+
+def test_plans_waiting_for_dan_are_listed(monkeypatch):
+    waiting = [(4, {"status": plans.DRAFT, "description": "Crops and seasons\nmore", "steps": [{}, {}]}),
+               (5, {"status": plans.CHECKING, "description": "Sprites",
+                    "steps": [{"status": "done"}, {"status": plans.CHECKING, "number": 2, "title": "Pick one"}]}),
+               (6, {"status": plans.DONE, "description": "Finished", "steps": []})]
+    monkeypatch.setattr(plans, "list_plans", lambda folder, project_id: waiting)
+    items = inbox.plan_items([{"id": 1, "name": "Farm", "uid": "abc", "path": "."}])
+    assert [(item.kind, item.title) for item in items] == [
+        ("plan", "Approve plan: Crops and seasons"), ("check", "Check: Sprites")]
+    assert items[1].detail == "Stopped for your OK at step 2: Pick one"
+    assert items[0].href == "/projects/abc/plans/4"
+
+
+def test_the_compact_usage_strip_is_one_line_per_agent(client):
+    compact = client.get("/usage", params={"compact": 1}).text
+    assert 'class="usage compact"' in compact and "usage-data" not in compact
+    assert "usage-data" in client.get("/usage").text                  # the other pages keep the full gauges

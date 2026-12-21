@@ -30,7 +30,7 @@
       <div class="header-brand">
         <h1><a href="/"><img class="header-logo" src="/static/icons/logo.png?v={{ asset_version }}" alt="Agent Hub" width="448" height="500"></a></h1>
       </div>
-      <div id="usage" hx-get="/usage" hx-trigger="load" hx-swap="outerHTML"></div>
+      <div id="usage" hx-get="/usage{% block usage_query %}{% endblock %}" hx-trigger="load" hx-swap="outerHTML"></div>
       {% if has_subheader %}
       <div class="subheader">
         {{ _subheader }}

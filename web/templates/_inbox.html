@@ -1,0 +1,39 @@
+{# RV22: Home's top. Needs you (app/inbox.py: questions, checks, plans, results, cut-off runs), each with
+   its one action, then Running now with Stop. Reloads itself every 20 seconds. #}
+<section id="inbox" class="inbox stack" hx-get="/home/inbox" hx-trigger="every 20s" hx-swap="outerHTML" hx-sync="this:abort">
+  {% if inbox_error %}<p class="error" role="alert">{{ inbox_error }}</p>{% endif %}
+  <h2>Needs you <span class="muted count">{{ needs_you|length + needs_more }}</span></h2>
+  {% for item in needs_you %}
+  <article class="inbox-item panel">
+    <div class="grow">
+      <h3><a href="{{ item.href }}">{{ item.title }}</a></h3>
+      <p class="muted">{{ item.project }} · {{ item.detail }}{% if item.when %} · {{ item.when|short_time }}{% endif %}</p>
+    </div>
+    {% if item.kind == "result" %}
+    <a class="button quiet" href="{{ item.href }}">Look</a>
+    <button type="button" hx-post="/home/accept/{{ item.run_id }}" hx-vals='{"project": "{{ item.project_uid }}"}'
+            hx-target="#inbox" hx-swap="outerHTML" hx-disabled-elt="this">Accept</button>
+    {% else %}
+    <a class="button" href="{{ item.href }}">{{ {"questions": "Answer", "check": "Check", "plan": "Review plan", "cut_off": "Look"}[item.kind] }}</a>
+    {% endif %}
+  </article>
+  {% else %}
+  <p class="empty">Nothing needs you. New questions, plans and results show here.</p>
+  {% endfor %}
+  {% if needs_more %}<p class="muted">And {{ needs_more }} more, older: the newest are above.</p>{% endif %}
+
+  <h2>Running now <span class="muted count">{{ running|length }}</span></h2>
+  {% for run in running %}
+  <article class="inbox-item panel">
+    <span class="dot running" role="img" aria-label="Running"></span>
+    <div class="grow">
+      <a href="/runs/{{ run.id }}"><strong>{{ run.project_name }}</strong> · {{ run.title }}</a>
+      <p class="muted">{{ run.agent }} · started {{ run.started_at|short_time }}</p>
+    </div>
+    <button type="button" class="quiet small" hx-post="/home/stop/{{ run.id }}" hx-vals='{"project": "{{ run.project_uid }}"}'
+            hx-target="#inbox" hx-swap="outerHTML" hx-disabled-elt="this">Stop</button>
+  </article>
+  {% else %}
+  <p class="empty">Nothing running.</p>
+  {% endfor %}
+</section>

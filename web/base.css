@@ -2170,3 +2170,53 @@ a.button.quiet {
   height: var(--s4);
   background: var(--accent);
 }
+
+/* RV22: Home's Needs you and Running now, and the compact usage strip. */
+.inbox {
+  margin-bottom: var(--s5);
+}
+
+.inbox h2 {
+  margin: var(--s2) 0 0;
+}
+
+.inbox h3 {
+  margin: 0;
+  font-size: var(--t2);
+}
+
+.inbox p {
+  margin: 0;
+}
+
+.inbox-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin: 0;
+  padding: var(--s3) var(--s4);
+}
+
+.inbox-item .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.inbox .count {
+  font-size: var(--t1);
+  font-weight: normal;
+}
+
+.usage.compact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+
+.usage.compact .gauge {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t1);
+}

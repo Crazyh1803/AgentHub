@@ -75,24 +75,26 @@ def favicon() -> FileResponse:
 
 
 @router.post("/usage/refresh", response_class=HTMLResponse)
-def usage_refresh(request: Request) -> HTMLResponse:
+def usage_refresh(request: Request, compact: bool = False) -> HTMLResponse:
     """The panel's Refresh: ask Claude Code for its quota (free, a few
     seconds; skipped if an ask is already going), then re-read every gauge."""
     problem = claude_quota.refresh(core.CAPABILITIES_FILE, wait=False)
-    return usage_panel(request, refresh=True, problem=problem)
+    return usage_panel(request, refresh=True, problem=problem, compact=compact)
 
 
 @router.get("/usage", response_class=HTMLResponse)
-def usage_panel(request: Request, refresh: bool = False, problem: str | None = None) -> HTMLResponse:
+def usage_panel(request: Request, refresh: bool = False, problem: str | None = None,
+                compact: bool = False) -> HTMLResponse:
     """The usage strip under the header; it reloads itself every minute.
-    Never runs Claude Code itself: that is POST /usage/refresh."""
+    Never runs Claude Code itself: that is POST /usage/refresh. `compact`
+    (Home, RV22): one line per agent, its tightest limit."""
     readings = core.current_usage(force=refresh)
     # What the gauges draw (web/gauges/): each reading plus the health check.
     gauge_data = {
         agent: usage.to_json() | {"available": core.health.get(agent, False)}
         for agent, usage in readings.items()
     }
-    context = {"usage": readings, "gauge_data": gauge_data,
+    context = {"usage": readings, "gauge_data": gauge_data, "compact": compact,
                "usage_problem": f"Claude's quota wasn't refreshed: {problem}" if problem else None}
     return core.templates.TemplateResponse(request, "_usage.html", context)
 

@@ -1,0 +1,123 @@
+"""RV22: what needs Dan, and what is running, for Home.
+
+Needs you, most urgent first:
+  - questions: a finished run that asked and has no answer yet
+  - checks: a plan stopped at a step for Dan's OK (CK1)
+  - plans: a draft plan waiting for approval, or one that needs attention
+  - results: an agent's run that did its work in the last RESULT_DAYS days,
+    with no Accept or Reject and no follow-up (RV8)
+  - cut off: a run the hub's stop cut off in the last CUT_OFF_DAYS days,
+    not yet sent again (RV17)
+Plans are read only from the projects worth reading: the Workbench, Live and
+the standing ones, so Home stays quick however many projects are parked.
+"""
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from app import plans
+from app.runs import CUT_OFF, EXIT_HUB_ERROR, LIST_QUERY, QUESTIONS
+
+RESULT_DAYS = 3
+CUT_OFF_DAYS = 7
+SHOWN = 8                       # the rest are counted, not listed
+PLAN_BUCKETS = ("workbench", "live")
+ORDER = ("questions", "check", "plan", "result", "cut_off")
+
+
+@dataclass
+class Item:
+    kind: str                   # one of ORDER
+    title: str
+    detail: str
+    project: str
+    project_uid: str
+    href: str
+    when: str                   # ISO time, for the newest first within a kind
+    run_id: int | None = None   # a result's run: Accept on Home
+
+
+def _since(days: int, now: datetime | None) -> str:
+    return ((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
+
+
+def _runs(conn: sqlite3.Connection, where: str, args: tuple) -> list[sqlite3.Row]:
+    return conn.execute(LIST_QUERY + "WHERE " + where + " ORDER BY runs.id DESC LIMIT 50", args).fetchall()
+
+
+def questions(conn: sqlite3.Connection) -> list[Item]:
+    rows = _runs(conn, "tasks.status = ? AND runs.finished_at IS NOT NULL AND NOT EXISTS "
+                       "(SELECT 1 FROM runs AS a WHERE a.answers = runs.id "
+                       "AND NOT (a.exit_code IS ? AND a.duration_s IS NULL))", (QUESTIONS, EXIT_HUB_ERROR))
+    return [Item("questions", f"Answer: {row['title']}", f"{row['agent']} asked before going on",
+                 row["project_name"], row["project_uid"], f"/runs/{row['id']}", row["finished_at"])
+            for row in rows]
+
+
+def results(conn: sqlite3.Connection, tools: set[str], now: datetime | None = None) -> list[Item]:
+    rows = _runs(conn, "runs.finished_at >= ? AND runs.exit_code = 0 AND runs.accepted IS NULL "
+                       "AND runs.agent != 'note' AND COALESCE(runs.command, '') = '' AND tasks.status != ? "
+                       "AND NOT EXISTS (SELECT 1 FROM tasks AS f WHERE f.follows_run_id = runs.id)",
+                 (_since(RESULT_DAYS, now), QUESTIONS))
+    return [Item("result", f"Accept: {row['title']}", f"{row['agent']} · done", row["project_name"],
+                 row["project_uid"], f"/runs/{row['id']}", row["finished_at"], run_id=row["id"])
+            for row in rows if row["agent"] not in tools]
+
+
+def cut_off(conn: sqlite3.Connection, now: datetime | None = None) -> list[Item]:
+    from app.runs import get_run, retried_as, was_cut_off       # get_run reads the texts: only for these few
+    rows = _runs(conn, "runs.exit_code = ? AND runs.finished_at >= ?",
+                 (EXIT_HUB_ERROR, _since(CUT_OFF_DAYS, now)))
+    items = []
+    for row in rows:
+        run = get_run(conn, row["id"])
+        if run is not None and was_cut_off(run) and retried_as(conn, run) is None:
+            items.append(Item("cut_off", f"Cut off: {row['title']}", CUT_OFF.removeprefix("Hub error: "),
+                              row["project_name"], row["project_uid"], f"/runs/{row['id']}", row["finished_at"]))
+    return items
+
+
+def plan_items(projects: list[sqlite3.Row]) -> list[Item]:
+    items = []
+    for project in projects:
+        for plan_id, plan in plans.list_plans(Path(project["path"]), project["id"]):
+            status = plan.get("status")
+            first = (plan.get("description") or "").strip().splitlines()
+            name = first[0][:80] if first else f"plan {plan_id}"
+            href = f"/projects/{project['uid']}/plans/{plan_id}"
+            steps = plan.get("steps", [])
+            if status == plans.CHECKING:
+                step = next((s for s in steps if s.get("status") == plans.CHECKING), None)
+                what = f"step {step.get('number')}: {step.get('title')}" if step else "a step"
+                items.append(Item("check", f"Check: {name}", f"Stopped for your OK at {what}",
+                                  project["name"], project["uid"], href, plan.get("created_at", "")))
+            elif status == plans.DRAFT:
+                items.append(Item("plan", f"Approve plan: {name}", f"{len(steps)} steps, nothing runs until you approve",
+                                  project["name"], project["uid"], href, plan.get("created_at", "")))
+            elif status == plans.ATTENTION:
+                items.append(Item("plan", f"Plan needs you: {name}", "A step failed or can't run",
+                                  project["name"], project["uid"], href, plan.get("created_at", "")))
+    return items
+
+
+def plan_projects(conn: sqlite3.Connection, standing_types: set[str]) -> list[sqlite3.Row]:
+    marks = ",".join("?" * len(standing_types)) or "''"
+    return conn.execute(f"SELECT * FROM projects WHERE status IN ({','.join('?' * len(PLAN_BUCKETS))}) "
+                        f"OR type IN ({marks}) ORDER BY id", (*PLAN_BUCKETS, *standing_types)).fetchall()
+
+
+def needs_you(conn: sqlite3.Connection, tools: set[str], standing_types: set[str],
+              now: datetime | None = None) -> list[Item]:
+    """Everything waiting for Dan: by kind (ORDER), newest first within one."""
+    items = (questions(conn) + plan_items(plan_projects(conn, standing_types))
+             + results(conn, tools, now) + cut_off(conn, now))
+    items.sort(key=lambda item: item.when or "", reverse=True)
+    items.sort(key=lambda item: ORDER.index(item.kind))
+    return items
+
+
+def running(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The runs going now, oldest first."""
+    return conn.execute(LIST_QUERY + "WHERE runs.finished_at IS NULL ORDER BY runs.id").fetchall()

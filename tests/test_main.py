@@ -456,7 +456,7 @@ def test_usage_panel_shows_each_agents_reading(client, monkeypatch, tmp_path, se
     caps.write_text(f"codex:\n  usage:\n    reader: codex_logs\n    logs: {tmp_path / 'none'}\n", encoding="utf-8")
     monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
     monkeypatch.setattr(core, "_usage", {"at": None, "readings": {}})
-    assert 'hx-get="/usage"' in client.get("/").text
+    assert 'hx-get="/usage"' in client.get("/settings").text       # Home asks for the compact one (RV22)
     panel = client.get("/usage").text
     assert "<strong>codex</strong>" in panel
     assert "no limit known" in panel

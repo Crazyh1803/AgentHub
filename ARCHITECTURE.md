@@ -119,6 +119,7 @@ agent-hub/
     launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, videos, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
+    inbox.py         # (RV22) Home's Needs you (questions, checks, plans, results, cut-off runs) and Running now
     sketchbook.py    # (added, 2026-12-02) the Sketchbook project: gallery from ComfyUI sidecars, Send to project, Delete
     fixretry.py      # (added, M1-M2, 2026-12-11) Fix and retry: a failed tool run to an agent, then the tool again; automatic by default
     hub_project.py   # (added, M3, 2026-12-13) Hub Maintenance: a worktree of the hub's repo, its records excluded
@@ -236,7 +237,8 @@ agent-hub/
   web/               # html, js
     templates/       # (added) Jinja2 templates rendered by FastAPI
       base.html      # the page shell every page extends
-      index.html     # home page: the workbench board (W1), the add-project forms, then recent runs
+      index.html     # home page (RV22): Needs you and Running now, the workbench board (W1), the add-project forms, recent runs
+      _inbox.html    # (RV22) Home's Needs you and Running now, with Accept, Stop and each item's own action
       _workbench.html, _workbench_notes.html  # (added, W1) the board and a card's notes
       _parking_ideas.html, _next_line.html    # (added, W2/W1) the open ideas (under Ideas in the bar since B1), a collapsed card's Next line
       _bar_item.html, _bar_card.html, _bar_swap.html  # (added, B1) a project in the bar, its opened card, the swap question
@@ -429,6 +431,7 @@ page here in the same change; a decision with its date and reasons goes to
 - [Themes](docs/features/themes.md)
 - [Projects sidebar](docs/features/projects-sidebar.md)
 - [Workbench board](docs/features/workbench-board.md)
+- [Home](docs/features/home.md)
 - [Closing with the browser](docs/features/closing-with-the-browser.md)
 - [Desktop window](docs/features/desktop-window.md)
 - [Usage gauges (v0.2)](docs/features/usage-gauges.md)
