@@ -2151,6 +2151,10 @@ a.button.quiet {
   gap: var(--s3);
 }
 
+.stack > * {            /* the gap alone spaces a stack, whatever its parts' own margins */
+  margin: 0;
+}
+
 /* The style page (/style). */
 .style-row {
   display: flex;

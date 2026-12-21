@@ -13,14 +13,24 @@ def test_every_text_size_is_one_of_the_five():
     assert sorted({size for size in sizes if not re.fullmatch(r"var\(--t[1-5]\)", size)}) == []
 
 
+STEP = r"var\(--s[1-6]\)"
+NOT_SPACING = {"padding-left: 100%"}        # .ticker > span: where the scrolling text starts
+SPACE = re.compile(rf"0|auto|inherit|{STEP}|calc\(-1 \* {STEP}\)|[0-9]*\.?[0-9]+(rem|em|px)")
+
+
+def _small(token: str) -> bool:
+    number = re.fullmatch(r"([0-9]*\.?[0-9]+)(rem|em|px)", token)
+    return number is None or float(number[1]) * (1 if number[2] == "px" else 16) < 4
+
+
 def test_spacing_keeps_to_the_six_steps():
-    """A padding, margin or gap of 4px or more is a step; smaller nudges may stay."""
+    """Each padding, margin or gap is a step, zero, auto, or a nudge under 4px."""
     loose = []
     for prop, value in re.findall(r"(?<![\w-])((?:padding|margin|gap|row-gap|column-gap)(?:-[a-z]+)*):\s*([^;]+);", CSS):
-        for number, unit in re.findall(r"(?<![\w.-])([0-9]*\.?[0-9]+)(rem|em|px)\b", value):
-            size = float(number) * (16 if unit != "px" else 1)
-            if size >= 4:
-                loose.append(f"{prop}: {value}")
+        tokens = re.findall(r"calc\([^)]*\)\)?|\S+", value.replace("!important", ""))
+        if f"{prop}: {value}" not in NOT_SPACING and not all(SPACE.fullmatch(token) and _small(token) for token in tokens):
+            loose.append(f"{prop}: {value}")
+    assert len(re.findall(r"var\(--s[1-6]\)", CSS)) > 200
     assert loose == []
 
 

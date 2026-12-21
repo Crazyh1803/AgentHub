@@ -12,7 +12,7 @@
     <strong>{{ agent }}</strong>
     {% if tight %}
     <span class="meter{% if tight.pct_used >= 0.9 %} high{% endif %}"><span style="width: {{ (tight.pct_used * 100)|round(0) }}%"></span></span>
-    <span>{{ (100 - tight.pct_used * 100)|round(0)|int }}% left{% if tight.resets_at %} <span class="muted">· resets {{ tight.resets_at|local_time }}</span>{% endif %}</span>
+    <span>{{ (100 - tight.pct_used * 100)|round(0)|int }}% left{% if tight.resets_at %} <span class="muted">· resets {{ tight.resets_at|short_time }}</span>{% endif %}</span>
     {% elif reading.unread %}<span class="muted">no reading</span>
     {% else %}<span class="muted">{{ reading.tokens_month|short_tokens }} in 30 days</span>{% endif %}
   </div>
