@@ -50,8 +50,12 @@
   });
 
   document.addEventListener("click", function (event) {
+    const hit = event.target.closest(".palette .search-hit");
+    if (hit && palette()) palette().close();          // a same-page hit (#assets) must not leave it open
     const link = event.target.closest("[data-open-palette]");
-    if (link && palette() && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) {
+    // On a phone the header link goes to the search page, as documented; elsewhere it opens the palette.
+    const phone = window.matchMedia("(max-width: 700px)").matches;
+    if (link && palette() && !phone && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) {
       event.preventDefault();       // the palette, not the page; a new tab still gets the page
       open();
     }

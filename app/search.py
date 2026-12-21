@@ -67,25 +67,33 @@ def projects(conn: sqlite3.Connection, terms: list[str]) -> list[Hit]:
             for row in rows]
 
 
+_RUN_ROWS = ("SELECT runs.id, runs.agent, runs.finished_at, runs.started_at, runs.exit_code, tasks.title, "
+             "projects.name AS project_name, projects.uid AS project_uid, projects.path AS project_path "
+             "FROM runs JOIN tasks ON tasks.id = runs.task_id JOIN projects ON projects.id = tasks.project_id ")
+
+
 def runs(conn: sqlite3.Connection, terms: list[str]) -> list[Hit]:
-    """Runs and plans, newest first. A planner run whose plan file is there is the plan."""
+    """Plans, then runs, newest first, LIMIT of each: plans are planner runs
+    ("Plan: ..."), asked for apart, so many newer runs never hide an older
+    plan, and at most LIMIT plan files are looked for."""
     where, args = _like("tasks.title || ' ' || tasks.description", terms)
-    rows = conn.execute(
-        "SELECT runs.id, runs.agent, runs.finished_at, runs.started_at, runs.exit_code, tasks.title, "
-        "projects.name AS project_name, projects.uid AS project_uid, projects.path AS project_path "
-        "FROM runs JOIN tasks ON tasks.id = runs.task_id JOIN projects ON projects.id = tasks.project_id "
-        f"WHERE {where} ORDER BY runs.id DESC LIMIT ?", (*args, LIMIT * 2)).fetchall()
-    hits = []
-    for row in rows:
-        day = (row["finished_at"] or row["started_at"] or "")[:10]
-        if _is_plan(row):
-            hits.append(Hit("plan", row["title"].removeprefix("Plan: "), f"{row['project_name']} · plan #{row['id']} · {day}",
-                            f"/projects/{row['project_uid']}/plans/{row['id']}"))
-        else:
-            state = "running" if row["finished_at"] is None else "done" if row["exit_code"] == 0 else "failed"
-            hits.append(Hit("run", row["title"], f"{row['project_name']} · run #{row['id']} · {row['agent']} · {state} · {day}",
-                            f"/runs/{row['id']}"))
-    return hits[:LIMIT * 2]
+    planners = conn.execute(_RUN_ROWS + f"WHERE substr(tasks.title, 1, 6) = 'Plan: ' AND {where} "
+                            "ORDER BY runs.id DESC LIMIT ?", (*args, LIMIT)).fetchall()
+    others = conn.execute(_RUN_ROWS + f"WHERE substr(tasks.title, 1, 6) != 'Plan: ' AND {where} "
+                          "ORDER BY runs.id DESC LIMIT ?", (*args, LIMIT)).fetchall()
+    found = [_hit(row) for row in planners]
+    return [hit for hit in found if hit.kind == "plan"] + [hit for hit in found if hit.kind == "run"] + \
+        [_hit(row) for row in others]
+
+
+def _hit(row) -> Hit:
+    day = (row["finished_at"] or row["started_at"] or "")[:10]
+    if _is_plan(row):
+        return Hit("plan", row["title"].removeprefix("Plan: "), f"{row['project_name']} · plan #{row['id']} · {day}",
+                   f"/projects/{row['project_uid']}/plans/{row['id']}")
+    state = "running" if row["finished_at"] is None else "done" if row["exit_code"] == 0 else "failed"
+    return Hit("run", row["title"], f"{row['project_name']} · run #{row['id']} · {row['agent']} · {state} · {day}",
+               f"/runs/{row['id']}")
 
 
 def files(conn: sqlite3.Connection, terms: list[str]) -> list[Hit]:
