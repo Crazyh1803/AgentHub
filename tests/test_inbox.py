@@ -133,3 +133,14 @@ def test_every_eligible_result_is_counted_newest_finished_first(client, settings
     page = client.get("/home/inbox").text
     assert "And 52 more" in page                                # 60 results, 8 shown
     assert page.index("Accept: Result 1<") < page.index("Accept: Result 2<") < page.index("Accept: Result 3<")
+
+
+def test_the_hubs_own_runs_are_no_result_to_accept(client, settings, monkeypatch):
+    """RV26's phone check: a planner run showed as "Accept: Plan: ..."; the plan is what needs Dan."""
+    _project_with_run(client, monkeypatch)
+    _sql(settings, "UPDATE tasks SET title = 'Plan: A farming game' WHERE id = 1")
+    assert "Accept: Plan:" not in client.get("/home/inbox").text
+    _sql(settings, "UPDATE tasks SET title = 'Look for a free tool: crops' WHERE id = 1")
+    assert "Accept: Look for a free tool" not in client.get("/home/inbox").text
+    _sql(settings, "UPDATE tasks SET title = 'Planner tweaks' WHERE id = 1")
+    assert "Accept: Planner tweaks" in client.get("/home/inbox").text

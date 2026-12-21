@@ -2275,11 +2275,11 @@ a.button.quiet {
 }
 
 .palette::backdrop {
-  background: color-mix(in srgb, var(--bg) 60%, transparent);
+  background: color-mix(in oklab, var(--bg) 60%, transparent);
 }
 
 .palette input[type="search"],
-#search-page-q {
+.search-box {
   width: 100%;
   font-size: var(--t3);
 }
@@ -2337,5 +2337,59 @@ a.button.quiet {
   .search-button kbd,
   .palette-keys {
     display: none;
+  }
+}
+
+/* RV26: keyboard and phone. A clear focus ring on everything Dan can
+   reach with Tab; a skip link first; on a phone, targets a finger can hit
+   (44px) and inbox actions under their text, never squeezing it. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+main:focus {
+  outline: none;
+}
+
+.chat-bar:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: var(--s2);
+  top: -10rem;
+  z-index: 100;
+  padding: var(--s2) var(--s3);
+  background: var(--panel);
+  color: var(--text);
+  border: 2px solid var(--accent);
+}
+
+.skip-link:focus {
+  top: var(--s2);
+}
+
+@media (max-width: 700px) {
+  button,
+  a.button,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  select,
+  summary {
+    min-height: 44px;
+  }
+
+  .chat-bar textarea {
+    min-height: 44px;
+  }
+
+  .inbox-item {
+    flex-wrap: wrap;
+  }
+
+  .inbox-item .grow {
+    flex-basis: 100%;
   }
 }

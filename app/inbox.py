@@ -63,12 +63,15 @@ def questions(conn: sqlite3.Connection, project_id: int | None = None) -> list[I
 
 def results(conn: sqlite3.Connection, tools: set[str], now: datetime | None = None,
             project_id: int | None = None) -> list[Item]:
+    from app.engine import NOT_PLAIN_TITLES     # the hub's own runs (a plan, a tool search): no result to accept
     marks = ",".join("?" * len(tools)) or "''"
+    helpers = "".join(" AND substr(tasks.title, 1, ?) != ?" for _ in NOT_PLAIN_TITLES)
     rows = _runs(conn, "runs.finished_at >= ? AND runs.exit_code = 0 AND runs.accepted IS NULL "
                        f"AND runs.agent != 'note' AND runs.agent NOT IN ({marks}) "
                        "AND COALESCE(runs.command, '') = '' AND tasks.status != ? "
-                       "AND NOT EXISTS (SELECT 1 FROM tasks AS f WHERE f.follows_run_id = runs.id)",
-                 (_since(RESULT_DAYS, now), *sorted(tools), QUESTIONS), project_id)
+                       "AND NOT EXISTS (SELECT 1 FROM tasks AS f WHERE f.follows_run_id = runs.id)" + helpers,
+                 (_since(RESULT_DAYS, now), *sorted(tools), QUESTIONS,
+                  *[part for title in NOT_PLAIN_TITLES for part in (len(title), title)]), project_id)
     return [Item("result", f"Accept: {row['title']}", f"{row['agent']} · done", row["project_name"],
                  row["project_uid"], f"/runs/{row['id']}", row["finished_at"], run_id=row["id"])
             for row in rows]

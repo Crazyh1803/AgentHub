@@ -23,6 +23,7 @@
   {% if close_with_browser %}<script src="/static/autoclose.js" defer></script>{% endif %}
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   {% set _subheader %}{% block subheader %}{% endblock %}{% endset %}
   {% set has_subheader = _subheader|trim %}
   <div class="page-header{% if has_subheader %} has-subheader{% endif %}">
@@ -53,7 +54,7 @@
   <div class="layout">
     {% include "_sidebar.html" %}
     <div class="content">
-      <main>
+      <main id="main" tabindex="-1">
         {% block content %}{% endblock %}
       </main>
     </div>

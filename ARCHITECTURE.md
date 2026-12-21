@@ -444,6 +444,7 @@ page here in the same change; a decision with its date and reasons goes to
 - [Project page](docs/features/project-page.md)
 - [Run and plan pages](docs/features/run-and-plan-pages.md)
 - [Search](docs/features/search.md)
+- [Phone and keyboard](docs/features/phone-and-keyboard.md)
 - [Closing with the browser](docs/features/closing-with-the-browser.md)
 - [Desktop window](docs/features/desktop-window.md)
 - [Usage gauges (v0.2)](docs/features/usage-gauges.md)
