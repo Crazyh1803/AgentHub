@@ -244,6 +244,9 @@ def test_short_time():
     two_days = now - timedelta(days=2)
     assert short_time(two_days.isoformat()) == f"{two_days:%a} 15:14"
     assert short_time((now - timedelta(days=30)).isoformat()).startswith("20")
+    in_five = now + timedelta(days=5)                       # a quota's reset (RV22)
+    assert short_time(in_five.isoformat()) == f"{in_five:%a} 15:14"
+    assert short_time((now + timedelta(days=30)).isoformat()).startswith("20")
     assert short_time("x") == "x" and short_time(None) == ""
 
 

@@ -52,7 +52,7 @@ core.templates.env.filters["local_time"] = local_time
 
 def short_time(stamp: str | None) -> str:
     """`local_time()` as short as it is clear: "15:14", "Sat 15:14" within the
-    last days, else "2026-12-03 15:14"."""
+    last days or the coming ones (a quota's reset), else "2026-12-03 15:14"."""
     text = local_time(stamp)
     try:
         moment = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
@@ -61,7 +61,7 @@ def short_time(stamp: str | None) -> str:
     days = (datetime.now().date() - moment.date()).days
     if days == 0:
         return moment.strftime("%H:%M")
-    return moment.strftime("%a %H:%M") if 0 < days < 7 else text[:16]
+    return moment.strftime("%a %H:%M") if 0 < abs(days) < 7 else text[:16]
 
 
 core.templates.env.filters["short_time"] = short_time
