@@ -50,7 +50,10 @@
   });
 
   function restore() {
+    // RV25: a link to #name (a search hit's #assets) opens that tab first.
+    const wanted = location.hash.slice(1);
     document.querySelectorAll("[data-tabs][data-remember]").forEach(function (group) {
+      if (wanted && pick(group, wanted)) return;
       let key = null;
       try { key = localStorage.getItem(group.dataset.remember); } catch (e) {}
       if (key) pick(group, key);

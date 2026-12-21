@@ -66,3 +66,36 @@ def test_a_run_is_found_by_its_own_words_not_its_project_s_name(client, settings
     _seed(client, settings)
     with closing(connect(settings.db_path)) as conn:
         assert {h.kind for h in search.search(conn, "farm")} == {"project"}
+
+
+def test_the_page_and_the_palette_never_share_a_results_id(client, settings):
+    """Codex's RV25 review: typing on /search updated the hidden palette's list."""
+    _seed(client, settings)
+    page = client.get("/search?q=crop").text
+    assert page.count('id="search-hits"') == 1 and page.count('id="palette-hits"') == 1
+    asked = client.get("/search?q=crop", headers=HX | {"HX-Target": "palette-hits"}).text
+    assert 'id="palette-hits"' in asked and 'data-q="crop"' in asked
+    assert 'id="search-hits"' in client.get("/search?q=crop", headers=HX | {"HX-Target": "search-hits"}).text
+
+
+def test_case_folds_in_every_alphabet(client, settings):
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    with closing(connect(settings.db_path)) as conn:
+        conn.execute("UPDATE projects SET name = 'École Straße' WHERE name = 'MyGame'")
+        conn.commit()
+        assert [h.title for h in search.search(conn, "école")] == ["École Straße"]
+        assert [h.title for h in search.search(conn, "STRASSE")] == ["École Straße"]
+
+
+def test_an_unreadable_project_folder_makes_a_plain_run_not_a_failed_search(client, settings, monkeypatch):
+    _seed(client, settings)
+    monkeypatch.setattr(Path, "is_file", lambda self: (_ for _ in ()).throw(PermissionError("no")))
+    with closing(connect(settings.db_path)) as conn:
+        assert [(h.kind, h.title) for h in search.search(conn, "night")] == [("run", "Plan: A day and night cycle")]
+
+
+def test_one_limit_for_matching_showing_and_typing(client, settings):
+    _seed(client, settings)
+    long = "crop " + "x" * 300
+    page = client.get(f"/search?q={long}").text
+    assert f'value="{long[:search.MAX_CHARS]}"' in page and f'maxlength="{search.MAX_CHARS}"' in page

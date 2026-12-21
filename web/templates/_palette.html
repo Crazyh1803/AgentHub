@@ -3,9 +3,9 @@
   <form action="/search" method="get" role="search">
     <label for="palette-q" class="visually-hidden">Search</label>
     <input id="palette-q" type="search" name="q" autocomplete="off" placeholder="Search projects, runs, plans and files"
-           hx-get="/search" hx-trigger="input changed delay:150ms, search" hx-target="#search-hits" hx-swap="outerHTML"
-           hx-sync="this:replace" aria-controls="search-hits">
+           hx-get="/search" hx-trigger="input changed delay:150ms, search" hx-target="#palette-hits" hx-swap="outerHTML"
+           hx-sync="this:replace" aria-controls="palette-hits" maxlength="200">
   </form>
-  {% with hits = [], q = "", too_short = false %}{% include "_search_hits.html" %}{% endwith %}
+  {% with hits = [], q = "", too_short = false, hits_id = "palette-hits" %}{% include "_search_hits.html" %}{% endwith %}
   <p class="muted palette-keys"><kbd>↑</kbd> <kbd>↓</kbd> move · <kbd>Enter</kbd> open · <kbd>Esc</kbd> close</p>
 </dialog>
