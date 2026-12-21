@@ -136,9 +136,9 @@ Goal: open the Hub and know what to do within five seconds.
 - [x] RV21 (M). Design system in `base.css`: 5 text sizes, 6 spacing steps, shared buttons, chips, empty and error states. A style page shows them all. Done 2026-12-21: `/style`; body text stays 16px, spacing tops out at 32px.
 - [x] RV22 (L). New Home: Needs you, Running now, Workbench, Live. Compact gauges. Done 2026-12-21: `app/inbox.py`; results listed 3 days, cut-off runs 7; plans read from Workbench, Live and standing projects.
 - [x] RV23 (M). New Project page: current state and next action on top; one box to ask for work, with plan or single task as a choice. Done 2026-12-21: state and what needs Dan on top; one Ask for work box, a task needs no title.
-- [ ] RV24 (M). Run and plan pages: result, evidence, decision. Accept, ask for changes and revert sit together.
-- [ ] RV25 (M). Search and Ctrl+K.
-- [ ] RV26 (M). Phone views for inbox, approve, reply and stop. Keyboard and screen-reader pass.
+- [x] RV24 (M). Run and plan pages: result, evidence, decision. Accept, ask for changes and revert sit together. Done 2026-12-21: a decision bar on runs; Revert (`app/revert.py`) commits under git's lock; a plan's decision sits by its status.
+- [x] RV25 (M). Search and Ctrl+K. Done 2026-12-21: `app/search.py`, `/search` and the Ctrl+K palette; database only.
+- [x] RV26 (M). Phone views for inbox, approve, reply and stop. Keyboard and screen-reader pass. Done 2026-12-21: 44px targets on phones, a skip link, a clear focus ring; checked in a browser at 375px and by keyboard. The five-jobs check is Dan's.
 
 **Done when:** you complete five common jobs on desktop and phone without help or
 sideways scrolling: park an idea, approve a plan, answer a question, accept a
