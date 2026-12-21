@@ -219,10 +219,12 @@ def judge_run(request: Request, run_id: int, verdict: str = Form(""), reason: st
 
 
 @router.post("/runs/{run_id}/revert", response_class=HTMLResponse)
-def revert_run(request: Request, run_id: int, project: str = Form("")) -> HTMLResponse:
+def revert_run(request: Request, run_id: int, project: str = Form(""), branch: str = Form(""),
+               tip: str = Form("")) -> HTMLResponse:
     """RV24: undo the files a result changed, in a new commit, and record it
     as rejected. Claimed as a git action is (app/routes/git.py): no run commits
-    meanwhile. Returns the decision bar, with what happened."""
+    meanwhile. `branch` and `tip`: what the page showed; if the checkout
+    moved since, nothing changes. Returns the decision bar, with what happened."""
     revert = core.optional("app.revert")
     if revert is None:
         raise HTTPException(status_code=404, detail="Revert is not installed")
@@ -243,7 +245,7 @@ def revert_run(request: Request, run_id: int, project: str = Form("")) -> HTMLRe
         error = "A run, plan, pipeline or git action is in progress. Wait for it to finish."
     else:
         try:
-            files = revert.revert(Path(run["project_path"]), run_id, run["title"])
+            files = revert.revert(Path(run["project_path"]), run_id, run["title"], branch, tip)
             notice = f"Reverted {len(files)} file{'s' if len(files) != 1 else ''} in a new commit."
             with closing(connect(core.settings.db_path)) as conn:
                 # Against what is recorded now, not before git ran: a tab may have judged meanwhile.
