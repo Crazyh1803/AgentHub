@@ -3,6 +3,9 @@
 // in the browser and shown again next time.
 (function () {
   function pick(group, key) {
+    // Nothing changes unless a tab of that name is there (a #palette is no tab).
+    const buttons = group.querySelectorAll(":scope > nav [data-tab]");
+    if (!Array.prototype.some.call(buttons, function (button) { return button.dataset.tab === key; })) return false;
     let found = false;
     group.querySelectorAll(":scope > nav [data-tab]").forEach(function (button) {
       const on = button.dataset.tab === key;
@@ -61,4 +64,10 @@
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", restore);
   else restore();
+  // A same-page link (a search hit's #assets on its own project) changes only the fragment.
+  window.addEventListener("hashchange", function () {
+    const wanted = location.hash.slice(1);
+    if (!wanted) return;
+    document.querySelectorAll("[data-tabs]").forEach(function (group) { pick(group, wanted); });
+  });
 })();

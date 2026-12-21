@@ -25,7 +25,8 @@ from app.routes import drawer, git, hub, hub_settings, make, planning, project_p
 social = core.optional("app.routes.social")
 phone_bot = core.optional("app.phone.bot")
 phone_view = core.optional("app.phone_view")
-search = core.optional("app.routes.search")       # RV25: search and the Ctrl+K palette
+# RV25: search and the Ctrl+K palette; its routes only with its module (either file may be deleted).
+search = core.optional("app.routes.search") if core.optional("app.search") is not None else None
 from app.runs import fail_unfinished_runs
 from app.settings import ensure_folders
 from app.tools import check_tools

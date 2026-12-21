@@ -99,3 +99,19 @@ def test_one_limit_for_matching_showing_and_typing(client, settings):
     long = "crop " + "x" * 300
     page = client.get(f"/search?q={long}").text
     assert f'value="{long[:search.MAX_CHARS]}"' in page and f'maxlength="{search.MAX_CHARS}"' in page
+
+
+def test_many_newer_runs_never_hide_an_older_plan_and_each_kind_keeps_its_limit(client, settings):
+    """Codex's RV25 review, round 2: runs and plans shared one 16-row cut."""
+    _seed(client, settings)
+    with closing(connect(settings.db_path)) as conn:
+        pid = conn.execute("SELECT id FROM projects WHERE name = 'Farm Game'").fetchone()[0]
+        for n in range(20):
+            task = conn.execute("INSERT INTO tasks (project_id, title, description, type, status, created_at) "
+                                "VALUES (?, ?, '', 'code', 'done', 'x')", (pid, f"Night lights {n}")).lastrowid
+            conn.execute("INSERT INTO runs (task_id, agent, started_at, finished_at, exit_code) "
+                         "VALUES (?, 'codex', 'x', '2026-12-20T00:00:00+00:00', 0)", (task,))
+        conn.commit()
+        found = search.search(conn, "night")
+    assert [h.kind for h in found].count("plan") == 1 and found[0].title == "A day and night cycle"
+    assert [h.kind for h in found].count("run") == search.LIMIT

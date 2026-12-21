@@ -6,7 +6,7 @@ A feature page of [ARCHITECTURE.md](../../ARCHITECTURE.md): what is there now. D
 
 **Ctrl+K** (Cmd+K on a Mac), or **/** outside a text box, opens the search
 palette on any page (`_palette.html`, `web/palette.js`); so does Search in the
-header. Up and Down move through the hits, Enter opens the one picked (or the
+header, except on a phone, where it opens the search page. Up and Down move through the hits, Enter opens the one picked (or the
 first), Esc closes it. On a phone, or without JavaScript, Search opens the
 `/search` page, which has its own box.
 
@@ -19,8 +19,10 @@ first), Esc closes it. On a phone, or without JavaScript, Search opens the
 - **files** by path and tags, from the asset index.
 
 Every word typed (up to six) must appear, in any order and any case; `%` and
-`_` are letters. At most 8 hits of each kind (16 runs and plans). Only the
-database is read, so it stays quick over thousands of runs and files.
+`_` are letters, and case folds in any alphabet. At most 8 hits of each
+kind: plans and runs are asked for apart, so newer runs never hide an older
+plan. The database is read, and at most 8 plan files are looked for (is the
+plan still there?), so it stays quick over thousands of runs and files.
 
-Optional: deleting `app/search.py` and `app/routes/search.py` removes search
-and the palette (`tests/test_optional_modules.py`).
+Optional: deleting `app/search.py`, `app/routes/search.py` or both removes
+search and the palette (`tests/test_optional_modules.py` deletes each).
