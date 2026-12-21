@@ -11,7 +11,7 @@ import yaml
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse
 
-from app import core, engine, github, gitops, hub_project, hub_report, ideas, inbox, launch, limits, opener, plans, scanner, sketchbook, watch, workbench
+from app import core, engine, github, gitops, hub_project, hub_report, ideas, inbox, launch, limits, opener, plans, scanner, sketchbook, state, watch, workbench
 from app.adapters import model_choices
 from app.assets import asset_folder, asset_tree, count_assets, list_assets, save_upload, scan_project, UploadError
 from app.db import connect
@@ -472,6 +472,9 @@ def project_page(request: Request, project_id: int, follow: int | None = None,
             **planning._plans_context(project),
             "has_printer": make._has_printer(project),
             **_menus_context(project),
+            # RV23: where it stands and what needs Dan, on top.
+            "standing": state.summary(Path(project["path"])),
+            "project_needs": inbox.for_project(conn, project, set(core.tools)),
         }
         if project["type"] == core.IDEAS_TYPE:
             context |= _ideas_context(conn, project)

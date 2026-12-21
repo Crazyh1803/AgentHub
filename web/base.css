@@ -2224,3 +2224,26 @@ a.button.quiet {
   gap: var(--s2);
   font-size: var(--t1);
 }
+
+/* RV23: the top of a project page, and its Ask for work box. */
+.project-state .needs {
+  padding: 0;
+}
+
+.state-lines {
+  grid-template-columns: 4.5rem 1fr;
+}
+
+.ask > .tabs .tabs-label {
+  margin: 0 var(--s3) 0 0;
+  font-size: var(--t3);
+}
+
+.task-options {
+  margin: var(--s2) 0;
+}
+
+.task-options > summary {
+  cursor: pointer;
+  margin-bottom: var(--s2);
+}

@@ -123,6 +123,16 @@ def needs_you(conn: sqlite3.Connection, tools: set[str], standing_types: set[str
     return items
 
 
+def for_project(conn: sqlite3.Connection, project: sqlite3.Row, tools: set[str],
+                now: datetime | None = None) -> list[Item]:
+    """RV23: what needs Dan in one project, for the top of its page."""
+    items = [item for item in questions(conn) + results(conn, tools, now) + cut_off(conn, now)
+             if item.project_uid == project["uid"]] + plan_items([project])
+    items.sort(key=lambda item: item.when or "", reverse=True)
+    items.sort(key=lambda item: ORDER.index(item.kind))
+    return items
+
+
 def running(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """The runs going now, oldest first."""
     return conn.execute(LIST_QUERY + "WHERE runs.finished_at IS NULL ORDER BY runs.id").fetchall()

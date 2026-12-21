@@ -1,0 +1,24 @@
+{# RV23: the top of a project page: what needs Dan here, then where it stands (STATE.md's
+   sections, his own next action first). #}
+<section class="panel project-state stack" aria-labelledby="project-state-heading">
+  <h2 id="project-state-heading" class="visually-hidden">Where it stands</h2>
+  {% for item in project_needs[:3] %}
+  <div class="inbox-item needs">
+    <span class="chip accent">needs you</span>
+    <div class="grow"><a href="{{ item.href }}"><strong>{{ item.title }}</strong></a>
+      <p class="muted">{{ item.detail }}</p></div>
+    <a class="button small" href="{{ item.href }}">{{ {"questions": "Answer", "check": "Check", "plan": "Review plan", "result": "Look", "cut_off": "Look"}[item.kind] }}</a>
+  </div>
+  {% endfor %}
+  {% if project_needs|length > 3 %}<p class="muted">And {{ project_needs|length - 3 }} more on <a href="/">Home</a>.</p>{% endif %}
+  {% set next_lines = [project.next_action] if project.next_action else standing.next %}
+  {% if standing.now or next_lines or standing.broken %}
+  <dl class="state-lines">
+    {% if standing.now %}<dt>Now</dt><dd>{{ standing.now|join(" ") }}</dd>{% endif %}
+    {% if next_lines %}<dt>Next</dt><dd><strong>{{ next_lines|join(" ") }}</strong></dd>{% endif %}
+    {% if standing.broken %}<dt>Broken</dt><dd>{{ standing.broken|join(" ") }}</dd>{% endif %}
+  </dl>
+  {% elif not project_needs %}
+  <p class="empty">No state yet. Agents write it in STATE.md as they work; your next action on Home shows here too.</p>
+  {% endif %}
+</section>

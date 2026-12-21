@@ -239,6 +239,7 @@ agent-hub/
       base.html      # the page shell every page extends
       index.html     # home page (RV22): Needs you and Running now, the workbench board (W1), the add-project forms, recent runs
       _inbox.html    # (RV22) Home's Needs you and Running now, with Accept, Stop and each item's own action
+      _project_state.html # (RV23) a project page's top: what needs Dan there, then Now, Next and Broken from STATE.md
       _workbench.html, _workbench_notes.html  # (added, W1) the board and a card's notes
       _parking_ideas.html, _next_line.html    # (added, W2/W1) the open ideas (under Ideas in the bar since B1), a collapsed card's Next line
       _bar_item.html, _bar_card.html, _bar_swap.html  # (added, B1) a project in the bar, its opened card, the swap question
@@ -432,6 +433,7 @@ page here in the same change; a decision with its date and reasons goes to
 - [Projects sidebar](docs/features/projects-sidebar.md)
 - [Workbench board](docs/features/workbench-board.md)
 - [Home](docs/features/home.md)
+- [Project page](docs/features/project-page.md)
 - [Closing with the browser](docs/features/closing-with-the-browser.md)
 - [Desktop window](docs/features/desktop-window.md)
 - [Usage gauges (v0.2)](docs/features/usage-gauges.md)

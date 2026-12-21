@@ -21,10 +21,21 @@
     try { localStorage.setItem(group.dataset.remember, key); } catch (e) {}
   }
 
+  // RV23: with data-carry="name", what was typed in the shown panel's field of
+  // that name goes to the next panel's, if that one is still empty.
+  function carry(group, key) {
+    const name = group.dataset.carry;
+    if (!name) return;
+    const shown = group.querySelector(":scope > [data-panel]:not([hidden]) [name='" + name + "']");
+    const next = group.querySelector(":scope > [data-panel='" + key + "'] [name='" + name + "']");
+    if (shown && next && shown !== next && shown.value.trim() && !next.value.trim()) next.value = shown.value;
+  }
+
   document.addEventListener("click", function (event) {
     const button = event.target.closest("[data-tabs] > nav [data-tab]");
     if (!button) return;
     const group = button.closest("[data-tabs]");
+    carry(group, button.dataset.tab);
     if (pick(group, button.dataset.tab)) remember(group, button.dataset.tab);
   });
 

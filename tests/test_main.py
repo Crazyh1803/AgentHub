@@ -159,11 +159,22 @@ def test_a_task_brief_carries_the_project_types_checklist(client):
     assert "- Playable build runs" in response.text      # from types/game.yaml
 
 
-def test_brief_preview_needs_a_title(client):
+def test_brief_preview_needs_something_to_do(client):
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     response = client.post("/projects/1/brief", data={"title": " ", "agent": "codex"})
-    assert "Give the task a title." in response.text
+    assert "Say what should happen." in response.text
     assert "# Task" not in response.text
+
+
+def test_without_a_title_the_first_line_is_the_title(client):
+    """RV23: one box. A long first line is cut at a word."""
+    client.post("/projects", data={"name": "MyGame", "type": "game"})
+    response = client.post("/projects/1/brief", data={"title": "", "agent": "codex",
+                                                      "description": "\nAdd jumping\nSpace makes the player jump."})
+    assert "# Task" in response.text and "Add jumping" in response.text
+    from app.engine import _first_line
+    long = "word " * 30
+    assert _first_line(long).endswith("…") and len(_first_line(long)) <= 81
 
 
 @pytest.fixture

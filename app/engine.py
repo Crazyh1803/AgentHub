@@ -49,7 +49,7 @@ def _start_task(background: BackgroundTasks, project, form: dict,
     `plan_owned`: a running plan holds the project and starts this run itself
     (M2's fix of a failed step), so its busy state doesn't count."""
     project_id = project["id"]
-    title, description = form["title"], form["description"]
+    description = form["description"]
     with closing(connect(core.settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
         if not plan["error"] and watch.is_watch_only(get_project(conn, project_id)):
@@ -73,7 +73,7 @@ def _start_task(background: BackgroundTasks, project, form: dict,
             core.still_there(conn, project)
             if not plan_owned and core.busy(conn, project_id):
                 return None, plan | {"error": core.BUSY_ERROR}
-            task_id = create_task(conn, project_id, title, description, form["type"], form["agent"], follows)
+            task_id = create_task(conn, project_id, form["title"], description, form["type"], form["agent"], follows)
             run_id = start_run(conn, task_id, route.agent, plan["model"], plan.get("may_ask", False), answers)
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     try:
@@ -336,8 +336,10 @@ def _plan_task(conn, project, form: dict) -> dict:
     if hub_error:
         return plan | {"error": hub_error}
     folder = Path(project["path"])
+    if not form["title"].strip():       # RV23: one box: what to do, its first line the title
+        form["title"] = _first_line(form["description"])
     if not form["title"].strip():
-        return plan | {"error": "Give the task a title."}
+        return plan | {"error": "Say what should happen."}
     if form["type"] not in TASK_TYPES:
         return plan | {"error": "Pick a task type."}
     if not folder.is_dir():
@@ -848,6 +850,12 @@ def _plain_task(run) -> bool:
     steps = (step for _, plan in plans.list_plans(Path(run["project_path"]), run["project_id"])
              for step in plan.get("steps", []))
     return not any(step.get("run_id") == run["id"] for step in steps)
+
+
+def _first_line(text: str, size: int = 80) -> str:
+    """A task's title from what Dan wrote: its first line, cut at a word."""
+    line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    return line if len(line) <= size else line[:size].rsplit(" ", 1)[0] + "…"
 
 
 def _hub_only(run) -> bool:
