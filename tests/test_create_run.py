@@ -11,7 +11,6 @@ import yaml
 
 from app import main, publish_record, social_content, social_create, social_post
 from app import phone_view
-from app.routes import project_pages as project_pages_routes
 from app import core
 from app.routes import social as social_routes
 from app.db import connect
@@ -155,7 +154,7 @@ def test_schedule_needs_the_preview_approval_and_the_same_files(client, social, 
                     encoding="utf-8")
 
     def schedule():
-        row = publish_record.row(project_pages_routes.social_post.load(card.folder))
+        row = publish_record.row(social_routes.social_post.load(card.folder))
         return client.post(f"/projects/{project_id}/posts/{card.name}/schedule", data={"digest": row["digest"]})
     assert "Approve it in the preview" in schedule().text
     _approve(client, project_id, folder, "dan_video")
@@ -211,7 +210,7 @@ def test_the_schedule_run_refuses_files_changed_after_the_click(client, social, 
         (card.folder / f"{card.name}.mp4").write_bytes(b"another video")
         return found
     monkeypatch.setattr(publish_record, "approve", approve_then_edit)
-    row = publish_record.row(project_pages_routes.social_post.load(card.folder))
+    row = publish_record.row(social_routes.social_post.load(card.folder))
     answer = client.post(f"/projects/{project_id}/posts/{card.name}/schedule", data={"digest": row["digest"]})
     run = _run(settings, int(answer.headers["HX-Redirect"].rsplit("/", 1)[1]))
     assert run["exit_code"] == 1 and "nothing was sent" in run["stderr"]
@@ -242,7 +241,7 @@ def test_an_unreadable_file_at_the_schedule_check_fails_the_run_not_the_project(
     post.write_text(post.read_text(encoding="utf-8").replace("timezone:", "time: 2099-12-03T18:00:00+00:00\ntimezone:"),
                     encoding="utf-8")
     _approve(client, project_id, folder, "dan_video")
-    real, approve, clicked = project_pages_routes.social_post.fingerprint, publish_record.approve, []
+    real, approve, clicked = social_routes.social_post.fingerprint, publish_record.approve, []
     def unreadable_in_the_job(package):
         if clicked:
             raise PermissionError("locked")
@@ -251,9 +250,9 @@ def test_an_unreadable_file_at_the_schedule_check_fails_the_run_not_the_project(
         found = approve(*args)
         clicked.append(1)                       # from here on: the job's own check
         return found
-    monkeypatch.setattr(project_pages_routes.social_post, "fingerprint", unreadable_in_the_job)
+    monkeypatch.setattr(social_routes.social_post, "fingerprint", unreadable_in_the_job)
     monkeypatch.setattr(publish_record, "approve", approve_then_lock)
-    row = publish_record.row(project_pages_routes.social_post.load(card.folder))
+    row = publish_record.row(social_routes.social_post.load(card.folder))
     answer = client.post(f"/projects/{project_id}/posts/{card.name}/schedule", data={"digest": row["digest"]})
     run = _run(settings, int(answer.headers["HX-Redirect"].rsplit("/", 1)[1]))
     assert run["exit_code"] == 1 and "locked; nothing was sent" in run["stderr"]
@@ -275,7 +274,7 @@ def test_the_board_approval_is_checked_on_the_same_copy(client, social, settings
     seen = []
     real = social_create.content_hashes
     monkeypatch.setattr(social_create, "content_hashes", lambda where: seen.append(Path(where)) or real(where))
-    row = publish_record.row(project_pages_routes.social_post.load(card.folder))
+    row = publish_record.row(social_routes.social_post.load(card.folder))
     client.post(f"/projects/{project_id}/posts/{card.name}/schedule", data={"digest": row["digest"]})
     assert seen and not str(seen[-1]).startswith(str(folder))           # the job's check read the copy
     assert publish_record.scheduled(card.folder)

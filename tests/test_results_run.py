@@ -8,7 +8,6 @@ from datetime import datetime, timedelta
 import pytest
 
 from app import main, publish_record, social_content, social_results
-from app.routes import project_pages as project_pages_routes
 from app import engine
 from app import core
 from app.routes import social as social_routes
@@ -214,8 +213,8 @@ def test_a_partly_sent_post_keeps_its_stage_so_the_rest_can_go(sent):
     social_routes._calendar_tick(MONDAY, in_place)
     assert "| instagram | 1200 |" in (post_folder / "results.md").read_text(encoding="utf-8")
     assert social_content.load(post_folder).stage == "content_ok"
-    social_routes._card_scheduled(project_pages_routes.social_post.load(post_folder), 1)
+    social_routes._card_scheduled(social_routes.social_post.load(post_folder), 1)
     assert social_content.load(post_folder).stage == "content_ok"
     post_yaml.write_text(text, encoding="utf-8")                        # now everything it names is sent
-    social_routes._card_scheduled(project_pages_routes.social_post.load(post_folder), 1)
+    social_routes._card_scheduled(social_routes.social_post.load(post_folder), 1)
     assert social_content.load(post_folder).stage == "scheduled"
