@@ -250,9 +250,9 @@ def merge_commit(folder: Path, commit: str, label: str) -> str:
     return branch
 
 
-def run(folder: Path, *args: str, timeout: int = TIMEOUT_S) -> str:
-    """git's output (for app/github.py); GitError if it failed."""
-    return _run(folder, *args, timeout=timeout)
+def run(folder: Path, *args: str, timeout: int = TIMEOUT_S, env: dict | None = None) -> str:
+    """git's output (for app/github.py, app/revert.py); GitError if it failed."""
+    return _run(folder, *args, timeout=timeout, env=env)
 
 
 def current_branch(folder: Path) -> str | None:
@@ -512,21 +512,31 @@ def _container(folder: Path, commit: str, name: str, default: str | None,
 
 
 def _save(folder: Path, message: str, branch: str) -> None:
-    """Commit everything on `branch` with git's plumbing, as `git stash`
-    does, so the hub knows exactly which commit it made and no commit hook
-    runs in between:
+    """Commit everything on `branch` (commit_locked)."""
+    commit_locked(folder, message, branch, lambda env: _run(folder, "add", "-A", env=env),
+                  "Nothing the hub can save here: the changes are inside a submodule "
+                  "(or only in files git can't stage). Commit them there first.")
+
+
+def commit_locked(folder: Path, message: str, branch: str, stage, empty: str,
+                  tip: str | None = None, after=None) -> str:
+    """Commit what `stage(env)` stages on `branch` with git's plumbing, as
+    `git stash` does, so the hub knows exactly which commit it made and no
+    commit hook runs in between (also app/revert.py):
 
     1. take git's own lock on the index (`index.lock`); no other program
        can stage meanwhile, and a checkout needs that lock too;
-    2. check the checkout is still `branch`;
-    3. stage everything in a private copy of the index (GIT_INDEX_FILE),
-       `write-tree`, `commit-tree` on the current tip;
+    2. check the checkout is still `branch`, at `tip` if given;
+    3. `stage(env)` in a private copy of the index (GIT_INDEX_FILE),
+       `write-tree` (`empty`: the error if that changes nothing),
+       `commit-tree` on the current tip;
     4. move the branch with `update-ref <new> <old tip>`, which refuses if
        the branch moved meanwhile;
-    5. write the private index into the lock file and rename it over the
-       index.
+    5. `after(commit)`, if given (still under the lock); then write the
+       private index into the lock file and rename it over the index.
 
-    Any failure before step 4 drops the lock with the index untouched."""
+    Any failure before step 4 drops the lock with the index untouched.
+    Returns the commit."""
     index = folder / _run(folder, "rev-parse", "--git-path", "index").rstrip(NEWLINE)
     lock = index.with_name(index.name + ".lock")
     private = index.with_name("hub-save-index")
@@ -549,11 +559,12 @@ def _save(folder: Path, message: str, branch: str) -> None:
         env = {"GIT_INDEX_FILE": str(private)}
         ref = f"refs/heads/{branch}"
         before = _try(folder, "rev-parse", "--verify", f"{ref}^{{commit}}")
-        _run(folder, "add", "-A", env=env)
+        if tip is not None and before != tip:
+            raise GitError(f"'{branch}' moved since the page was drawn; nothing changed. Look again, then retry.")
+        stage(env)
         tree = _run(folder, "write-tree", env=env).rstrip(NEWLINE)
         if before and tree == _try(folder, "rev-parse", "--verify", f"{before}^{{tree}}"):
-            raise GitError("Nothing the hub can save here: the changes are inside a submodule "
-                           "(or only in files git can't stage). Commit them there first.")
+            raise GitError(empty)
         parents = ["-p", before] if before else []
         # Signed like `git commit` would sign it; commit-tree doesn't read the setting.
         sign = ["-S"] if _signs_commits(folder) else []
@@ -575,9 +586,18 @@ def _save(folder: Path, message: str, branch: str) -> None:
                 raise GitError(f"'{branch}' moved while the hub was saving, or git refused to "
                                f"move it ({exc}), so nothing was saved. Look again, then retry.")
         committed = True
+        late = None
+        if after is not None:
+            try:
+                after(commit)
+            except GitError as exc:
+                late = exc
         shutil.copyfile(private, lock)
         _publish(lock, index)
         published = True
+        if late is not None:
+            raise late
+        return commit
     except OSError as exc:
         if committed:
             raise GitError(f"The changes were committed, but git's index could not be updated "

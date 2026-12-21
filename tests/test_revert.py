@@ -13,6 +13,12 @@ from app.db import connect
 HX = {"HX-Request": "true"}
 
 
+def _shown(folder: Path, uid: str) -> dict:
+    """The Revert button's values, as the page sends them."""
+    branch, tip = revert.where(folder)
+    return {"project": uid, "branch": branch, "tip": tip}
+
+
 @pytest.fixture
 def ran(client, settings, monkeypatch):
     """A project with one finished run that wrote src/hello.txt."""
@@ -45,7 +51,7 @@ def test_the_run_page_puts_accept_ask_for_changes_and_revert_together(client, ra
 
 def test_revert_undoes_the_files_in_a_new_commit_and_marks_it_rejected(client, settings, ran):
     folder, uid = ran
-    text = client.post("/runs/1/revert", data={"project": uid}, headers=HX).text
+    text = client.post("/runs/1/revert", data=_shown(folder, uid), headers=HX).text
     assert "Reverted 1 file in a new commit." in text
     assert not (folder / "src" / "hello.txt").exists()
     assert (folder / "runs" / "1.md").is_file()                 # the hub's record stays
@@ -53,19 +59,19 @@ def test_revert_undoes_the_files_in_a_new_commit_and_marks_it_rejected(client, s
     assert log[0] == "hub: revert run 1 - Say hello" and "hub: run 1 - Say hello" in log
     assert _said(settings) == (0, "Reverted")
     assert "This run was reverted already." in client.get("/runs/1").text
-    again = client.post("/runs/1/revert", data={"project": uid}, headers=HX).text
+    again = client.post("/runs/1/revert", data=_shown(folder, uid), headers=HX).text
     assert "reverted already" in again and _log(folder) == log
 
 
 def test_nothing_changes_with_uncommitted_work_or_later_changes(client, settings, ran):
     folder, uid = ran
     (folder / "notes.txt").write_text("mine\n", encoding="utf-8")
-    text = client.post("/runs/1/revert", data={"project": uid}, headers=HX).text
+    text = client.post("/runs/1/revert", data=_shown(folder, uid), headers=HX).text
     assert "uncommitted changes" in text and (folder / "src" / "hello.txt").is_file()
     (folder / "notes.txt").unlink()
     (folder / "src" / "hello.txt").write_text("hello, changed later\n", encoding="utf-8")
     subprocess.run(["git", "commit", "-qam", "later work"], cwd=folder, check=True)
-    text = client.post("/runs/1/revert", data={"project": uid}, headers=HX).text
+    text = client.post("/runs/1/revert", data=_shown(folder, uid), headers=HX).text
     assert "Later work changed the same lines" in text
     assert (folder / "src" / "hello.txt").read_text(encoding="utf-8") == "hello, changed later\n"
     assert _log(folder)[0] == "later work" and _said(settings) == (None, None)
@@ -76,7 +82,7 @@ def test_revert_is_refused_from_elsewhere_or_while_busy(client, settings, ran, m
     assert client.post("/runs/1/revert", data={"project": uid}).status_code == 403     # not the page's button
     assert "changed since the page" in client.post("/runs/1/revert", data={"project": "nope"}, headers=HX).text
     monkeypatch.setattr(core, "busy", lambda conn, project_id: True)
-    assert "in progress" in client.post("/runs/1/revert", data={"project": uid}, headers=HX).text
+    assert "in progress" in client.post("/runs/1/revert", data=_shown(folder, uid), headers=HX).text
     assert (folder / "src" / "hello.txt").is_file()
 
 
@@ -112,24 +118,49 @@ def test_a_rename_is_undone_whole_and_paths_are_never_patterns(ran):
         (f / "[S]TATE.md").write_text("a file with brackets\n", encoding="utf-8")
         (f / "STATE.md").write_text("hub's state, after the run\n", encoding="utf-8")
     _fake_run(folder, 7, change)
-    assert revert.revert(folder, 7, "Fake")
+    assert revert.revert(folder, 7, "Fake", *revert.where(folder))
     assert (folder / "old name.txt").read_text(encoding="utf-8") == "kept\n"
     assert not (folder / "new näme.txt").exists() and not (folder / "[S]TATE.md").exists()
     assert (folder / "STATE.md").read_text(encoding="utf-8") == "hub's state, after the run\n"     # the hub's, kept
     assert not subprocess.run(["git", "status", "--porcelain"], cwd=folder, capture_output=True, text=True).stdout
 
 
-def test_a_refused_commit_leaves_the_project_as_it_was(ran):
-    folder, _ = ran
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=folder, capture_output=True, text=True).stdout
-    hook = folder / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\necho no commits today >&2\nexit 1\n", encoding="utf-8", newline="\n")
-    hook.chmod(0o755)
-    with pytest.raises(revert.GitError, match="refused, so nothing changed"):
-        revert.revert(folder, 1, "Say hello")
+def _state(folder: Path) -> tuple[str, str, str]:
+    git = lambda *a: subprocess.run(["git", *a], cwd=folder, capture_output=True, text=True).stdout
+    return git("rev-parse", "HEAD"), git("status", "--porcelain"), git("ls-files", "-s")
+
+
+def test_a_branch_that_moved_or_changed_since_the_page_changes_nothing(client, ran):
+    """Codex's RV24 review: the commit is pinned to the branch and tip the page showed."""
+    folder, uid = ran
+    shown = _shown(folder, uid)
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "someone else"], cwd=folder, check=True)
+    before = _state(folder)
+    text = client.post("/runs/1/revert", data=shown, headers=HX).text
+    assert "moved since the page was drawn" in text and _state(folder) == before
     assert (folder / "src" / "hello.txt").is_file()
-    assert subprocess.run(["git", "rev-parse", "HEAD"], cwd=folder, capture_output=True, text=True).stdout == head
-    assert not subprocess.run(["git", "status", "--porcelain"], cwd=folder, capture_output=True, text=True).stdout
+    subprocess.run(["git", "checkout", "-q", "-b", "other"], cwd=folder, check=True)
+    shown = _shown(folder, uid) | {"branch": shown["branch"]}       # the page still shows the old branch
+    before = _state(folder)
+    text = client.post("/runs/1/revert", data=shown, headers=HX).text
+    assert "nothing" in text.lower() and _state(folder) == before
+    with pytest.raises(revert.GitError):
+        revert.revert(folder, 1, "Say hello", "other", "0" * 40)       # a stale tip
+    assert _state(folder) == before
+
+
+def test_a_run_that_changed_a_submodule_is_not_reverted(ran):
+    folder, _ = ran
+    tip = subprocess.run(["git", "rev-parse", "HEAD"], cwd=folder, capture_output=True, text=True).stdout.strip()
+
+    def change(f):
+        (f / "notes.txt").write_text("plain\n", encoding="utf-8")
+        subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"160000,{tip},vendor/lib"], cwd=f, check=True)
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "hub: snapshot before run 8"], cwd=folder, check=True)
+    change(folder)
+    subprocess.run(["git", "add", "notes.txt"], cwd=folder, check=True)
+    subprocess.run(["git", "commit", "-qm", "hub: run 8 - Fake"], cwd=folder, check=True)
+    assert "submodule" in revert.why_not(folder, 8)
 
 
 def test_an_unfinished_merge_stops_a_revert(ran):
