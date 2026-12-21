@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from conftest import FakeAgent
 
@@ -136,11 +137,21 @@ def test_every_eligible_result_is_counted_newest_finished_first(client, settings
 
 
 def test_the_hubs_own_runs_are_no_result_to_accept(client, settings, monkeypatch):
-    """RV26's phone check: a planner run showed as "Accept: Plan: ..."; the plan is what needs Dan."""
+    """RV26's phone check, and Codex's RV26 review: a planner run (with its
+    plan), a plan's step and summary, and a free-tool search are the hub's
+    own; Dan's own task titled "Plan: ..." still shows."""
+    from app import engine
+    assert inbox.FREE_TOOL in engine.NOT_PLAIN_TITLES
     _project_with_run(client, monkeypatch)
-    _sql(settings, "UPDATE tasks SET title = 'Plan: A farming game' WHERE id = 1")
-    assert "Accept: Plan:" not in client.get("/home/inbox").text
-    _sql(settings, "UPDATE tasks SET title = 'Look for a free tool: crops' WHERE id = 1")
-    assert "Accept: Look for a free tool" not in client.get("/home/inbox").text
+    _sql(settings, "UPDATE tasks SET title = 'Plan: Add a settings screen' WHERE id = 1")
+    assert "Accept: Plan: Add a settings screen" in client.get("/home/inbox").text      # no plan file: his own task
+    with closing(connect(settings.db_path)) as conn:
+        folder = Path(conn.execute("SELECT path FROM projects WHERE id = 1").fetchone()[0])
+    plans.plan_path(folder, 1).parent.mkdir(parents=True, exist_ok=True)
+    plans.plan_path(folder, 1).write_text('{"status": "draft", "steps": []}', encoding="utf-8")
+    assert "Accept: Plan:" not in client.get("/home/inbox").text                         # the planner's: its plan shows
+    for title in ("Plan 7: summary", "Plan 7, step 2: Tint the night", "Look for a free tool: crops"):
+        _sql(settings, f"UPDATE tasks SET title = '{title}' WHERE id = 1")
+        assert f"Accept: {title}" not in client.get("/home/inbox").text, title
     _sql(settings, "UPDATE tasks SET title = 'Planner tweaks' WHERE id = 1")
     assert "Accept: Planner tweaks" in client.get("/home/inbox").text

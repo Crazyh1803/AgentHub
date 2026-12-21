@@ -25,8 +25,8 @@
   <h2>Running now <span class="muted count">{{ running|length }}</span></h2>
   {% for run in running %}
   <article class="inbox-item panel">
-    <span class="dot running" role="img" aria-label="Running"></span>
     <div class="grow">
+      <span class="dot running" role="img" aria-label="Running"></span>
       <a href="/runs/{{ run.id }}"><strong>{{ run.project_name }}</strong> · {{ run.title }}</a>
       <p class="muted">{{ run.agent }} · started {{ run.started_at|short_time }}</p>
     </div>

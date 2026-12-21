@@ -21,6 +21,13 @@ def test_keyboard_focus_shows_and_phone_targets_are_big_enough(client):
     assert "outline: 2px solid var(--accent)" in ring[:120]
     phone = css[css.rindex("@media (max-width: 700px)"):]
     assert "min-height: 44px" in phone and "a.button" in phone
+    # Rules more specific than plain button / summary get the minimum too (Codex's RV26 review).
+    assert ".play-menu > details > summary" in phone and ".title-bar .project-settings" in phone
+
+
+def test_no_page_jumps_focus_past_the_skip_link(client):
+    for url in PAGES:
+        assert " autofocus" not in client.get(url).text, url
 
 
 def test_images_have_alt_text_on_home(client):

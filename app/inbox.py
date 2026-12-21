@@ -20,6 +20,7 @@ from pathlib import Path
 from app import plans
 from app.runs import CUT_OFF, EXIT_HUB_ERROR, LIST_QUERY, QUESTIONS
 
+FREE_TOOL = "Look for a free tool: "     # the title the hub gives a free-tool search (engine.NOT_PLAIN_TITLES)
 RESULT_DAYS = 3
 CUT_OFF_DAYS = 7
 SHOWN = 8                       # the rest are counted, not listed
@@ -63,18 +64,30 @@ def questions(conn: sqlite3.Connection, project_id: int | None = None) -> list[I
 
 def results(conn: sqlite3.Connection, tools: set[str], now: datetime | None = None,
             project_id: int | None = None) -> list[Item]:
-    from app.engine import NOT_PLAIN_TITLES     # the hub's own runs (a plan, a tool search): no result to accept
+    # The hub's own runs are no result to accept: a plan's steps and summary
+    # ("Plan 4, step 2: ...", "Plan 4: summary") and a free-tool search, by
+    # the titles the hub gives them; a planner run ("Plan: ...") only when its
+    # plan is there, so Dan's own "Plan: ..." task still shows.
     marks = ",".join("?" * len(tools)) or "''"
-    helpers = "".join(" AND substr(tasks.title, 1, ?) != ?" for _ in NOT_PLAIN_TITLES)
     rows = _runs(conn, "runs.finished_at >= ? AND runs.exit_code = 0 AND runs.accepted IS NULL "
                        f"AND runs.agent != 'note' AND runs.agent NOT IN ({marks}) "
                        "AND COALESCE(runs.command, '') = '' AND tasks.status != ? "
-                       "AND NOT EXISTS (SELECT 1 FROM tasks AS f WHERE f.follows_run_id = runs.id)" + helpers,
-                 (_since(RESULT_DAYS, now), *sorted(tools), QUESTIONS,
-                  *[part for title in NOT_PLAIN_TITLES for part in (len(title), title)]), project_id)
+                       "AND NOT EXISTS (SELECT 1 FROM tasks AS f WHERE f.follows_run_id = runs.id) "
+                       "AND tasks.title NOT GLOB 'Plan [0-9]*, step *' AND tasks.title NOT GLOB 'Plan [0-9]*: summary' "
+                       "AND substr(tasks.title, 1, ?) != ?",
+                 (_since(RESULT_DAYS, now), *sorted(tools), QUESTIONS, len(FREE_TOOL), FREE_TOOL), project_id)
     return [Item("result", f"Accept: {row['title']}", f"{row['agent']} · done", row["project_name"],
                  row["project_uid"], f"/runs/{row['id']}", row["finished_at"], run_id=row["id"])
-            for row in rows]
+            for row in rows if not _is_planner(row)]
+
+
+def _is_planner(row) -> bool:
+    if not row["title"].startswith("Plan: "):
+        return False
+    try:
+        return plans.plan_path(Path(row["project_path"]), row["id"]).is_file()
+    except OSError:
+        return False
 
 
 def cut_off(conn: sqlite3.Connection, now: datetime | None = None, project_id: int | None = None) -> list[Item]:

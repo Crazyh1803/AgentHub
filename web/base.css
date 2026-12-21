@@ -2381,8 +2381,14 @@ main:focus {
     min-height: 44px;
   }
 
-  .chat-bar textarea {
+  .chat-bar textarea,
+  .play-menu > details > summary,
+  .title-bar .project-settings {
     min-height: 44px;
+  }
+
+  .title-bar .project-settings {
+    min-width: 44px;
   }
 
   .inbox-item {
