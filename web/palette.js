@@ -39,13 +39,22 @@
       const next = at === -1 ? (step === 1 ? 0 : hits.length - 1) : (at + step + hits.length) % hits.length;
       hits[next].focus();
     } else if (key === "enter" && at === -1 && event.target.id === "palette-q") {
-      event.preventDefault();
-      hits[0].click();
+      // Only hits for what is typed now; while they are still coming, Enter
+      // lets the form go to the search page for these words instead.
+      const shown = dialog.querySelector(".search-hits");
+      if (shown && shown.dataset.q === event.target.value) {
+        event.preventDefault();
+        hits[0].click();
+      }
     }
   });
 
   document.addEventListener("click", function (event) {
-    if (event.target.closest("[data-open-palette]")) open();
+    const link = event.target.closest("[data-open-palette]");
+    if (link && palette() && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) {
+      event.preventDefault();       // the palette, not the page; a new tab still gets the page
+      open();
+    }
     const dialog = palette();
     if (dialog && event.target === dialog) dialog.close();       // a click outside the box
   });

@@ -518,7 +518,8 @@ def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False)
         "stopping": stopping.asked(run_id),
         "in_plan": plans.is_active(run["project_id"]),
         "can_judge": _can_judge(run),
-        **_revert_context(run),
+        # RV24: git is asked only when the decision bar shows (not while a pipeline goes on).
+        **(_revert_context(run) if not pipeline.is_active(run["project_id"]) else {"can_revert": False, "revert_why_not": None}),
         "sends": run["title"].startswith("Schedule ") and run["title"].endswith(" in Metricool"),
         "files_changed": json.loads(run["files_changed"] or "[]"),
         "next_runs": next_runs,
@@ -562,11 +563,14 @@ def _revert_context(run) -> dict:
     revert = core.optional("app.revert")
     if revert is None or not _can_judge(run) or not json.loads(run["files_changed"] or "[]"):
         return {"can_revert": False, "revert_why_not": None}
+    folder, branch, tip = Path(run["project_path"]), None, ""
     try:
-        why = revert.why_not(Path(run["project_path"]), run["id"])
+        why = revert.why_not(folder, run["id"])
+        if why is None:
+            branch, tip = revert.where(folder)
     except revert.GitError as exc:
         why = str(exc)
-    return {"can_revert": why is None, "revert_why_not": why}
+    return {"can_revert": why is None, "revert_why_not": why, "revert_branch": branch, "revert_tip": tip}
 
 
 def _decision_context(run_id: int) -> dict:

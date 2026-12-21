@@ -6,18 +6,21 @@ A run's work is one commit, `hub: run N - title`, right after its snapshot
 the run changed, leaving the hub's own record of it (runs/N.md) and
 STATE.md as they are. Nothing is forced, as in app/gitops.py: the patch
 applies whole or not at all, so if later work changed the same lines,
-nothing changes and Dan is told to do it by hand. If the commit itself is
-refused (a hook, signing), the patch is applied forwards again, so the
-project is as it was. Paths are literal (never git pathspec patterns) and
-renames are two paths, so a rename is undone whole. Callers claim the
-project first (no run commits meanwhile). Deleting this module only removes
-the Revert button.
+nothing changes and Dan is told to do it by hand.
+
+The commit is made as the Git panel's saves are (gitops.commit_locked):
+under git's index lock, in a private index, on the branch and tip the page
+showed, moved by compare-and-swap; only then are the files themselves
+updated, and only if they are still as committed. Paths are literal (never
+git pathspec patterns), renames are two paths, and a run that changed a
+submodule is not reverted. Callers claim the project first (no run commits
+meanwhile). Deleting this module only removes the Revert button.
 """
 
 import tempfile
 from pathlib import Path
 
-from app.gitops import GitError, check_root, run, unfinished
+from app.gitops import GitError, check_root, commit_locked, current_branch, run, unfinished
 
 KEEP = ("STATE.md",)        # the hub rewrites it after every run: never reverted
 NUL = chr(0)
@@ -62,6 +65,11 @@ def why_not(folder: Path, run_id: int) -> str | None:
         return "Its commit isn't on the branch that is checked out, so there is nothing here to revert."
     if not _paths(folder, commit, run_id):
         return "It changed no files."
+    if any(line.split()[1:2] == ["160000"] or line.split()[:1] == [":160000"]
+           for line in git(folder, "diff", "--raw", "--no-renames", "--no-abbrev", f"{commit}~1", commit).splitlines()):
+        return "It changed a submodule, which the hub doesn't revert. Revert it by hand."
+    if current_branch(folder) is None:
+        return "No branch is checked out."
     half = unfinished(folder)
     if half:
         return f"A {half} is unfinished in this project. Finish or abort it first."
@@ -70,13 +78,18 @@ def why_not(folder: Path, run_id: int) -> str | None:
     return None
 
 
-def revert(folder: Path, run_id: int, title: str) -> list[str]:
-    """Undo the run's files in one new commit; the files reverted. GitError,
-    with the project as it was, if it can't be done cleanly."""
+def where(folder: Path) -> tuple[str | None, str]:
+    """The branch checked out and its tip: what the page shows, and sends back."""
+    return current_branch(folder), git(folder, "rev-parse", "HEAD").strip()
+
+
+def revert(folder: Path, run_id: int, title: str, branch: str, tip: str) -> list[str]:
+    """Undo the run's files in one new commit on `branch`, which must still
+    be at `tip`; the files reverted. GitError, with nothing changed, if it
+    can't be done cleanly."""
     reason = why_not(folder, run_id)
     if reason:
         raise GitError(reason)
-    head = git(folder, "rev-parse", "HEAD").strip()
     commit = find_commit(folder, run_id)
     paths = _paths(folder, commit, run_id)
     with tempfile.TemporaryDirectory() as scratch:
@@ -87,16 +100,19 @@ def revert(folder: Path, run_id: int, title: str) -> list[str]:
         except GitError:
             raise GitError("Later work changed the same lines, so nothing was reverted. "
                            "Undo it by hand, or ask for changes instead.") from None
-        git(folder, "apply", "-R", "--index", patch)
-        try:
-            if git(folder, "rev-parse", "HEAD").strip() != head:
-                raise GitError("The branch moved while reverting.")
-            # Only these paths: anything else staged meanwhile stays out of it.
-            git(folder, "commit", "-q", "-m", revert_message(run_id, title), "--only", "--", *paths)
-        except GitError as exc:
-            if git(folder, "rev-parse", "HEAD").strip() == head:
-                git(folder, "apply", "--index", patch)        # forwards again: as it was
-            raise GitError(f"The revert commit was refused, so nothing changed: {exc}") from None
+
+        def stage(env: dict) -> None:            # the private index only: no file is touched yet
+            run(folder, "apply", "--cached", "-R", patch, env=env)
+
+        def files(_commit: str) -> None:         # committed: now the files, if still as they were
+            try:
+                git(folder, "apply", "-R", patch)
+            except GitError:
+                raise GitError("The revert was committed, but a file changed meanwhile, so the files "
+                               "weren't updated. Look at git status in the Git tab.") from None
+
+        commit_locked(folder, revert_message(run_id, title), branch, stage,
+                      "Reverting changes nothing here.", tip=tip, after=files)
     return paths
 
 

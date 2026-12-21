@@ -1,5 +1,6 @@
 {# RV25: search hits, grouped by kind in the order found. Each is a link; the palette moves through them with the arrows. #}
-<div id="search-hits" class="search-hits" role="region" aria-live="polite" aria-label="Search results">
+{# hits_id: palette-hits in the palette, search-hits on the page (never both ids at once). data-q: the words these are for. #}
+<div id="{{ hits_id|default('search-hits') }}" class="search-hits" data-q="{{ q }}" role="region" aria-live="polite" aria-label="Search results">
   {% if hits %}
   <ul class="search-list">
     {% for hit in hits %}
