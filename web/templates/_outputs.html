@@ -1,10 +1,8 @@
-{# What a run made (v0.4 L6), loaded in place under a plan step. #}
-<div class="outputs">
-  {% if not outputs.files %}
-  <p class="muted">This run changed no files to show{% if outputs.hidden %} ({{ outputs.hidden }} import files){% endif %}. Its report is on <a href="/runs/{{ run.id }}">run #{{ run.id }}</a>.</p>
-  {% else %}
-  <ul class="output-list">
-    {% for item in outputs.files %}
+{# What a run made (v0.4 L6), loaded in place under a plan step. Under a step
+   waiting for a check (AC1), the main pictures show first and the rest is folded. #}
+{% macro listed(files, big=false) %}
+  <ul class="output-list{{ ' output-main' if big }}">
+    {% for item in files %}
     {% set url = base ~ (item.path|urlencode) %}
     <li class="output output-{{ item.kind }}">
       {% if item.kind == "image" %}
@@ -22,13 +20,33 @@
 {% endfor %}</pre>
       {% endif %}
       <p class="output-name"><code>{{ item.path }}</code>{% if item.kind == "removed" %} <span class="muted">removed</span>{% elif item.kind != "image" %} <a href="{{ url }}" target="_blank" rel="noopener">open</a>{% endif %}</p>
-      {% if choose and item.can_pick %}
+      {% if choose and item.can_pick and (item.kind == "image" or not must_pick) %}
       <button type="button" hx-post="{{ choose }}" hx-vals='{{ {"seen": run.id|string, "picked": item.path}|tojson }}'
               hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Use this one</button>
       {% endif %}
     </li>
     {% endfor %}
   </ul>
+{% endmacro %}
+<div class="outputs">
+  {% if ask %}<p class="check-ask"><strong>{{ ask }}</strong></p>{% endif %}
+  {% if must_pick and choose %}<p>Pick one with Use this one: step {{ must_pick|join(", ") }} starts from it.</p>{% endif %}
+  {% if done %}<p class="muted">What it says it did: {{ done }}</p>{% endif %}
+  {% if old %}<p class="muted">This run didn't change these pictures: they were already there, and its report names them.</p>{% endif %}
+  {% if main_files %}
+  {{ listed(main_files, true) }}
+  {% endif %}
+  {% if not outputs.files and not main_files %}
+  <p class="muted">This run changed no files to show{% if outputs.hidden %} ({{ outputs.hidden }} import files){% endif %}. Its report is on <a href="/runs/{{ run.id }}">run #{{ run.id }}</a>.</p>
+  {% else %}
+  {% if main_files and outputs.files %}
+  <details>
+    <summary>Working files ({{ outputs.files|length + outputs.more }})</summary>
+    {{ listed(outputs.files) }}
+  </details>
+  {% elif outputs.files %}
+  {{ listed(outputs.files) }}
+  {% endif %}
   <p class="muted">
     {% if outputs.more %}And {{ outputs.more }} more. {% endif %}
     {% if outputs.hidden %}{{ outputs.hidden }} import files not shown. {% endif %}

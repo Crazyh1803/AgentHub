@@ -48,6 +48,7 @@ from app.phone import commands
 from app.phone.commands import Command, Hub, Project
 from app.phone.links import plan_link, project_link, run_link
 from app.phone.telegram import TelegramError
+from app.plans import PICK_FIRST
 
 TTL_S = 3600
 CARD_TTL_S = 7 * 24 * 3600      # SP8
@@ -569,8 +570,9 @@ class Chat:
         link = plan_link(self._hub_url(), project.uid, plan_id)
         error = self._hub.plan_check(project, plan_id, pending.step, action, pending.check_run, text)
         if error:
-            if action == "change" and not any(part in error for part in STALE_CHECK):
-                with self._lock:        # a mistyped change: the check is still open
+            if ((action == "change" and not any(part in error for part in STALE_CHECK))
+                    or error.startswith(PICK_FIRST)):
+                with self._lock:        # a mistyped change, or ok where one must be picked: still open
                     self._pending.setdefault(token, pending)
             done = f"Not done: {error}"
         elif action == "ok":

@@ -78,7 +78,7 @@ def make_plan(request: Request, background: BackgroundTasks, project_id: int,
     return Response(headers={"HX-Redirect": f"/runs/{run_id}"})
 
 
-STEP_PICTURE = re.compile(r"(?m)^([ \t]*image[ \t]*=[ \t]*)step:[ \t]*(\d+)(?=[ \t]*\r?$)")
+STEP_PICTURE = plans.STEP_PICTURE
 
 
 def step_pictures(project, text: str, plan: dict) -> str:
@@ -717,6 +717,8 @@ def _rows_from_form(form: dict) -> list[dict]:
             "agent": form.get(f"agent_{key}", ""),
             "needs": form.get(f"needs_{key}", ""),
             "check": form.get(f"check_{key}") == "1",       # CK3: stop for Dan's check
+            "look_for": form.get(f"look_for_{key}", ""),    # AC1: what his check asks
+            "shows": form.get(f"shows_{key}", ""),
             "delete": bool(form.get(f"delete_{key}")),
         })
     return rows
@@ -741,6 +743,11 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
         picked = form.get("picked", "")
         if picked not in [o.path for o in check_choices(project, int(seen))]:
             return "That file isn't one this step made. Reload the page."
+    users = plans.picture_users(plans.read_plan(Path(project["path"]), plan_id) or {"steps": []}, number)
+    if users and action in ("ok", "choose"):    # AC1: a later step can't start from "any of them", or from a video
+        images = [o.path for o in check_choices(project, int(seen)) if o.kind == "image"]
+        if (len(images) > 1 and action == "ok") or (images and action == "choose" and picked not in images):
+            return f"{plans.PICK_FIRST}: step {', '.join(map(str, users))} starts from it."
     if action == "change":
         if step["worker"] in plans.TEXT_WORKERS:
             change = form.get(f"check_change_{number}", form.get("change", ""))
@@ -790,7 +797,9 @@ def check_choices(project, run_id: int) -> list:
         run = get_run(conn, run_id)
     if run is None or run["project_id"] != project["id"]:
         return []
-    return outputs.choices(Path(project["path"]), json.loads(run["files_changed"] or "[]"))
+    folder = Path(project["path"])
+    return outputs.choices(folder, outputs.check_files(folder, json.loads(run["files_changed"] or "[]"),
+                                                       run["stdout"], tool=run["agent"] in core.tools))
 
 
 def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict,
@@ -853,7 +862,7 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
     if not plans.start_unchanged(folder, plan_id, project["id"], plan, expect if expect is not None else read_as):
         return "The plan changed meanwhile (approved, edited or a free tool declined). Check it and start it again."
     background.add_task(plans.finish, core.settings.db_path, project["id"], folder, plan_id,
-                        lambda step, plan: _prepare_step(project, step, plan),
+                        lambda step, plan: _prepare_step(project, step, plan, plan_id),
                         lambda: core.rescan(project["id"], folder),
                         load_routing(core.ROUTING_FILE)["rest_minutes"],
                         lambda settled: _summarize_plan(project, folder, plan_id, settled),
@@ -913,7 +922,7 @@ def _summarize_plan(project, folder: Path, plan_id: int, plan: dict) -> int | No
         return None
 
 
-def _prepare_step(project, step: dict, plan: dict):
+def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
     """What runs a plan step: (runner, text, asked, agent, model, note)."""
     folder = Path(project["path"])
     worker = step["worker"]
@@ -925,6 +934,8 @@ def _prepare_step(project, step: dict, plan: dict):
         # A tool step never falls through to an agent (that would spend tokens).
         raise plans.StepError(f"{worker} is not a hub tool any more (recipes.yaml changed?); press Recheck")
     if worker in core.tools:
+        # AC1: from the input it runs with now: an edit may have made it report-only.
+        step["shows"] = planner.PICTURE if engine._makes_pictures(worker, step["input"]) else ""
         route = pick_tool(worker, core.tool_health, engine._drivers(project, worker))
         if route.agent is None:
             raise plans.StepError(route.reason)
@@ -966,7 +977,7 @@ def _prepare_step(project, step: dict, plan: dict):
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
     model = engine._quality_model(route.agent, position)
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
-    text += _change_request(step) + picks_for(step, plan)
+    text += _change_request(step) + picks_for(step, plan) + _overview_request(step, plan_id)
     # The plan's last runs: what came just before; for a change (CK2), the try Dan checked and its own thread.
     follows = step.get("redo_of") or plan.get("last_run_id")
     with closing(connect(core.settings.db_path)) as conn:
@@ -1057,6 +1068,21 @@ def picks_for(step: dict, plan: dict) -> str:
     lines = "\n".join(f"- step {s['number']} ({s['title']}): {s['picked']}" for s in picked)
     return ("\n\nDan checked what these steps made and picked one file each. "
             f"Use the one he picked, not the others:\n{lines}")
+
+
+def _overview_request(step: dict, plan_id: int) -> str:
+    """AC1: asks an agent for the one picture Dan's check will show. Its name
+    is this plan's, step's and try's own, so no other run overwrites it."""
+    if not step.get("check") or step.get("shows") != planner.PICTURE:
+        return ""
+    path = f"assets/previews/plan_{plan_id}_step_{step['number']}_try_{len(step.get('tries') or ()) + 1}_overview.png"
+    asked = f" He will be asked: {step['look_for']}" if step.get("look_for") else ""
+    return ("\n\nDan checks the result by looking at one picture, not at code or loose files." + asked +
+            f"\nSave that picture as {path}: the finished result as it "
+            "looks in use (real colours, not masks or single layers), large enough to judge, with a short label "
+            "under each part, and the picture it must match beside it if there is one. End your "
+            f"report with the line CHECK PICTURE: {path}\nIf you can't make the real result, say why, save no "
+            "picture and leave that line out: never a placeholder.")
 
 
 def _change_request(step: dict, with_answer: bool = False) -> str:

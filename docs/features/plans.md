@@ -529,6 +529,29 @@ input asks for a report only (`Tool.makes_pictures(params)`; Blender's
 `do=info`). This happens only when the plan is made, so if Dan unticks
 it, an edit keeps that. The planner brief says the hub marks these.
 
+*(AC1, Dan 2026-12-23)* Checks Dan can answer: `.ai/plans/answerable-checks.md`.
+A step also carries `look_for` (the one question his check asks) and `shows`
+(`picture` if it must make one; `mark_checks()` sets it on every picture
+tool). `mark_checks()` unticks a code or review step that shows no picture.
+When a checked step's run ends well, `plans.after_check()` decides from
+what the run made: something to judge (a picture, video, sound, readable
+text, or only a report) waits for Dan; only code, or a 3D file with no
+preview, goes on as `done` with a note (the plan's independent review
+covers code); `shows: picture` with no picture is `failed`. A run that
+changed no picture may still declare an existing one as its result
+(`outputs.check_files()`): an agent with a `CHECK PICTURE: <path>` line, a
+tool with "Saved <path>" or its JSON report. A picture an agent only
+mentions doesn't count, as a blocked run names the art it lacked. If a later
+step starts from one of several (`image=step:N`), Looks good is refused
+until one is picked. A failed redo keeps Dan's notes for its Retry. The phone keeps such a check open. A tool step's
+`shows` is worked out from its input each time it runs. An overview's name
+holds its plan, step and try, so no other run overwrites it. `ask` on the step is the question
+(`check_question()`), shown on the plan page and in the phone's message.
+`outputs.for_check()` puts the main pictures first (a comparison, contact or
+overview picture, else previews, else the first 6) and the page folds the rest
+under "Working files"; the phone sends the main ones first. An agent step whose check
+needs a picture is told to save one overview (`main._overview_request()`).
+
 *(IP4)* Starting from a picture. ComfyUI's `image=` is a picture in the
 project. The tool uploads it once per run (`ComfyUI._upload()`, shared
 with model3d) and puts it into the workflow's LoadImage node.
