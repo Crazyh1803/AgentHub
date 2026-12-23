@@ -20,7 +20,7 @@ from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request, Re
 from fastapi.responses import FileResponse, HTMLResponse
 
 from app import backup, claude_quota, core, diagnostics, discover, engine, gdrive, hub_merge, hub_project, install as installer_cli, instance, inventory, log as hub_log, plans, quality, reports, restart, toolfinder, value
-from app.adapters import check_health, run_model
+from app.adapters import check_health, check_logins, run_model
 from app.db import connect
 from app.log import log
 from app.projects import get_project_by_uid, is_standing, list_projects, load_types, ProjectError
@@ -29,6 +29,7 @@ from app.settings import clean_hub_url, load_settings, save_close_with_browser, 
 from app.tools import check_tools, reload_recipes
 
 router = APIRouter()
+fixes = core.optional("app.fixes")      # the Log in / Start buttons
 
 
 def _scan_roots_context(error: str | None = None) -> dict:
@@ -119,11 +120,14 @@ def style_page(request: Request) -> HTMLResponse:
 def recheck_health(request: Request) -> HTMLResponse:
     """Run the adapter and tool checks again, then return the header list for htmx."""
     core.health.update(check_health(core.adapters, core.CAPABILITIES_FILE))
+    core.logged_out = check_logins(core.adapters, core.health)
     # recipes.yaml edits apply on Recheck: a whole new registry and health,
     # swapped in together, so a request never sees half of either.
     reloaded = reload_recipes(core.tools, core.CAPABILITIES_FILE)
     core.tools, core.tool_health = reloaded, check_tools(reloaded)
-    context = {"health": core.health, "tool_health": core.tool_health}
+    if fixes:
+        fixes.check_services()
+    context = {"health": core.health, "tool_health": core.tool_health, "logged_out": core.logged_out, "rechecked": True}
     return core.templates.TemplateResponse(request, "_health.html", context)
 
 

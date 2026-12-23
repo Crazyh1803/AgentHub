@@ -1,0 +1,13 @@
+{# The Log in / Start button for `name` and what became of it (app/routes/fixes.py). `state`: down, waiting or up. #}
+{% if state == "waiting" %}
+<span class="fix muted" role="status" hx-get="/fix/{{ name }}?tries={{ tries }}" hx-trigger="load delay:5s" hx-swap="outerHTML">A window opened on the hub's computer. If it asks something, answer it there; this page notices when {{ name }} is ready.</span>
+{% elif state == "up" %}
+<span class="fix" role="status">{{ name }} is ready.</span>
+{% with oob = true %}{% include "_agent_badge.html" %}{% endwith %}
+{# What else on the page still says it is down; never the button that asked, which this answer replaces. #}
+{% for id in ("login-" ~ name, "down-" ~ name, "fix-" ~ name) if id != asked_by %}
+<span id="{{ id }}" hx-swap-oob="delete"></span>
+{% endfor %}
+{% else %}
+<span class="fix" id="fix-{{ name }}">{% if error %}<span class="error" role="alert">{{ error }}</span> {% endif %}{% include "_fix_button.html" %}</span>
+{% endif %}

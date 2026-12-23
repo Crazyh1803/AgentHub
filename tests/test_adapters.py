@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.adapters import check_health, load_adapters, run_timeout_s
+from app.adapters import check_health, check_logins, load_adapters, run_timeout_s
 from app.adapters import base
 from app.adapters.base import EXIT_NOT_FOUND, EXIT_TIMED_OUT, Adapter
 
@@ -196,6 +196,33 @@ def test_load_adapters_finds_every_provider():
 
 def test_check_health_reports_each_adapter():
     assert check_health({"fake": Fake(), "missing": Missing()}) == {"fake": True, "missing": False}
+
+
+@pytest.mark.parametrize("printed, logged_out", [
+    ('{"loggedIn": false}', True), ('{"loggedIn": true}', False), ("[]", False), ("a crash", False),
+])
+def test_claude_says_how_to_log_in_only_when_logged_out(printed, logged_out):
+    claude = load_adapters()["claude_code"]
+    claude.executable = sys.executable
+    claude.check_args = ["-c", f"import sys; print({printed!r}); sys.exit(1)"]
+    assert ("claude auth login" in claude.logged_out()) is logged_out
+    assert bool(check_logins({"claude_code": claude}, {"claude_code": False})) is logged_out
+
+
+def test_codex_says_how_to_log_in_only_when_logged_out():
+    codex = load_adapters()["codex"]
+    codex.executable = sys.executable
+    codex.check_args = ["-c", "import sys; sys.exit('Not logged in')"]
+    assert "codex login" in codex.logged_out()
+    codex.check_args = ["-c", "import sys; sys.exit('no network')"]
+    assert codex.logged_out() == ""
+
+
+def test_check_logins_asks_only_agents_that_are_down():
+    def asked():
+        raise AssertionError("an agent that is up was asked")
+    up = SimpleNamespace(logged_out=asked)
+    assert check_logins({"up": up, "missing": Missing()}, {"up": True, "missing": False}) == {}
 
 
 def test_the_model_flag_goes_before_the_stdin_marker():

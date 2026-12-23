@@ -84,6 +84,11 @@ class Adapter:
         or logged out."""
         return check_command(self.executable, self.check_args, self.check_timeout_s)
 
+    def logged_out(self) -> str:
+        """For an agent that is down: how to log in, if being logged out is why.
+        "": something else is wrong, or this CLI doesn't say."""
+        return ""
+
     def run(self, brief: str, workdir: Path) -> RunResult:
         """Send the brief headless on stdin, wait, return output + exit code."""
         return run_command(

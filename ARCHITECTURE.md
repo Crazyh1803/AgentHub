@@ -135,7 +135,7 @@ agent-hub/
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
-    opener.py        # (added, W4) open a project's folder in Files, VS Code or a terminal
+    opener.py        # (added, W4) open a project's folder in Files, VS Code or a terminal; fixes.py: the Log in / Start buttons (deletable)
     watch.py         # (added, W5) watch-only projects: add, Make it a hub project, the POST guard
     discover.py      # (added, W5) the Discover drawer: folders under the scan roots, unmapped GitHub repos
     uid_paths.py     # (added, 2026-12-09) project links name the uid; turns it into the id before routing
@@ -226,7 +226,7 @@ agent-hub/
     quality.yaml     # (added, v0.4 step 6b) fast/balanced/best: tool parameters and agent models
     reports.yaml     # (added, R1) style: detailed|summary, ask_first: off|when_unclear
     palettes/wada.yaml # (added 2026-12-14, local only, git-ignored) optional colour-combination reference for theme work; no code reads it
-    workbench.yaml   # (added, W1 2026-12-08) how many projects the Workbench holds (cap); W3: check-in intervals offered; W5: scan_roots
+    workbench.yaml   # (added, W1 2026-12-08) how many projects the Workbench holds (cap); W3: check-in intervals offered; W5: scan_roots; fixes.yaml: what the Log in / Start buttons run
     access.yaml      # (added, 2026-12-03) per project: folders outside it and commands its agent runs may use
     recipes.yaml     # (added, 2026-12-03) tools defined in config: one program, fixed args, checked params
     tool_catalog.yaml  # (added, 2026-12-03, G2) per capability: free tools to install, paid ones as advice
@@ -259,7 +259,7 @@ agent-hub/
       _github_settings.html # (added, GH3) Settings > Agents and tools: gh found, signed in, account
       _pulls.html    # (added, GH5) the Git panel's Pull requests: list with links, Open, Delete branch on GitHub
       _github_choice.html # (added, GH4) "Also create a GitHub repo" + Public, in New project and Add an existing folder
-      _health.html   # adapter and tool availability + Recheck button (Settings > Agents and tools since L3)
+      _health.html   # adapter and tool availability + Recheck button (Settings > Agents and tools since L3); _agent_badge.html, _fix.html, _fix_button.html, _logged_out.html: log-in-and-start.md
       settings.html  # (added, v0.4 L3) Settings: General, Agents and tools, This project
       _play_menu.html # (added, v0.4 L2) the project's Play and Build menus
       _task.html     # task form, brief preview and Send button; htmx swaps it
@@ -376,11 +376,10 @@ links (`?tab=general|agents|project`, no script):
   "stop the hub when its last browser tab closes" (`POST
   /settings/close-with-browser` saves `close_with_browser` in
   `config/settings.local.yaml`; read only at start, so the page says so)
-- **Agents and tools**: `_health.html` and Recheck, unchanged
+- **Agents and tools**: `_health.html` and Recheck, and the Log in / Start buttons
 - **This project** (only with `?project=<id>` of a project that exists;
   the header's link adds it on project pages, and the project page links
-  straight to it): `_agent_tools.html` and `_delete.html`, moved off the
-  project page; their routes are unchanged
+  straight to it): `_agent_tools.html` and `_delete.html`
 
 *(changed, v0.4 L4, Dan 2026-11-27)* **The project page.** One title bar
 (name, type, Play menu, a gear to This project's settings, the folder in
@@ -447,3 +446,4 @@ page here in the same change; a decision with its date and reasons goes to
 - [Closing with the browser](docs/features/closing-with-the-browser.md)
 - [Desktop window](docs/features/desktop-window.md)
 - [Usage gauges (v0.2)](docs/features/usage-gauges.md)
+- [Log in and Start buttons](docs/features/log-in-and-start.md)

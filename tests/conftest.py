@@ -143,6 +143,15 @@ def no_real_hub_worktree(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def no_real_fixes(monkeypatch, tmp_path_factory):
+    """No Log in / Start button opens a window, and no test asks gh, unless
+    it writes a fixes.yaml of its own."""
+    from app import fixes
+    monkeypatch.setattr(fixes, "FIXES_FILE", tmp_path_factory.mktemp("fixes") / "fixes.yaml")
+    monkeypatch.setattr(fixes, "services", {})
+
+
+@pytest.fixture(autouse=True)
 def no_resting_agents():
     """Each test starts with no agent resting after a usage-limit reply."""
     from app import limits

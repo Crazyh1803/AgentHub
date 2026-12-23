@@ -291,10 +291,18 @@ def command(folder: Path, key: str, godot: str | None) -> list[str] | None:
     return None
 
 
-def start_console(args: list[str], cwd: Path) -> None:
+def start_console(args: list[str], cwd: Path, outlive: bool = False) -> None:
     """Start a console program in a new console window of its own (Windows),
-    for a terminal Dan asked for (W4, app/opener.py)."""
-    subprocess.Popen(args, cwd=cwd, creationflags=subprocess.CREATE_NEW_CONSOLE)
+    for a terminal Dan asked for (W4, app/opener.py). outlive: outside the
+    desktop window's job, as in start(), so quitting the hub leaves it open."""
+    flags = subprocess.CREATE_NEW_CONSOLE
+    if outlive:
+        try:
+            subprocess.Popen(args, cwd=cwd, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB)
+            return
+        except PermissionError:     # a job that allows no breakaway
+            pass
+    subprocess.Popen(args, cwd=cwd, creationflags=flags)
 
 
 def start(args: list[str], cwd: Path) -> None:

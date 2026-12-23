@@ -1,0 +1,4 @@
+{# One agent, tool or service in Settings > Agents and tools. #}
+<span id="badge-{{ name }}"{% if oob %} hx-swap-oob="true"{% endif %} class="agent{{ ' tool' if is_tool }} {{ 'up' if available else 'down' }}" title="{{ name }}{{ ' (a tool the hub runs)' if is_tool }}: {{ 'ready' if available else logged_out.get(name) or 'missing, failing, logged out or not running; fix that, then press Recheck' }}">
+  {{ name }}: {{ "available" if available else "logged out" if logged_out.get(name) else "unavailable" }}
+</span>

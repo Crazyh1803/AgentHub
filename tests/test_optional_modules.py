@@ -21,6 +21,8 @@ OPTIONAL = {
     "phone": ["app/phone", "app/phone_view.py"],
     "make it": ["app/build_targets.py"],
     "android version": ["app/android_version.py"],
+    "fix buttons": ["app/fixes.py", "app/routes/fixes.py"],
+    "fix buttons, the module alone": ["app/fixes.py"],
     "search": ["app/search.py", "app/routes/search.py"],
     "search, its module alone": ["app/search.py"],
     "search, its routes alone": ["app/routes/search.py"],
@@ -35,6 +37,8 @@ from app.db import connect, init_db
 
 main.check_health = lambda *a, **k: {}
 main.check_tools = lambda *a, **k: {}
+if main.fixes:
+    main.fixes.check_services = lambda: None
 claude_quota.in_background = lambda *a, **k: None
 keep_awake.start = lambda *a, **k: None
 backup.start = lambda *a, **k: (lambda: None)

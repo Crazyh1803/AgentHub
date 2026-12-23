@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import (autoclose, backup, claude_quota, core, crumbs, events, hub_project, hub_tests, instance, keep_awake, look,
                  log as hub_log, plans, same_origin, tokens, toolfinder, uid_paths, watch)
-from app.adapters import check_health
+from app.adapters import check_health, check_logins
 from app.assets import asset_tree
 from app.db import NewerDatabase, connect, init_db
 from app.log import log
@@ -27,6 +27,9 @@ phone_bot = core.optional("app.phone.bot")
 phone_view = core.optional("app.phone_view")
 # RV25: search and the Ctrl+K palette; its routes only with its module (either file may be deleted).
 search = core.optional("app.routes.search") if core.optional("app.search") is not None else None
+# The Log in / Start buttons (config/fixes.yaml), as deletable.
+fixes = core.optional("app.fixes")
+fix_routes = core.optional("app.routes.fixes") if fixes is not None else None
 from app.runs import fail_unfinished_runs
 from app.settings import ensure_folders
 from app.tools import check_tools
@@ -152,7 +155,10 @@ async def _running(app: FastAPI):
         _check_hub_projects(conn)
     log.info(f"started: {instance.code_version() or 'code version unknown'}")      # the checkout this hub started from
     core.health.update(check_health(core.adapters, core.CAPABILITIES_FILE))
+    core.logged_out = check_logins(core.adapters, core.health)
     core.tool_health.update(check_tools(core.tools))
+    if fix_routes:
+        threading.Thread(target=fixes.check_services, daemon=True).start()      # gh asks GitHub, off the start
     threading.Thread(target=toolfinder.warm, daemon=True).start()   # nvidia-smi, off the request path
     threading.Thread(target=hub_settings._scan_loop, daemon=True).start()         # Tools & disk (G7)
     if core.settings.close_with_browser:
@@ -190,7 +196,7 @@ async def _running(app: FastAPI):
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
 # Each feature's routes join the app's own list (not include_router, which
 # nests them): the watch guard walks that list (app/watch.py).
-for _feature in (project_pages, planning, hub_settings, make, hub, drawer, sketches, runs, git, look_routes, social, search):
+for _feature in (project_pages, planning, hub_settings, make, hub, drawer, sketches, runs, git, look_routes, social, search, fix_routes):
     if _feature is None:
         continue
     app.router.routes.extend(_feature.router.routes)
@@ -208,7 +214,9 @@ FILES_PAGE = 200
 SHOWN_CHARS = 100_000
 # Read at each use: a template that is imported keeps the globals it first saw.
 core.templates.env.globals.update(files_page=lambda: FILES_PAGE, look_types=lambda: look.TYPES, shown_chars=lambda: SHOWN_CHARS,
-                                  has_search=search is not None)
+                                  has_search=search is not None,
+                                  fix_button=fix_routes.button if fix_routes else lambda name: "",
+                                  service_health=lambda: fixes.services if fix_routes else {})
 
 
 def watch_browser(interval_s: float = 1.0):

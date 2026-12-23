@@ -38,6 +38,12 @@ def check_health(adapters: dict[str, Adapter], capabilities_file: Path | None = 
     return health
 
 
+def check_logins(adapters: dict[str, Adapter], health: dict[str, bool]) -> dict[str, str]:
+    """How to log in, for each agent that is down because it is logged out."""
+    notes = {name: adapter.logged_out() for name, adapter in adapters.items() if health.get(name) is False}
+    return {name: note for name, note in notes.items() if note}
+
+
 def _capabilities(agent: str, capabilities_file: Path) -> dict:
     """The agent's entry in capabilities.yaml; {} if missing or unreadable."""
     try:

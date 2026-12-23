@@ -1,13 +1,10 @@
 <div id="health" class="health">
-  {% for name, available in health.items() %}
-  <span class="agent {{ 'up' if available else 'down' }}" title="{{ name }}: {{ 'installed and logged in' if available else 'missing, failing or logged out; log in, then press Recheck' }}">
-    {{ name }}: {{ "available" if available else "unavailable" }}
-  </span>
+  {% for group, is_tool in ((health, false), (tool_health or {}, true), (service_health(), false)) %}
+  {% for name, available in group.items() %}
+  {% include "_agent_badge.html" %}
+  {% if not available and fix_button(name) %}{% include "_fix.html" %}{% endif %}
   {% endfor %}
-  {% for name, available in (tool_health or {}).items() %}
-  <span class="agent tool {{ 'up' if available else 'down' }}" title="{{ name }} (a tool the hub runs): {{ 'ready' if available else 'not installed, or not running; fix that, then press Recheck' }}">
-    {{ name }}: {{ "available" if available else "unavailable" }}
-  </span>
   {% endfor %}
   <button class="quiet" hx-post="/health/recheck" hx-target="#health" hx-swap="outerHTML">Recheck</button>
 </div>
+{% if rechecked %}{% include "_logged_out.html" %}{% endif %}

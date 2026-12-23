@@ -1,0 +1,37 @@
+# The Log in / Start button beside an agent, tool or service that is down
+# (app/fixes.py). The hub opens a PowerShell window on its own computer and
+# runs `run` there; the window stays open, so an error can be read.
+#   label: the button's text
+#   run:   the program (on PATH, or a full path) and its arguments, as a list
+#   check: only for something that is no agent or tool: a command that fails
+#          while it is down
+#   running, problem: a command that passes when `run` has nothing left to
+#          start, and what is wrong then; shown instead of opening a window
+# No entry, or the program isn't installed: no button. Edits apply at once.
+
+claude_code:
+  label: Log in
+  run: [claude, auth, login]
+codex:
+  label: Log in
+  run: [codex, login]
+gemini:                 # agy has no login command: it asks when it opens
+  label: Log in
+  run: [agy]
+ollama:                 # closing the window stops it
+  label: Start
+  run: [ollama, serve]
+  running: [ollama, list]
+  problem: Ollama is running, but the model set in config/capabilities.yaml is not installed. The README says how to make it.
+opencode:               # its models run on Ollama
+  label: Start Ollama
+  run: [ollama, serve]
+  running: [ollama, list]
+  problem: Ollama is running, but OpenCode does not list the model set in config/capabilities.yaml.
+comfyui:                # the start file ak-comfy uses; closing the window stops it
+  label: Start
+  run: [C:/AI/ComfyUI_windows_portable/run_agentkit_server.bat]
+github:
+  label: Log in
+  run: [gh, auth, login, --hostname, github.com]
+  check: [gh, auth, status, --hostname, github.com]

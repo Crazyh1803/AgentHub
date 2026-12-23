@@ -9,7 +9,7 @@ import json
 import re
 from pathlib import Path
 
-from app.adapters.base import Adapter, RunResult
+from app.adapters.base import Adapter, RunResult, run_command
 from app.packer import OUTPUT_RULES
 
 # Codex's sandbox can't run a browser: on Windows ("elevated") headless Edge
@@ -39,6 +39,14 @@ class Codex(Adapter):
     stdin_args = ["-"]
     # Exits non-zero when nobody is logged in (then every run would fail).
     check_args = ["login", "status"]
+
+    def logged_out(self) -> str:
+        """`codex login status` says "Not logged in" when nobody is."""
+        answer = run_command(self.name, self.executable, self.check_args, Path.home(), self.check_timeout_s)
+        if answer.exit_code != 0 and "not logged in" in f"{answer.stdout}\n{answer.stderr}".lower():
+            return "Codex is logged out. To log in, run codex login in a terminal."
+        return ""
+
     extra_rule = NO_BROWSER
     output_rules = "\n".join([OUTPUT_RULES, NO_BROWSER_RULE])
 
