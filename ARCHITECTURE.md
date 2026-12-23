@@ -2403,7 +2403,9 @@ changed no picture may still declare an existing one as its result
 tool with "Saved <path>" or its JSON report. A picture an agent only
 mentions doesn't count, as a blocked run names the art it lacked. If a later
 step starts from one of several (`image=step:N`), Looks good is refused
-until one is picked. A failed redo keeps Dan's notes for its Retry. `ask` on the step is the question
+until one is picked. A failed redo keeps Dan's notes for its Retry. The phone keeps such a check open. A tool step's
+`shows` is worked out from its input each time it runs. An overview's name
+holds its plan, step and try, so no other run overwrites it. `ask` on the step is the question
 (`check_question()`), shown on the plan page and in the phone's message.
 `outputs.for_check()` puts the main pictures first (a comparison, contact or
 overview picture, else previews, else the first 6) and the page folds the rest

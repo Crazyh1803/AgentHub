@@ -1,10 +1,14 @@
 """AC1: checks Dan can answer (.ai/plans/answerable-checks.md)."""
 import json
+import threading
+from contextlib import closing
 
 import pytest
 
 from app import main, outputs, plans
+from app.db import connect
 from app.phone import notify
+from app.phone.chat import Chat
 from app.planner import check_plan
 from tests.test_plans import PictureTool, Planner, hub, make_plan  # noqa: F401
 
@@ -110,10 +114,27 @@ def test_a_new_plan_drops_code_checks_and_marks_picture_steps():
     assert kept[1]["look_for"] == "Do the shoulders match?" and kept[1]["shows"] == "picture"
 
 
-def test_an_agent_whose_check_needs_a_picture_is_asked_for_one():
-    asked = main._overview_request(step(check=True, shows="picture", look_for="Is the hat red?"))
-    assert "step_1_overview.png" in asked and "Is the hat red?" in asked
-    assert main._overview_request(step(check=True)) == "" == main._overview_request(step(shows="picture"))
+def test_an_agent_whose_check_needs_a_picture_is_asked_for_one_of_its_own():
+    picture = step(check=True, shows="picture", look_for="Is the hat red?")
+    asked = main._overview_request(picture, 7)
+    assert "CHECK PICTURE: assets/previews/plan_7_step_1_try_1_overview.png" in asked and "Is the hat red?" in asked
+    assert "plan_8_step_1_try_1" in main._overview_request(picture, 8)          # another plan's same step
+    assert "try_3" in main._overview_request(picture | {"tries": [4, 5]}, 7)
+    assert main._overview_request(step(check=True), 7) == "" == main._overview_request(step(shows="picture"), 7)
+
+
+@pytest.mark.parametrize(("line", "found"), [
+    ("HUB preview: assets/previews/rig.png", "assets/previews/rig.png"),
+    ("HUB glb: assets/models/rig.glb (12 KB)", "assets/models/rig.glb"),
+    ("Preview drawn by the hub: assets/previews/rig.png", "assets/previews/rig.png"),
+    ("Saved by the hub: assets/models/rig.glb, assets/previews/rig.png", "assets/previews/rig.png"),
+    ("HUB sprites: 8 x 64px in assets/sprites/rig", "assets/sprites/rig/e.png"),
+])
+def test_the_hub_s_own_tools_say_what_they_made(tmp_path, line, found):
+    made(tmp_path, "assets/previews/rig.png", "assets/models/rig.glb", "assets/sprites/rig/e.png")
+    tool = step(worker="blender", shows="picture")
+    assert found in plans.result_files(tool, tmp_path, run(stdout=line))
+    assert plans.after_check(tool, tmp_path, run(stdout=line))[0] == "checking"
 
 
 def test_the_phone_asks_the_question():
@@ -166,3 +187,41 @@ def test_a_redo_that_makes_no_picture_fails_and_keeps_dan_s_notes(hub, monkeypat
     redone = plans.read_plan(folder, plan_id, 1)["steps"][0]
     assert redone["status"] == "failed" and redone["run_id"] != seen
     assert redone["change"] == "wider chin" and redone["redo_of"] == seen
+
+
+def test_a_video_can_not_be_picked_for_a_step_that_starts_from_a_picture(hub, picture_plan, monkeypatch):  # noqa: F811
+    folder, plan_id = picture_plan
+    seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
+    monkeypatch.setattr(main, "check_choices", lambda project, run_id: [
+        outputs.Output("out/a.png", "image", picture="out/a.png"), outputs.Output("out/b.mp4", "video")])
+    refused = hub.post(f"/projects/1/plans/{plan_id}/steps/1/choose", data={"seen": seen, "picked": "out/b.mp4"}).text
+    assert "Pick one picture" in refused
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/ok", data={"seen": seen})     # one image: no pick needed
+    assert plans.read_plan(folder, plan_id, 1)["steps"][0]["status"] == "done"
+
+
+def test_the_phone_numbers_the_pictures_a_later_step_needs(tmp_path):
+    names = made(tmp_path, "a.png", "b.png", "c_overview.png", "d.mp4")
+    data = {"folder": tmp_path, "files": names, "pick_for": [2], "plan_id": 7, "step": 1, "run_id": 12}
+    assert sorted(pick for _, pick in notify.check_pictures(data)) == ["a.png", "b.png", "c_overview.png"]
+    assert "Step 2 starts from one of these pictures" in notify.check_message(data, "")[1]
+
+
+def test_the_phone_keeps_a_check_open_when_a_picture_must_be_picked(monkeypatch):
+    from types import SimpleNamespace
+    chat = Chat.__new__(Chat)
+    chat._hub = SimpleNamespace(plan_check=lambda *args: f"{plans.PICK_FIRST}: step 2 starts from it.")
+    chat._hub_url, chat._lock, chat._pending = (lambda: ""), threading.Lock(), {}
+    pending = SimpleNamespace(kind="check", project=SimpleNamespace(uid="x"), plan_id=7, step=1, check_run=12)
+    assert "Pick one picture" in chat._check_answer("ok", pending, "", "tok")
+    assert chat._pending == {"tok": pending}
+
+
+def test_a_step_edited_to_only_report_no_longer_needs_a_picture(hub, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(main, "_makes_pictures", lambda worker, text: "info" not in text)
+    hub_step = {"number": 1, "title": "Rig", "worker": "faketool", "input": "do=info", "shows": "picture"}
+    with closing(connect(main.settings.db_path)) as conn:
+        project = conn.execute("SELECT * FROM projects WHERE id = 1").fetchone()
+    main._prepare_step(project, hub_step, {"steps": [hub_step]})
+    assert hub_step["shows"] == ""
+    main._prepare_step(project, hub_step | {"input": "do=preview"}, {"steps": [hub_step]})

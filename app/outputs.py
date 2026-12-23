@@ -13,6 +13,7 @@ from pathlib import Path
 IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 MODELS = {".glb", ".gltf", ".blend", ".fbx", ".obj", ".stl"}
 VIDEOS = {".mp4", ".webm", ".mov"}
+SHOWN = IMAGES | VIDEOS | MODELS
 SOUNDS = {".wav", ".ogg", ".mp3", ".flac"}
 TEXT = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py", ".js", ".ts", ".html", ".css",
         ".gd", ".gdshader", ".tscn", ".tres", ".cfg", ".godot", ".cs", ".scad", ".toml", ".ini"}
@@ -23,12 +24,17 @@ MAX_FILES = 40
 MAX_MAIN = 6                    # AC1: pictures a check shows before the working files
 OVERVIEWS = (re.compile(r"compar|contact|overview"), re.compile(r"preview|montage"))   # best first
 PICTURE_PATH = r"[^\r\n\"`<>|*?]+?\.(?:png|jpe?g|webp|gif|mp4|webm|mov)"
-# AC1: how a run says which picture is its result when it changed no file. An
-# agent must declare it on a line of its own; a tool prints "Saved <path>" or
-# a JSON report, where an input's key names what it read, not what it made.
+MADE_PATH = PICTURE_PATH.replace("(?:", "(?:glb|gltf|blend|stl|")
+# AC1: how a run says which file is its result when it changed none. An agent
+# must declare its picture on a line of its own. A tool prints "Saved <path>",
+# "HUB preview: <path>", "HUB sprites: ... in <folder>", the hub's own notes
+# (sculta, OpenSCAD) or a JSON report, where an input's key names what it
+# read, not what it made.
 DECLARED = re.compile(rf"(?mi)^[ \t>*-]*CHECK PICTURE:[ \t*`]*({PICTURE_PATH})[ \t*`.]*$")
-SAVED = re.compile(rf"(?m)^Saved[ \t]+({PICTURE_PATH})[ \t]*$")
-JSON_PATH = re.compile(rf'"(\w+)"\s*:\s*"({PICTURE_PATH})"', re.I)
+SAVED = re.compile(r"(?m)^(?:Saved[ \t]+|HUB (?:glb|preview): |Preview drawn by the hub: |Saved by the hub: )(.+?)"
+                   r"(?: \(\d+ KB\))?[ \t]*$")
+SPRITES = re.compile(r"(?m)^HUB sprites: .+? in (.+?)[ \t]*$")
+JSON_PATH = re.compile(rf'"(\w+)"\s*:\s*"({MADE_PATH})"', re.I)
 JSON_INPUTS = {"image", "file", "input", "source", "reference", "ref"}
 ORDER = ["image", "model", "video", "sound", "text", "other", "removed"]
 
@@ -142,6 +148,12 @@ def for_check(folder: Path, changed: list[str]) -> tuple[list[Output], Outputs]:
     return main, Outputs(rest[:MAX_FILES], hidden, max(0, len(rest) - MAX_FILES))
 
 
+def _sprites_in(folder: Path, places: list[str]) -> list[str]:
+    """The pictures in the folders a sprites run says it drew into."""
+    return [str(path) for place in places if (folder / place).is_dir()
+            for path in sorted((folder / place).glob("*.png"))]
+
+
 def check_files(folder: Path, changed: list[str], report: str | None, tool: bool) -> list[str]:
     """AC1: the files a check is about: what the run changed, or, when that
     has no picture or video, also the existing ones it says are its result
@@ -151,7 +163,9 @@ def check_files(folder: Path, changed: list[str], report: str | None, tool: bool
         return changed
     report = report or ""
     if tool:
-        said = SAVED.findall(report) + [path.replace("\\\\", "\\") for key, path in JSON_PATH.findall(report)
+        said = [path for line in SAVED.findall(report) for path in line.removeprefix("by the hub: ").split(", ")]
+        said += _sprites_in(folder, SPRITES.findall(report))
+        said += [path.replace("\\\\", "\\") for key, path in JSON_PATH.findall(report)
                                         if key.lower() not in JSON_INPUTS]
     else:
         said = DECLARED.findall(report)
@@ -159,7 +173,7 @@ def check_files(folder: Path, changed: list[str], report: str | None, tool: bool
     for text in said:
         try:
             path = (root / text.strip()).resolve()
-            if path.is_relative_to(root) and path.is_file():
+            if path.is_relative_to(root) and path.is_file() and path.suffix.lower() in SHOWN:
                 rel = path.relative_to(root).as_posix()
                 if rel not in named and rel not in changed:
                     named.append(rel)

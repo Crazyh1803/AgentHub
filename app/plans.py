@@ -42,6 +42,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -310,6 +311,16 @@ READABLE = {".md", ".txt", ".yaml", ".yml", ".csv", ".html"}
 LOGS = {"state.md", "decisions.md"}     # every agent run may touch these: nothing to approve
 
 
+PICK_FIRST = "Pick one picture (Use this one)"     # the phone keeps such a check open
+STEP_PICTURE = re.compile(r"(?m)^([ \t]*image[ \t]*=[ \t]*)step:[ \t]*(\d+)(?=[ \t]*\r?$)")
+
+
+def picture_users(plan: dict, number: int) -> list[int]:
+    """AC1: the steps still to run whose image=step:<number> starts from one picture of that step."""
+    return [s["number"] for s in plan["steps"] if s["status"] in (PENDING, FAILED)
+            and any(int(m.group(2)) == number for m in STEP_PICTURE.finditer(s.get("input") or ""))]
+
+
 def result_files(step: dict, folder: Path, run) -> list[str]:
     """AC1: the files step's check is about (`outputs.check_files()`)."""
     return outputs.check_files(folder, json.loads(run["files_changed"] or "[]"), run["stdout"],
@@ -324,7 +335,7 @@ def after_check(step: dict, folder: Path, run) -> tuple[str, str]:
     waiting = CHECKING, f"waiting for your check (run #{run['id']})"
     if outputs.for_check(folder, result_files(step, folder, run))[0]:
         return waiting
-    exists = [Path(f) for f in json.loads(run["files_changed"] or "[]") if (folder / f).is_file()]
+    exists = [Path(f) for f in result_files(step, folder, run) if (folder / f).is_file()]
     if step.get("shows") == PICTURE:
         if any(p.suffix.lower() in outputs.MODELS for p in exists):
             return "done", f"made a 3D file with no preview picture, so there was nothing to check (run #{run['id']})"
@@ -648,7 +659,8 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                                 to_check = (dict(saved), dict(run))
                 write_plan(folder, plan_id, plan)
             if to_check:
-                _announce_check(db_path, project_id, folder, plan_id, *to_check)
+                _announce_check(db_path, project_id, folder, plan_id, *to_check,
+                                picture_users(plan, to_check[0]["number"]))
                 to_check = None
         # Settled. Outside the lock: a summary run takes a while.
         if plan.get("summarizing"):
@@ -704,7 +716,8 @@ def _announce(db_path: Path, project_id: int, folder: Path, plan_id: int, plan: 
                 folder=folder)
 
 
-def _announce_check(db_path: Path, project_id: int, folder: Path, plan_id: int, step: dict, run) -> None:
+def _announce_check(db_path: Path, project_id: int, folder: Path, plan_id: int, step: dict, run,
+                    pick_for: list[int]) -> None:
     """CK5: a `step_checking` event (app/events.py) for a step of a whole plan
     that began waiting for Dan's check; other steps may still be running."""
     with closing(connect(db_path)) as conn:
@@ -718,7 +731,7 @@ def _announce_check(db_path: Path, project_id: int, folder: Path, plan_id: int, 
     events.emit("step_checking", project_id=project_id, project_name=row["name"] if row else "",
                 project_uid=row["uid"] if row else None, plan_id=plan_id, step=step["number"],
                 title=step["title"], worker=step["worker"], run_id=run["id"], files=files, folder=folder,
-                ask=step.get("ask", ""))
+                ask=step.get("ask", ""), pick_for=pick_for)
 
 
 def set_declined(folder: Path, plan_id: int, project_id: int, capability: str, declined: bool) -> str | None:

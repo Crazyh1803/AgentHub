@@ -2830,7 +2830,7 @@ def start_planner(background, project, description: str,
     return (None, error) if error else (run_id, None)
 
 
-STEP_PICTURE = re.compile(r"(?m)^([ \t]*image[ \t]*=[ \t]*)step:[ \t]*(\d+)(?=[ \t]*\r?$)")
+STEP_PICTURE = plans.STEP_PICTURE
 
 
 def step_pictures(project, text: str, plan: dict) -> str:
@@ -2859,12 +2859,6 @@ def step_pictures(project, text: str, plan: dict) -> str:
         return match.group(1) + found[0]
 
     return STEP_PICTURE.sub(picture, text)
-
-
-def _picture_users(plan: dict, number: int) -> list[int]:
-    """AC1: the steps still to run whose image=step:<number> needs one picture of that step."""
-    return [s["number"] for s in plan["steps"] if s["status"] in (plans.PENDING, plans.FAILED)
-            and any(int(m.group(2)) == number for m in STEP_PICTURE.finditer(s.get("input") or ""))]
 
 
 def _makes_pictures(worker: str, text: str) -> bool:
@@ -3406,8 +3400,8 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
             old = files != json.loads(run["files_changed"] or "[]")     # named in its report, not changed
             done = (reports.parse_summary(run["stdout"]) or {}).get("Done", "")
             ask = waiting.get("ask", "")
-            must_pick = _picture_users(saved, step)     # a later step starts from one of them
-            many = [o for o in (main_files + found.files if must_pick else main_files) if o.can_pick]
+            must_pick = plans.picture_users(saved, step)     # a later step starts from one of them
+            many = ([o for o in main_files + found.files if o.kind == "image"] if must_pick else main_files)
             if len(many) > 1:
                 choose = f"/projects/{run['project_uid']}/plans/{plan}/steps/{step}/choose"
     context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose,
@@ -5581,10 +5575,11 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
         picked = form.get("picked", "")
         if picked not in [o.path for o in check_choices(project, int(seen))]:
             return "That file isn't one this step made. Reload the page."
-    if action == "ok":          # AC1: a later step can't start from "any of them"
-        users = _picture_users(plans.read_plan(Path(project["path"]), plan_id) or {"steps": []}, number)
-        if users and len(check_choices(project, int(seen))) > 1:
-            return f"Pick one picture with Use this one: step {', '.join(map(str, users))} starts from it."
+    users = plans.picture_users(plans.read_plan(Path(project["path"]), plan_id) or {"steps": []}, number)
+    if users and action in ("ok", "choose"):    # AC1: a later step can't start from "any of them", or from a video
+        images = [o.path for o in check_choices(project, int(seen)) if o.kind == "image"]
+        if (len(images) > 1 and action == "ok") or (images and action == "choose" and picked not in images):
+            return f"{plans.PICK_FIRST}: step {', '.join(map(str, users))} starts from it."
     if action == "change":
         if step["worker"] in plans.TEXT_WORKERS:
             change = form.get(f"check_change_{number}", form.get("change", ""))
@@ -5699,7 +5694,7 @@ def _start_plan(background: BackgroundTasks, project, plan_id: int, plan: dict,
     if not plans.start_unchanged(folder, plan_id, project["id"], plan, expect if expect is not None else read_as):
         return "The plan changed meanwhile (approved, edited or a free tool declined). Check it and start it again."
     background.add_task(plans.finish, settings.db_path, project["id"], folder, plan_id,
-                        lambda step, plan: _prepare_step(project, step, plan),
+                        lambda step, plan: _prepare_step(project, step, plan, plan_id),
                         lambda: _rescan(project["id"], folder),
                         load_routing(ROUTING_FILE)["rest_minutes"],
                         lambda settled: _summarize_plan(project, folder, plan_id, settled),
@@ -5759,7 +5754,7 @@ def _summarize_plan(project, folder: Path, plan_id: int, plan: dict) -> int | No
         return None
 
 
-def _prepare_step(project, step: dict, plan: dict):
+def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
     """What runs a plan step: (runner, text, asked, agent, model, note)."""
     folder = Path(project["path"])
     worker = step["worker"]
@@ -5771,6 +5766,8 @@ def _prepare_step(project, step: dict, plan: dict):
         # A tool step never falls through to an agent (that would spend tokens).
         raise plans.StepError(f"{worker} is not a hub tool any more (recipes.yaml changed?); press Recheck")
     if worker in tools:
+        # AC1: from the input it runs with now: an edit may have made it report-only.
+        step["shows"] = planner.PICTURE if _makes_pictures(worker, step["input"]) else ""
         route = pick_tool(worker, tool_health, _drivers(project, worker))
         if route.agent is None:
             raise plans.StepError(route.reason)
@@ -5812,7 +5809,7 @@ def _prepare_step(project, step: dict, plan: dict):
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
     model = _quality_model(route.agent, position)
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
-    text += _change_request(step) + picks_for(step, plan) + _overview_request(step)
+    text += _change_request(step) + picks_for(step, plan) + _overview_request(step, plan_id)
     # The plan's last runs: what came just before; for a change (CK2), the try Dan checked and its own thread.
     follows = step.get("redo_of") or plan.get("last_run_id")
     with closing(connect(settings.db_path)) as conn:
@@ -5905,16 +5902,18 @@ def picks_for(step: dict, plan: dict) -> str:
             f"Use the one he picked, not the others:\n{lines}")
 
 
-def _overview_request(step: dict) -> str:
-    """AC1: asks an agent for the one picture Dan's check will show."""
+def _overview_request(step: dict, plan_id: int) -> str:
+    """AC1: asks an agent for the one picture Dan's check will show. Its name
+    is this plan's, step's and try's own, so no other run overwrites it."""
     if not step.get("check") or step.get("shows") != planner.PICTURE:
         return ""
+    path = f"assets/previews/plan_{plan_id}_step_{step['number']}_try_{len(step.get('tries') or ()) + 1}_overview.png"
     asked = f" He will be asked: {step['look_for']}" if step.get("look_for") else ""
     return ("\n\nDan checks the result by looking at one picture, not at code or loose files." + asked +
-            f"\nSave that picture as assets/previews/step_{step['number']}_overview.png: the finished result as it "
+            f"\nSave that picture as {path}: the finished result as it "
             "looks in use (real colours, not masks or single layers), large enough to judge, with a short label "
             "under each part, and the picture it must match beside it if there is one. End your "
-            f"report with the line CHECK PICTURE: assets/previews/step_{step['number']}_overview.png. If you can't make the real result, say why, save no picture and leave that line out: never a "
+            f"report with the line CHECK PICTURE: {path}\nIf you can't make the real result, say why, save no picture and leave that line out: never a "
             "placeholder.")
 
 

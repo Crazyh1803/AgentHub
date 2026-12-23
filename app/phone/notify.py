@@ -66,6 +66,8 @@ def check_message(data: dict, base: str) -> tuple[str, str]:
     lines = [f"Plan {data['plan_id']}, step {data['step']} waits for your check: {data.get('title', '')}",
              f"Project: {data.get('project_name') or data.get('project_id')}",
              *([f"Look for: {reports.phone_line(data['ask'])}"] if data.get("ask") else []),
+             *([f"Step {', '.join(map(str, data['pick_for']))} starts from one of these pictures: reply with its "
+                "number, or pick on the plan page to see them all."] if data.get("pick_for") and _numbered(data) else []),
              f"Made (run {data.get('run_id')}): {_files(data.get('files'))}",
              plan_link(base, data.get("project_uid"), data["plan_id"])]
     return APPROVAL, _join(lines)
@@ -94,7 +96,12 @@ def check_pictures(data: dict) -> list[tuple[Path, str]]:
         return []
     folder = Path(data["folder"]).resolve()
     found, seen = [], set()
-    for item in outputs.for_check(folder, [str(f) for f in data.get("files") or []])[0]:    # AC1: main ones only
+    files = [str(f) for f in data.get("files") or []]
+    if data.get("pick_for"):        # AC1: a later step starts from one: images, not just the overview
+        items = [o for o in outputs.choices(folder, files) if o.kind == "image"]
+    else:
+        items = outputs.for_check(folder, files)[0]
+    for item in items:
         if item.picture is None:
             continue
         path = (folder / item.picture).resolve()

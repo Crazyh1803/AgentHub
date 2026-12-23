@@ -20,7 +20,7 @@
 {% endfor %}</pre>
       {% endif %}
       <p class="output-name"><code>{{ item.path }}</code>{% if item.kind == "removed" %} <span class="muted">removed</span>{% elif item.kind != "image" %} <a href="{{ url }}" target="_blank" rel="noopener">open</a>{% endif %}</p>
-      {% if choose and item.can_pick %}
+      {% if choose and item.can_pick and (item.kind == "image" or not must_pick) %}
       <button type="button" hx-post="{{ choose }}" hx-vals='{{ {"seen": run.id|string, "picked": item.path}|tojson }}'
               hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Use this one</button>
       {% endif %}
