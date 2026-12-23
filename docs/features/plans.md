@@ -556,7 +556,9 @@ needs a picture is told to save one overview (`main._overview_request()`).
 pictures Dan approved, the reference for later art. No new concept: files of
 the project. Lock as approved look (under a picture at a check, or in the
 Assets tab) copies the picture to `assets/look/` and lists it in
-`assets/look/look.json`; the same name replaces it. `build_brief()` names
+`assets/look/look.json`; the same name replaces it. No picture there is ever
+overwritten, and a step keeps which ones its try was made from (`matched`), so
+its check shows those. `build_brief()` names
 the looks in every agent's brief (never cut; not in Qwen's, which can't see
 pictures). The planner is told them and gives a step `look`: a name, or
 `none`; Dan can change it on a draft. `look.for_step()` says which looks a
@@ -566,7 +568,8 @@ else all (at most 3). The check shows them first, in `_outputs.html`, and
 pictures, so their numbers stay. `mark_checks()` makes an agent's art step
 that names a look show a picture, and stop if a later step waits for it. A
 ComfyUI step that names a look but no `image=` starts from it where its
-workflow has a way to (`ComfyUI.with_look()`). `execute_run()` holds the
+workflow has a way to (`ComfyUI.with_look()`), and fails, saying so, where it
+hasn't; an `image=` of another look becomes the one it must match. `execute_run()` holds the
 folder during a run (`look.hold()`, `look.release()`): a changed or deleted
 look is put back, and the run's report says so; what Dan locks meanwhile stays.
 

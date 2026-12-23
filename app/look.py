@@ -5,11 +5,14 @@ Locking copies the picture into `assets/look/`, so work on the original can't
 change it, and lists it in `assets/look/look.json` (name, file, where it came
 from, when). Briefs name the looks (app/packer.py), checks show them beside
 the new result, and a run that changes the folder has it put back
-(`hold()` and `release()`, around the run in app/runs.py).
+(`hold()` and `release()`, around the run in app/runs.py). A picture there is
+never overwritten: replacing a look adds a file, so an older check still
+shows the one its try was made from.
 """
 import json
 import os
 import re
+import tempfile
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -27,6 +30,8 @@ NONE = "none"               # a step's `look` when it must match none
 
 _lock = threading.Lock()
 _held: dict[str, dict[str, bytes]] = {}     # project folder -> its look files as Dan left them, during a run
+_spoiled: set[str] = set()                  # folders whose look a run changed, put back before it ended
+IMAGE_LINE = re.compile(rf"(?mi)^([ \t]*image[ \t]*=[ \t]*)({FOLDER}/[^\r\n]+?)(?=[ \t]*\r?$)")
 
 
 class LookError(Exception):
@@ -39,12 +44,13 @@ class Look:
     path: str               # relative to the project folder
     source: str = ""
     locked_at: str = ""
+    earlier: tuple[str, ...] = ()   # the pictures it replaced
 
 
 def looks(folder: Path) -> list[Look]:
     """The project's approved pictures, by name; one whose file is gone is left out."""
     try:
-        rows = json.loads((folder / FOLDER / INDEX).read_text(encoding="utf-8"))
+        rows = json.loads((_dir(folder) / INDEX).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     found = []
@@ -52,7 +58,9 @@ def looks(folder: Path) -> list[Look]:
         name, file = (row.get("name"), row.get("file")) if isinstance(row, dict) else (None, None)
         if (isinstance(name, str) and name and isinstance(file, str) and Path(file).name == file
                 and Path(file).suffix.lower() in TYPES and (folder / FOLDER / file).is_file()):
-            found.append(Look(name, f"{FOLDER}/{file}", str(row.get("source") or ""), str(row.get("locked_at") or "")))
+            was = row.get("earlier") if isinstance(row.get("earlier"), list) else []
+            found.append(Look(name, f"{FOLDER}/{file}", str(row.get("source") or ""), str(row.get("locked_at") or ""),
+                              tuple(f"{FOLDER}/{one}" for one in was if isinstance(one, str) and Path(one).name == one)))
     return sorted(found, key=lambda look: look.name.casefold())
 
 
@@ -77,6 +85,25 @@ def for_step(folder: Path, step: dict) -> list[Look]:
     return (mentioned or found)[:MAX_SHOWN]
 
 
+def shown(folder: Path, step: dict) -> list[Look]:
+    """What the step's check compares with: the pictures its try was made
+    from (`matched`, saved as it started), else `for_step()`."""
+    if "matched" not in step:
+        return for_step(folder, step)
+    return [Look(name, path) for name, path in step["matched"] if (folder / path).is_file()]
+
+
+def with_current(folder: Path, text: str, approved: Look | None) -> str:
+    """A tool step's parameters with an `image=` in the look folder brought up
+    to date: the look the step must match, whichever the planner wrote; else
+    the picture that replaced it."""
+    now = {one.casefold(): look.path for look in looks(folder) for one in look.earlier}
+
+    def current(match: re.Match) -> str:
+        return match.group(1) + (approved.path if approved else now.get(match.group(2).casefold(), match.group(2)))
+    return IMAGE_LINE.sub(current, text)
+
+
 def lock(folder: Path, rel: str, name: str) -> tuple[Look, bool]:
     """Keep the picture `rel` as the approved look `name`: (it, whether it
     replaced an earlier one of that name). Raises LookError."""
@@ -94,22 +121,22 @@ def lock(folder: Path, rel: str, name: str) -> tuple[Look, bool]:
             raise LookError(f"That picture is over {MAX_BYTES // 1024 // 1024} MB, too big to lock.")
         data = source.read_bytes()
         with _lock:
+            _undo_run(folder)
+            _dir(folder).mkdir(parents=True, exist_ok=True)
             kept = looks(folder)
             old = next((look for look in kept if look.name.casefold() == name.casefold()), None)
-            taken = {Path(look.path).stem for look in kept if look != old}
+            taken = {path.stem.casefold() for path in _dir(folder).iterdir()}
             slug = base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "look"
             number = 1
             while slug in taken:
                 number += 1
                 slug = f"{base}-{number}"
             new = Look(name, f"{FOLDER}/{slug}{source.suffix.lower()}", source.relative_to(root).as_posix(),
-                       datetime.now(timezone.utc).isoformat(timespec="seconds"))
-            (folder / FOLDER).mkdir(parents=True, exist_ok=True)
-            (folder / FOLDER / ".gdignore").touch()         # Godot leaves the folder out of the game
+                       datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                       (*old.earlier, old.path) if old else ())
+            (_dir(folder) / ".gdignore").touch()         # Godot leaves the folder out of the game
             _write(folder / new.path, data)
             _write_index(folder, [look for look in kept if look != old] + [new])
-            if old and old.path != new.path:
-                (folder / old.path).unlink(missing_ok=True)
             _now_held(folder)
     except (OSError, ValueError) as exc:
         raise LookError(f"The picture couldn't be saved: {exc}") from exc
@@ -119,17 +146,18 @@ def lock(folder: Path, rel: str, name: str) -> tuple[Look, bool]:
 def unlock(folder: Path, name: str) -> None:
     """Stop using a look. Its picture stays in the folder. Raises LookError."""
     with _lock:
-        kept = [look for look in looks(folder) if look.name.casefold() != name.strip().casefold()]
         try:
-            _write_index(folder, kept)
+            _undo_run(folder)
+            _write_index(folder, [look for look in looks(folder) if look.name.casefold() != name.strip().casefold()])
+            _now_held(folder)
         except OSError as exc:
             raise LookError(f"The look couldn't be removed: {exc}") from exc
-        _now_held(folder)
 
 
 def hold(folder: Path) -> None:
     """A run starts: remember the look files, to put back what it changes."""
     with _lock:
+        _spoiled.discard(_key(folder))
         try:
             _held[_key(folder)] = _files(folder)
         except OSError as exc:
@@ -141,26 +169,35 @@ def release(folder: Path) -> bool:
     it had), and drop a list it made up. Never raises. What Dan locked
     meanwhile stays (`_now_held()`)."""
     with _lock:
-        was = _held.pop(_key(folder), None)
-        if was is None:
-            return False
-        changed = False
-        for name, data in was.items():
-            path = folder / FOLDER / name
-            try:
-                if not path.is_file() or path.read_bytes() != data:
-                    changed = True
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    _write(path, data)
-            except OSError as exc:
-                log.warning(f"the approved look {name} couldn't be put back: {exc}")
         try:
-            if INDEX not in was and (folder / FOLDER / INDEX).is_file():
-                (folder / FOLDER / INDEX).unlink()
-                changed = True
+            _undo_run(folder)
         except OSError as exc:
-            log.warning(f"a look list made by a run couldn't be removed: {exc}")
+            _spoiled.add(_key(folder))
+            log.warning(f"the approved look couldn't be put back: {exc}")
+        _held.pop(_key(folder), None)
+        changed = _key(folder) in _spoiled
+        _spoiled.discard(_key(folder))
         return changed
+
+
+def _undo_run(folder: Path) -> None:
+    """During a run: put the look files back as Dan left them. Raises OSError."""
+    was = _held.get(_key(folder))
+    if was is None:
+        return
+    place = folder / FOLDER
+    if place.is_symlink() or place.is_junction():       # it leads elsewhere: drop the link, not what is there
+        _spoiled.add(_key(folder))
+        place.rmdir() if place.is_junction() else place.unlink()
+    for name, data in was.items():
+        path = _dir(folder) / name
+        if path.is_symlink() or not path.is_file() or path.read_bytes() != data:
+            _spoiled.add(_key(folder))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _write(path, data)
+    if INDEX not in was and (_dir(folder) / INDEX).is_file():
+        _spoiled.add(_key(folder))
+        (_dir(folder) / INDEX).unlink()
 
 
 def brief_section(found: list[Look]) -> str:
@@ -184,10 +221,18 @@ def _now_held(folder: Path) -> None:
 
 
 def _files(folder: Path) -> dict[str, bytes]:
-    """The list and the pictures it names."""
-    names = [Path(look.path).name for look in looks(folder)]
-    index = folder / FOLDER / INDEX
-    return {name: (folder / FOLDER / name).read_bytes() for name in [*names, *([INDEX] if index.is_file() else [])]}
+    """The list and the pictures it names, replaced ones too."""
+    place = _dir(folder)
+    names = [Path(path).name for look in looks(folder) for path in (look.path, *look.earlier)]
+    return {name: (place / name).read_bytes() for name in [*names, INDEX] if (place / name).is_file()}
+
+
+def _dir(folder: Path) -> Path:
+    """The look folder. Raises OSError if a link leads it out of its place."""
+    place = folder.resolve() / FOLDER
+    if os.path.normcase(place.resolve()) != os.path.normcase(place):
+        raise OSError(f"{FOLDER} is a link to another folder")
+    return place
 
 
 def _key(folder: Path) -> str:
@@ -195,12 +240,17 @@ def _key(folder: Path) -> str:
 
 
 def _write_index(folder: Path, found: list[Look]) -> None:
-    rows = [{"name": look.name, "file": Path(look.path).name, "source": look.source, "locked_at": look.locked_at}
-            for look in found]
-    _write(folder / FOLDER / INDEX, (json.dumps(rows, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    rows = [{"name": look.name, "file": Path(look.path).name, "source": look.source, "locked_at": look.locked_at,
+             "earlier": [Path(path).name for path in look.earlier]} for look in found]
+    _write(_dir(folder) / INDEX, (json.dumps(rows, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
 def _write(path: Path, data: bytes) -> None:
-    temp = path.with_name(f"{path.name}.tmp")
-    temp.write_bytes(data)
-    os.replace(temp, path)
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".look-")      # a new file: never through a link
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
+        os.replace(temp, path)
+    except OSError:
+        Path(temp).unlink(missing_ok=True)
+        raise

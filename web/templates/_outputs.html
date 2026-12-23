@@ -3,7 +3,7 @@
 {% macro listed(files, big=false) %}
   <ul class="output-list{{ ' output-main' if big }}">
     {% for look in (approved if big else []) %}
-    {% set url = base ~ (look.path|urlencode) ~ "?v=" ~ (look.locked_at|urlencode) %}
+    {% set url = base ~ (look.path|urlencode) %}
     <li class="output output-look">
       <p><strong>Your approved look: {{ look.name }}</strong></p>
       <a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="Your approved look: {{ look.name }}" loading="lazy"></a>

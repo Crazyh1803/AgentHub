@@ -940,11 +940,18 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
         route = pick_tool(worker, core.tool_health, engine._drivers(project, worker))
         if route.agent is None:
             raise plans.StepError(route.reason)
-        params = settings_quality.tool_params(worker, step_pictures(project, step["input"], plan), position)
-        note = f"{route.reason}; quality: {position}"
         approved = look.named(folder, step.get("look"))
+        step["matched"] = [(one.name, one.path) for one in look.for_step(folder, step)]
+        text = look.with_current(folder, step_pictures(project, step["input"], plan), approved)
+        params = settings_quality.tool_params(worker, text, position)
+        note = f"{route.reason}; quality: {position}"
         if approved and hasattr(core.tools[worker], "with_look"):      # AC2: text alone would draw something new
-            asked, params = params, core.tools[worker].with_look(params, approved.path, folder)
+            asked = params
+            try:
+                params = core.tools[worker].with_look(params, approved.path, folder)
+            except ParamError as exc:
+                raise plans.StepError(f"Must match your approved look {approved.name}, but {exc}. Or, before the plan "
+                                      "starts, set Must match to None of them") from exc
             note += f"; starts from your approved look {approved.name}" if params != asked else ""
         return core.tool_for_run(worker), params, worker, worker, None, note
     with closing(connect(core.settings.db_path)) as conn:
@@ -982,6 +989,7 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
         extra = f" other than {', '.join(sorted(authors))}" if authors else ""
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
     model = engine._quality_model(route.agent, position)
+    step["matched"] = [(one.name, one.path) for one in look.for_step(folder, step)]      # AC2: what its check compares with
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
     text += _change_request(step) + picks_for(step, plan) + _overview_request(step, plan_id, folder)
     # The plan's last runs: what came just before; for a change (CK2), the try Dan checked and its own thread.

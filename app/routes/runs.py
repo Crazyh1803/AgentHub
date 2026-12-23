@@ -174,7 +174,7 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
             old = files != json.loads(run["files_changed"] or "[]")     # named in its report, not changed
             done = (reports.parse_summary(run["stdout"]) or {}).get("Done", "")
             ask = waiting.get("ask", "")
-            approved = look.for_step(folder, waiting) if any(o.can_pick for o in main_files) else []     # AC2
+            approved = look.shown(folder, waiting) if any(o.can_pick for o in main_files) else []     # AC2
             must_pick = plans.picture_users(saved, step)     # a later step starts from one of them
             many = ([o for o in main_files + found.files if o.kind == "image"] if must_pick else main_files)
             if len(many) > 1:

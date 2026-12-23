@@ -266,9 +266,7 @@ agent-hub/
       _pipeline.html # (added, v0.3) the type's pipeline: steps, parameters, Run button
       _plans.html    # (added, v0.4) the project's plans (the Plans tab since L4)
       _plan_form.html # (added, v0.4 L4) the Make a plan form, in What next?
-      _outputs.html  # (added, v0.4 L6) what a run made, loaded under a plan step
-      _lock_look.html # (added, AC2) Lock as approved look, under a picture
-      _look.html      # (added, AC2) the approved looks, on the Assets tab
+      _outputs.html  # (added, v0.4 L6) what a run made, loaded under a plan step; _look.html, _lock_look.html: the approved looks (AC2)
       plan.html      # (added, v0.4) one plan; _plan.html is its section (edit, approve, follow)
       _runs.html     # run log table on the project page
       _run_rows.html  # one page of it (RV12); _plan_rows.html: the same for the plans

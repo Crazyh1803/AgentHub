@@ -80,13 +80,13 @@ def photos(event: str, data: dict) -> list[Path]:
     MAX_PHOTOS, each one Telegram takes."""
     if event != "step_checking" or not data.get("folder"):
         return []
-    return [path for path, _ in check_pictures(data)] + [path for _, path in _looks(data)]
+    return [path for path, _ in check_pictures(data)]
 
 
 def _looks(data: dict) -> list[tuple[str, Path]]:
     """AC2: the approved look the pictures must match, sent after them (so
     their numbers stay), at most one: (name, picture)."""
-    if not check_pictures(data):
+    if not data.get("folder") or not check_pictures(data):
         return []
     folder = Path(data["folder"]).resolve()
     for name, rel in data.get("looks") or []:
@@ -266,7 +266,7 @@ class Notifier:
         if not built or built[0] not in self._kinds:
             return
         spec = plan_offer(event, data) if self._offer and built[0] == APPROVAL else None
-        self._put((built[1], spec, photos(event, data)))
+        self._put((built[1], spec, photos(event, data), _looks(data) if event == "step_checking" else []))
 
     def _put(self, item: tuple) -> None:
         """Queue send_one()'s arguments, or (card_ready data,) for send_card()."""
@@ -354,7 +354,8 @@ class Notifier:
                         return None
         return None
 
-    def send_one(self, text: str, spec: dict | None = None, pictures: list[Path] = ()) -> None:
+    def send_one(self, text: str, spec: dict | None = None, pictures: list[Path] = (),
+                 looks: list[tuple[str, Path]] = ()) -> None:
         buttons = token = None
         offered = self._offer(spec) if spec and self._offer else None
         if offered:
@@ -364,9 +365,11 @@ class Notifier:
             if token and self._release:
                 self._release(token)
             return
-        for number, path in enumerate(pictures, 1):     # CK5: after the message, so its buttons come first
+        # IP2: reply that number to pick it. AC2: the look has no number, as it is not one of the choices.
+        captioned = [(path, str(number) if len(pictures) > 1 else "") for number, path in enumerate(pictures, 1)]
+        captioned += [(path, f"Your approved look: {name}") for name, path in looks]
+        for path, caption in captioned:     # CK5: after the message, so its buttons come first
             try:
-                caption = str(number) if len(pictures) > 1 else ""      # IP2: reply that number to pick it
                 photo_id = self._client.send_photo(self._chat_id, path, caption=caption)
                 if token and photo_id and self._bind:     # a reply to a picture answers the check too
                     self._bind(photo_id, token)

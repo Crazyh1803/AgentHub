@@ -127,10 +127,22 @@ def test_the_phone_sends_the_look_last_and_its_numbers_stay(tmp_path):
     names = made(tmp_path, "a.png", "b.png")
     kept, _ = look.lock(tmp_path, picture(tmp_path), "Hero")
     data = {"folder": tmp_path, "files": names, "plan_id": 7, "step": 1, "run_id": 12, "looks": [("Hero", kept.path)]}
-    assert [path.name for path in notify.photos("step_checking", data)] == ["a.png", "b.png", "hero.png"]
+    assert [path.name for path in notify.photos("step_checking", data)] == ["a.png", "b.png"]
     assert notify._numbered(data) == names
+    sent = []
+
+    class Client:
+        def send(self, *args):
+            return 1
+
+        def send_photo(self, chat_id, path, caption=""):
+            sent.append((path.name, caption))
+    phone = notify.Notifier.__new__(notify.Notifier)
+    phone._client, phone._chat_id, phone._offer, phone._bind, phone._release, phone._retry_s = Client(), 1, None, None, None, 0
+    phone.send_one("check", None, notify.photos("step_checking", data), notify._looks(data))
+    assert sent == [("a.png", "1"), ("b.png", "2"), ("hero.png", "Your approved look: Hero")]
     assert "last picture is your approved look (Hero)" in notify.check_message(data, "")[1]
-    assert notify.photos("step_checking", data | {"files": []}) == []       # nothing new to compare
+    assert notify._looks(data | {"files": []}) == []       # nothing new to compare
 
 
 def test_an_agent_is_asked_to_put_the_look_in_its_overview(tmp_path):
@@ -207,3 +219,87 @@ def test_a_real_run_can_t_keep_a_changed_look(hub, monkeypatch, settings):  # no
     assert (folder / kept.path).read_bytes() == b"hero"
     assert "changed the approved look" in (folder / "runs" / f"{ran}.md").read_text(encoding="utf-8")
     assert outputs.describe(folder, kept.path).kind == "image"
+
+
+def test_locking_or_removing_during_a_run_keeps_nothing_the_run_changed(tmp_path):
+    kept, _ = look.lock(tmp_path, picture(tmp_path), "Hero")
+    look.lock(tmp_path, picture(tmp_path, "gym.png", b"gym"), "Gym")
+    for change in (lambda: look.lock(tmp_path, picture(tmp_path, "ball.png", b"ball"), "Ball"),
+                   lambda: look.unlock(tmp_path, "Gym")):
+        look.hold(tmp_path)
+        (tmp_path / kept.path).write_bytes(b"redrawn")
+        (tmp_path / "assets/look/look.json").write_text("[]")
+        change()
+        assert look.release(tmp_path) is True
+        assert (tmp_path / look.named(tmp_path, "Hero").path).read_bytes() == b"hero"
+    assert [one.name for one in look.looks(tmp_path)] == ["Ball", "Hero"]
+
+
+def test_a_look_folder_that_leads_elsewhere_is_never_written_through(tmp_path):
+    import subprocess
+    import sys
+    outside, folder = tmp_path / "outside", tmp_path / "game"
+    outside.mkdir()
+    kept, _ = look.lock(folder, picture(folder), "Hero")
+
+    def link():
+        if sys.platform == "win32":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(folder / "assets" / "look"), str(outside)],
+                           check=True, capture_output=True)
+        else:
+            (folder / "assets/look").symlink_to(outside, target_is_directory=True)
+    look.hold(folder)
+    (folder / "assets/look").rename(folder / "moved")
+    link()
+    assert look.release(folder) is True         # the link is dropped, the look is back
+    assert (folder / kept.path).read_bytes() == b"hero" and list(outside.iterdir()) == []
+    (folder / "assets/look").rename(folder / "moved2")
+    link()
+    with pytest.raises(look.LookError):
+        look.lock(folder, "art/hero.png", "Hero")
+    assert look.looks(folder) == [] and list(outside.iterdir()) == []
+
+
+def test_a_check_shows_the_look_its_try_was_made_from(hub, look_plan):  # noqa: F811
+    folder, plan_id = look_plan
+    waiting = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    first = look.named(folder, "Hero").path
+    look.lock(folder, picture(folder, "new.png", b"new"), "Hero")
+    page = hub.get(f"/runs/{waiting['tries'][-1]}/outputs?plan={plan_id}&step=1").text
+    assert first in page and look.named(folder, "Hero").path not in page
+    assert (folder / first).read_bytes() == b"hero"
+
+
+def test_an_image_in_the_look_folder_follows_what_the_step_must_match(tmp_path):
+    hero, _ = look.lock(tmp_path, picture(tmp_path), "Hero")
+    gym, _ = look.lock(tmp_path, picture(tmp_path, "gym.png", b"gym"), "Gym")
+    text = f"prompt=x\nimage={hero.path}\ncount=2"
+    assert look.with_current(tmp_path, text, gym) == f"prompt=x\nimage={gym.path}\ncount=2"
+    assert look.with_current(tmp_path, "image=art/pose.png", gym) == "image=art/pose.png"      # made from it: kept
+    newer, _ = look.lock(tmp_path, picture(tmp_path, "new.png", b"new"), "Hero")
+    assert look.with_current(tmp_path, text, None) == f"prompt=x\nimage={newer.path}\ncount=2"
+
+
+def test_a_step_that_cant_start_from_its_look_fails_and_says_so(hub, monkeypatch, settings):  # noqa: F811
+    folder = next(settings.projects_root.glob("*"))
+    look.lock(folder, picture(folder), "Hero")
+
+    class TextOnly(PictureTool):
+        def with_look(self, text, path, workdir):
+            raise planning.ParamError("it draws from text only")
+    monkeypatch.setitem(core.tools, "faketool", TextOnly())
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Pose", "worker": "faketool", "input": "prompt=x", "look": "Hero"}]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    ran = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert ran["status"] == "failed" and "approved look Hero, but it draws from text only" in ran["note"]
+
+
+def test_a_model_that_must_match_a_look_needs_a_preview(tmp_path):
+    look.lock(tmp_path, picture(tmp_path), "Hero")
+    rig = made(tmp_path, "rig.glb")
+    assert plans.after_check(step(shows="picture", look="Hero"), tmp_path, run(rig, "Done."))[0] == "failed"
+    assert plans.after_check(step(shows="picture"), tmp_path, run(rig, "Done."))[0] == "done"
+    waiting = {"status": "running", "steps": [step(status="failed", after=[]), step(number=2, status="pending", after=[1])]}
+    assert plans.next_step(waiting) is None

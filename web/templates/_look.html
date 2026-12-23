@@ -6,7 +6,7 @@
   <p class="muted">Later art is made to match these, and each new picture is shown beside them.</p>
   <ul class="output-list">
     {% for look in looks %}
-    {% set url = "/projects/" ~ project.uid ~ "/play/" ~ (look.path|urlencode) ~ "?v=" ~ (look.locked_at|urlencode) %}
+    {% set url = "/projects/" ~ project.uid ~ "/play/" ~ (look.path|urlencode) %}
     <li class="output">
       <a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="Approved look: {{ look.name }}" loading="lazy"></a>
       <p class="output-name"><strong>{{ look.name }}</strong></p>

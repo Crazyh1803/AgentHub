@@ -223,7 +223,7 @@ def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step
             data["note"] = done["note"] if kept else data["note"]
             if done.get("fixed_by"):        # M2: its fixers stay authors after an edit
                 data["fixed_by"] = done["fixed_by"]
-            for key in ("tries", "change", "redo_of", "picked", "ask"):    # CK1: earlier drafts and Dan's notes; IP2; AC1
+            for key in ("tries", "change", "redo_of", "picked", "ask", "matched"):    # CK1: earlier drafts and Dan's notes; IP2; AC1
                 if key in done:
                     data[key] = done[key]
             plan["steps"].append(data)
@@ -349,6 +349,9 @@ def after_check(step: dict, folder: Path, run) -> tuple[str, str]:
     exists = [Path(f) for f in result_files(step, folder, run) if (folder / f).is_file()]
     if step.get("shows") == PICTURE:
         if any(p.suffix.lower() in outputs.MODELS for p in exists):
+            if look.named(folder, step.get("look")):        # AC2: nothing is built on it before Dan compared it
+                return FAILED, (f"made a 3D file with no preview picture, so it can't be compared with your approved "
+                                f"look {step['look']} (run #{run['id']}): Retry with a preview")
             return "done", f"made a 3D file with no preview picture, so there was nothing to check (run #{run['id']})"
         return FAILED, (f"made no picture to look at (run #{run['id']}): read its report, then Retry. "
                         "Skip it only if nothing had to change")
@@ -366,7 +369,7 @@ def after_check(step: dict, folder: Path, run) -> tuple[str, str]:
 
 def check_question(step: dict, folder: Path, run) -> str:
     """AC1: the one question Dan's check asks: the planner's, else a plain one."""
-    approved = [one.name for one in look.for_step(folder, step)] if step.get("shows") == PICTURE else []
+    approved = [one.name for one in look.shown(folder, step)] if step.get("shows") == PICTURE else []
     if step.get("look_for"):
         return f"{step['look_for']}{f' Does it still match {LOOK_BESIDE}?' if approved else ''}"
     files = outputs.choices(folder, result_files(step, folder, run))
@@ -746,7 +749,7 @@ def _announce_check(db_path: Path, project_id: int, folder: Path, plan_id: int, 
                 project_uid=row["uid"] if row else None, plan_id=plan_id, step=step["number"],
                 title=step["title"], worker=step["worker"], run_id=run["id"], files=files, folder=folder,
                 ask=step.get("ask", ""), pick_for=pick_for,
-                looks=[(one.name, one.path) for one in look.for_step(folder, step)])
+                looks=[(one.name, one.path) for one in look.shown(folder, step)])
 
 
 def set_declined(folder: Path, plan_id: int, project_id: int, capability: str, declined: bool) -> str | None:
