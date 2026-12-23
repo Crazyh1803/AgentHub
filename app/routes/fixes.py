@@ -1,6 +1,8 @@
 """The Log in / Start buttons' routes (app/fixes.py, config/fixes.yaml)."""
 
 import shutil
+import threading
+import time
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -9,6 +11,9 @@ from app import core, fixes
 from app.adapters import check_health, check_logins
 
 router = APIRouter()
+AGAIN_S = 20            # a second press this soon (the page has two buttons) opens no second window
+_opened: dict[str, float] = {}      # name -> when its window was opened
+_lock = threading.Lock()
 MAX_TRIES = 60          # looks after a click, 5 s apart: ComfyUI can take 3 minutes
 
 
@@ -27,8 +32,8 @@ def _is_up(name: str) -> bool:
     if name in core.adapters:
         one = {name: core.adapters[name]}
         core.health.update(check_health(one, core.CAPABILITIES_FILE))
-        others = {agent: note for agent, note in core.logged_out.items() if agent != name}
-        core.logged_out = others | check_logins(one, core.health)
+        note = check_logins(one, core.health)       # may take seconds: read the others after it
+        core.logged_out = {agent: said for agent, said in core.logged_out.items() if agent != name} | note
         return core.health[name]
     if name in core.tools:
         core.tool_health[name] = core.tools[name].available()
@@ -42,21 +47,26 @@ def _answer(request: Request, name: str, state: str, tries: int = 0, error: str 
         "is_tool": name in core.tools, "logged_out": core.logged_out})
 
 
-def _known(name: str) -> None:
-    if not button(name):
+def _known(name: str) -> fixes.Fix:
+    fix = fixes.get(name)
+    if fix is None or not button(name):
         raise HTTPException(status_code=404, detail="Nothing to start or log in to here")
+    return fix
 
 
 @router.post("/fix/{name}", response_class=HTMLResponse)
 def start_fix(request: Request, name: str) -> HTMLResponse:
     """Open the window, unless it came up by itself in the meantime."""
-    _known(name)
+    fix = _known(name)
     if _is_up(name):
         return _answer(request, name, "up")
-    try:
-        fixes.open_window(fixes.get(name))
-    except fixes.FixError as exc:
-        return _answer(request, name, "down", error=str(exc))
+    with _lock:
+        if time.monotonic() - _opened.get(name, float("-inf")) >= AGAIN_S:
+            try:
+                fixes.open_window(fix)
+            except fixes.FixError as exc:
+                return _answer(request, name, "down", error=str(exc))
+            _opened[name] = time.monotonic()
     return _answer(request, name, "waiting", tries=1)
 
 

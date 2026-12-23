@@ -30,6 +30,8 @@ class Fix:
     label: str
     run: list[str]
     check: list[str] = field(default_factory=list)
+    running: list[str] = field(default_factory=list)
+    problem: str = ""
 
 
 def load(path: Path | None = None) -> dict[str, Fix]:
@@ -40,11 +42,15 @@ def load(path: Path | None = None) -> dict[str, Fix]:
         return {}
     found = {}
     for name, entry in (data.items() if isinstance(data, dict) else ()):
-        run, check = (entry.get("run"), entry.get("check")) if isinstance(entry, dict) else (None, None)
-        if isinstance(run, list) and run:
-            found[str(name)] = Fix(str(entry.get("label") or "Start"), [str(part) for part in run],
-                                   [str(part) for part in check] if isinstance(check, list) else [])
+        if isinstance(entry, dict) and _command(entry, "run"):
+            found[str(name)] = Fix(str(entry.get("label") or "Start"), _command(entry, "run"), _command(entry, "check"),
+                                   _command(entry, "running"), str(entry.get("problem") or ""))
     return found
+
+
+def _command(entry: dict, key: str) -> list[str]:
+    parts = entry.get(key)
+    return [str(part) for part in parts] if isinstance(parts, list) else []
 
 
 def get(name: str) -> Fix | None:
@@ -74,6 +80,8 @@ def open_window(fix: Fix) -> None:
     program = shutil.which(fix.run[0])
     if program is None:
         raise FixError(f"{fix.run[0]} was not found on this computer.")
+    if fix.running and check_command(fix.running[0], fix.running[1:], CHECK_TIMEOUT_S):
+        raise FixError(fix.problem or "It is already running.")
     if sys.platform != "win32":
         raise FixError(f"Run this in a terminal: {' '.join(fix.run)}")
     try:

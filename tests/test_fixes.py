@@ -1,6 +1,7 @@
 """The Log in / Start buttons (app/fixes.py). No test opens a window."""
 
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ REAL_FILE = Path(__file__).resolve().parents[1] / "config" / "fixes.yaml"
 def opened(monkeypatch):
     """The commands whose window would have opened."""
     commands = []
+    monkeypatch.setattr(routes, "_opened", {})
     monkeypatch.setattr(fixes, "open_window", lambda fix: commands.append(fix.run))
     return commands
 
@@ -72,6 +74,32 @@ def test_start_opens_the_window_then_waits_until_it_is_up(client, tool, opened):
 def test_waiting_ends_with_a_way_to_try_again(client, tool, opened):
     answer = client.get(f"/fix/comfyui?tries={routes.MAX_TRIES}").text
     assert "Still not working" in answer and 'hx-post="/fix/comfyui"' in answer and "hx-get" not in answer
+
+
+def test_two_presses_at_once_open_one_window(client, tool, opened):
+    with ThreadPoolExecutor(4) as pool:
+        answers = list(pool.map(lambda _: client.post("/fix/comfyui").text, range(4)))
+    assert len(opened) == 1 and all('hx-get="/fix/comfyui' in text for text in answers)
+
+
+def test_a_server_that_already_runs_is_not_started_again(monkeypatch):
+    started = []
+    monkeypatch.setattr(fixes.launch, "start_console", lambda *a, **k: started.append(a))
+    up = fixes.Fix("Start", [sys.executable], running=[sys.executable, "-c", "pass"], problem="no model")
+    with pytest.raises(fixes.FixError, match="no model"):
+        fixes.open_window(up)
+    assert started == []
+
+
+def test_the_sketch_form_offers_start_and_drops_its_down_line(client, tool, opened):
+    from app.core import templates
+    form = templates.get_template("_sketch_form.html")
+    text = form.render(comfy_up=False, sketch_form={}, project={"uid": "x"})
+    assert 'id="down-comfyui"' in text and 'hx-post="/fix/comfyui"' in text and "ak-comfy" not in text
+    tool.up = True
+    assert 'id="down-comfyui" hx-swap-oob="delete"' in client.post("/fix/comfyui").text
+    fixes.FIXES_FILE.unlink()
+    assert "ak-comfy" in form.render(comfy_up=False, sketch_form={}, project={"uid": "x"})
 
 
 def test_nothing_opens_when_it_is_already_up(client, tool, opened):

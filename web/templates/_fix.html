@@ -5,6 +5,7 @@
 <span class="fix" role="status">{{ name }} is ready.</span>
 {% with oob = true %}{% include "_agent_badge.html" %}{% endwith %}
 <p id="login-{{ name }}" hx-swap-oob="delete"></p>
+<span id="down-{{ name }}" hx-swap-oob="delete"></span>
 {% else %}
 <span class="fix">{% if error %}<span class="error" role="alert">{{ error }}</span> {% endif %}{% include "_fix_button.html" %}</span>
 {% endif %}

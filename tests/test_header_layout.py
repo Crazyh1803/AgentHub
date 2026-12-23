@@ -89,7 +89,8 @@ def test_persistent_header_holds_brand_usage_utility_and_disk_banner_above_layou
     assert utility.find("a[@class='button quiet settings-link']").get("href") == "/settings"
 
     banner = page_header.find("p[@class='disk-low-banner']")
-    assert list(page_header) == [shell, banner]
+    logged_out = page_header.find("div[@id='logged-out']")      # empty unless an agent needs a login
+    assert list(page_header) == [shell, logged_out, banner] and len(logged_out) == 0
     assert banner.get("role") == "status"
     assert banner.text.strip() == "Low disk space."
     assert layout.find(".//*[@class='disk-low-banner']") is None
