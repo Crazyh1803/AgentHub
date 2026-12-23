@@ -140,7 +140,12 @@ class Step:
     uses: str = ""              # G3b: the installed catalog option this `needs` step runs as
     given_input: str = ""       # G3b: with uses, the step's own input (before the option's parameters)
     check: bool = False         # CK1: stop after this step for Dan's check
+    look_for: str = ""          # AC1: the one question his check asks
+    shows: str = ""             # AC1: "picture" if his check needs one; "" = whatever it made
 
+
+PICTURE = "picture"
+LOOK_FOR_CHARS = 300
 
 FINAL_TITLE = "Independent review"
 FINAL_INPUT = ("Review everything this plan built, as a reviewer who wrote none of it. Check that "
@@ -263,6 +268,8 @@ def _step(number: int, data: dict, tool_health, drivers, ollama_available, rules
         agent=_text(data, "agent") if worker == AGENT else "",
         needs=needs,
         check=data.get("check") is True,
+        look_for=" ".join(_text(data, "look_for").split())[:LOOK_FOR_CHARS],
+        shows=PICTURE if _text(data, "shows").lower() == PICTURE else "",
     )
     if not step.title:
         step.verdict, step.note = DROPPED, "no title"
@@ -410,9 +417,13 @@ Reply with only a JSON list of steps, no other text. Each step is an object:
                and name what it needs, one of the capabilities listed
   "check":     true to stop after this step so the owner can look at what it
                made and approve it or ask for changes; leave it out otherwise
+  "look_for":  with "check": one plain question the owner can answer by looking,
+               e.g. "Do the shoulders and face match the approved hero?"
+  "shows":     with "check": "picture" if the step must make a picture to look at
 Example:
 [{"title": "Crop sprites", "worker": "comfyui", "input": "prompt=five pixel-art crops, white background\ncount=5\nout=assets/sprites",
-  "reason": "images are free in ComfyUI", "after": [], "check": true},
+  "reason": "images are free in ComfyUI", "after": [], "check": true,
+  "look_for": "Which crops fit the farm's style best?", "shows": "picture"},
  {"title": "Inventory code", "worker": "agent", "input": "Add an inventory that holds the crops", "reason": "game logic needs an agent",
   "after": [1], "task_type": "code"}]"""
 
@@ -498,6 +509,11 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
               "The plan stops after it until the owner approves it or asks for changes; steps",
               "that don't need it keep going. Mark only those few steps (usually 1 to 3), not",
               "routine ones the owner doesn't need to see.",
+              "The owner doesn't read code: never set it on a step that only writes code (the",
+              "hub's AI review covers that). Give every check a \"look_for\" about how the result",
+              "looks or reads, naming what must match and what to watch for, with no technical words.",
+              "Pictures of different things (several outfits, several poses) are separate steps:",
+              "one image prompt draws one thing.",
               "Pictures and models that later steps build on (concept art, sprite sheets, textures,",
               "3D models) always stop for the owner's check; the hub marks those itself."]
     if "comfyui" in workers:        # IP4: text alone draws a new character every time

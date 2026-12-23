@@ -1000,7 +1000,7 @@ def test_answer_check_refuses_while_the_project_is_finishing_a_step(tmp_path, mo
 
 def test_change_route_gives_an_agent_dan_s_notes_after_the_try_it_checked(hub, monkeypatch, settings):
     monkeypatch.setattr(Planner, "answer", json.dumps([
-        {"title": "Crop code", "worker": "agent", "task_type": "code", "check": True},
+        {"title": "Crop code", "worker": "agent", "task_type": "docs", "check": True},
     ]))
     plan_id = make_plan(hub)
     hub.post(f"/projects/1/plans/{plan_id}/run")

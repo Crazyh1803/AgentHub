@@ -1381,6 +1381,16 @@ nav.tabs button[aria-selected="true"] {
   background: var(--panel);
 }
 
+/* AC1: what a check asks Dan to judge, large. */
+.output-main {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+}
+
+.output-main .output img,
+.output-main .output video {
+  max-height: 32rem;
+}
+
 .output-text {
   grid-column: span 2;
 }

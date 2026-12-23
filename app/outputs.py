@@ -6,6 +6,7 @@ first lines, anything else by name. Files are served through the Play route
 (app/play.py), so `runs/` and `.git` never show. Godot's `.import` and
 `.uid` sidecars are counted, not listed.
 """
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,6 +20,9 @@ SIDECARS = {".import", ".uid", ".gitkeep"}
 TEXT_LINES = 12
 TEXT_BYTES = 4000
 MAX_FILES = 40
+MAX_MAIN = 6                    # AC1: pictures a check shows before the working files
+OVERVIEWS = (re.compile(r"compar|contact|overview"), re.compile(r"preview|montage"))   # best first
+NAMED = re.compile(r"""[^\s"'`<>()\[\]|*]+\.(?:png|jpe?g|webp|gif|mp4|webm|mov)\b""", re.I)
 ORDER = ["image", "model", "video", "sound", "text", "other", "removed"]
 
 
@@ -44,6 +48,12 @@ class Outputs:
 
 def outputs(folder: Path, changed: list[str]) -> Outputs:
     """What to show for the files a run changed."""
+    described, hidden = _described(folder, changed)
+    return Outputs(described[:MAX_FILES], hidden, max(0, len(described) - MAX_FILES))
+
+
+def _described(folder: Path, changed: list[str]) -> tuple[list[Output], int]:
+    """Every file to show, pictures first, and how many are hidden."""
     shown, hidden = [], 0
     for rel in changed:
         rel = rel.replace("\\", "/")
@@ -59,8 +69,7 @@ def outputs(folder: Path, changed: list[str]) -> Outputs:
     pictures = {o.picture for o in described if o.kind == "model" and o.picture}
     described = [o for o in described if not (o.kind == "image" and o.path in pictures)]
     described.sort(key=lambda o: ORDER.index(o.kind))     # pictures and sounds first
-    more = max(0, len(described) - MAX_FILES)
-    return Outputs(described[:MAX_FILES], hidden, more)
+    return described, hidden
 
 
 def describe(folder: Path, rel: str) -> Output:
@@ -102,6 +111,46 @@ def first_lines(path: Path) -> list[str]:
 
 
 def choices(folder: Path, changed: list[str]) -> list[Output]:
-    """IP2: what a check can pick one of, in the order shown: the run's
-    pictures, its models that have a preview picture, and its videos."""
-    return [o for o in outputs(folder, changed).files if o.can_pick]
+    """IP2: what a check can pick one of, in the order shown (AC1: the main
+    ones first): the run's pictures, its models that have a preview picture,
+    and its videos."""
+    main, rest = for_check(folder, changed)
+    return [o for o in main + rest.files if o.can_pick]
+
+
+def for_check(folder: Path, changed: list[str]) -> tuple[list[Output], Outputs]:
+    """AC1: what a check shows first, and the working files under it. An
+    overview (a comparison or contact sheet, else a preview) stands for the
+    rest; without one, the first MAX_MAIN pictures and videos do."""
+    files, hidden = _described(folder, changed)
+    picks = [o for o in files if o.can_pick]
+    main = picks
+    for pattern in OVERVIEWS:
+        found = [o for o in picks if pattern.search(Path(o.path).stem.lower())]
+        if found:
+            main = found
+            break
+    main = main[:MAX_MAIN]
+    rest = [o for o in files if not any(o is m for m in main)]
+    return main, Outputs(rest[:MAX_FILES], hidden, max(0, len(rest) - MAX_FILES))
+
+
+def check_files(folder: Path, changed: list[str], report: str | None) -> list[str]:
+    """AC1: the files a check is about: what the run changed, or, when that
+    has no picture or video, also the overviews its report names that exist
+    (a tool that made the same picture again changes no file). Only
+    overviews: a failed run's report often names the art it started from."""
+    if any(o.can_pick for o in _described(folder, changed)[0]):
+        return changed
+    root, named = folder.resolve(), []
+    for text in NAMED.findall((report or "").replace("\\\\", "\\")):
+        try:
+            path = (root / text.removeprefix("file:///")).resolve()
+            if path.is_relative_to(root) and path.is_file():
+                rel = path.relative_to(root).as_posix()
+                overview = any(pattern.search(path.stem.lower()) for pattern in OVERVIEWS)
+                if overview and rel not in named and rel not in changed:
+                    named.append(rel)
+        except (OSError, ValueError):
+            continue
+    return [*changed, *named]

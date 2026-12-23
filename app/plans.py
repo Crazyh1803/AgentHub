@@ -49,10 +49,10 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import events, limits, reports, stopping
+from app import events, limits, outputs, reports, stopping
 from app.adapters.base import RunResult
 from app.db import connect
-from app.planner import DROPPED, NO_WORKER, PlanError, Step, check_plan, parse_plan
+from app.planner import DROPPED, NO_WORKER, PICTURE, PlanError, Step, check_plan, parse_plan
 from app.runs import create_task, execute_run, get_run, start_run
 from app.stopping import EXIT_STOPPED
 
@@ -182,7 +182,7 @@ def raw_steps(plan: dict) -> list[dict]:
     checker numbers the kept steps 1, 2, ... again, so `after` is renumbered
     to match; a wait for a dropped step goes."""
     keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent", "needs",
-            "check")
+            "check", "look_for", "shows")
     kept = [step for step in plan["steps"] if step["status"] != DROPPED]
     renumber = {step["number"]: index for index, step in enumerate(kept, 1)}
     raw = []
@@ -216,7 +216,7 @@ def recheck(plan: dict, raw: list[dict], check: Callable[[list[dict]], list[Step
             data["note"] = done["note"] if kept else data["note"]
             if done.get("fixed_by"):        # M2: its fixers stay authors after an edit
                 data["fixed_by"] = done["fixed_by"]
-            for key in ("tries", "change", "redo_of", "picked"):    # CK1: earlier drafts and Dan's notes; IP2
+            for key in ("tries", "change", "redo_of", "picked", "ask"):    # CK1: earlier drafts and Dan's notes; IP2; AC1
                 if key in done:
                     data[key] = done[key]
             plan["steps"].append(data)
@@ -291,11 +291,59 @@ def save_new_plan(result: RunResult, workdir: Path, plan_id: int, description: s
 def mark_checks(steps: list[Step], looked_at: Callable[[str, str], bool]) -> None:
     """IP3: a step whose tool makes pictures or models with its input (`looked_at`) stops for
     Dan's check when a later step waits for it, whatever the planner said.
+    AC1: such a step must make a picture (`shows`), and a step that only
+    writes code doesn't stop: Dan doesn't review code.
     Only for a new plan: Dan can untick it, and an edit keeps his choice."""
     used = {number for step in steps if step.verdict != DROPPED for number in step.after}
     for step in steps:
         if step.number in used and step.verdict != DROPPED and step.worker and looked_at(step.worker, step.input):
             step.check = True
+        if step.worker and looked_at(step.worker, step.input):
+            step.shows = PICTURE
+        elif step.worker == "agent" and step.task_type in ("code", "review") and step.shows != PICTURE:
+            step.check = False
+
+
+CODE = {".py", ".js", ".ts", ".css", ".gd", ".gdshader", ".tscn", ".tres", ".cfg", ".godot", ".cs", ".scad",
+        ".toml", ".ini", ".json", ".ps1", ".sh", ".bat"}
+READABLE = {".md", ".txt", ".yaml", ".yml", ".csv", ".html"}
+LOGS = {"state.md", "decisions.md"}     # every agent run may touch these: nothing to approve
+
+
+def after_check(step: dict, folder: Path, run) -> tuple[str, str]:
+    """AC1: what a checked step that ran well becomes, and its note: waiting
+    for Dan if it made something he can judge, done if it only made code (or
+    a 3D file with no picture), failed if it had to make a picture and
+    didn't. An empty check was approved by mistake before."""
+    changed = json.loads(run["files_changed"] or "[]")
+    files, _ = outputs.for_check(folder, outputs.check_files(folder, changed, run["stdout"]))
+    waiting = CHECKING, f"waiting for your check (run #{run['id']})"
+    exists = [Path(f) for f in changed if (folder / f).is_file()]
+    if files or any(p.suffix.lower() in outputs.SOUNDS for p in exists):
+        return waiting
+    if step.get("shows") == PICTURE:
+        if any(p.suffix.lower() in outputs.MODELS for p in exists):
+            return "done", f"made a 3D file with no preview picture, so there was nothing to check (run #{run['id']})"
+        return FAILED, (f"made no picture to look at (run #{run['id']}): read its report, then Retry. "
+                        "Skip it only if nothing had to change")
+    if any(p.suffix.lower() in READABLE and p.name.lower() not in LOGS for p in exists):
+        return waiting
+    if step["worker"] == "agent" and (step.get("task_type") == "code" or any(p.suffix.lower() in CODE for p in exists)):
+        return "done", f"only code to check, so it went on: an AI reviews the code (run #{run['id']})"
+    return waiting
+
+
+def check_question(step: dict, folder: Path, run) -> str:
+    """AC1: the one question Dan's check asks: the planner's, else a plain one."""
+    if step.get("look_for"):
+        return step["look_for"]
+    changed = json.loads(run["files_changed"] or "[]")
+    files = outputs.choices(folder, outputs.check_files(folder, changed, run["stdout"]))
+    if len(files) > 1 and step["worker"] == "comfyui":
+        return "Which one is closest to what you asked for?"
+    if files:
+        return "Does this look like what you asked for, and match the look you approved before?"
+    return "Is this what you wanted?"
 
 
 def write_answer(path: str) -> Callable[[RunResult, Path], None]:
@@ -571,8 +619,12 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                         if run["exit_code"] == EXIT_STOPPED:
                             saved["note"] = f"{STOPPED_NOTE} (run #{run_id})"
                         if ok and saved.get("check"):       # CK1: Dan looks first
-                            saved["status"] = CHECKING
-                            saved["tries"] = [*saved.get("tries", ()), run_id]
+                            saved["status"], checked = after_check(saved, folder, run)
+                            if saved["status"] == CHECKING:
+                                saved["tries"] = [*saved.get("tries", ()), run_id]
+                                saved["ask"] = check_question(saved, folder, run)
+                            else:
+                                saved["note"] = checked
                         if ok:
                             saved.pop("change", None)
                             saved.pop("redo_of", None)
@@ -583,8 +635,7 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                             saved["run_id"] = plan["last_run_id"] = run_id
                             saved["note"] = f"failed, then fixed and run again (run #{run_id})"
                         if saved["status"] == CHECKING:
-                            checking = f"waiting for your check (run #{run_id})"
-                            saved["note"] = f"{saved['note']}; {checking}" if fixed_by is not None else checking
+                            saved["note"] = f"{saved['note']}; {checked}" if fixed_by is not None else checked
                             if not plan.get("single"):      # CK5: a whole plan says so at once
                                 to_check = (dict(saved), dict(run))
                 write_plan(folder, plan_id, plan)
@@ -654,9 +705,11 @@ def _announce_check(db_path: Path, project_id: int, folder: Path, plan_id: int, 
         files = json.loads(run["files_changed"] or "[]")
     except (TypeError, ValueError):
         files = []
+    files = outputs.check_files(folder, files, run["stdout"])       # AC1: what the page shows
     events.emit("step_checking", project_id=project_id, project_name=row["name"] if row else "",
                 project_uid=row["uid"] if row else None, plan_id=plan_id, step=step["number"],
-                title=step["title"], worker=step["worker"], run_id=run["id"], files=files, folder=folder)
+                title=step["title"], worker=step["worker"], run_id=run["id"], files=files, folder=folder,
+                ask=step.get("ask", ""))
 
 
 def set_declined(folder: Path, plan_id: int, project_id: int, capability: str, declined: bool) -> str | None:

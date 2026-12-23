@@ -3390,14 +3390,19 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
         raise HTTPException(status_code=404, detail="Run not found")
     folder = Path(run["project_path"])
     found = outputs.outputs(folder, json.loads(run["files_changed"] or "[]"))
-    choose = None
+    choose, main_files, done, old = None, [], "", False
     if plan is not None and step is not None:
         saved = plans.read_plan(folder, plan, run["project_id"]) or {"steps": []}
         waiting = next((s for s in saved["steps"] if s["number"] == step and s["status"] == plans.CHECKING), None)
-        if (waiting and (waiting.get("tries") or [None])[-1] == run_id
-                and len([o for o in found.files if o.can_pick]) > 1):
-            choose = f"/projects/{run['project_uid']}/plans/{plan}/steps/{step}/choose"
-    context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose}
+        if waiting and (waiting.get("tries") or [None])[-1] == run_id:      # AC1: the main picture first
+            files = outputs.check_files(folder, json.loads(run["files_changed"] or "[]"), run["stdout"])
+            main_files, found = outputs.for_check(folder, files)
+            old = files != json.loads(run["files_changed"] or "[]")     # named in its report, not changed
+            done = (reports.parse_summary(run["stdout"]) or {}).get("Done", "")
+            if len([o for o in main_files + found.files if o.can_pick]) > 1:
+                choose = f"/projects/{run['project_uid']}/plans/{plan}/steps/{step}/choose"
+    context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose,
+               "main_files": main_files, "done": done, "old": old}
     return templates.TemplateResponse(request, "_outputs.html", context)
 
 
@@ -5535,6 +5540,8 @@ def _rows_from_form(form: dict) -> list[dict]:
             "agent": form.get(f"agent_{key}", ""),
             "needs": form.get(f"needs_{key}", ""),
             "check": form.get(f"check_{key}") == "1",       # CK3: stop for Dan's check
+            "look_for": form.get(f"look_for_{key}", ""),    # AC1: what his check asks
+            "shows": form.get(f"shows_{key}", ""),
             "delete": bool(form.get(f"delete_{key}")),
         })
     return rows
@@ -5613,7 +5620,9 @@ def check_choices(project, run_id: int) -> list:
         run = get_run(conn, run_id)
     if run is None or run["project_id"] != project["id"]:
         return []
-    return outputs.choices(Path(project["path"]), json.loads(run["files_changed"] or "[]"))
+    folder = Path(project["path"])
+    return outputs.choices(folder, outputs.check_files(folder, json.loads(run["files_changed"] or "[]"),
+                                                       run["stdout"]))
 
 
 def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict,
@@ -5789,7 +5798,7 @@ def _prepare_step(project, step: dict, plan: dict):
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
     model = _quality_model(route.agent, position)
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
-    text += _change_request(step) + picks_for(step, plan)
+    text += _change_request(step) + picks_for(step, plan) + _overview_request(step)
     # The plan's last runs: what came just before; for a change (CK2), the try Dan checked and its own thread.
     follows = step.get("redo_of") or plan.get("last_run_id")
     with closing(connect(settings.db_path)) as conn:
@@ -5880,6 +5889,18 @@ def picks_for(step: dict, plan: dict) -> str:
     lines = "\n".join(f"- step {s['number']} ({s['title']}): {s['picked']}" for s in picked)
     return ("\n\nDan checked what these steps made and picked one file each. "
             f"Use the one he picked, not the others:\n{lines}")
+
+
+def _overview_request(step: dict) -> str:
+    """AC1: asks an agent for the one picture Dan's check will show."""
+    if not step.get("check") or step.get("shows") != planner.PICTURE:
+        return ""
+    asked = f" He will be asked: {step['look_for']}" if step.get("look_for") else ""
+    return ("\n\nDan checks the result by looking at one picture, not at code or loose files." + asked +
+            f"\nSave that picture as assets/previews/step_{step['number']}_overview.png: the finished result as it "
+            "looks in use (real colours, not masks or single layers), large enough to judge, with a short label "
+            "under each part, and the picture it must match beside it if there is one. Name its path in your "
+            "report. If you can't make the real result, say why and save no picture: never a placeholder.")
 
 
 def _change_request(step: dict, with_answer: bool = False) -> str:

@@ -65,6 +65,7 @@ def check_message(data: dict, base: str) -> tuple[str, str]:
     """CK5: a step waits for Dan's check; the rest of the plan may still run."""
     lines = [f"Plan {data['plan_id']}, step {data['step']} waits for your check: {data.get('title', '')}",
              f"Project: {data.get('project_name') or data.get('project_id')}",
+             *([f"Look for: {reports.phone_line(data['ask'])}"] if data.get("ask") else []),
              f"Made (run {data.get('run_id')}): {_files(data.get('files'))}",
              plan_link(base, data.get("project_uid"), data["plan_id"])]
     return APPROVAL, _join(lines)
