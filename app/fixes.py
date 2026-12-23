@@ -38,7 +38,7 @@ def load(path: Path | None = None) -> dict[str, Fix]:
     """Every usable entry; {} when the file is missing or unreadable."""
     try:
         data = yaml.safe_load((path or FIXES_FILE).read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return {}
     found = {}
     for name, entry in (data.items() if isinstance(data, dict) else ()):

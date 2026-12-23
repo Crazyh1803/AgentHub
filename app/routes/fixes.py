@@ -4,7 +4,7 @@ import shutil
 import threading
 import time
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
 from app import core, fixes
@@ -12,7 +12,7 @@ from app.adapters import check_health, check_logins
 
 router = APIRouter()
 AGAIN_S = 20            # a second press this soon (the page has two buttons) opens no second window
-_opened: dict[str, float] = {}      # name -> when its window was opened
+_opened: dict[tuple, float] = {}     # command (ollama and opencode share one) -> when its window was opened
 _lock = threading.Lock()
 MAX_TRIES = 60          # looks after a click, 5 s apart: ComfyUI can take 3 minutes
 
@@ -44,6 +44,7 @@ def _is_up(name: str) -> bool:
 def _answer(request: Request, name: str, state: str, tries: int = 0, error: str = "") -> HTMLResponse:
     return core.templates.TemplateResponse(request, "_fix.html", {
         "name": name, "state": state, "tries": tries, "error": error, "available": state == "up",
+        "asked_by": request.headers.get("HX-Target", ""),
         "is_tool": name in core.tools, "logged_out": core.logged_out})
 
 
@@ -61,17 +62,17 @@ def start_fix(request: Request, name: str) -> HTMLResponse:
     if _is_up(name):
         return _answer(request, name, "up")
     with _lock:
-        if time.monotonic() - _opened.get(name, float("-inf")) >= AGAIN_S:
+        if time.monotonic() - _opened.get(tuple(fix.run), float("-inf")) >= AGAIN_S:
             try:
                 fixes.open_window(fix)
             except fixes.FixError as exc:
                 return _answer(request, name, "down", error=str(exc))
-            _opened[name] = time.monotonic()
+            _opened[tuple(fix.run)] = time.monotonic()
     return _answer(request, name, "waiting", tries=1)
 
 
 @router.get("/fix/{name}", response_class=HTMLResponse)
-def look_again(request: Request, name: str, tries: int = 1) -> HTMLResponse:
+def look_again(request: Request, name: str, tries: int = Query(1, ge=1)) -> HTMLResponse:
     """The waiting button asks this every few seconds."""
     _known(name)
     if _is_up(name):

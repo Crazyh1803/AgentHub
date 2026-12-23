@@ -4,8 +4,10 @@
 {% elif state == "up" %}
 <span class="fix" role="status">{{ name }} is ready.</span>
 {% with oob = true %}{% include "_agent_badge.html" %}{% endwith %}
-<p id="login-{{ name }}" hx-swap-oob="delete"></p>
-<span id="down-{{ name }}" hx-swap-oob="delete"></span>
+{# What else on the page still says it is down; never the button that asked, which this answer replaces. #}
+{% for id in ("login-" ~ name, "down-" ~ name, "fix-" ~ name) if id != asked_by %}
+<span id="{{ id }}" hx-swap-oob="delete"></span>
+{% endfor %}
 {% else %}
-<span class="fix">{% if error %}<span class="error" role="alert">{{ error }}</span> {% endif %}{% include "_fix_button.html" %}</span>
+<span class="fix" id="fix-{{ name }}">{% if error %}<span class="error" role="alert">{{ error }}</span> {% endif %}{% include "_fix_button.html" %}</span>
 {% endif %}

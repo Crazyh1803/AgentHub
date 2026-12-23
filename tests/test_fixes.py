@@ -49,6 +49,8 @@ def test_a_broken_entry_or_file_gives_no_button():
     assert set(fixes.load()) == {"c"} and fixes.get("c") is None
     fixes.FIXES_FILE.write_text("a: [", encoding="utf-8")
     assert fixes.load() == {}
+    fixes.FIXES_FILE.write_bytes(b"\xff\xfe\x00a")
+    assert fixes.load() == {}
 
 
 def test_every_part_of_the_command_is_quoted():
@@ -82,6 +84,21 @@ def test_two_presses_at_once_open_one_window(client, tool, opened):
     assert len(opened) == 1 and all('hx-get="/fix/comfyui' in text for text in answers)
 
 
+def test_two_names_for_one_server_open_one_window(client, tool, opened, monkeypatch):
+    fixes.FIXES_FILE.write_text(fixes.FIXES_FILE.read_text(encoding="utf-8")
+                                + fixes.FIXES_FILE.read_text(encoding="utf-8").replace("comfyui", "other"), encoding="utf-8")
+    monkeypatch.setitem(core.tools, "other", type(tool)())
+    client.post("/fix/comfyui")
+    assert 'hx-get="/fix/other' in client.post("/fix/other").text and len(opened) == 1
+
+
+def test_ready_clears_the_other_button_but_not_the_one_that_asked(client, tool, opened):
+    tool.up = True
+    from_banner = client.post("/fix/comfyui", headers={"HX-Target": "login-comfyui"}).text
+    assert 'id="fix-comfyui" hx-swap-oob="delete"' in from_banner and 'id="login-comfyui"' not in from_banner
+    assert 'id="fix-comfyui"' not in client.post("/fix/comfyui", headers={"HX-Target": "fix-comfyui"}).text
+
+
 def test_a_server_that_already_runs_is_not_started_again(monkeypatch):
     started = []
     monkeypatch.setattr(fixes.launch, "start_console", lambda *a, **k: started.append(a))
@@ -111,6 +128,7 @@ def test_nothing_opens_when_it_is_already_up(client, tool, opened):
 def test_only_entries_in_the_file_can_be_started(client, opened):
     assert client.post("/fix/powershell").status_code == 404
     assert client.get("/fix/powershell").status_code == 404
+    assert client.get("/fix/comfyui?tries=-5").status_code == 422
     assert opened == []
 
 
