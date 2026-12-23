@@ -293,7 +293,7 @@
         <td colspan="6">
           {% set seen = step.tries[-1] if step.tries else step.run_id %}
           <p class="check-ask"><strong>{{ step.ask or step.look_for or "Is this what you wanted?" }}</strong></p>
-          <p class="muted">Step {{ n }} is waiting for your check: look at what it made (Show above), then answer. If it made several pictures or videos, Use this one under one of them picks it for the steps after; Looks good means any of them will do.</p>
+          <p class="muted">Step {{ n }} is waiting for your check: look at what it made (Show above), then answer. If it made several pictures or videos, Use this one under one of them picks it for the steps after.</p>
           <div class="actions">
             <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/ok" hx-vals='{"seen": "{{ seen }}"}'
                     hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Looks good</button>

@@ -6,6 +6,7 @@ import pytest
 from app import main, outputs, plans
 from app.phone import notify
 from app.planner import check_plan
+from tests.test_plans import PictureTool, Planner, hub, make_plan  # noqa: F401
 
 
 def made(folder, *names):
@@ -35,28 +36,42 @@ def step(**extra):
     ({"shows": "picture", "worker": "blender_script"}, ["rig.blend"], "done"),
     ({"shows": "picture", "worker": "comfyui"}, ["hero.png"], "checking"),
     ({"worker": "dan_voice"}, ["voice.wav"], "checking"),
+    ({"shows": "picture"}, ["voice.wav"], "failed"),                        # a sound is not a picture
 ])
 def test_a_checked_step_stops_only_for_something_dan_can_judge(tmp_path, extra, names, status):
-    assert plans.after_check(step(**extra), tmp_path, run(made(tmp_path, *names)))[0] == status
+    assert plans.after_check(step(**extra), tmp_path, run(made(tmp_path, *names), "Done."))[0] == status
 
 
 def test_a_picture_the_run_deleted_is_not_something_to_check(tmp_path):
     assert plans.after_check(step(shows="picture"), tmp_path, run(["gone.png"]))[0] == "failed"
 
 
-def test_an_unchanged_overview_named_in_the_report_counts_but_source_art_does_not(tmp_path):
-    made(tmp_path, "art/hero.png", "art/hero_compare.png")
+@pytest.mark.parametrize(("worker", "status"), [("agent", "failed"), ("ollama", "failed"), ("faketool", "done")])
+def test_a_blank_report_is_never_a_check(tmp_path, worker, status):
+    assert plans.after_check(step(worker=worker), tmp_path, run(stdout=" \n"))[0] == status
+
+
+def test_an_agent_must_declare_an_unchanged_picture_not_just_mention_it(tmp_path):
+    made(tmp_path, "art/hero compare.png")
     picture = step(shows="picture")
-    assert plans.after_check(picture, tmp_path, run(stdout="Blocked: only `art/hero.png` is here."))[0] == "failed"
-    full = str(tmp_path / "art" / "hero_compare.png")
-    for report in ("See [it](art/hero_compare.png).", json.dumps({"preview": full}), f"Saved {full}"):
-        assert outputs.check_files(tmp_path, [], report) == ["art/hero_compare.png"]
-        assert plans.after_check(picture, tmp_path, run(stdout=report))[0] == "checking"
+    blocked = "Blocked: the last try left `art/hero compare.png`.\nSaved art/hero compare.png"
+    assert plans.after_check(picture, tmp_path, run(stdout=blocked))[0] == "failed"
+    for line in ("CHECK PICTURE: art/hero compare.png", "- **CHECK PICTURE:** `art/hero compare.png`"):
+        assert plans.result_files(picture, tmp_path, run(stdout="Same as before.\n" + line)) == ["art/hero compare.png"]
+
+
+def test_a_tool_that_made_the_same_picture_again_still_has_a_check(tmp_path):
+    made(tmp_path, "art/my hat_1.png", "in.png")
+    tool = step(worker="blender_script", shows="picture")
+    full = json.dumps({"image": str(tmp_path / "in.png"), "out": str(tmp_path / "art" / "my hat_1.png")})
+    for report in ("Saved art/my hat_1.png\n", f"AK: {full}"):
+        assert plans.result_files(tool, tmp_path, run(stdout=report)) == ["art/my hat_1.png"]
+        assert plans.after_check(tool, tmp_path, run(stdout=report))[0] == "checking"
 
 
 def test_a_report_can_not_name_a_picture_outside_the_project(tmp_path):
-    made(tmp_path, "secret_preview.png", "game/a.txt")
-    assert outputs.check_files(tmp_path / "game", [], "../secret_preview.png") == []
+    made(tmp_path, "secret.png", "game/a.txt")
+    assert outputs.check_files(tmp_path / "game", [], "CHECK PICTURE: ../secret.png", tool=False) == []
 
 
 def test_the_comparison_comes_first_and_the_rest_are_working_files(tmp_path):
@@ -105,3 +120,49 @@ def test_the_phone_asks_the_question():
     data = {"plan_id": 7, "step": 1, "title": "Hero", "project_name": "Farm", "run_id": 12, "files": [],
             "ask": "Is the hat red?"}
     assert "Look for: Is the hat red?" in notify.check_message(data, "")[1]
+
+
+def test_the_phone_sends_the_main_picture_not_the_working_files(tmp_path):
+    names = made(tmp_path, "layer_1.png", "layer_2.png", "hero_overview.png")
+    data = {"folder": tmp_path, "files": names}
+    assert [pick for _, pick in notify.check_pictures(data)] == ["hero_overview.png"]
+
+
+@pytest.fixture
+def picture_plan(hub, monkeypatch, settings):  # noqa: F811
+    monkeypatch.setitem(main.tools, "faketool", PictureTool())
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Crops", "worker": "faketool", "input": "prompt=crops", "check": True, "look_for": "Which carrot?"},
+        {"title": "More", "worker": "faketool", "input": "prompt=single\nimage=step:1", "after": [1]},
+    ]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    return next(settings.projects_root.glob("*")), plan_id
+
+
+def test_looks_good_is_refused_until_a_picture_a_later_step_needs_is_picked(hub, picture_plan):  # noqa: F811
+    folder, plan_id = picture_plan
+    seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
+    page = hub.get(f"/runs/{seen}/outputs?plan={plan_id}&step=1").text
+    assert "Which carrot?" in page and "step 2 starts from it" in page and page.count("Use this one</button>") == 2
+    refused = hub.post(f"/projects/1/plans/{plan_id}/steps/1/ok", data={"seen": seen}).text
+    assert "Pick one picture" in refused
+    assert plans.read_plan(folder, plan_id, 1)["steps"][0]["status"] == "checking"
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/choose", data={"seen": seen, "picked": "out/carrot.png"})
+    assert plans.read_plan(folder, plan_id, 1)["steps"][0]["picked"] == "out/carrot.png"
+
+
+def test_a_redo_that_makes_no_picture_fails_and_keeps_dan_s_notes(hub, monkeypatch, settings):  # noqa: F811
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Hero", "worker": "agent", "task_type": "docs", "check": True}]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    plan = plans.read_plan(folder, plan_id, 1)
+    seen = plan["steps"][0]["tries"][-1]
+    plan["steps"][0]["shows"] = "picture"
+    plans.write_plan(folder, plan_id, plan)
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/change", data={"seen": seen, "check_change_1": "wider chin"})
+    redone = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert redone["status"] == "failed" and redone["run_id"] != seen
+    assert redone["change"] == "wider chin" and redone["redo_of"] == seen

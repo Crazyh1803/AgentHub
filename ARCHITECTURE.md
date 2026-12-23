@@ -2398,9 +2398,12 @@ what the run made: something to judge (a picture, video, sound, readable
 text, or only a report) waits for Dan; only code, or a 3D file with no
 preview, goes on as `done` with a note (the plan's independent review
 covers code); `shows: picture` with no picture is `failed`. A run that
-changed no picture may still name an existing overview picture in its
-report (`outputs.check_files()`); other named pictures don't count, as a
-blocked run names the art it lacked. `ask` on the step is the question
+changed no picture may still declare an existing one as its result
+(`outputs.check_files()`): an agent with a `CHECK PICTURE: <path>` line, a
+tool with "Saved <path>" or its JSON report. A picture an agent only
+mentions doesn't count, as a blocked run names the art it lacked. If a later
+step starts from one of several (`image=step:N`), Looks good is refused
+until one is picked. A failed redo keeps Dan's notes for its Retry. `ask` on the step is the question
 (`check_question()`), shown on the plan page and in the phone's message.
 `outputs.for_check()` puts the main pictures first (a comparison, contact or
 overview picture, else previews, else the first 6) and the page folds the rest

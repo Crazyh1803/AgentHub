@@ -94,7 +94,7 @@ def check_pictures(data: dict) -> list[tuple[Path, str]]:
         return []
     folder = Path(data["folder"]).resolve()
     found, seen = [], set()
-    for item in outputs.choices(folder, [str(f) for f in data.get("files") or []]):
+    for item in outputs.for_check(folder, [str(f) for f in data.get("files") or []])[0]:    # AC1: main ones only
         if item.picture is None:
             continue
         path = (folder / item.picture).resolve()

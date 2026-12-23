@@ -22,7 +22,14 @@ TEXT_BYTES = 4000
 MAX_FILES = 40
 MAX_MAIN = 6                    # AC1: pictures a check shows before the working files
 OVERVIEWS = (re.compile(r"compar|contact|overview"), re.compile(r"preview|montage"))   # best first
-NAMED = re.compile(r"""[^\s"'`<>()\[\]|*]+\.(?:png|jpe?g|webp|gif|mp4|webm|mov)\b""", re.I)
+PICTURE_PATH = r"[^\r\n\"`<>|*?]+?\.(?:png|jpe?g|webp|gif|mp4|webm|mov)"
+# AC1: how a run says which picture is its result when it changed no file. An
+# agent must declare it on a line of its own; a tool prints "Saved <path>" or
+# a JSON report, where an input's key names what it read, not what it made.
+DECLARED = re.compile(rf"(?mi)^[ \t>*-]*CHECK PICTURE:[ \t*`]*({PICTURE_PATH})[ \t*`.]*$")
+SAVED = re.compile(rf"(?m)^Saved[ \t]+({PICTURE_PATH})[ \t]*$")
+JSON_PATH = re.compile(rf'"(\w+)"\s*:\s*"({PICTURE_PATH})"', re.I)
+JSON_INPUTS = {"image", "file", "input", "source", "reference", "ref"}
 ORDER = ["image", "model", "video", "sound", "text", "other", "removed"]
 
 
@@ -135,21 +142,26 @@ def for_check(folder: Path, changed: list[str]) -> tuple[list[Output], Outputs]:
     return main, Outputs(rest[:MAX_FILES], hidden, max(0, len(rest) - MAX_FILES))
 
 
-def check_files(folder: Path, changed: list[str], report: str | None) -> list[str]:
+def check_files(folder: Path, changed: list[str], report: str | None, tool: bool) -> list[str]:
     """AC1: the files a check is about: what the run changed, or, when that
-    has no picture or video, also the overviews its report names that exist
-    (a tool that made the same picture again changes no file). Only
-    overviews: a failed run's report often names the art it started from."""
+    has no picture or video, also the existing ones it says are its result
+    (making the same picture again changes no file). A picture an agent only
+    mentions doesn't count: a blocked run names the art it lacked."""
     if any(o.can_pick for o in _described(folder, changed)[0]):
         return changed
+    report = report or ""
+    if tool:
+        said = SAVED.findall(report) + [path.replace("\\\\", "\\") for key, path in JSON_PATH.findall(report)
+                                        if key.lower() not in JSON_INPUTS]
+    else:
+        said = DECLARED.findall(report)
     root, named = folder.resolve(), []
-    for text in NAMED.findall((report or "").replace("\\\\", "\\")):
+    for text in said:
         try:
-            path = (root / text.removeprefix("file:///")).resolve()
+            path = (root / text.strip()).resolve()
             if path.is_relative_to(root) and path.is_file():
                 rel = path.relative_to(root).as_posix()
-                overview = any(pattern.search(path.stem.lower()) for pattern in OVERVIEWS)
-                if overview and rel not in named and rel not in changed:
+                if rel not in named and rel not in changed:
                     named.append(rel)
         except (OSError, ValueError):
             continue

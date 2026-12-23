@@ -29,7 +29,9 @@
   </ul>
 {% endmacro %}
 <div class="outputs">
-  {% if done %}<p>{{ done }}</p>{% endif %}
+  {% if ask %}<p class="check-ask"><strong>{{ ask }}</strong></p>{% endif %}
+  {% if must_pick and choose %}<p>Pick one with Use this one: step {{ must_pick|join(", ") }} starts from it.</p>{% endif %}
+  {% if done %}<p class="muted">What it says it did: {{ done }}</p>{% endif %}
   {% if old %}<p class="muted">This run didn't change these pictures: they were already there, and its report names them.</p>{% endif %}
   {% if main_files %}
   {{ listed(main_files, true) }}
@@ -39,7 +41,7 @@
   {% else %}
   {% if main_files and outputs.files %}
   <details>
-    <summary>Working files ({{ outputs.files|length + outputs.more }}): nothing to check here</summary>
+    <summary>Working files ({{ outputs.files|length + outputs.more }})</summary>
     {{ listed(outputs.files) }}
   </details>
   {% elif outputs.files %}

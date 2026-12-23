@@ -2861,6 +2861,12 @@ def step_pictures(project, text: str, plan: dict) -> str:
     return STEP_PICTURE.sub(picture, text)
 
 
+def _picture_users(plan: dict, number: int) -> list[int]:
+    """AC1: the steps still to run whose image=step:<number> needs one picture of that step."""
+    return [s["number"] for s in plan["steps"] if s["status"] in (plans.PENDING, plans.FAILED)
+            and any(int(m.group(2)) == number for m in STEP_PICTURE.finditer(s.get("input") or ""))]
+
+
 def _makes_pictures(worker: str, text: str) -> bool:
     """IP3: whether a new plan's step makes pictures or models to check."""
     tool = tools.get(worker)
@@ -3390,19 +3396,23 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
         raise HTTPException(status_code=404, detail="Run not found")
     folder = Path(run["project_path"])
     found = outputs.outputs(folder, json.loads(run["files_changed"] or "[]"))
-    choose, main_files, done, old = None, [], "", False
+    choose, main_files, done, old, ask, must_pick = None, [], "", False, "", []
     if plan is not None and step is not None:
         saved = plans.read_plan(folder, plan, run["project_id"]) or {"steps": []}
         waiting = next((s for s in saved["steps"] if s["number"] == step and s["status"] == plans.CHECKING), None)
         if waiting and (waiting.get("tries") or [None])[-1] == run_id:      # AC1: the main picture first
-            files = outputs.check_files(folder, json.loads(run["files_changed"] or "[]"), run["stdout"])
+            files = plans.result_files(waiting, folder, run)
             main_files, found = outputs.for_check(folder, files)
             old = files != json.loads(run["files_changed"] or "[]")     # named in its report, not changed
             done = (reports.parse_summary(run["stdout"]) or {}).get("Done", "")
-            if len([o for o in main_files + found.files if o.can_pick]) > 1:
+            ask = waiting.get("ask", "")
+            must_pick = _picture_users(saved, step)     # a later step starts from one of them
+            many = [o for o in (main_files + found.files if must_pick else main_files) if o.can_pick]
+            if len(many) > 1:
                 choose = f"/projects/{run['project_uid']}/plans/{plan}/steps/{step}/choose"
     context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose,
-               "main_files": main_files, "done": done, "old": old}
+               "main_files": main_files, "done": done, "old": old, "ask": ask,
+               "must_pick": must_pick}
     return templates.TemplateResponse(request, "_outputs.html", context)
 
 
@@ -5571,6 +5581,10 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
         picked = form.get("picked", "")
         if picked not in [o.path for o in check_choices(project, int(seen))]:
             return "That file isn't one this step made. Reload the page."
+    if action == "ok":          # AC1: a later step can't start from "any of them"
+        users = _picture_users(plans.read_plan(Path(project["path"]), plan_id) or {"steps": []}, number)
+        if users and len(check_choices(project, int(seen))) > 1:
+            return f"Pick one picture with Use this one: step {', '.join(map(str, users))} starts from it."
     if action == "change":
         if step["worker"] in plans.TEXT_WORKERS:
             change = form.get(f"check_change_{number}", form.get("change", ""))
@@ -5622,7 +5636,7 @@ def check_choices(project, run_id: int) -> list:
         return []
     folder = Path(project["path"])
     return outputs.choices(folder, outputs.check_files(folder, json.loads(run["files_changed"] or "[]"),
-                                                       run["stdout"]))
+                                                       run["stdout"], tool=run["agent"] in tools))
 
 
 def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict,
@@ -5899,8 +5913,9 @@ def _overview_request(step: dict) -> str:
     return ("\n\nDan checks the result by looking at one picture, not at code or loose files." + asked +
             f"\nSave that picture as assets/previews/step_{step['number']}_overview.png: the finished result as it "
             "looks in use (real colours, not masks or single layers), large enough to judge, with a short label "
-            "under each part, and the picture it must match beside it if there is one. Name its path in your "
-            "report. If you can't make the real result, say why and save no picture: never a placeholder.")
+            "under each part, and the picture it must match beside it if there is one. End your "
+            f"report with the line CHECK PICTURE: assets/previews/step_{step['number']}_overview.png. If you can't make the real result, say why, save no picture and leave that line out: never a "
+            "placeholder.")
 
 
 def _change_request(step: dict, with_answer: bool = False) -> str:

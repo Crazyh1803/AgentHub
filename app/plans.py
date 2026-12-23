@@ -310,26 +310,35 @@ READABLE = {".md", ".txt", ".yaml", ".yml", ".csv", ".html"}
 LOGS = {"state.md", "decisions.md"}     # every agent run may touch these: nothing to approve
 
 
+def result_files(step: dict, folder: Path, run) -> list[str]:
+    """AC1: the files step's check is about (`outputs.check_files()`)."""
+    return outputs.check_files(folder, json.loads(run["files_changed"] or "[]"), run["stdout"],
+                               tool=step["worker"] not in TEXT_WORKERS)
+
+
 def after_check(step: dict, folder: Path, run) -> tuple[str, str]:
     """AC1: what a checked step that ran well becomes, and its note: waiting
     for Dan if it made something he can judge, done if it only made code (or
     a 3D file with no picture), failed if it had to make a picture and
     didn't. An empty check was approved by mistake before."""
-    changed = json.loads(run["files_changed"] or "[]")
-    files, _ = outputs.for_check(folder, outputs.check_files(folder, changed, run["stdout"]))
     waiting = CHECKING, f"waiting for your check (run #{run['id']})"
-    exists = [Path(f) for f in changed if (folder / f).is_file()]
-    if files or any(p.suffix.lower() in outputs.SOUNDS for p in exists):
+    if outputs.for_check(folder, result_files(step, folder, run))[0]:
         return waiting
+    exists = [Path(f) for f in json.loads(run["files_changed"] or "[]") if (folder / f).is_file()]
     if step.get("shows") == PICTURE:
         if any(p.suffix.lower() in outputs.MODELS for p in exists):
             return "done", f"made a 3D file with no preview picture, so there was nothing to check (run #{run['id']})"
         return FAILED, (f"made no picture to look at (run #{run['id']}): read its report, then Retry. "
                         "Skip it only if nothing had to change")
-    if any(p.suffix.lower() in READABLE and p.name.lower() not in LOGS for p in exists):
+    if any(p.suffix.lower() in outputs.SOUNDS or (p.suffix.lower() in READABLE and p.name.lower() not in LOGS)
+           for p in exists):
         return waiting
     if step["worker"] == "agent" and (step.get("task_type") == "code" or any(p.suffix.lower() in CODE for p in exists)):
         return "done", f"only code to check, so it went on: an AI reviews the code (run #{run['id']})"
+    if not (run["stdout"] or "").strip():
+        if step["worker"] in TEXT_WORKERS:
+            return FAILED, f"made nothing and reported nothing (run #{run['id']}): Retry"
+        return "done", f"made nothing to look at, so there was nothing to check (run #{run['id']})"
     return waiting
 
 
@@ -337,8 +346,7 @@ def check_question(step: dict, folder: Path, run) -> str:
     """AC1: the one question Dan's check asks: the planner's, else a plain one."""
     if step.get("look_for"):
         return step["look_for"]
-    changed = json.loads(run["files_changed"] or "[]")
-    files = outputs.choices(folder, outputs.check_files(folder, changed, run["stdout"]))
+    files = outputs.choices(folder, result_files(step, folder, run))
     if len(files) > 1 and step["worker"] == "comfyui":
         return "Which one is closest to what you asked for?"
     if files:
@@ -625,7 +633,7 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                                 saved["ask"] = check_question(saved, folder, run)
                             else:
                                 saved["note"] = checked
-                        if ok:
+                        if saved["status"] in ("done", CHECKING):   # a redo that made nothing keeps his notes
                             saved.pop("change", None)
                             saved.pop("redo_of", None)
                             saved.pop("picked", None)       # IP2: a pick names a picture of an older try
@@ -705,7 +713,8 @@ def _announce_check(db_path: Path, project_id: int, folder: Path, plan_id: int, 
         files = json.loads(run["files_changed"] or "[]")
     except (TypeError, ValueError):
         files = []
-    files = outputs.check_files(folder, files, run["stdout"])       # AC1: what the page shows
+    files = outputs.check_files(folder, files, run["stdout"],       # AC1: what the page shows
+                                tool=step["worker"] not in TEXT_WORKERS)
     events.emit("step_checking", project_id=project_id, project_name=row["name"] if row else "",
                 project_uid=row["uid"] if row else None, plan_id=plan_id, step=step["number"],
                 title=step["title"], worker=step["worker"], run_id=run["id"], files=files, folder=folder,
