@@ -67,6 +67,7 @@
     <input type="hidden" name="project" value="{{ project.uid }}">
     <textarea name="message" rows="1" required aria-label="Your reply" placeholder="Reply about this plan…"></textarea>
     <button type="submit">Send</button>
+    {% include "_reply_art.html" %}
   </form>
   <p class="muted chat-hint">Starts a follow-up of {{ "the plan's summary" if reply_to.id == plan.summary_run else "run #" ~ reply_to.id }}. Enter sends, Shift+Enter starts a new line.</p>
   <p id="plan-reply-result" class="error" role="alert"></p>

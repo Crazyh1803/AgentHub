@@ -37,10 +37,16 @@ def phone_hub() -> PhoneHub:
             return f"{form['agent']} runs only from the hub's own pages."
         return None
 
+    def about_looks(form: dict) -> None:
+        """AC3: a reply about looks, marked on the form itself, so the message can say so."""
+        if str(form.get("follows") or "").isdecimal():
+            engine._about_looks(form, int(form["follows"]))
+
     def preview_task(shown: PhoneProject, form: dict):
         found = project(shown)
         if found is None:
             return None, core.PROJECT_GONE
+        about_looks(form)
         if error := installer_only(form):
             return None, error
         with closing(connect(core.settings.db_path)) as conn:
@@ -56,6 +62,7 @@ def phone_hub() -> PhoneHub:
             return None, core.PROJECT_GONE
         if error := installer_only(form):
             return None, error
+        about_looks(form)
         try:
             run_id, plan = engine._start_task(engine._Threads(), found, dict(form), expect_agent)
         except HTTPException:

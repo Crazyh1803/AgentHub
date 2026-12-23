@@ -30,6 +30,14 @@ approved though no art had been made. No new concept: still a flag on a step.
 - Art that must match a look stops for Dan before other steps build on it.
 - Not promised: that the art matches. An AI can still drift; he sees it sooner.
 
-## Next, its own change
-- AC3 better replies: feedback on a finished plan doesn't go to the model
-  that wrote its summary; art changes show a before and after.
+## AC3 better replies (2026-12-23)
+GagaBall runs 1119 to 1154: every reply about the hero went to Haiku, the model
+that had written the plan's summary.
+- **Never the summary's model.** A reply to a plan goes to the quality setting's
+  model; other replies keep their run's model.
+- **About looks: the best model.** A tick in the reply bar, set by itself when
+  the conversation made or changed art; the bar names the model either way.
+  The phone says so before Start. Change it at a picture check does the same.
+- **Before and after.** The agent makes one side-by-side picture. The hub also
+  shows each changed picture as it was, from its own snapshot, so a before never
+  depends on the agent, and says so when no picture changed.

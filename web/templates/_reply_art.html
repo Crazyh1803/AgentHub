@@ -1,0 +1,6 @@
+{# AC3: whether a reply is about how something looks, and what that uses. #}
+{% if reply_art %}
+<input type="hidden" name="art_shown" value="1">
+<label class="inline chat-art"><input type="checkbox" name="art" value="1" {% if reply_art.ticked %}checked{% endif %}> This is about how it looks
+  <span class="muted">(ticked: {{ reply_art.best or "its default model" }}, with a before and after; not: {{ reply_art.usual or "its default model" }})</span></label>
+{% endif %}

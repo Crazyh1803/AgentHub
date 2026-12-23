@@ -992,7 +992,7 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
                                   "Pick who reviews it below.")
         extra = f" other than {', '.join(sorted(authors))}" if authors else ""
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
-    model = engine._quality_model(route.agent, position)
+    model = _step_model(step, route.agent, position)
     step["matched"] = [(one.name, one.path) for one in look.for_step(folder, step)]      # AC2: what its check compares with
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
     text += _change_request(step) + picks_for(step, plan) + _look_request(step, folder) + _overview_request(step, plan_id, folder)
@@ -1013,7 +1013,7 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
         mcp_config.refresh(folder)
         adapter.run_args = [*adapter.run_args, *mcp_config.agent_args(route.agent, folder)]
     engine._grant_access(adapter, route.agent, project)
-    notes = [route.reason, *route.skipped, f"quality: {position}"]
+    notes = [route.reason, *route.skipped, f"quality: {'best, for a change to a picture' if _art_change(step) else position}"]
     if authors and step.get("final"):
         notes.append(f"not {', '.join(sorted(authors))}: they worked on this plan")
     elif authors:
@@ -1088,6 +1088,16 @@ def picks_for(step: dict, plan: dict) -> str:
             f"Use the one he picked, not the others:\n{lines}")
 
 
+def _art_change(step: dict) -> bool:
+    """AC3: Dan's notes on a picture he checked."""
+    return bool(step.get("change")) and step.get("shows") == planner.PICTURE
+
+
+def _step_model(step: dict, agent: str, position: str) -> str | None:
+    """The model for an agent step: a change to a picture gets the best (AC3)."""
+    return engine._quality_model(agent, "best" if _art_change(step) else position)
+
+
 def _look_request(step: dict, folder: Path) -> str:
     """AC2: which approved look this step must match, when it says ("" if not)."""
     approved = look.named(folder, step.get("look"))
@@ -1133,7 +1143,9 @@ def _change_request(step: dict, with_answer: bool = False) -> str:
             cut = "\n[... cut here; the rest is as you wrote it]" if len(answer) > CHANGE_ANSWER_CHARS else ""
             previous = f"\n\nYour last answer was:\n{answer[:CHANGE_ANSWER_CHARS]}{cut}"
     return (f"{previous}\n\nDan checked what this step made (run #{step['redo_of']}) and wants changes:\n"
-            f"{step['change']}\nChange what was made to match. Keep everything he didn't ask to change.")
+            f"{step['change']}\nChange what was made to match. Keep everything he didn't ask to change."
+            + (" Compare your result with the picture he checked before you finish: the change must be plain to "
+               "see, and nothing else worse." if _art_change(step) else ""))
 
 
 def _prepare_qwen_step(step: dict, folder: Path, assets, plan: dict):
@@ -1192,7 +1204,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
                 continue
         if route.agent:
             given[route.agent] = given.get(route.agent, 0) + 1
-        model = engine._quality_model(route.agent, position) if route.agent else None
+        model = _step_model(step, route.agent, position) if route.agent else None
         chosen = ", picked" if picked and route.agent == picked else ""
         costs[step["number"]] = (f"uses tokens: {route.agent} ({model or 'its default model'}){chosen}"
                                  if route.agent else "uses tokens: no agent is available now")
@@ -1208,6 +1220,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "project": project,
         "plan_id": plan_id,
         "plan": plan,
+        **engine._reply_context(reply_to),       # AC3
         "summary": summary,
         # Settled, its summary still being written (and not left over from a restart).
         "summarizing": summarizing,

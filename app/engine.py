@@ -14,7 +14,7 @@ from pathlib import Path
 from fastapi import BackgroundTasks, HTTPException
 from fastapi.responses import HTMLResponse
 
-from app import access, chat, core, fixretry, hub_project, hub_report, hub_tests, ideas, instance, inventory, limits, look, mcp_config, pipeline, planner, plans, quality, reports, stopping, tool_rewrite, toolfinder, watch
+from app import access, art_reply, chat, core, fixretry, hub_project, hub_report, hub_tests, ideas, instance, inventory, limits, look, mcp_config, pipeline, planner, plans, quality, reports, stopping, tool_rewrite, toolfinder, watch
 from app.adapters import model_choices, run_model, run_timeout_s
 from app.assets import list_assets, scan_project
 from app.db import connect, TASK_TYPES
@@ -263,6 +263,37 @@ def _quality_model(agent: str, position: str) -> str | None:
     return run_model(agent, core.CAPABILITIES_FILE)
 
 
+def _reply_context(run) -> dict:
+    """AC3: what the reply bar says about a reply to `run`: whether it starts
+    ticked as about looks, and the model either way (none for a tool or Ollama)."""
+    if run is None or run["agent"] not in core.adapters or run["agent"] == "ollama":
+        return {"reply_art": None}
+    with closing(connect(core.settings.db_path)) as conn:
+        ticked = art_reply.is_art_thread(conn, run["id"])
+    return {"reply_art": {"ticked": ticked, "best": _quality_model(run["agent"], "best"), "usual": _usual_model(run)}}
+
+
+def _usual_model(run) -> str | None:
+    """The model a plain reply to `run` goes on with: its own, except after a
+    plan's planner or summary, which the cheap planning model wrote (AC3)."""
+    kept = run["model"] if run["model"] in model_choices(run["agent"], core.CAPABILITIES_FILE) else None
+    if kept and not art_reply.CHEAP.match(run["title"]):
+        return kept
+    return _quality_model(run["agent"], quality.load(core.QUALITY_FILE).pick(None))
+
+
+def _about_looks(form: dict, run_id: int, art: bool | None = None) -> bool:
+    """AC3: make a follow-up of `run_id` one about looks, if it is (`art`; None:
+    as its conversation says): the best position's model, and a before and after."""
+    if art is None:
+        with closing(connect(core.settings.db_path)) as conn:
+            art = art_reply.is_art_thread(conn, run_id)
+    if art and form["agent"] != "ollama":
+        form.update(art="1", model="", quality="best")
+        return True
+    return False
+
+
 def _pick_model(form: dict, route) -> tuple[str | None, list[str], str | None]:
     """The model for the run: (model or None for the CLI default, notes, error).
 
@@ -369,7 +400,8 @@ def _plan_task(conn, project, form: dict) -> dict:
     may_ask = not form.get("no_ask") and _may_ask(route.agent, followed)
     brief = build_brief(
         title,
-        form["description"],
+        form["description"] + (art_reply.request(followed["id"] if followed is not None else 0)     # AC3
+                               if form.get("art") and route.agent != "ollama" else ""),
         folder,
         list_assets(conn, project["id"]),
         budget_for(route.agent, core.CAPABILITIES_FILE),
@@ -544,6 +576,9 @@ def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False)
         "answered_by": answered_by,
         "turns": turns,
         "earlier": earlier,
+        **_reply_context(run if run["finished_at"] is not None else None),
+        # AC3: this run answered a reply about looks: its page shows a before and after.
+        "before_after": run["finished_at"] is not None and art_reply.HEADING in brief,
         # W2: a captured idea goes to an agent only by the Ideas page's own button;
         # a tool run (a sketch, a build) has its own buttons, and no agent to talk to.
         "can_reply": run["agent"] != ideas.NOTE_AGENT and not is_tool,

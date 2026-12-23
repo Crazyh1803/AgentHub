@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
-from app import core, engine, hub_project, ideas, limits, look, outputs, plans, reports, tool_rewrite
+from app import art_reply, core, engine, hub_project, ideas, limits, look, outputs, plans, reports, tool_rewrite
 from app.adapters import model_choices
 from app.db import connect
 from app.projects import get_project, list_projects
@@ -164,7 +164,7 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
         raise HTTPException(status_code=404, detail="Run not found")
     folder = Path(run["project_path"])
     found = outputs.outputs(folder, json.loads(run["files_changed"] or "[]"))
-    choose, main_files, done, old, ask, must_pick, approved = None, [], "", False, "", [], []
+    choose, main_files, done, old, ask, must_pick, approved, earlier = None, [], "", False, "", [], [], []
     if plan is not None and step is not None:
         saved = plans.read_plan(folder, plan, run["project_id"]) or {"steps": []}
         waiting = next((s for s in saved["steps"] if s["number"] == step and s["status"] == plans.CHECKING), None)
@@ -175,14 +175,58 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
             done = (reports.parse_summary(run["stdout"]) or {}).get("Done", "")
             ask = waiting.get("ask", "")
             approved = look.shown(folder, waiting) if any(o.can_pick for o in main_files) else []     # AC2
+            earlier = _checked_before(waiting, folder, run)
             must_pick = plans.picture_users(saved, step)     # a later step starts from one of them
             many = ([o for o in main_files + found.files if o.kind == "image"] if must_pick else main_files)
             if len(many) > 1:
                 choose = f"/projects/{run['project_uid']}/plans/{plan}/steps/{step}/choose"
     context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose,
                "main_files": main_files, "done": done, "old": old, "ask": ask, "must_pick": must_pick,
-               "approved": approved, "look_types": look.TYPES, "project": {"uid": run["project_uid"]}}
+               "approved": approved, "earlier": earlier, "look_types": look.TYPES, "project": {"uid": run["project_uid"]}}
     return core.templates.TemplateResponse(request, "_outputs.html", context)
+
+
+def _checked_before(step: dict, folder: Path, run) -> list[str]:
+    """AC3: after Change it, the main pictures of the try Dan checked, as they were then."""
+    if len(step.get("tries") or ()) < 2:
+        return []
+    with closing(connect(core.settings.db_path)) as conn:
+        last = get_run(conn, step["tries"][-2])
+    if last is None or last["project_id"] != run["project_id"]:
+        return []
+    main = [o.path for o in outputs.for_check(folder, plans.result_files(step, folder, last))[0] if o.kind == "image"]
+    there = art_reply.existed(folder, run["id"], main)
+    return [path for path in main if path in there and Path(path).suffix.lower() in art_reply.TYPES][:art_reply.MAX_PAIRS]
+
+
+def _run_or_404(run_id: int):
+    with closing(connect(core.settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return run
+
+
+@router.get("/runs/{run_id}/before-after", response_class=HTMLResponse)
+def before_after(request: Request, run_id: int) -> HTMLResponse:
+    """AC3: what a reply about looks changed, beside how it was."""
+    run = _run_or_404(run_id)
+    folder = Path(run["project_path"])
+    step = {"title": run["title"], "input": run["description"]}
+    return core.templates.TemplateResponse(request, "_before_after.html", {
+        "run": run, "shown": art_reply.shown(folder, run), "approved": look.for_step(folder, step),
+        "base": f"/projects/{run['project_uid']}/play/"})
+
+
+@router.get("/runs/{run_id}/before")
+def picture_before(run_id: int, path: str = "") -> Response:
+    """AC3: a picture as it was just before the run (from the hub's snapshot)."""
+    run = _run_or_404(run_id)
+    data = art_reply.before(Path(run["project_path"]), run_id, path)
+    if data is None:
+        raise HTTPException(status_code=404, detail="No such picture before this run")
+    return Response(data, media_type=art_reply.TYPES[Path(path).suffix.lower()],
+                    headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
 
 @router.get("/runs/{run_id}/status", response_class=HTMLResponse)
@@ -303,19 +347,22 @@ def run_text(run_id: int, part: str) -> PlainTextResponse:
 
 @router.post("/runs/{run_id}/reply", response_class=HTMLResponse)
 def reply(background: BackgroundTasks, run_id: int, message: str = Form(""),
-          project: str = Form("")) -> Response:
+          project: str = Form(""), art: str = Form(""), art_shown: str = Form("")) -> Response:
     """The run page's chat bar (C1): the answers if the run asked, else a
-    follow-up started at once. `project` is the page's project uid."""
-    new_id, error = reply_run(background, run_id, project, message)
+    follow-up started at once. `project` is the page's project uid; `art` its
+    tick for a reply about looks (AC3), if the bar had one (`art_shown`)."""
+    new_id, error = reply_run(background, run_id, project, message, bool(art) if art_shown else None)
     if new_id is None:
         return HTMLResponse(escape(error))
     return Response(headers={"HX-Redirect": f"/runs/{new_id}"})
 
 
-def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[int | None, str | None]:
+def reply_run(background, run_id: int, project_uid: str, message: str,
+              art: bool | None = None) -> tuple[int | None, str | None]:
     """Reply to a run: answer its questions (`answer_run()`), or start a
     follow-up with the same agent and model (auto if it is resting or was a
-    tool), `message` as its request. (run id, None) or (None, why not)."""
+    tool), `message` as its request. A reply about looks (`art`; None: as the
+    conversation says) goes to the best model (AC3). (run id, None) or (None, why not)."""
     if not message.strip():
         return None, "Write a message first."
     context = engine._run_context(run_id, with_thread=False)
@@ -335,9 +382,12 @@ def reply_run(background, run_id: int, project_uid: str, message: str) -> tuple[
     if row["uid"] != project_uid:
         return None, "This page is out of date: open the run again."
     agent = AUTO if run["agent"] in limits.resting() else run["agent"]
-    model = run["model"] if agent != AUTO and run["model"] in model_choices(agent, core.CAPABILITIES_FILE) else ""
+    model = (engine._usual_model(run) or "") if agent != AUTO else ""
+    if model not in model_choices(agent, core.CAPABILITIES_FILE):
+        model = ""          # the CLI's default
     form = engine.task_form("Follow-up: " + run["title"].removeprefix("Follow-up: "), message.strip(),
                      run["task_type"], agent, model, str(run_id))
+    engine._about_looks(form, run_id, art)
     # The bar names the agent: never send it to another one quietly.
     new_id, plan = engine._start_task(background, row, form, expect_agent=None if agent == AUTO else agent)
     return new_id, plan["error"]
