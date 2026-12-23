@@ -1,0 +1,22 @@
+{# AC2: the project's approved looks, at the top of the Assets tab. #}
+<div id="look" hx-get="/projects/{{ project.uid }}/look" hx-trigger="look-changed from:body" hx-swap="outerHTML">
+  <h3>Approved look</h3>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if looks %}
+  <p class="muted">Later art is made to match these, and each new picture is shown beside them.</p>
+  <ul class="output-list">
+    {% for look in looks %}
+    {% set url = "/projects/" ~ project.uid ~ "/play/" ~ (look.path|urlencode) ~ "?v=" ~ (look.locked_at|urlencode) %}
+    <li class="output">
+      <a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="Approved look: {{ look.name }}" loading="lazy"></a>
+      <p class="output-name"><strong>{{ look.name }}</strong></p>
+      <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/look/remove" hx-vals='{{ {"name": look.name}|tojson }}'
+              hx-confirm="Stop using {{ look.name }} as an approved look? Its picture stays in the project."
+              hx-target="#look" hx-swap="outerHTML" hx-disabled-elt="this">Stop using</button>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">None yet. Open a picture's folder below and choose Lock as approved look, or do it under a picture at a check. Later art is then made to match it.</p>
+  {% endif %}
+</div>

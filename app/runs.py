@@ -15,7 +15,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import events, reports, state, stopping, tokens
+from app import events, look, reports, state, stopping, tokens
 from app.adapters.base import EXIT_TIMED_OUT, Adapter, RunResult, make_result
 from app.db import NEXT_RUN_ID, connect, save_texts
 from app.heavy_lock import run_with_lock
@@ -278,7 +278,13 @@ def execute_run(
             _commit(git, folder, f"hub: snapshot before run {run_id}")
             base = _git(git, folder, "rev-parse", "HEAD").strip()
 
-            result = _do(run_id, adapter, brief, folder)
+            look.hold(folder)
+            try:
+                result = _do(run_id, adapter, brief, folder)
+            finally:
+                put_back = look.release(folder)
+            if put_back:        # AC2: only Dan changes it
+                route_note = f"{route_note}; {LOOK_PUT_BACK}".lstrip("; ")
             if result.exit_code in (EXIT_TIMED_OUT, stopping.EXIT_STOPPED):
                 _free_index(git, folder, result.started_at.timestamp())
 
@@ -340,6 +346,7 @@ def _do(run_id: int, adapter: Adapter, brief: str, folder: Path) -> RunResult:
 
 
 INDEX_LOCK_WAIT_S = 10
+LOOK_PUT_BACK = "it changed the approved look, so the hub put that back"
 REASON_LIMIT = 500          # characters of why a result was accepted or rejected
 
 

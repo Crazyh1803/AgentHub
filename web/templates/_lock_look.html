@@ -1,0 +1,15 @@
+{# AC2: keep one picture as the project's approved look. Answers in its own place. #}
+{% if locked %}
+<p class="lock-look" role="status"><strong>Locked as your approved look: {{ locked.name }}.</strong>
+  {% if replaced %}It replaces the earlier {{ locked.name }}. {% endif %}Later art is made to match it and shown beside it.</p>
+{% else %}
+<details class="lock-look" {% if error %}open{% endif %}>
+  <summary>Lock as approved look</summary>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form hx-post="/projects/{{ project.uid }}/look" hx-target="closest .lock-look" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <input type="hidden" name="path" value="{{ path }}">
+    <label>What is it? <input type="text" name="name" value="{{ name or '' }}" maxlength="40" required placeholder="e.g. Hero"></label>
+    <button type="submit">Lock it</button>
+  </form>
+</details>
+{% endif %}

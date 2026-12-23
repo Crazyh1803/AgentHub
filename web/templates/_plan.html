@@ -247,6 +247,15 @@
               <textarea name="input_{{ n }}" rows="4">{{ asked_input }}</textarea>
             </label>
             <label class="wide">What to look for <span class="muted">(the question your check asks, if this step stops for one)</span> <input type="text" name="look_for_{{ n }}" maxlength="300" value="{{ step.look_for or '' }}"></label>
+            {% if looks %}
+            <label>Must match <span class="muted">(your approved look)</span>
+              <select name="look_{{ n }}">
+                <option value="">Decide by its title</option>
+                <option value="none" {% if (step.look or '')|lower == "none" %}selected{% endif %}>None of them</option>
+                {% for look in looks %}<option value="{{ look.name }}" {% if (step.look or '')|lower == look.name|lower %}selected{% endif %}>{{ look.name }}</option>{% endfor %}
+              </select>
+            </label>
+            {% else %}<input type="hidden" name="look_{{ n }}" value="{{ step.look or '' }}">{% endif %}
           </div>
           <div class="actions">
             <label class="inline"><input type="checkbox" name="check_{{ n }}" value="1" {% if step.check %}checked{% endif %}> Stop for my check <span class="muted">(after it runs, the steps that need it wait for your OK or changes)</span></label>
@@ -268,6 +277,7 @@
           <input type="hidden" name="agent_{{ n }}" value="{{ step.agent or '' }}">
           {% if step.check %}<input type="hidden" name="check_{{ n }}" value="1">{% endif %}
           <input type="hidden" name="look_for_{{ n }}" value="{{ step.look_for or '' }}">
+          <input type="hidden" name="look_{{ n }}" value="{{ step.look or '' }}">
           <input type="hidden" name="shows_{{ n }}" value="{{ step.shows or '' }}">
           <p class="muted">{{ "Waiting for your check" if step.status == "checking" else "Done" }}, so it can't be edited. Its run has what it changed.</p>
           {% endif %}

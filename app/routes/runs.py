@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
-from app import core, engine, hub_project, ideas, limits, outputs, plans, reports, tool_rewrite
+from app import core, engine, hub_project, ideas, limits, look, outputs, plans, reports, tool_rewrite
 from app.adapters import model_choices
 from app.db import connect
 from app.projects import get_project, list_projects
@@ -164,7 +164,7 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
         raise HTTPException(status_code=404, detail="Run not found")
     folder = Path(run["project_path"])
     found = outputs.outputs(folder, json.loads(run["files_changed"] or "[]"))
-    choose, main_files, done, old, ask, must_pick = None, [], "", False, "", []
+    choose, main_files, done, old, ask, must_pick, approved = None, [], "", False, "", [], []
     if plan is not None and step is not None:
         saved = plans.read_plan(folder, plan, run["project_id"]) or {"steps": []}
         waiting = next((s for s in saved["steps"] if s["number"] == step and s["status"] == plans.CHECKING), None)
@@ -174,12 +174,14 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
             old = files != json.loads(run["files_changed"] or "[]")     # named in its report, not changed
             done = (reports.parse_summary(run["stdout"]) or {}).get("Done", "")
             ask = waiting.get("ask", "")
+            approved = look.for_step(folder, waiting) if any(o.can_pick for o in main_files) else []     # AC2
             must_pick = plans.picture_users(saved, step)     # a later step starts from one of them
             many = ([o for o in main_files + found.files if o.kind == "image"] if must_pick else main_files)
             if len(many) > 1:
                 choose = f"/projects/{run['project_uid']}/plans/{plan}/steps/{step}/choose"
     context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose,
-               "main_files": main_files, "done": done, "old": old, "ask": ask, "must_pick": must_pick}
+               "main_files": main_files, "done": done, "old": old, "ask": ask, "must_pick": must_pick,
+               "approved": approved, "look_types": look.TYPES, "project": {"uid": run["project_uid"]}}
     return core.templates.TemplateResponse(request, "_outputs.html", context)
 
 

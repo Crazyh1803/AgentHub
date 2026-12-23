@@ -14,7 +14,7 @@ from pathlib import Path
 from fastapi import BackgroundTasks, HTTPException
 from fastapi.responses import HTMLResponse
 
-from app import access, chat, core, fixretry, hub_project, hub_report, hub_tests, ideas, instance, inventory, limits, mcp_config, pipeline, planner, plans, quality, reports, stopping, tool_rewrite, toolfinder, watch
+from app import access, chat, core, fixretry, hub_project, hub_report, hub_tests, ideas, instance, inventory, limits, look, mcp_config, pipeline, planner, plans, quality, reports, stopping, tool_rewrite, toolfinder, watch
 from app.adapters import model_choices, run_model, run_timeout_s
 from app.assets import list_assets, scan_project
 from app.db import connect, TASK_TYPES
@@ -161,7 +161,8 @@ def start_planner(background, project, description: str,
             description, dict(project), _plan_workers(project_type),
             config.rules_for(project["type"]), config.max_steps,
             [asset["path"] for asset in list_assets(conn, project_id)][:60], list(config.capabilities),
-            reports.PLAN_ASK_RULE if may_ask else "")
+            reports.PLAN_ASK_RULE if may_ask else "",
+            [(one.name, one.path) for one in look.looks(folder)])
         if core.adapters[route.agent].extra_rule:        # the planner's prompt skips the output rules
             brief = "\n\n".join([brief, core.adapters[route.agent].extra_rule])
         first_line = description.strip().splitlines()[0][:60]
@@ -377,6 +378,7 @@ def _plan_task(conn, project, form: dict) -> dict:
         project_type.get("checklist") if route.agent != "ollama" else (),     # Ollama only writes text
         tool_guides(core.tools, project_type.get("tools"), f"{title}\n{form['description']}")
         if route.agent != "ollama" else None,
+        with_look=route.agent != "ollama",      # AC2: Qwen can't see pictures
     )
     return plan | {"brief": brief, "model": model, "model_notes": notes, "may_ask": may_ask}
 

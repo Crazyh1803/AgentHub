@@ -2,9 +2,17 @@
    waiting for a check (AC1), the main pictures show first and the rest is folded. #}
 {% macro listed(files, big=false) %}
   <ul class="output-list{{ ' output-main' if big }}">
+    {% for look in (approved if big else []) %}
+    {% set url = base ~ (look.path|urlencode) ~ "?v=" ~ (look.locked_at|urlencode) %}
+    <li class="output output-look">
+      <p><strong>Your approved look: {{ look.name }}</strong></p>
+      <a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="Your approved look: {{ look.name }}" loading="lazy"></a>
+    </li>
+    {% endfor %}
     {% for item in files %}
     {% set url = base ~ (item.path|urlencode) %}
     <li class="output output-{{ item.kind }}">
+      {% if big and approved %}<p><strong>New</strong></p>{% endif %}
       {% if item.kind == "image" %}
       <a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="{{ item.path }}" loading="lazy"></a>
       {% elif item.kind == "model" and item.picture %}
@@ -24,6 +32,9 @@
       <button type="button" hx-post="{{ choose }}" hx-vals='{{ {"seen": run.id|string, "picked": item.path}|tojson }}'
               hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Use this one</button>
       {% endif %}
+      {% if item.kind == "image" and ("." ~ item.path.rsplit(".", 1)[-1]|lower) in look_types %}
+      {% with path = item.path %}{% include "_lock_look.html" %}{% endwith %}
+      {% endif %}
     </li>
     {% endfor %}
   </ul>
@@ -35,6 +46,7 @@
   {% if old %}<p class="muted">This run didn't change these pictures: they were already there, and its report names them.</p>{% endif %}
   {% if main_files %}
   {{ listed(main_files, true) }}
+  {% if main_files|selectattr("kind", "equalto", "image")|list %}<p class="muted">To keep a look, lock a plain picture of it, not a sheet that compares several.</p>{% endif %}
   {% endif %}
   {% if not outputs.files and not main_files %}
   <p class="muted">This run changed no files to show{% if outputs.hidden %} ({{ outputs.hidden }} import files){% endif %}. Its report is on <a href="/runs/{{ run.id }}">run #{{ run.id }}</a>.</p>

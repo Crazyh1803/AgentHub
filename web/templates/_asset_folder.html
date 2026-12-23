@@ -21,6 +21,9 @@
       <td><code title="{{ asset.path }}">{{ asset.path.rsplit("/", 1)[-1] }}</code></td>
       <td class="muted">{{ asset.type }}</td>
       <td class="muted">{{ asset.size|filesizeformat }}</td>
+      <td>{% if ("." ~ asset.path.rsplit(".", 1)[-1]|lower) in look_types() and not (asset.path|lower).startswith("assets/look/") %}
+        <a href="/projects/{{ project.uid }}/play/{{ asset.path|urlencode }}" target="_blank" rel="noopener">View</a>
+        {% with path = asset.path, error = none %}{% include "_lock_look.html" %}{% endwith %}{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>

@@ -51,7 +51,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import events, limits, outputs, reports, stopping
+from app import events, limits, look, outputs, reports, stopping
 from app.adapters.base import RunResult
 from app.db import connect
 from app.planner import DROPPED, NO_WORKER, PICTURE, PlanError, Step, check_plan, parse_plan
@@ -189,7 +189,7 @@ def raw_steps(plan: dict) -> list[dict]:
     checker numbers the kept steps 1, 2, ... again, so `after` is renumbered
     to match; a wait for a dropped step goes."""
     keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent", "needs",
-            "check", "look_for", "shows")
+            "check", "look_for", "shows", "look")
     kept = [step for step in plan["steps"] if step["status"] != DROPPED]
     renumber = {step["number"]: index for index, step in enumerate(kept, 1)}
     raw = []
@@ -307,6 +307,10 @@ def mark_checks(steps: list[Step], looked_at: Callable[[str, str], bool]) -> Non
             step.check = True
         if step.worker and looked_at(step.worker, step.input):
             step.shows = PICTURE
+        elif (step.worker == "agent" and step.look and step.look.casefold() != look.NONE
+              and step.task_type not in ("code", "review")):
+            step.shows = PICTURE        # AC2: art that must match an approved look: Dan sees it before more is built on it
+            step.check = step.check or step.number in used
         elif step.worker == "agent" and step.task_type in ("code", "review") and step.shows != PICTURE:
             step.check = False
 
@@ -317,6 +321,7 @@ READABLE = {".md", ".txt", ".yaml", ".yml", ".csv", ".html"}
 LOGS = {"state.md", "decisions.md"}     # every agent run may touch these: nothing to approve
 
 
+LOOK_BESIDE = "your approved look, shown with it"
 PICK_FIRST = "Pick one picture (Use this one)"     # the phone keeps such a check open
 STEP_PICTURE = re.compile(r"(?m)^([ \t]*image[ \t]*=[ \t]*)step:[ \t]*(\d+)(?=[ \t]*\r?$)")
 
@@ -361,11 +366,14 @@ def after_check(step: dict, folder: Path, run) -> tuple[str, str]:
 
 def check_question(step: dict, folder: Path, run) -> str:
     """AC1: the one question Dan's check asks: the planner's, else a plain one."""
+    approved = [one.name for one in look.for_step(folder, step)] if step.get("shows") == PICTURE else []
     if step.get("look_for"):
-        return step["look_for"]
+        return f"{step['look_for']}{f' Does it still match {LOOK_BESIDE}?' if approved else ''}"
     files = outputs.choices(folder, result_files(step, folder, run))
     if len(files) > 1 and step["worker"] == "comfyui":
         return "Which one is closest to what you asked for?"
+    if files and approved:
+        return f"Does this match {LOOK_BESIDE}?"
     if files:
         return "Does this look like what you asked for, and match the look you approved before?"
     return "Is this what you wanted?"
@@ -737,7 +745,8 @@ def _announce_check(db_path: Path, project_id: int, folder: Path, plan_id: int, 
     events.emit("step_checking", project_id=project_id, project_name=row["name"] if row else "",
                 project_uid=row["uid"] if row else None, plan_id=plan_id, step=step["number"],
                 title=step["title"], worker=step["worker"], run_id=run["id"], files=files, folder=folder,
-                ask=step.get("ask", ""), pick_for=pick_for)
+                ask=step.get("ask", ""), pick_for=pick_for,
+                looks=[(one.name, one.path) for one in look.for_step(folder, step)])
 
 
 def set_declined(folder: Path, plan_id: int, project_id: int, capability: str, declined: bool) -> str | None:

@@ -13,6 +13,8 @@ from pathlib import Path
 
 import yaml
 
+from app import look
+
 DEFAULT_BUDGET_CHARS = 24000
 DECISION_LINES = 10
 DECISION_LINES_WHEN_CUT = 5
@@ -85,6 +87,7 @@ def build_brief(
     output_rules: str = OUTPUT_RULES,
     checklist: Sequence[str] | str | None = (),
     guides: Mapping[str, str] | None = None,
+    with_look: bool = True,
 ) -> Brief:
     """Pack the brief. `assets` are the project's asset index rows; `thread`
     is the earlier runs a follow-up continues, oldest first (runs.thread_for).
@@ -94,12 +97,14 @@ def build_brief(
     then STATE.md down to 1,500 characters, then decisions down to 5 lines.
     `checklist` is the project type's `checklist:` list. `guides` is tool
     name -> how to write its input (app.tools.tool_guides); last of all, the
-    largest guide is left out, with a line saying so. The task, the
+    largest guide is left out, with a line saying so. The approved look (AC2;
+    `with_look` False for Qwen, which can't see pictures), the task, the
     checklist and the output rules are never cut, so a brief can still end
     up over budget.
     """
     checklist = _checklist(checklist)
     summary = _project_summary(folder)
+    approved = look.brief_section(look.looks(folder)) if with_look else ""
     project_state = _state(folder)
     state_chars = STATE_CHARS
     decisions = _decisions(folder)
@@ -121,7 +126,7 @@ def build_brief(
         tool_guides += [f"### {name}\nLeft out to fit the brief: run `{name} --help` for its own reference."
                         for name in dropped]
         return _render(title, description, earlier, summary, decisions[:decision_lines], files,
-                       output_rules, _cut(project_state, state_chars), checklist, tool_guides)
+                       output_rules, _cut(project_state, state_chars), checklist, tool_guides, approved)
 
     cuts = []
     text = render(DECISION_LINES)
@@ -154,11 +159,13 @@ def build_brief(
 def _render(
     title: str, description: str, earlier: list[str], summary: dict, decisions: list[str], files: list[str],
     output_rules: str = OUTPUT_RULES, project_state: str = "", checklist: Sequence[str] = (),
-    tool_guides: Sequence[str] = (),
+    tool_guides: Sequence[str] = (), approved: str = "",
 ) -> str:
     parts = [f"# Task: {title.strip()}"]
     if description.strip():
         parts.append(description.strip())
+    if approved:
+        parts.append("## Approved look (locked)\n" + approved)
     if earlier:
         parts.append(
             "## Earlier in this thread\n"

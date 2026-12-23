@@ -68,6 +68,7 @@ def check_message(data: dict, base: str) -> tuple[str, str]:
              *([f"Look for: {reports.phone_line(data['ask'])}"] if data.get("ask") else []),
              *([f"Step {', '.join(map(str, data['pick_for']))} starts from one of these pictures: reply with its "
                 "number, or pick on the plan page to see them all."] if data.get("pick_for") and _numbered(data) else []),
+             *[f"The last picture is your approved look ({name}), to compare with." for name, _ in _looks(data)],
              f"Made (run {data.get('run_id')}): {_files(data.get('files'))}",
              plan_link(base, data.get("project_uid"), data["plan_id"])]
     return APPROVAL, _join(lines)
@@ -79,7 +80,21 @@ def photos(event: str, data: dict) -> list[Path]:
     MAX_PHOTOS, each one Telegram takes."""
     if event != "step_checking" or not data.get("folder"):
         return []
-    return [path for path, _ in check_pictures(data)]
+    return [path for path, _ in check_pictures(data)] + [path for _, path in _looks(data)]
+
+
+def _looks(data: dict) -> list[tuple[str, Path]]:
+    """AC2: the approved look the pictures must match, sent after them (so
+    their numbers stay), at most one: (name, picture)."""
+    if not check_pictures(data):
+        return []
+    folder = Path(data["folder"]).resolve()
+    for name, rel in data.get("looks") or []:
+        path = (folder / rel).resolve()
+        if (path.is_relative_to(folder) and path.suffix.lower() in PHOTO_TYPES and path.is_file()
+                and path.stat().st_size <= MAX_PHOTO_BYTES):
+            return [(name, path)]
+    return []
 
 
 def _numbered(data: dict) -> list[str]:
