@@ -558,7 +558,7 @@ the project. Lock as approved look (under a picture at a check, or in the
 Assets tab) copies the picture to `assets/look/` and lists it in
 `assets/look/look.json`; the same name replaces it. No picture there is ever
 overwritten, and a step keeps which ones its try was made from (`matched`), so
-its check shows those. `build_brief()` names
+its check shows those. The folder's files are never a run's result. `build_brief()` names
 the looks in every agent's brief (never cut; not in Qwen's, which can't see
 pictures). The planner is told them and gives a step `look`: a name, or
 `none`; Dan can change it on a draft. `look.for_step()` says which looks a
@@ -571,7 +571,9 @@ ComfyUI step that names a look but no `image=` starts from it where its
 workflow has a way to (`ComfyUI.with_look()`), and fails, saying so, where it
 hasn't; an `image=` of another look becomes the one it must match. `execute_run()` holds the
 folder during a run (`look.hold()`, `look.release()`): a changed or deleted
-look is put back, and the run's report says so; what Dan locks meanwhile stays.
+look is put back, and the run's report says so; what Dan locks meanwhile stays. If it can't be put back, the run fails and
+the next one starts by trying again. A step whose named look isn't locked any
+more fails before it runs.
 
 *(IP4)* Starting from a picture. ComfyUI's `image=` is a picture in the
 project. The tool uploads it once per run (`ComfyUI._upload()`, shared

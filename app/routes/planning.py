@@ -929,6 +929,10 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
     worker = step["worker"]
     if worker == planner.NO_WORKER and step.get("needs"):
         return _prepare_needs_step(project, step, plan)
+    gone = look.missing(folder, step) if worker != planner.OLLAMA else ""
+    if gone:        # AC2: never on without what it must match
+        raise plans.StepError(f"Must match your approved look {gone}, which isn't locked any more: "
+                              f"lock a picture as {gone} (Assets tab), then Retry")
     settings_quality = quality.load(core.QUALITY_FILE)
     position = settings_quality.pick(plan.get("quality"))
     if worker not in (planner.AGENT, planner.OLLAMA) and worker not in core.tools:
@@ -991,7 +995,7 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
     model = engine._quality_model(route.agent, position)
     step["matched"] = [(one.name, one.path) for one in look.for_step(folder, step)]      # AC2: what its check compares with
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
-    text += _change_request(step) + picks_for(step, plan) + _overview_request(step, plan_id, folder)
+    text += _change_request(step) + picks_for(step, plan) + _look_request(step, folder) + _overview_request(step, plan_id, folder)
     # The plan's last runs: what came just before; for a change (CK2), the try Dan checked and its own thread.
     follows = step.get("redo_of") or plan.get("last_run_id")
     with closing(connect(core.settings.db_path)) as conn:
@@ -1082,6 +1086,17 @@ def picks_for(step: dict, plan: dict) -> str:
     lines = "\n".join(f"- step {s['number']} ({s['title']}): {s['picked']}" for s in picked)
     return ("\n\nDan checked what these steps made and picked one file each. "
             f"Use the one he picked, not the others:\n{lines}")
+
+
+def _look_request(step: dict, folder: Path) -> str:
+    """AC2: which approved look this step must match, when it says ("" if not)."""
+    approved = look.named(folder, step.get("look"))
+    if approved:
+        return (f"\n\nWhat you make here must match the approved look {approved.name}: open {approved.path} first "
+                "and work from it.")
+    if (step.get("look") or "").strip().casefold() == look.NONE and look.looks(folder):
+        return "\n\nWhat you make here shows none of the approved looks, so it needn't match them."
+    return ""
 
 
 def _overview_request(step: dict, plan_id: int, folder: Path | None = None) -> str:

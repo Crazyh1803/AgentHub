@@ -303,3 +303,86 @@ def test_a_model_that_must_match_a_look_needs_a_preview(tmp_path):
     assert plans.after_check(step(shows="picture"), tmp_path, run(rig, "Done."))[0] == "done"
     waiting = {"status": "running", "steps": [step(status="failed", after=[]), step(number=2, status="pending", after=[1])]}
     assert plans.next_step(waiting) is None
+
+
+def test_a_look_that_cant_be_put_back_fails_the_run_and_is_put_back_before_the_next(hub, monkeypatch, settings):  # noqa: F811
+    folder = next(settings.projects_root.glob("*"))
+    kept, _ = look.lock(folder, picture(folder), "Hero")
+    write = look._write
+
+    class Vandal(FakeAgent):
+        def run(self, brief, workdir):
+            (Path(workdir) / kept.path).write_bytes(b"redrawn")
+            monkeypatch.setattr(look, "_write", refuse)
+            return super().run(brief, workdir)
+
+    def refuse(path, data):
+        raise PermissionError("in use")
+    monkeypatch.setitem(core.adapters, "codex", Vandal())
+    monkeypatch.setattr(Planner, "answer", json.dumps([{"title": "Pose", "worker": "agent", "agent": "codex"}]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    ran = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    with planning.closing(planning.connect(core.settings.db_path)) as conn:
+        assert "couldn't put it back" in planning.get_run(conn, ran["run_id"])["stderr"]
+    assert ran["status"] == "failed"
+    with pytest.raises(look.LookError):
+        look.hold(folder)                       # still in use: no run starts from a spoiled look
+    monkeypatch.setattr(look, "_write", write)
+    look.hold(folder)
+    assert (folder / kept.path).read_bytes() == b"hero" and look.release(folder) is False
+
+
+def test_a_look_is_never_a_run_s_own_result(tmp_path):
+    kept, _ = look.lock(tmp_path, picture(tmp_path), "Hero")
+    wanted = step(shows="picture")
+    for ran in (run([kept.path]), run([], f"CHECK PICTURE: {kept.path}"), run(["Assets/Look/hero.png"])):
+        assert plans.after_check(wanted, tmp_path, ran)[0] == "failed"
+
+
+def test_what_dan_locks_during_a_run_is_not_in_its_files(hub, monkeypatch, settings):  # noqa: F811
+    folder = next(settings.projects_root.glob("*"))
+
+    class Slow(FakeAgent):
+        def run(self, brief, workdir):
+            look.lock(folder, picture(folder), "Hero")
+            return super().run(brief, workdir)
+    monkeypatch.setitem(core.adapters, "codex", Slow())
+    monkeypatch.setattr(Planner, "answer", json.dumps([{"title": "Pose", "worker": "agent", "agent": "codex"}]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    ran = plans.read_plan(folder, plan_id, 1)["steps"][0]["run_id"]
+    with planning.closing(planning.connect(core.settings.db_path)) as conn:
+        assert "assets/look" not in planning.get_run(conn, ran)["files_changed"]
+    assert look.named(folder, "Hero")
+
+
+def test_a_step_whose_look_was_removed_never_runs_without_it(hub, monkeypatch, settings):  # noqa: F811
+    folder = next(settings.projects_root.glob("*"))
+    look.lock(folder, picture(folder), "Hero")
+    monkeypatch.setattr(Planner, "answer", json.dumps([
+        {"title": "Pose", "worker": "faketool", "input": "prompt=x", "look": "Hero"},
+        {"title": "Sky", "worker": "faketool", "input": "prompt=y", "look": "Made up"}]))
+    plan_id = make_plan(hub)
+    look.unlock(folder, "Hero")
+    assert "Hero (not locked any more)" in hub.get(f"/projects/1/plans/{plan_id}").text
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    pose, sky = plans.read_plan(folder, plan_id, 1)["steps"][:2]
+    assert pose["status"] == "failed" and "lock a picture as Hero" in pose["note"] and not pose["run_id"]
+    assert sky["status"] == "done" and sky["look"] == ""
+
+
+def test_an_agent_is_told_what_its_step_must_match_without_a_check(tmp_path):
+    assert planning._look_request(step(look="none"), tmp_path) == ""
+    look.lock(tmp_path, picture(tmp_path), "Hero")
+    assert "must match the approved look Hero: open assets/look/hero.png" in planning._look_request(step(look="Hero"), tmp_path)
+    assert "none of the approved looks" in planning._look_request(step(look="none"), tmp_path)
+    assert planning._look_request(step(), tmp_path) == ""
+
+
+def test_a_look_no_longer_used_is_still_guarded(tmp_path):
+    kept, _ = look.lock(tmp_path, picture(tmp_path), "Hero")
+    look.unlock(tmp_path, "Hero")
+    look.hold(tmp_path)
+    (tmp_path / kept.path).write_bytes(b"redrawn")      # a waiting check may still show it
+    assert look.release(tmp_path) is True and (tmp_path / kept.path).read_bytes() == b"hero"

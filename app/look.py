@@ -26,6 +26,7 @@ TYPES = {".png", ".jpg", ".jpeg", ".webp"}      # what ComfyUI and Telegram both
 MAX_BYTES = 25 * 1024 * 1024
 NAME_CHARS = 40
 MAX_SHOWN = 3               # beside one result, when a step doesn't say which it must match
+NOT_PUT_BACK = "The run changed your approved look, and the hub couldn't put it back yet"
 NONE = "none"               # a step's `look` when it must match none
 
 _lock = threading.Lock()
@@ -93,6 +94,12 @@ def shown(folder: Path, step: dict) -> list[Look]:
     return [Look(name, path) for name, path in step["matched"] if (folder / path).is_file()]
 
 
+def missing(folder: Path, step: dict) -> str:
+    """The look a step says it must match, if it isn't locked (any more)."""
+    wanted = (step.get("look") or "").strip()
+    return "" if not wanted or wanted.casefold() == NONE or named(folder, wanted) else wanted
+
+
 def with_current(folder: Path, text: str, approved: Look | None) -> str:
     """A tool step's parameters with an `image=` in the look folder brought up
     to date: the look the step must match, whichever the planner wrote; else
@@ -113,7 +120,8 @@ def lock(folder: Path, rel: str, name: str) -> tuple[Look, bool]:
     root = folder.resolve()
     try:
         source = (root / rel).resolve()
-        if not source.is_relative_to(root) or ".git" in (part.casefold() for part in source.relative_to(root).parts) or not source.is_file():
+        if (not source.is_relative_to(root) or not source.is_file()
+                or ".git" in (part.casefold() for part in source.relative_to(root).parts)):
             raise LookError("That picture isn't in the project any more. Reload the page.")
         if source.suffix.lower() not in TYPES:
             raise LookError("Only a PNG, JPG or WebP picture can be locked as a look.")
@@ -155,29 +163,41 @@ def unlock(folder: Path, name: str) -> None:
 
 
 def hold(folder: Path) -> None:
-    """A run starts: remember the look files, to put back what it changes."""
+    """A run starts: remember the look files, to put back what it changes.
+    Raises LookError if an earlier run's changes still can't be put back."""
     with _lock:
+        if _key(folder) in _held:       # the run before couldn't be undone
+            try:
+                _undo_run(folder)
+            except OSError as exc:
+                raise LookError(f"{NOT_PUT_BACK} ({exc})") from exc
         _spoiled.discard(_key(folder))
         try:
             _held[_key(folder)] = _files(folder)
         except OSError as exc:
+            _held.pop(_key(folder), None)
             log.warning(f"the approved look can't be guarded during this run: {exc}")
 
 
 def release(folder: Path) -> bool:
     """The run ended: put back any look file it changed or deleted (True if
-    it had), and drop a list it made up. Never raises. What Dan locked
-    meanwhile stays (`_now_held()`)."""
+    it had), and drop a list it made up. What Dan locked meanwhile stays
+    (`_now_held()`). Raises LookError if it can't, and keeps what it
+    remembers, for the next run's `hold()`."""
     with _lock:
         try:
             _undo_run(folder)
         except OSError as exc:
-            _spoiled.add(_key(folder))
-            log.warning(f"the approved look couldn't be put back: {exc}")
+            raise LookError(f"{NOT_PUT_BACK} ({exc})") from exc
         _held.pop(_key(folder), None)
         changed = _key(folder) in _spoiled
         _spoiled.discard(_key(folder))
         return changed
+
+
+def inside(rel: str) -> bool:
+    """Whether a project path is in the look folder: a reference, never a run's result."""
+    return rel.replace("\\", "/").casefold().startswith(f"{FOLDER}/")
 
 
 def _undo_run(folder: Path) -> None:
@@ -221,10 +241,12 @@ def _now_held(folder: Path) -> None:
 
 
 def _files(folder: Path) -> dict[str, bytes]:
-    """The list and the pictures it names, replaced ones too."""
+    """The list and every picture there: a check may still show one no longer in use."""
     place = _dir(folder)
-    names = [Path(path).name for look in looks(folder) for path in (look.path, *look.earlier)]
-    return {name: (place / name).read_bytes() for name in [*names, INDEX] if (place / name).is_file()}
+    if not place.is_dir():
+        return {}
+    return {path.name: path.read_bytes() for path in place.iterdir()
+            if path.is_file() and (path.name == INDEX or path.suffix.lower() in TYPES)}
 
 
 def _dir(folder: Path) -> Path:

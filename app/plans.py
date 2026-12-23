@@ -291,6 +291,9 @@ def save_new_plan(result: RunResult, workdir: Path, plan_id: int, description: s
         result.exit_code = 1
         result.stderr = f"{result.stderr}\nPlan error: {exc}".strip()
         return
+    for step in steps:
+        if look.missing(workdir, dataclasses.asdict(step)):     # AC2: a name the planner made up says nothing
+            step.look = ""
     mark_checks(steps, looked_at)
     write_plan(workdir, plan_id, new_plan(description, steps, planned_by))
 

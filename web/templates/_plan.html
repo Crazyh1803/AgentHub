@@ -247,15 +247,16 @@
               <textarea name="input_{{ n }}" rows="4">{{ asked_input }}</textarea>
             </label>
             <label class="wide">What to look for <span class="muted">(the question your check asks, if this step stops for one)</span> <input type="text" name="look_for_{{ n }}" maxlength="300" value="{{ step.look_for or '' }}"></label>
-            {% if looks %}
+            {% if looks or step.look %}
             <label>Must match <span class="muted">(your approved look)</span>
               <select name="look_{{ n }}">
                 <option value="">Decide by its title</option>
                 <option value="none" {% if (step.look or '')|lower == "none" %}selected{% endif %}>None of them</option>
+                {% if step.look and step.look|lower != "none" and step.look|lower not in looks|map(attribute="name")|map("lower")|list %}<option value="{{ step.look }}" selected>{{ step.look }} (not locked any more)</option>{% endif %}
                 {% for look in looks %}<option value="{{ look.name }}" {% if (step.look or '')|lower == look.name|lower %}selected{% endif %}>{{ look.name }}</option>{% endfor %}
               </select>
             </label>
-            {% else %}<input type="hidden" name="look_{{ n }}" value="{{ step.look or '' }}">{% endif %}
+            {% endif %}
           </div>
           <div class="actions">
             <label class="inline"><input type="checkbox" name="check_{{ n }}" value="1" {% if step.check %}checked{% endif %}> Stop for my check <span class="muted">(after it runs, the steps that need it wait for your OK or changes)</span></label>

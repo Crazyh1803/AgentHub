@@ -274,12 +274,11 @@ def execute_run(
                 raise RunError("git was not found on PATH")
             (folder / "runs").mkdir(exist_ok=True)
             (folder / brief_path).write_text(brief, encoding="utf-8")
-            _stage(git, folder)
-            _commit(git, folder, f"hub: snapshot before run {run_id}")
-            base = _git(git, folder, "rev-parse", "HEAD").strip()
-
-            look.hold(folder)
+            look.hold(folder)       # AC2: before the snapshot, so that never keeps a spoiled look
             try:
+                _stage(git, folder)
+                _commit(git, folder, f"hub: snapshot before run {run_id}")
+                base = _git(git, folder, "rev-parse", "HEAD").strip()
                 result = _do(run_id, adapter, brief, folder)
             finally:
                 put_back = look.release(folder)
@@ -293,7 +292,7 @@ def execute_run(
             result.diff = _git(git, folder, "-c", f"core.attributesFile={DIFF_ATTRIBUTES.as_posix()}",
                                "diff", "--cached", base)
             names = _git(git, folder, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", base)
-            result.files_changed = names.splitlines()
+            result.files_changed = [name for name in names.splitlines() if not look.inside(name)]    # Dan's, not its
             _check_asked(run, result)       # before the report and STATE.md record it
             cut = _cut_diff(result.diff, run_id)
             report = run_markdown(run, dataclasses.replace(result, diff=cut), brief_path, route_note)
@@ -312,7 +311,7 @@ def execute_run(
             # Not RunError or OSError: a bug in the hub (a tool raising, say). Its
             # traceback goes on the run, for Report to Hub Maintenance (M5).
             log.exception("the hub's own part of the run failed")
-            detail = str(exc) if isinstance(exc, (RunError, OSError)) else traceback.format_exc().strip()
+            detail = str(exc) if isinstance(exc, (RunError, OSError, look.LookError)) else traceback.format_exc().strip()
             own = (f" (the run itself exited {result.exit_code})"
                    if result.exit_code not in (0, None, EXIT_HUB_ERROR) else "")
             result.stderr = f"{result.stderr}\nHub error{own}: {detail}".strip()
