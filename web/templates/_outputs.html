@@ -17,7 +17,7 @@
     </li>
     {% endfor %}
     {% for item in files %}
-    {% set url = base ~ (item.path|urlencode) %}
+    {% set url = ("/runs/" ~ run.id ~ "/after?path=" if item.path in saved else base) ~ (item.path|urlencode) %}
     <li class="output output-{{ item.kind }}">
       {% if big and (approved or earlier) %}<p><strong>{{ "After" if earlier else "New" }}</strong></p>{% endif %}
       {% if item.kind == "image" %}

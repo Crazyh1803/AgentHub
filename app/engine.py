@@ -263,6 +263,14 @@ def _quality_model(agent: str, position: str) -> str | None:
     return run_model(agent, core.CAPABILITIES_FILE)
 
 
+def _brief_text(run) -> str:
+    """The brief the run was sent, or "" if its file is gone."""
+    try:
+        return (Path(run["project_path"]) / "runs" / f"{run['id']}-brief.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 def _reply_context(run) -> dict:
     """AC3: what the reply bar says about a reply to `run`: whether it starts
     ticked as about looks, and the model either way (none for a tool or Ollama)."""
@@ -401,6 +409,9 @@ def _plan_task(conn, project, form: dict) -> dict:
     model, notes, error = _pick_model(form, route)
     if error:
         return plan | {"error": error}
+    if (followed is not None and not form.get("model") and not form.get("quality") and followed["agent"] == route.agent
+            and art_reply.CHEAP.match(followed["title"])):
+        model = _usual_model(followed)          # AC3: also from the phone and the task form
     # A fix (app/fixretry.py) runs unattended: it never stops to ask.
     may_ask = not form.get("no_ask") and _may_ask(route.agent, followed)
     brief = build_brief(
@@ -532,11 +543,7 @@ def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False)
         retried = retried_as(conn, run) if limited or cut_off else None
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
-    try:
-        brief_file = Path(run["project_path"]) / "runs" / f"{run_id}-brief.md"
-        brief = brief_file.read_text(encoding="utf-8")
-    except OSError:
-        brief = ""
+    brief = _brief_text(run)
     is_tool = _is_tool(run)
     fix_why_not = _fix_why_not(run, is_tool)
     style = reports.load(core.REPORTS_FILE).style
@@ -895,6 +902,8 @@ def answer_run(background, run_id: int, project_uid: str, answers: str) -> tuple
         named = run["asked_agent"] != AUTO and run["model"] in model_choices(run["asked_agent"], core.CAPABILITIES_FILE)
         form = task_form(run["title"], description, run["task_type"], run["asked_agent"],
                          run["model"] if named else "", str(run_id))
+        if context["before_after"]:             # AC3: still a reply about looks
+            _about_looks(form, run_id, True)
         new_id, plan = _start_task(background, row, form, answers=run_id)
         return new_id, plan["error"]
 

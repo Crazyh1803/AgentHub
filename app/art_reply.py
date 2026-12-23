@@ -23,7 +23,7 @@ from app.procs import NO_WINDOW
 HEADING = "## Dan judges this by eye: show him a before and after"
 THREAD_RUNS = 8             # how far back a conversation is about art
 MAX_PAIRS = 3
-COMPARISON = re.compile(r"(?i)^assets/previews/reply_\d+_\d+_compare\.png$")      # what request() asks for
+ASKED_FOR = re.compile(r"(?m)^4\. Save one picture as (assets/previews/reply_\d+_\d+_compare\.png): ")      # request()'s
 MAX_BYTES = 25 * 1024 * 1024
 GIT_TIMEOUT_S = 20
 TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
@@ -71,37 +71,45 @@ class Shown:
     pairs: list[str] = field(default_factory=list)  # changed pictures that were there before
     new: list[str] = field(default_factory=list)    # pictures there was no before of
     more: int = 0
+    removed: list[str] = field(default_factory=list)
     lost: bool = False                              # pictures changed, but the run's commit isn't there
 
 
-def shown(folder: Path, run) -> Shown:
+def shown(folder: Path, run, brief: str = "") -> Shown:
     """What the run's page shows for a reply about looks: only what the run
-    changed, all of it from its own commits, so later work never alters it."""
+    changed, all of it from its own commits, so later work never alters it.
+    `brief` says which file it was to save its comparison as."""
     changed = [rel for rel in _files(run) if Path(rel).suffix.lower() in TYPES]
     result = _result(folder, run["id"]) if changed else None
     if result is None:
         return Shown(lost=bool(changed))
     kept = _listed(folder, result, changed)
     pictures = [rel for rel in changed if rel in kept]
-    comparison = next((rel for rel in pictures if COMPARISON.search(rel)), None)
+    asked = ASKED_FOR.search(brief.partition(HEADING)[2])
+    comparison = asked[1] if asked and asked[1] in pictures else None
     others = [rel for rel in pictures if rel != comparison]
     base = _base(folder, run["id"])
-    there = _listed(folder, base, others) if base and others else set()
+    there = _listed(folder, base, changed) if base else set()
+    removed = [rel for rel in changed if rel in there and rel not in kept]
     pairs, new = [p for p in others if p in there], [p for p in others if p not in there]
     new_shown = [] if comparison or pairs else new[:MAX_PAIRS]
     return Shown(comparison, pairs[:MAX_PAIRS], new_shown,
-                 len(others) - len(pairs[:MAX_PAIRS]) - len(new_shown))
+                 len(others) - len(pairs[:MAX_PAIRS]) - len(new_shown) + len(removed[MAX_PAIRS:]),
+                 removed=removed[:MAX_PAIRS])
+
+
+def saved(folder: Path, run_id: int, files: list[str]) -> set[str]:
+    """Which of these pictures the run's own commit has."""
+    pictures = [rel for rel in files if Path(rel).suffix.lower() in TYPES]
+    result = _result(folder, run_id) if pictures else None
+    return _listed(folder, result, pictures) if result else set()
 
 
 def main_pictures(folder: Path, run_id: int, files: list[str]) -> list[str]:
     """Of the files a check was about, its main pictures (as outputs.for_check()
     picks them), read from the run's own commit."""
-    pictures = [rel for rel in files if Path(rel).suffix.lower() in TYPES]
-    result = _result(folder, run_id) if pictures else None
-    if result is None:
-        return []
-    kept = _listed(folder, result, pictures)
-    pictures = [rel for rel in pictures if rel in kept]
+    kept = saved(folder, run_id, files)
+    pictures = [rel for rel in files if rel in kept]
     for pattern in outputs.OVERVIEWS:
         found = [rel for rel in pictures if pattern.search(Path(rel).stem.lower())]
         if found:

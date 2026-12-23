@@ -117,13 +117,14 @@ def send_task(
     follows_run_id: str = Form(""),
     quality: str = Form(""),
     error_slot: str = Form(""),
+    art: str = Form(""),
 ) -> Response:
     """Create the task, start its run in the background, go to the run page.
     A form with `error_slot` (the Ideas forms) gets a refusal in that element,
     so its draft and buttons stay; others get the task form back."""
     form = {
         "title": title, "description": description, "type": type,
-        "agent": agent, "model": model, "follows": follows_run_id, "quality": quality,
+        "agent": agent, "model": model, "follows": follows_run_id, "quality": quality, "art": art,
     }
     with closing(connect(core.settings.db_path)) as conn:
         project = core.project_or_404(conn, project_id)
@@ -182,7 +183,10 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
                 choose = f"/projects/{run['project_uid']}/plans/{plan}/steps/{step}/choose"
     context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose,
                "main_files": main_files, "done": done, "old": old, "ask": ask, "must_pick": must_pick,
-               "approved": approved, "earlier_run": earlier[0], "earlier": earlier[1], "look_types": look.TYPES, "project": {"uid": run["project_uid"]}}
+               "approved": approved, "earlier_run": earlier[0],
+               # beside a Before, the After is this try's own too, whatever changed the file since
+               "saved": art_reply.saved(folder, run_id, [o.path for o in main_files]) if earlier[1] else (),
+               "earlier": earlier[1], "look_types": look.TYPES, "project": {"uid": run["project_uid"]}}
     return core.templates.TemplateResponse(request, "_outputs.html", context)
 
 
@@ -212,7 +216,7 @@ def before_after(request: Request, run_id: int) -> HTMLResponse:
     folder = Path(run["project_path"])
     step = {"title": run["title"], "input": run["description"]}
     return core.templates.TemplateResponse(request, "_before_after.html", {
-        "run": run, "shown": art_reply.shown(folder, run), "approved": look.for_step(folder, step),
+        "run": run, "shown": art_reply.shown(folder, run, engine._brief_text(run)), "approved": look.for_step(folder, step),
         "base": f"/projects/{run['project_uid']}/play/"})
 
 
@@ -438,6 +442,8 @@ def _run_again(background, run_id: int, project_uid: str) -> tuple[int | None, s
         return None, f"{run['agent']} no longer offers {model}: send it again from the task form."
     form = engine.task_form(run["title"], run["description"] or "", run["task_type"], run["agent"], model,
                             str(run["follows_run_id"] or ""))
+    if context["before_after"]:         # AC3
+        form["art"] = "1"
     new_id, plan = engine._start_task(background, row, form, expect_agent=run["agent"],
                                       answers=run["answers"])       # an answer run still answers
     return new_id, plan["error"]

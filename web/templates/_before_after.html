@@ -15,7 +15,7 @@
   {% endfor %}
 {% endmacro %}
 <section class="outputs before-after-panel" aria-label="Before and after">
-  {% if shown.comparison or shown.pairs or shown.new %}
+  {% if shown.comparison or shown.pairs or shown.new or shown.removed %}
   <p class="check-ask"><strong>Is this the change you asked for{% if approved %}, and does it still match your approved look{% endif %}?</strong></p>
   {% if approved and (shown.comparison or not shown.pairs) %}
   <ul class="output-list">{{ looks() }}</ul>
@@ -31,6 +31,10 @@
   {% if shown.new %}
   <p class="muted">These pictures are new, so there is no before.</p>
   <ul class="output-list output-main">{% for path in shown.new %}{{ picture("/runs/" ~ run.id ~ "/after?path=" ~ (path|urlencode), "New") }}{% endfor %}</ul>
+  {% endif %}
+  {% if shown.removed %}
+  <p class="muted">This run removed these pictures:</p>
+  <ul class="output-list output-main">{% for path in shown.removed %}{{ picture("/runs/" ~ run.id ~ "/before?path=" ~ (path|urlencode), "Removed: " ~ path) }}{% endfor %}</ul>
   {% endif %}
   {% if shown.more %}<p class="muted">{{ shown.more }} more picture{{ "s" if shown.more != 1 }} changed: see Changed above.</p>{% endif %}
   {% elif shown.lost %}

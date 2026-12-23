@@ -140,10 +140,13 @@ def test_later_work_never_alters_an_older_reply(studio):
 
 
 def test_only_the_asked_for_file_is_the_comparison(studio, monkeypatch):
-    sheet, other = "assets/previews/reply_1_101112_compare.png", "art/contact_lens.png"
+    other = "assets/previews/reply_1_101112_compare.png"            # named like one, but not asked for
+    made = []
 
     def run(self, brief, workdir):
-        for rel in (sheet, other):
+        asked = art_reply.ASKED_FOR.search(brief)
+        made[:] = [asked[1]] if asked else []
+        for rel in (*made, other):
             (workdir / rel).parent.mkdir(parents=True, exist_ok=True)
             (workdir / rel).write_bytes(b"x%d" % len(brief))
         done = FakeAgent.run(self, brief, workdir)
@@ -153,11 +156,46 @@ def test_only_the_asked_for_file_is_the_comparison(studio, monkeypatch):
     (studio.folder / "art/unchanged.png").write_bytes(b"old")
     monkeypatch.setattr(Painter, "run", run)
     task(studio)
-    shown = art_reply.shown(studio.folder, run_row(1))
-    assert (shown.comparison, shown.pairs, shown.new, shown.more) == (sheet, [], [], 1)
-    assert studio.get(f"/runs/1/after?path={sheet}").status_code == 200
+    shown = art_reply.shown(studio.folder, run_row(1), engine._brief_text(run_row(1)))
+    assert (shown.comparison, shown.new) == (None, [other])
+    reply(studio, 1, "Make it red")
+    shown = art_reply.shown(studio.folder, run_row(2), engine._brief_text(run_row(2)))
+    assert (shown.comparison, shown.pairs, shown.new, shown.more) == (made[0], [other], [], 0)
+    assert "Before and after, side by side" in studio.get("/runs/2/before-after").text
+    assert studio.get(f"/runs/2/after?path={made[0]}").status_code == 200
     gone = {"id": 99, "files_changed": '["art/hat.png"]'}
     assert art_reply.shown(studio.folder, gone).lost
+
+
+def test_a_removed_picture_is_shown_as_removed(studio, monkeypatch):
+    task(studio)
+
+    def run(self, brief, workdir):
+        (workdir / "art/hat.png").unlink()
+        return FakeAgent.run(self, brief, workdir)
+    monkeypatch.setattr(Painter, "run", run)
+    reply(studio, 1, "Drop the hat")
+    page = studio.get("/runs/2/before-after").text
+    assert "Removed: art/hat.png" in page and "/runs/2/before?path=art/hat.png" in page and "changed no picture" not in page
+
+
+def test_an_answer_to_its_questions_is_still_about_looks(studio, config, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
+    reports.save("ask_first", "when_unclear", config)
+    task(studio)
+    real = Painter.run
+
+    def run(self, brief, workdir):
+        asks = "Which red?" not in brief
+        done = (FakeAgent.run if asks else real)(self, brief, workdir)      # one that asks changes nothing
+        if asks:
+            done.stdout = "QUESTIONS\n1. Which red?\nEND QUESTIONS"
+        return done
+    monkeypatch.setattr(Painter, "run", run)
+    studio.post("/projects/1/tasks", data={"title": "Red", "type": "other", "follows_run_id": "1", "art": "1", "quality": "best"})
+    assert run_row(2)["task_status"] == "questions" and "/before-after" not in studio.get("/runs/2").text
+    reply(studio, 2, "Dark red")
+    assert run_row(3)["model"] == "opus" and art_reply.HEADING in Painter.briefs[-1]
 
 
 def test_fast_still_never_answers_with_the_summary_s_model(studio, monkeypatch, tmp_path):
@@ -169,6 +207,11 @@ def test_fast_still_never_answers_with_the_summary_s_model(studio, monkeypatch, 
     for number, title in enumerate(("Plan 7: summary", "Follow-up: Plan 7: summary"), 1):
         task(studio, title)
         assert engine._usual_model(run_row(number)) == "sonnet"
+    phone = phone_view.phone_hub()
+    form = phone.task_form("Which file?", "", type="other", agent="claude_code", follows="1")
+    with closing(connect(core.settings.db_path)) as conn:
+        plan = engine._plan_task(conn, core.project_or_404(conn, 1), form)
+    assert plan["model"] == "sonnet"
     task(studio, "Follow-up: Plan 7: summary", "opus")         # one already lifted keeps its model
     assert engine._usual_model(run_row(3)) == "opus"
 
@@ -258,3 +301,6 @@ def test_the_next_check_shows_what_he_checked_before(hub, monkeypatch, settings)
     page = hub.get(f"/runs/{again['run_id']}/outputs?plan={plan_id}&step=1").text
     assert len(again["tries"]) == 2 and page.index("Before (what you checked last)") < page.index("<strong>After</strong>")
     assert hub.get(f"/runs/{step['run_id']}/after?path=out/carrot.png").content == b"prompt=single"
+    after = f"/runs/{again['run_id']}/after?path=out/carrot.png"
+    (folder / "out/carrot.png").write_text("edited since")
+    assert after in page and hub.get(after).content == b"prompt=other"

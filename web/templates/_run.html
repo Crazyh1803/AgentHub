@@ -54,7 +54,7 @@
       <button type="submit">Stop</button>
     </form>
     {% endif %}
-    {% if before_after %}
+    {% if before_after and not questions %}
     <div hx-get="/runs/{{ run.id }}/before-after" hx-trigger="load" hx-swap="outerHTML" hx-request='{"timeout": 30000}'><p class="muted">Loading the before and after…</p></div>
     {% endif %}
     {# RV24: the evidence in one line, then the decision. #}
@@ -78,6 +78,7 @@
         <input type="hidden" name="description" value="{{ run.description }}">
         <input type="hidden" name="type" value="{{ run.task_type }}">
         <input type="hidden" name="follows_run_id" value="{{ run.follows_run_id or '' }}">
+        {% if before_after %}<input type="hidden" name="art" value="1"><input type="hidden" name="quality" value="best">{% endif %}
         {% for name in retry_agents %}
         <button type="submit" name="agent" value="{{ name }}">Retry with {{ name }}</button>
         {% endfor %}

@@ -741,7 +741,8 @@ heading in its brief and loads `/runs/<id>/before-after`: the approved look, the
 agent's comparison (`assets/previews/reply_*_compare.png`), and at most 3 changed
 pictures, `/runs/<id>/before?path=` beside `/runs/<id>/after?path=`: the file in
 the hub's snapshot and in the run's own commit, so later work never alters them. If
-no picture changed, it says so. Not ticked, a reply keeps its run's model,
+no picture changed, it says so. Answering its questions, Run again and a usage-limit
+retry keep it about looks. Not ticked, a reply keeps its run's model,
 except after a planner or summary run (`_usual_model()`): those used the cheap
 planning model, so the quality setting picks, or a stronger one if that is the
 same model. The phone has no tick, so the
