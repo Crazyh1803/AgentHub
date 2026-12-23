@@ -3,7 +3,7 @@
 No model is ever called. The Claude and Codex readers only read files the
 CLI already writes; the Gemini reader asks `agy` for its quota (a local
 command that costs no tokens). The result is one `usage.json` per agent in the shape
-ARCHITECTURE.md ("Usage gauges") describes, which the gauges draw.
+docs/features/usage-gauges.md describes, which the gauges draw.
 
 - Codex writes its real quota (percent of the 5-hour and weekly windows used,
   and when each resets) into every session log: confidence "measured".

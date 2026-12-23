@@ -239,6 +239,7 @@ def hub_client(client, settings, hub_repo, monkeypatch):
 def test_no_task_starts_once_the_folder_left_its_branch(hub_client, settings, capsys):
     from conftest import link
     from app import main
+    from app.routes import project_pages as project_pages_routes
     git(settings.projects_root / "Hub Maintenance", "switch", "-c", "elsewhere")
     page = hub_client.post(f"{link(1)}/tasks", data={"title": "Fix it", "description": "x",
                                                      "type": "code", "agent": "auto"}).text
@@ -295,8 +296,9 @@ def test_a_run_never_commits_after_the_agent_switched_branches(conn, settings, h
 def test_the_git_panel_never_links_or_creates_a_remote_for_hub_maintenance(hub_client, settings, monkeypatch):
     from conftest import link
     from app import main
-    monkeypatch.setattr(main.github, "link", lambda folder, url: pytest.fail("linked"))
-    monkeypatch.setattr(main.github, "create_repo", lambda *a, **k: pytest.fail("created"))
+    from app.routes import project_pages as project_pages_routes
+    monkeypatch.setattr(project_pages_routes.github, "link", lambda folder, url: pytest.fail("linked"))
+    monkeypatch.setattr(project_pages_routes.github, "create_repo", lambda *a, **k: pytest.fail("created"))
     for action, data in (("github/link", {"url": "https://github.com/x/y.git"}), ("github/create", {"name": "y"})):
         page = hub_client.post(f"{link(1)}/git/{action}", data=data, headers={"HX-Request": "true"}).text
         assert "shares the hub&#39;s own remotes" in page or "shares the hub's own remotes" in page, action

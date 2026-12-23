@@ -1,18 +1,11 @@
 {# The project's plans (v0.4), newest first; the Plans tab since L4. #}
 <section id="plans" class="panel">
   <h2>Plans</h2>
-  {% if plans %}
+  {% if plans or older_plans %}
   <table>
     <thead><tr><th>Plan</th><th>What</th><th>Steps</th><th>Status</th></tr></thead>
     <tbody>
-      {% for plan_id, plan in plans %}
-      <tr>
-        <td><a href="/projects/{{ project.uid }}/plans/{{ plan_id }}">#{{ plan_id }}</a></td>
-        <td>{{ plan|plan_summary }}</td>
-        <td class="muted">{{ plan.steps|rejectattr("status", "equalto", "dropped")|list|length }}</td>
-        <td>{% if plan.status == "attention" %}<span class="failed">needs attention</span>{% elif plan.status == "checking" %}<strong>waiting for your check</strong>{% else %}{{ plan.status }}{% endif %}</td>
-      </tr>
-      {% endfor %}
+      {% include "_plan_rows.html" %}
     </tbody>
   </table>
   {% else %}

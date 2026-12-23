@@ -10,6 +10,10 @@ from test_plans import (BrokenTool, hub, make_plan, plan_waiting_for_check,  # n
                         plan_waiting_for_picture_check)
 
 from app import events, main, plans
+from app import phone_view
+from app.routes import planning as planning_routes
+from app import engine
+from app import core
 from app.db import connect
 from app.phone import notify
 from app.phone.chat import Chat
@@ -46,7 +50,7 @@ class PlanHub:
             projects=lambda: [FARM], preview_task=lambda p, f: ("claude_code", None),
             start_task=lambda p, f, a=None: (100, None), preview_plan=lambda p: ("claude_code", None),
             start_plan=lambda p, g, a=None: (200, None), status=list, recent_runs=lambda p, n: [],
-            run=lambda run_id: None, task_form=main.task_form,
+            run=lambda run_id: None, task_form=engine.task_form,
             plan_fingerprint=lambda p, plan_id: self.print,
             approve_plan=lambda p, plan_id, fp: self.calls.append(("approve", plan_id, fp)) and None,
             plan_step=lambda p, plan_id, n, action, fp: self.calls.append((action, plan_id, n, fp)) and None,
@@ -387,7 +391,7 @@ def test_a_check_s_pictures_answer_it_too(tmp_path):
 
 def test_the_hub_accepts_a_check_and_carries_on(plan_waiting_for_check):  # noqa: F811
     folder, plan_id = plan_waiting_for_check
-    phone = main.phone_hub()
+    phone = phone_view.phone_hub()
     farm, = phone.projects()
     seen = plans.read_plan(folder, plan_id)["steps"][0]["run_id"]
     assert phone.plan_check(farm, plan_id, 1, "ok", seen, "") is None
@@ -398,7 +402,7 @@ def test_the_hub_accepts_a_check_and_carries_on(plan_waiting_for_check):  # noqa
 
 def test_the_hub_accepts_a_phone_picture_pick(plan_waiting_for_picture_check):  # noqa: F811
     folder, plan_id = plan_waiting_for_picture_check
-    phone = main.phone_hub()
+    phone = phone_view.phone_hub()
     farm, = phone.projects()
     seen = plans.read_plan(folder, plan_id)["steps"][0]["tries"][-1]
 
@@ -410,7 +414,7 @@ def test_the_hub_accepts_a_phone_picture_pick(plan_waiting_for_picture_check):  
 
 def test_the_hub_reruns_a_qwen_check_and_refuses_the_old_try(plan_waiting_for_check, settings):  # noqa: F811
     folder, plan_id = plan_waiting_for_check
-    phone = main.phone_hub()
+    phone = phone_view.phone_hub()
     farm, = phone.projects()
     seen = plans.read_plan(folder, plan_id)["steps"][0]["run_id"]
     notes = "Add barley"
@@ -430,14 +434,14 @@ def test_the_hub_reruns_a_qwen_check_and_refuses_the_old_try(plan_waiting_for_ch
 
 def test_the_hub_approves_a_draft_like_the_plan_page(hub, settings):     # noqa: F811
     plan_id = make_plan(hub)
-    phone = main.phone_hub()
+    phone = phone_view.phone_hub()
     farm = phone.projects()[0]
     folder = Path(farm.path)
     assert phone.plan_fingerprint(farm, plan_id) == plans.fingerprint(plans.read_plan(folder, plan_id))
     sent = phone.plan_fingerprint(farm, plan_id)
     assert phone.approve_plan(farm, plan_id, sent) is None
     wait_until(plan_done(folder, plan_id))
-    assert phone.approve_plan(farm, plan_id, sent) == main.PLAN_CHANGED     # it ran: no longer that draft
+    assert phone.approve_plan(farm, plan_id, sent) == planning_routes.PLAN_CHANGED     # it ran: no longer that draft
 
 
 class FailsOnce(FakeTool):
@@ -449,10 +453,10 @@ class FailsOnce(FakeTool):
 
 
 def failed_plan(hub, monkeypatch, tool):      # noqa: F811
-    monkeypatch.setattr(main, "tools", {"faketool": tool})
+    monkeypatch.setattr(core, "tools", {"faketool": tool})
     plan_id = make_plan(hub)
     hub.post(f"/projects/1/plans/{plan_id}/run")
-    phone = main.phone_hub()
+    phone = phone_view.phone_hub()
     farm = phone.projects()[0]
     assert plans.read_plan(Path(farm.path), plan_id)["status"] == "attention"
     return phone, farm, plan_id
@@ -476,18 +480,18 @@ def test_the_hub_skips_a_failed_step(hub, monkeypatch, settings):     # noqa: F8
     assert phone.plan_step(farm, plan_id, 1, "skip", sent) is None
     wait_until(plan_done(folder, plan_id))
     assert [s["status"] for s in plans.read_plan(folder, plan_id)["steps"]] == ["skipped", "done", "done", "done"]
-    assert phone.plan_step(farm, plan_id, 99, "retry", sent) in (main.PLAN_CHANGED, "that plan or step is gone.")
+    assert phone.plan_step(farm, plan_id, 99, "retry", sent) in (planning_routes.PLAN_CHANGED, "that plan or step is gone.")
 
 
 def test_an_edit_before_approve_changes_nothing(hub, settings):     # noqa: F811
     plan_id = make_plan(hub)
-    phone = main.phone_hub()
+    phone = phone_view.phone_hub()
     farm = phone.projects()[0]
     folder = Path(farm.path)
     sent = phone.plan_fingerprint(farm, plan_id)
     edited = plans.read_plan(folder, plan_id) | {"description": "Edited on the web"}
     plans.write_plan(folder, plan_id, edited)
-    assert phone.approve_plan(farm, plan_id, sent) == main.PLAN_CHANGED
+    assert phone.approve_plan(farm, plan_id, sent) == planning_routes.PLAN_CHANGED
     assert plans.read_plan(folder, plan_id) == edited
 
 
@@ -495,7 +499,7 @@ def test_an_edit_during_approve_is_caught_under_the_lock(hub, settings, monkeypa
     """Review 2026-12-08: the web saves an edit after the first check but
     before the plan is written as started: nothing starts, the edit stays."""
     plan_id = make_plan(hub)
-    phone = main.phone_hub()
+    phone = phone_view.phone_hub()
     farm = phone.projects()[0]
     folder = Path(farm.path)
     sent = phone.plan_fingerprint(farm, plan_id)
@@ -506,14 +510,14 @@ def test_an_edit_during_approve_is_caught_under_the_lock(hub, settings, monkeypa
         real_recheck(*args)
         plans.write_plan(folder, plan_id, edited)
     monkeypatch.setattr(main.plans, "recheck", recheck_then_web_edit)
-    assert phone.approve_plan(farm, plan_id, sent) == main.PLAN_CHANGED
+    assert phone.approve_plan(farm, plan_id, sent) == planning_routes.PLAN_CHANGED
     assert plans.read_plan(folder, plan_id) == edited and not plans.is_active(1)
 
 
 def test_a_plan_message_reaches_the_phone_with_its_offer(hub, settings):     # noqa: F811
     """End to end: the planner's run ends, the notifier offers Approve."""
     client = FakeClient()
-    phone = main.phone_hub()
+    phone = phone_view.phone_hub()
     chat = Chat(client, DAN, phone, lambda: BASE)
     notifier = notify.Notifier(client, DAN, notify.KINDS, lambda: BASE, retry_s=0,
                                offer=chat.offer, bind=chat.bind)
@@ -575,7 +579,7 @@ def test_a_web_save_never_overwrites_an_approval_that_landed_meanwhile(hub, sett
     """Review 2026-12-08: the web read the draft, the phone approved, then
     the web's save must not write the old draft back."""
     plan_id = make_plan(hub)
-    folder = Path(main.phone_hub().projects()[0].path)
+    folder = Path(phone_view.phone_hub().projects()[0].path)
     approved = plans.read_plan(folder, plan_id) | {"status": "done", "approved_at": "now"}
     real_recheck = plans.recheck
 
@@ -594,7 +598,7 @@ def test_a_web_start_never_overwrites_an_approval_that_landed_meanwhile(hub, set
     approved meanwhile; neither the recheck nor the start may write the old
     draft over it."""
     plan_id = make_plan(hub)
-    folder = Path(main.phone_hub().projects()[0].path)
+    folder = Path(phone_view.phone_hub().projects()[0].path)
     approved = plans.read_plan(folder, plan_id) | {"status": "done", "approved_at": "now"}
     real_recheck = plans.recheck
 
@@ -612,9 +616,9 @@ def test_a_plan_left_running_by_a_restart_can_be_started_from_the_web(hub, setti
                                                                      single, path):
     """Review 2026-12-11: the page reads a plan left `running` as recovered;
     the start must compare against that, not the raw file it claimed."""
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool()})
     plan_id = make_plan(hub)
-    folder = Path(main.phone_hub().projects()[0].path)
+    folder = Path(phone_view.phone_hub().projects()[0].path)
     left = plans.read_plan(folder, plan_id) | {"status": plans.RUNNING}
     left["steps"][0]["status"] = plans.RUNNING
     if single:

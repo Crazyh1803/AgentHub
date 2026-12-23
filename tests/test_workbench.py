@@ -4,6 +4,8 @@ from contextlib import closing
 import pytest
 
 from app import main, workbench
+from app.routes import project_pages as project_pages_routes
+from app import core
 from app.db import connect, init_db
 from conftest import link, uid
 
@@ -167,7 +169,7 @@ def test_saving_a_next_action_updates_the_collapsed_line(client, settings):
 
 def test_capture_saves_a_finished_note_thread_with_no_agent(conn):
     from app import ideas
-    from app.runs import get_run, list_runs
+    from app.runs import get_run, whole_runs
     project = add(conn, "Ideas", type="ideas")
     run_id = ideas.capture(conn, project, "  Lo-fi seesaw wallpaper  ")
     run = get_run(conn, run_id)
@@ -175,7 +177,7 @@ def test_capture_saves_a_finished_note_thread_with_no_agent(conn):
         ("note", 0, "Lo-fi seesaw wallpaper", "")
     assert run["finished_at"] is not None
     assert conn.execute("SELECT status FROM tasks").fetchone()[0] == "done"
-    (thread,) = ideas.threads(list_runs(conn, project))
+    (thread,) = ideas.threads(whole_runs(conn, project))
     assert thread["root"] == run_id
 
 
@@ -226,7 +228,7 @@ def test_squirrel_bar_errors_keep_the_text(client, settings):
 
 
 def test_parking_lot_shows_the_newest_ideas_and_links_to_the_rest(client, settings, monkeypatch):
-    monkeypatch.setattr(main, "PARKING_IDEAS", 2)
+    monkeypatch.setattr(project_pages_routes, "PARKING_IDEAS", 2)
     project = ideas_project(settings)
     for n in range(3):
         client.post("/squirrel", data={"text": f"Idea {n}"})
@@ -382,7 +384,7 @@ def test_board_writes_given_a_uid_skip_a_row_that_no_longer_has_it(conn):
 
 def test_home_board_and_content_board_do_not_share_a_class():
     # Both once used .board, so the Content board's six columns squeezed the home page.
-    web = main.ROOT / "web"
+    web = core.ROOT / "web"
     css = (web / "base.css").read_text(encoding="utf-8")
     assert re.findall(r"^\.board \{", css, re.M) == [".board {"]
     assert len(re.findall(r"^\.content-board \{", css, re.M)) == 1

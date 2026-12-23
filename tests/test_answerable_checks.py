@@ -5,11 +5,12 @@ from contextlib import closing
 
 import pytest
 
-from app import main, outputs, plans
+from app import core, engine, outputs, plans
 from app.db import connect
 from app.phone import notify
 from app.phone.chat import Chat
 from app.planner import check_plan
+from app.routes import planning
 from tests.test_plans import PictureTool, Planner, hub, make_plan  # noqa: F401
 
 
@@ -116,11 +117,11 @@ def test_a_new_plan_drops_code_checks_and_marks_picture_steps():
 
 def test_an_agent_whose_check_needs_a_picture_is_asked_for_one_of_its_own():
     picture = step(check=True, shows="picture", look_for="Is the hat red?")
-    asked = main._overview_request(picture, 7)
+    asked = planning._overview_request(picture, 7)
     assert "CHECK PICTURE: assets/previews/plan_7_step_1_try_1_overview.png" in asked and "Is the hat red?" in asked
-    assert "plan_8_step_1_try_1" in main._overview_request(picture, 8)          # another plan's same step
-    assert "try_3" in main._overview_request(picture | {"tries": [4, 5]}, 7)
-    assert main._overview_request(step(check=True), 7) == "" == main._overview_request(step(shows="picture"), 7)
+    assert "plan_8_step_1_try_1" in planning._overview_request(picture, 8)          # another plan's same step
+    assert "try_3" in planning._overview_request(picture | {"tries": [4, 5]}, 7)
+    assert planning._overview_request(step(check=True), 7) == "" == planning._overview_request(step(shows="picture"), 7)
 
 
 @pytest.mark.parametrize(("line", "found"), [
@@ -151,7 +152,7 @@ def test_the_phone_sends_the_main_picture_not_the_working_files(tmp_path):
 
 @pytest.fixture
 def picture_plan(hub, monkeypatch, settings):  # noqa: F811
-    monkeypatch.setitem(main.tools, "faketool", PictureTool())
+    monkeypatch.setitem(core.tools, "faketool", PictureTool())
     monkeypatch.setattr(Planner, "answer", json.dumps([
         {"title": "Crops", "worker": "faketool", "input": "prompt=crops", "check": True, "look_for": "Which carrot?"},
         {"title": "More", "worker": "faketool", "input": "prompt=single\nimage=step:1", "after": [1]},
@@ -192,7 +193,7 @@ def test_a_redo_that_makes_no_picture_fails_and_keeps_dan_s_notes(hub, monkeypat
 def test_a_video_can_not_be_picked_for_a_step_that_starts_from_a_picture(hub, picture_plan, monkeypatch):  # noqa: F811
     folder, plan_id = picture_plan
     seen = plans.read_plan(folder, plan_id, 1)["steps"][0]["tries"][-1]
-    monkeypatch.setattr(main, "check_choices", lambda project, run_id: [
+    monkeypatch.setattr(planning, "check_choices", lambda project, run_id: [
         outputs.Output("out/a.png", "image", picture="out/a.png"), outputs.Output("out/b.mp4", "video")])
     refused = hub.post(f"/projects/1/plans/{plan_id}/steps/1/choose", data={"seen": seen, "picked": "out/b.mp4"}).text
     assert "Pick one picture" in refused
@@ -218,10 +219,10 @@ def test_the_phone_keeps_a_check_open_when_a_picture_must_be_picked(monkeypatch)
 
 
 def test_a_step_edited_to_only_report_no_longer_needs_a_picture(hub, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(main, "_makes_pictures", lambda worker, text: "info" not in text)
+    monkeypatch.setattr(engine, "_makes_pictures", lambda worker, text: "info" not in text)
     hub_step = {"number": 1, "title": "Rig", "worker": "faketool", "input": "do=info", "shows": "picture"}
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         project = conn.execute("SELECT * FROM projects WHERE id = 1").fetchone()
-    main._prepare_step(project, hub_step, {"steps": [hub_step]})
+    planning._prepare_step(project, hub_step, {"steps": [hub_step]})
     assert hub_step["shows"] == ""
-    main._prepare_step(project, hub_step | {"input": "do=preview"}, {"steps": [hub_step]})
+    planning._prepare_step(project, hub_step | {"input": "do=preview"}, {"steps": [hub_step]})

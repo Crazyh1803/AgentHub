@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from app import main, social_scripts
+from app import engine
+from app import core
 from app.db import connect
 from app.social_content import find, load
 from tests.test_social_scripts import ANSWER
@@ -26,8 +28,8 @@ SCRIPTS-END
 
 @pytest.fixture
 def social(client, settings, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FakeClaude()})
-    monkeypatch.setattr(main, "health", {"claude_code": True})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeClaude()})
+    monkeypatch.setattr(core, "health", {"claude_code": True})
     monkeypatch.setattr(social_scripts, "load_config", lambda: social_scripts.Config())
     FakeClaude.seen, FakeClaude.answer, FakeClaude.exit_code = [], ANSWER, 0
     client.post("/projects", data={"name": "Social", "type": "social", "goal": "Indie app videos"})
@@ -41,7 +43,7 @@ def social(client, settings, monkeypatch):
 
 def _stderr(settings, run_id):
     with closing(connect(settings.db_path)) as conn:
-        return conn.execute("SELECT stderr FROM runs WHERE id = ?", (run_id,)).fetchone()["stderr"] or ""
+        return conn.execute("SELECT unpack(stderr) AS stderr FROM run_texts WHERE run_id = ?", (run_id,)).fetchone()["stderr"] or ""
 
 
 def _run_id(answer):
@@ -143,8 +145,8 @@ def test_a_card_changed_during_the_rewrite_is_left_alone(client, social, setting
 
 
 def test_script_runs_are_hub_only():
-    assert main._hub_only({"title": "Scripts from 2026-W51"})
-    assert main._hub_only({"title": "Rewrite script 2026-12-17-x"})
+    assert engine._hub_only({"title": "Scripts from 2026-W51"})
+    assert engine._hub_only({"title": "Rewrite script 2026-12-17-x"})
 
 
 def test_an_unreadable_brief_fails_the_run_and_frees_the_project(client, social, settings, monkeypatch):
@@ -154,9 +156,9 @@ def test_an_unreadable_brief_fails_the_run_and_frees_the_project(client, social,
     monkeypatch.setattr(social_scripts, "brief", gone)
     run_id = _run_id(client.post(f"/projects/{project_id}/scripts"))
     with closing(connect(settings.db_path)) as conn:
-        run = conn.execute("SELECT exit_code, finished_at, stderr FROM runs WHERE id = ?", (run_id,)).fetchone()
+        run = conn.execute("SELECT exit_code, finished_at, unpack(stderr) AS stderr FROM runs JOIN run_texts ON run_id = runs.id WHERE id = ?", (run_id,)).fetchone()
         assert run["finished_at"] and run["exit_code"] != 0 and "the brief vanished" in run["stderr"]
-        assert not main._busy(conn, project_id)
+        assert not core.busy(conn, project_id)
     assert FakeClaude.seen == []
 
 
@@ -211,4 +213,4 @@ def test_a_broken_card_history_never_leaves_the_project_busy(client, social, set
     run_id = _run_id(client.post(f"/projects/{project_id}/scripts"))
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT finished_at FROM runs WHERE id = ?", (run_id,)).fetchone()["finished_at"]
-        assert not main._busy(conn, project_id)
+        assert not core.busy(conn, project_id)

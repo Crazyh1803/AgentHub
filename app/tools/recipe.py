@@ -5,7 +5,7 @@ lines may only set the parameters the recipe declares, and each is checked
 (a file or folder inside the project, a number in range, one of a list)
 before anything runs. Values go into the argument list one item at a time,
 never through a shell. Used for the Digital Dan scripts and for tools the
-hub installs itself (see ARCHITECTURE.md, "Recipes").
+hub installs itself (see docs/features/tool-runs.md, "Recipes").
 
     dan_voice:
       about: One WAV per line of a script.yaml, Digital Dan's local voice.

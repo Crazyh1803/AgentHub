@@ -17,11 +17,7 @@
   <form hx-post="/projects/{{ project.uid }}/brief" hx-target="#task" hx-swap="outerHTML">
     <input type="hidden" name="follows_run_id" value="{{ form.follows or '' }}">
     <label>
-      Title
-      <input type="text" name="title" value="{{ form.title }}" required>
-    </label>
-    <label>
-      Description
+      What should happen?
       <textarea name="description" rows="5"{% if form.previous_params %} placeholder="What to change, in your own words (Qwen rewrites it as parameters), or name=value lines"{% elif form.follows %} placeholder="What to change or refine, compared with the last run"{% endif %}>{{ form.description }}</textarea>
     </label>
     {% if form.previous_params %}
@@ -30,39 +26,47 @@
       <pre class="block">{{ form.previous_params }}</pre>
     </details>
     {% endif %}
-    <label>
-      Type
-      <select name="type">
-        {% for name in task_types %}
-        <option value="{{ name }}" {% if form.type == name %}selected{% endif %}>{{ name }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <label>
-      Agent
-      <select name="agent" hx-get="/models" hx-target="#model-field" hx-swap="outerHTML" hx-trigger="change">
-        {% for name in agents %}
-        <option value="{{ name }}" {% if form.agent == name %}selected{% endif %}>{{ name }}</option>
-        {% endfor %}
-        {% if tools %}
-        <optgroup label="Tools (run by the hub, no tokens)">
-          {% for name in tools %}
+    {# RV23: one box; the rest folds away, open when it was filled in. #}
+    <details class="task-options"{% if form.follows or form.title or error %} open{% endif %}>
+      <summary class="muted">Options: title, type, agent, model, quality</summary>
+      <label>
+        Title <span class="muted">(optional)</span>
+        <input type="text" name="title" value="{{ form.title }}" placeholder="the first line of what should happen">
+      </label>
+      <label>
+        Type
+        <select name="type">
+          {% for name in task_types %}
+          <option value="{{ name }}" {% if form.type == name %}selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>
+        Agent
+        <select name="agent" hx-get="/models" hx-target="#model-field" hx-swap="outerHTML" hx-trigger="change">
+          {% for name in agents %}
           <option value="{{ name }}" {% if form.agent == name %}selected{% endif %}>{{ name }}</option>
           {% endfor %}
-        </optgroup>
-        {% endif %}
-      </select>
-    </label>
-    {% include "_model_field.html" %}
-    <label>
-      Quality <span class="muted">(tool settings, and the model when none is picked)</span>
-      <select name="quality">
-        <option value="">the setting ({{ quality_default }})</option>
-        {% for name in quality_positions %}
-        <option value="{{ name }}" {% if form.quality == name %}selected{% endif %}>{{ name }}</option>
-        {% endfor %}
-      </select>
-    </label>
+          {% if tools %}
+          <optgroup label="Tools (run by the hub, no tokens)">
+            {% for name in tools %}
+            <option value="{{ name }}" {% if form.agent == name %}selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+          </optgroup>
+          {% endif %}
+        </select>
+      </label>
+      {% include "_model_field.html" %}
+      <label>
+        Quality <span class="muted">(tool settings, and the model when none is picked)</span>
+        <select name="quality">
+          <option value="">the setting ({{ quality_default }})</option>
+          {% for name in quality_positions %}
+          <option value="{{ name }}" {% if form.quality == name %}selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </details>
     <div class="actions">
       {% if rewrite %}
       <button type="button" hx-post="/projects/{{ project.uid }}/tool-params" hx-disabled-elt="this"
@@ -80,6 +84,7 @@
     <button type="button" class="quiet" data-nudge-plan>Make a plan instead</button>
   </p>
   {% endif %}
+  <div data-carry-stale>{# RV23: a preview of an older description, hidden once a tab switch changes it #}
   {% if command %}
   <p class="muted">Would run <strong>{{ route.agent }}</strong> ({{ route.reason }}). No agent tokens are spent.</p>
   <pre class="block">{{ command }}</pre>
@@ -97,4 +102,5 @@
   {% endif %}
   <pre class="block">{{ brief.text }}</pre>
   {% endif %}
+  </div>
 </section>

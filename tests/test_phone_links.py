@@ -1,6 +1,7 @@
 """PA2: the hub_url setting and links to hub pages."""
 
 from app import main
+from app import core
 from app.phone.links import plan_link, project_link, run_link
 from app.settings import clean_hub_url, load_settings, save_hub_url
 
@@ -40,11 +41,11 @@ def test_save_hub_url_leaves_the_tracked_file_alone(tmp_path):
 def test_settings_page_saves_and_shows_the_address(client):
     response = client.post("/settings/hub-url", data={"url": "https://laptop.example.ts.net/"})
     assert "Saved." in response.text
-    assert main.hub_url() == "https://laptop.example.ts.net"
+    assert core.hub_url() == "https://laptop.example.ts.net"
     assert 'value="https://laptop.example.ts.net"' in client.get("/settings").text
     response = client.post("/settings/hub-url", data={"url": "not an address"})
     assert "Give the address only" in response.text
-    assert main.hub_url() == "https://laptop.example.ts.net"
+    assert core.hub_url() == "https://laptop.example.ts.net"
 
 
 def test_save_over_an_empty_tracked_entry(tmp_path):

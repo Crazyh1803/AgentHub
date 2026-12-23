@@ -8,12 +8,16 @@ from test_reports import (ASKING_REPLY, AskingAgent, asking_hub, config, make_pl
                           run_plan, send, summary_hub)
 
 from app import chat, main, reports
+from app import phone_view
+from app.routes import project_pages as project_pages_routes
+from app.routes import planning as planning_routes
+from app import core
 from app.db import connect
 from app.runs import create_task, get_run, start_run
 
 
 def run_row(run_id):
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         return get_run(conn, run_id)
 
 
@@ -52,7 +56,7 @@ def test_detailed_style_puts_the_full_output_in_the_bubble(summary_hub):
     send(summary_hub)
     page = summary_hub.get("/runs/1").text
     assert 'class="chat-output"' in page and 'class="chat-summary"' not in page
-    assert "<h2>Output</h2>" not in page                              # not twice
+    assert "<h2>Output</h2>" not in summary_hub.get("/runs/1/record").text                              # not twice
 
 
 def test_a_run_s_videos_play_in_its_bubble(summary_hub, settings):
@@ -74,7 +78,7 @@ def test_an_empty_or_stale_reply_starts_nothing(summary_hub):
 
 
 def test_a_run_still_going_has_no_bar_and_takes_no_reply(summary_hub):
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         start_run(conn, create_task(conn, 1, "Slow", "", "code", "claude_code"), "claude_code")
         conn.commit()
     page = summary_hub.get("/runs/1").text
@@ -85,7 +89,7 @@ def test_a_run_still_going_has_no_bar_and_takes_no_reply(summary_hub):
 def test_a_resting_agent_leaves_the_follow_up_to_routing(summary_hub, monkeypatch):
     send(summary_hub)
     later = datetime.now(timezone.utc) + timedelta(hours=1)
-    monkeypatch.setattr(main.limits, "resting", lambda: {"claude_code": later})
+    monkeypatch.setattr(project_pages_routes.limits, "resting", lambda: {"claude_code": later})
     answer = reply(summary_hub, 1, "again")      # routing passes the resting agent over
     assert "usage limit" in answer.text and run_row(2) is None
 
@@ -123,13 +127,13 @@ def test_answers_keep_a_heading_of_their_own(asking_hub, config):
                                                "agent": "claude_code"})
     answers = "Some notes first\n\n## Answers\n1. level 2"
     reply(asking_hub, 1, answers)
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         turns, _ = chat.thread(conn, 2, "summary", lambda run: False)
     assert (turns[-1].you, turns[-1].answered) == (answers, True)
 
 
 def test_a_captured_idea_takes_no_reply(summary_hub):
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         run_id = start_run(conn, create_task(conn, 1, "An idea", "Grow plants", "docs", "note"), "note")
         conn.execute("UPDATE runs SET finished_at = started_at, exit_code = 0, duration_s = 0 WHERE id = ?",
                      (run_id,))
@@ -141,7 +145,7 @@ def test_a_captured_idea_takes_no_reply(summary_hub):
 
 def test_a_reply_never_goes_to_another_agent_quietly(summary_hub, monkeypatch):
     send(summary_hub)
-    monkeypatch.setattr(main, "adapters", {"codex": main.adapters["codex"]})   # claude_code gone
+    monkeypatch.setattr(core, "adapters", {"codex": core.adapters["codex"]})   # claude_code gone
     answer = reply(summary_hub, 1, "again")
     assert run_row(2) is None and answer.text
 
@@ -195,50 +199,50 @@ def test_a_plan_replies_to_the_step_that_ran_last_and_hides_its_summary_run(summ
     send(summary_hub)                           # run 2
     send(summary_hub)                           # run 3
     reply(summary_hub, 3, "x")                  # run 4 follows 3: stands in for a summary run that failed
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         conn.execute("UPDATE runs SET exit_code = 1 WHERE id = 4")
         conn.commit()
-        project = main.get_project(conn, 1)
+        project = phone_view.get_project(conn, 1)
     steps = [{"number": 1, "run_id": 3, "status": "done"}, {"number": 2, "run_id": 2, "status": "done"}]
     plan = {"status": "done", "steps": steps, "summary_run": 4}
-    target, after = main._plan_reply_target(project, plan, 99)
+    target, after = planning_routes._plan_reply_target(project, plan, 99)
     assert target["id"] == 3 and after == []     # step 1 ran last; the failed summary is no reply
-    with closing(connect(main.settings.db_path)) as conn:   # stopped, but step 2 is still finishing
+    with closing(connect(core.settings.db_path)) as conn:   # stopped, but step 2 is still finishing
         going = start_run(conn, create_task(conn, 1, "Step 2", "", "code", "claude_code"), "claude_code")
         conn.commit()
     steps[1].update(status="running", run_id=going)
-    assert main._plan_reply_target(project, plan | {"status": "stopped"}, 99) == (None, [])
+    assert planning_routes._plan_reply_target(project, plan | {"status": "stopped"}, 99) == (None, [])
 
 
 
 def test_a_stopped_step_whose_run_ended_no_longer_blocks_the_reply(summary_hub):
     send(summary_hub)
-    with closing(connect(main.settings.db_path)) as conn:
-        project = main.get_project(conn, 1)
+    with closing(connect(core.settings.db_path)) as conn:
+        project = phone_view.get_project(conn, 1)
     plan = {"status": "stopped", "steps": [{"number": 1, "run_id": 1, "status": "running"}]}
-    assert main._plan_reply_target(project, plan, 99)[0]["id"] == 1      # e.g. after a restart
+    assert planning_routes._plan_reply_target(project, plan, 99)[0]["id"] == 1      # e.g. after a restart
 
 
 def test_a_plan_with_no_step_run_replies_to_its_planner_and_hides_summaries(summary_hub):
     send(summary_hub)                                       # run 1: stands in for the planner
     reply(summary_hub, 1, "x")                              # run 2 follows it
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         conn.execute("UPDATE tasks SET title = 'Plan 1: summary' WHERE id = 2")
         conn.commit()
-        project = main.get_project(conn, 1)
+        project = phone_view.get_project(conn, 1)
     plan = {"status": "attention", "steps": [{"number": 1, "status": "failed"}]}
-    target, after = main._plan_reply_target(project, plan, 1)
+    target, after = planning_routes._plan_reply_target(project, plan, 1)
     assert target["id"] == 1 and after == []
 
 
 def test_a_plan_never_replies_to_a_tool_step(summary_hub):
     send(summary_hub)                                       # run 1: an agent step
     send(summary_hub)                                       # run 2: made a tool step below
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         conn.execute("UPDATE runs SET command = 'gradlew assembleDebug' WHERE id = 2")
         conn.commit()
-        project = main.get_project(conn, 1)
+        project = phone_view.get_project(conn, 1)
     plan = {"status": "done", "steps": [{"number": 1, "run_id": 1, "status": "done"},
                                         {"number": 2, "run_id": 2, "status": "done"}]}
-    assert main._plan_reply_target(project, plan, 99)[0]["id"] == 1
+    assert planning_routes._plan_reply_target(project, plan, 99)[0]["id"] == 1
     assert 'class="chat-bar"' not in summary_hub.get("/runs/2").text

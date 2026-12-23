@@ -8,6 +8,9 @@ from conftest import FakeAgent, FakeTool, uid
 from test_main import fake_tool  # noqa: F401
 
 from app import fixretry, main
+from app.routes import planning as planning_routes
+from app import engine
+from app import core
 from app.adapters.base import RunResult
 from app.db import connect
 from app.runs import get_run
@@ -87,15 +90,15 @@ class FixingAgent(FakeAgent):
 
 @pytest.fixture
 def broken(client, fake_tool, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(main, "tools", {"faketool": NeedsFixTool()})
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": False})
+    monkeypatch.setattr(core, "tools", {"faketool": NeedsFixTool()})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": False})
     client.post("/projects/1/tasks", data={"title": "Render", "description": "width=40",
                                            "type": "other", "agent": "faketool"})
     return client
 
 
 def row(run_id):
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         return get_run(conn, run_id)
 
 
@@ -110,7 +113,7 @@ def test_a_failed_tool_run_offers_fix_and_retry(broken):
 
 def test_fix_then_the_same_tool_runs_again_in_one_thread(broken, monkeypatch):
     agent = FixingAgent()
-    monkeypatch.setattr(main, "adapters", {"claude_code": agent})
+    monkeypatch.setattr(core, "adapters", {"claude_code": agent})
     response = fix(broken, 1)
     assert response.headers["HX-Redirect"] == "/runs/2"
     fixed, again = row(2), row(3)
@@ -122,13 +125,13 @@ def test_fix_then_the_same_tool_runs_again_in_one_thread(broken, monkeypatch):
 
 
 def test_a_fix_that_changed_nothing_is_not_retried(broken, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent(fix=False)})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FixingAgent(fix=False)})
     fix(broken, 1)
     assert row(2)["title"] == "Fix: Render" and row(3) is None
 
 
 def test_fix_is_refused_on_a_stale_page_and_twice(broken, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent(fix=False)})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FixingAgent(fix=False)})
     assert "out of date" in fix(broken, 1, project="nope").text
     fix(broken, 1)
     assert "already has a follow-up" in fix(broken, 1).text
@@ -140,7 +143,7 @@ def test_the_cap_stops_after_two_fixes(broken, monkeypatch):
             (workdir / "scad" / f"try{len(self.briefs)}.txt").write_text("x", encoding="utf-8")
             self.fix = False
             return super().run(brief, workdir)
-    monkeypatch.setattr(main, "adapters", {"claude_code": StillBroken()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": StillBroken()})
     fix(broken, 1)                       # runs 2 (fix) and 3 (retry, fails)
     assert row(3)["exit_code"] == 1
     fix(broken, 3)                       # runs 4 and 5
@@ -161,7 +164,7 @@ def test_signed_bundles_wait_for_dan():
 
 
 def test_only_a_failed_tool_run_can_be_fixed(broken, monkeypatch):
-    monkeypatch.setattr(main, "tools", {"faketool": FakeTool()})
+    monkeypatch.setattr(core, "tools", {"faketool": FakeTool()})
     broken.post("/projects/1/tasks", data={"title": "Render", "description": "width=40",
                                            "type": "other", "agent": "faketool"})
     assert row(2)["exit_code"] == 0
@@ -176,7 +179,7 @@ def test_a_failed_agent_run_shows_no_fix_button_and_is_refused(broken, monkeypat
             result = super().run(brief, workdir)
             result.exit_code = 1
             return result
-    monkeypatch.setattr(main, "adapters", {"claude_code": Failing(fix=False)})
+    monkeypatch.setattr(core, "adapters", {"claude_code": Failing(fix=False)})
     broken.post("/projects/1/tasks", data={"title": "Think", "description": "x", "type": "code",
                                            "agent": "claude_code"})
     assert row(2)["exit_code"] == 1
@@ -185,25 +188,25 @@ def test_a_failed_agent_run_shows_no_fix_button_and_is_refused(broken, monkeypat
 
 
 def test_a_run_whose_parameters_are_gone_is_refused(broken, monkeypatch, settings):  # noqa: F811
-    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FixingAgent()})
     next(settings.projects_root.glob("*/runs/1-brief.md")).unlink()
     assert "parameters can&#x27;t be read" in fix(broken, 1).text and row(2) is None
 
 
 def test_a_signed_bundle_is_fixed_but_not_run_again(broken, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FixingAgent()})
     monkeypatch.setattr(fixretry, "signs", lambda tool, params: True)
     fix(broken, 1)
     assert row(2)["title"] == "Fix: Render" and row(3) is None
 
 
 def test_a_retry_that_cannot_start_says_why_on_the_fix(broken, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
-    monkeypatch.setattr(main, "_start_task", _refuse_second(main._start_task))
+    monkeypatch.setattr(core, "adapters", {"claude_code": FixingAgent()})
+    monkeypatch.setattr(engine, "_start_task", _refuse_second(engine._start_task))
     fix(broken, 1)
     assert row(3) is None
     assert "faketool was not run again: tool is gone" in row(2)["stderr"]
-    assert "was not run again" in broken.get("/runs/2").text
+    assert "was not run again" in broken.get("/runs/2/record").text
 
 
 def _refuse_second(real):
@@ -218,9 +221,9 @@ def _refuse_second(real):
 
 
 def test_a_run_with_no_parameters_can_still_be_fixed(client, fake_tool, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(main, "tools", {"faketool": NeedsFixTool()})
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": False})
-    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    monkeypatch.setattr(core, "tools", {"faketool": NeedsFixTool()})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": False})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FixingAgent()})
     client.post("/projects/1/tasks", data={"title": "Render", "description": "", "type": "other",
                                            "agent": "faketool"})
     assert row(1)["exit_code"] == 1
@@ -231,9 +234,9 @@ def test_a_run_with_no_parameters_can_still_be_fixed(client, fake_tool, monkeypa
 def test_a_tool_removed_during_the_fix_is_not_replaced_by_an_agent(broken, monkeypatch):
     class Removing(FixingAgent):
         def run(self, brief, workdir):
-            monkeypatch.setattr(main, "tools", {})
+            monkeypatch.setattr(core, "tools", {})
             return super().run(brief, workdir)
-    monkeypatch.setattr(main, "adapters", {"claude_code": Removing()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": Removing()})
     fix(broken, 1)
     assert row(3) is None and "no longer a tool" in row(2)["stderr"]
 
@@ -282,7 +285,7 @@ def test_auto_why_not():
 
 
 class _JoinedThreads:
-    """main._Threads for a test: real threads, all joined by `wait()`."""
+    """engine._Threads for a test: real threads, all joined by `wait()`."""
 
     started = []
 
@@ -302,10 +305,10 @@ class _JoinedThreads:
 def automatic(client, fake_tool, monkeypatch):  # noqa: F811
     """`broken` with automatic fix and retry on; the failing run is not started yet."""
     monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(True, 2))
-    monkeypatch.setattr(main, "_Threads", _JoinedThreads)
+    monkeypatch.setattr(engine, "_Threads", _JoinedThreads)
     _JoinedThreads.started = []
-    monkeypatch.setattr(main, "tools", {"faketool": NeedsFixTool()})
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": False})
+    monkeypatch.setattr(core, "tools", {"faketool": NeedsFixTool()})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": False})
     return client
 
 
@@ -316,7 +319,7 @@ def render(client):
 
 
 def test_a_failed_tool_run_fixes_itself_and_runs_again(automatic, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FixingAgent()})
     render(automatic)
     assert row(1)["exit_code"] == 1
     assert (row(2)["title"], row(2)["follows_run_id"]) == ("Fix: Render", 1)
@@ -330,34 +333,34 @@ def test_automatic_fixes_stop_at_the_cap_with_a_note(automatic, monkeypatch):
             (workdir / "scad" / f"try{len(self.briefs)}.txt").write_text("x", encoding="utf-8")
             self.fix = False
             return super().run(brief, workdir)
-    monkeypatch.setattr(main, "adapters", {"claude_code": StillBroken()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": StillBroken()})
     render(automatic)
     titles = [row(n)["title"] for n in range(1, 6)]
     assert titles == ["Render", "Fix: Render", "Retry: Render", "Fix: Render", "Retry: Render"]
     assert row(6) is None
-    assert "stopped after 2 fixes" in automatic.get("/runs/5").text
+    assert "stopped after 2 fixes" in automatic.get("/runs/5/record").text
 
 
 def test_with_auto_off_nothing_starts_but_the_button_stays(automatic, monkeypatch):
     monkeypatch.setattr(fixretry, "load_config", lambda *a, **k: fixretry.Config(False, 2))
-    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FixingAgent()})
     render(automatic)
     assert row(2) is None
     assert 'hx-post="/runs/1/fix"' in automatic.get("/runs/1").text
 
 
 def test_a_fix_that_cannot_start_says_why_on_the_failed_run(automatic, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
-    monkeypatch.setattr(main, "health", {"claude_code": False, "codex": False})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FixingAgent()})
+    monkeypatch.setattr(core, "health", {"claude_code": False, "codex": False})
     render(automatic)
     assert row(2) is None
-    assert "Automatic fix and retry didn&#39;t start" in automatic.get("/runs/1").text
+    assert "Automatic fix and retry didn&#39;t start" in automatic.get("/runs/1/record").text
 
 
 def test_a_retry_replays_the_failed_runs_parameters_exactly(broken, monkeypatch):
     # e.g. quality.yaml edited, or another position, since the run
-    monkeypatch.setattr(main.quality.QualityConfig, "tool_params", lambda self, tool, text, position: text + "\nkind=aab")
-    monkeypatch.setattr(main, "adapters", {"claude_code": FixingAgent()})
+    monkeypatch.setattr(planning_routes.quality.QualityConfig, "tool_params", lambda self, tool, text, position: text + "\nkind=aab")
+    monkeypatch.setattr(core, "adapters", {"claude_code": FixingAgent()})
     fix(broken, 1)
     assert row(3)["title"] == "Retry: Render"
     assert "width=40" in row(3)["command"] and "kind=aab" not in row(3)["command"]

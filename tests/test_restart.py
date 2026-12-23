@@ -11,6 +11,8 @@ import pytest
 from test_hub_project import hub_client, hub_repo  # noqa: F401 (fixtures)
 
 from app import instance, main, restart
+from app.routes import hub_settings as hub_settings_routes
+from app import core
 from app.db import connect
 
 
@@ -139,28 +141,28 @@ def test_the_button_answers_then_restarts_and_blocks_new_runs(hub_client, monkey
     timers = Timers()
     monkeypatch.setattr(main.threading, "Timer", timers)
     answer = press(hub_client)
-    assert "data-restarting" in answer.text and str(main.os.getpid()) in answer.text
-    assert timers.started == [main._restart_if_idle] and instance.quitting.is_set()
+    assert "data-restarting" in answer.text and str(hub_settings_routes.os.getpid()) in answer.text
+    assert timers.started == [hub_settings_routes._restart_if_idle] and instance.quitting.is_set()
     assert "already stopping" in press(hub_client).text
 
 
 def test_the_button_needs_htmx_and_a_quiet_hub(hub_client, monkeypatch):
     assert hub_client.post("/hub/restart").status_code == 403
-    monkeypatch.setattr(main, "_hub_working", lambda: True)
+    monkeypatch.setattr(core, "hub_working", lambda: True)
     assert "Something is running" in press(hub_client).text
     assert not instance.quitting.is_set()           # the claim was given back
 
 
 def test_restart_starts_the_helper_then_stops(monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setattr(main, "idle_after_starts", lambda timeout_s: True)
-    monkeypatch.setattr(main, "_hub_working", lambda: False)
-    monkeypatch.setattr(main.restart, "start_helper", lambda *a: calls.append(("helper", a[0], a[2])))
+    monkeypatch.setattr(core, "idle_after_starts", lambda timeout_s: True)
+    monkeypatch.setattr(core, "hub_working", lambda: False)
+    monkeypatch.setattr(hub_settings_routes.restart, "start_helper", lambda *a: calls.append(("helper", a[0], a[2])))
     monkeypatch.setattr(main.instance, "request_quit", lambda: calls.append(("quit",)))
     monkeypatch.setenv("HUB_PORT", "8123")
     assert instance.claim("restart")
-    main._restart_if_idle()
-    assert calls == [("helper", main.os.getpid(), 8123), ("quit",)]
+    hub_settings_routes._restart_if_idle()
+    assert calls == [("helper", hub_settings_routes.os.getpid(), 8123), ("quit",)]
     assert instance.quitting.is_set()               # stays stopping
 
 
@@ -170,19 +172,19 @@ def test_a_helper_that_cannot_start_means_no_stop(monkeypatch):
     def broken(*args):
         raise OSError("no python")
 
-    monkeypatch.setattr(main, "idle_after_starts", lambda timeout_s: True)
-    monkeypatch.setattr(main, "_hub_working", lambda: False)
-    monkeypatch.setattr(main.restart, "start_helper", broken)
+    monkeypatch.setattr(core, "idle_after_starts", lambda timeout_s: True)
+    monkeypatch.setattr(core, "hub_working", lambda: False)
+    monkeypatch.setattr(hub_settings_routes.restart, "start_helper", broken)
     monkeypatch.setattr(main.instance, "request_quit", lambda: calls.append("quit"))
     assert instance.claim("restart")
-    main._restart_if_idle()
+    hub_settings_routes._restart_if_idle()
     assert calls == [] and not instance.quitting.is_set()
 
 
 def test_the_panel_offers_restart_only_when_the_branch_moved_on(hub_client, settings, monkeypatch):
     with closing(connect(settings.db_path)) as conn:
         uid = conn.execute("SELECT uid FROM projects WHERE type = 'hub'").fetchone()[0]
-    now = main.hub_merge.short_head(main.hub_project.HUB_ROOT)
+    now = hub_settings_routes.hub_merge.short_head(main.hub_project.HUB_ROOT)
     monkeypatch.setattr(main.instance, "code_version", lambda: f"main ({now})")
     assert "Restart the hub</button>" not in hub_client.get(f"/projects/{uid}/hub-merge").text
     monkeypatch.setattr(main.instance, "code_version", lambda: "main (0000000)")
@@ -241,7 +243,7 @@ def test_a_silent_helper_is_ended_and_the_hub_stops_nothing(can_leave_the_job, t
     monkeypatch.setattr(restart, "READY_S", 2)
     started = time.monotonic()
     with pytest.raises(OSError, match="didn't start"):
-        restart.start_helper(main.os.getpid(), "127.0.0.1", free_port(), ["x"], tmp_path / "log")
+        restart.start_helper(hub_settings_routes.os.getpid(), "127.0.0.1", free_port(), ["x"], tmp_path / "log")
     assert time.monotonic() - started < 20
 
 

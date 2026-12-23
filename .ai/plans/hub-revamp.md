@@ -109,10 +109,10 @@ real run and everything it started.
 ### Phase 2: Make it quick
 Goal: size of history no longer affects speed.
 
-- [ ] RV11 (S). Run lists read only the columns they show.
-- [ ] RV12 (M). Tabs, logs, diffs and asset folders load when opened. Long lists are paged.
-- [ ] RV13 (M). Numbered migrations, each taking a backup first. Move output and diffs to their own table or compressed files; limit oversized diffs, with a note of what was cut.
-- [ ] RV14 (S). Real logging with run ids, rotating files, and a Diagnostics page with "Copy report".
+- [x] RV11 (S). Run lists read only the columns they show.
+- [x] RV12 (M). Tabs, logs, diffs and asset folders load when opened. Long lists are paged.
+- [x] RV13 (M). Numbered migrations, each taking a backup first. Move output and diffs to their own table or compressed files; limit oversized diffs, with a note of what was cut.
+- [x] RV14 (S). Real logging with run ids, rotating files, and a Diagnostics page with "Copy report".
 
 **Done when:** the Gagaball page is under 150 KB and 2,000 elements at first load,
 and the database is under 30 MB with no history lost.
@@ -120,11 +120,11 @@ and the database is under 30 MB with no history lost.
 ### Phase 3: Make it easy to change
 Goal: a feature can be changed or deleted without touching the rest.
 
-- [ ] RV15 (L). Split `main.py` by feature: social, plans, git, hub maintenance, runs, projects, settings. One move per pull request, no behaviour change. Social goes first; it is the largest and most separate.
-- [ ] RV16 (L). One run engine. Queue, start, cancel, recover and announce in one place, used by tasks, plans, pipelines, social and the phone.
-- [ ] RV17 (M). After a restart, offer "Run again" for cut-off work. Never restart paid work by itself.
-- [ ] RV18 (S). A test that removes each optional module and checks the Hub still starts.
-- [ ] RV19 (S). `ARCHITECTURE.md` down to about 400 lines of current structure. One page per feature; dated decisions go to an archive.
+- [x] RV15 (L). Split `main.py` by feature: social, plans, git, hub maintenance, runs, projects, settings. One move per pull request, no behaviour change. Social goes first; it is the largest and most separate. Done 2026-12-21: `main.py` 6,334 → about 210 lines; ten route modules in `app/routes/`, `core.py`, `engine.py`, `phone_view.py`.
+- [ ] RV16 (L). One run engine. Queue, start, cancel, recover and announce in one place, used by tasks, plans, pipelines, social and the phone. Partly done 2026-12-21: starting runs is one module (`app/engine.py`), but social and planning still call `execute_run` themselves.
+- [x] RV17 (M). After a restart, offer "Run again" for cut-off work. Never restart paid work by itself. Done 2026-12-21.
+- [x] RV18 (S). A test that removes each optional module and checks the Hub still starts. Done 2026-12-21: `tests/test_optional_modules.py`.
+- [x] RV19 (S). `ARCHITECTURE.md` down to about 400 lines of current structure. One page per feature; dated decisions go to an archive. Done 2026-12-21: 36 pages in `docs/features/`, decisions in `docs/archive/decisions.md`.
 
 **Done when:** `main.py` is under 400 lines, and deleting the social module leaves
 a working hub.
@@ -132,13 +132,13 @@ a working hub.
 ### Phase 4: Make it feel designed
 Goal: open the Hub and know what to do within five seconds.
 
-- [ ] RV20 (M). Mockups first: Home, Project, Run, Plan and phone, in both themes. You pick before any code.
-- [ ] RV21 (M). Design system in `base.css`: 5 text sizes, 6 spacing steps, shared buttons, chips, empty and error states. A style page shows them all.
-- [ ] RV22 (L). New Home: Needs you, Running now, Workbench, Live. Compact gauges.
-- [ ] RV23 (M). New Project page: current state and next action on top; one box to ask for work, with plan or single task as a choice.
-- [ ] RV24 (M). Run and plan pages: result, evidence, decision. Accept, ask for changes and revert sit together.
-- [ ] RV25 (M). Search and Ctrl+K.
-- [ ] RV26 (M). Phone views for inbox, approve, reply and stop. Keyboard and screen-reader pass.
+- [x] RV20 (M). Mockups first: Home, Project, Run, Plan and phone, in both themes. You pick before any code. Done 2026-12-21: `.ai/mockups/rv20.html`. Dan picked direction A (Inbox: one column, what needs you first, each with its action) for every page.
+- [x] RV21 (M). Design system in `base.css`: 5 text sizes, 6 spacing steps, shared buttons, chips, empty and error states. A style page shows them all. Done 2026-12-21: `/style`; body text stays 16px, spacing tops out at 32px.
+- [x] RV22 (L). New Home: Needs you, Running now, Workbench, Live. Compact gauges. Done 2026-12-21: `app/inbox.py`; results listed 3 days, cut-off runs 7; plans read from Workbench, Live and standing projects.
+- [x] RV23 (M). New Project page: current state and next action on top; one box to ask for work, with plan or single task as a choice. Done 2026-12-21: state and what needs Dan on top; one Ask for work box, a task needs no title.
+- [x] RV24 (M). Run and plan pages: result, evidence, decision. Accept, ask for changes and revert sit together. Done 2026-12-21: a decision bar on runs; Revert (`app/revert.py`) commits under git's lock; a plan's decision sits by its status.
+- [x] RV25 (M). Search and Ctrl+K. Done 2026-12-21: `app/search.py`, `/search` and the Ctrl+K palette; database only.
+- [x] RV26 (M). Phone views for inbox, approve, reply and stop. Keyboard and screen-reader pass. Done 2026-12-21: 44px targets on phones, a skip link, a clear focus ring; checked in a browser at 375px and by keyboard. The five-jobs check is Dan's.
 
 **Done when:** you complete five common jobs on desktop and phone without help or
 sideways scrolling: park an idea, approve a plan, answer a question, accept a

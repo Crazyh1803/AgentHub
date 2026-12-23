@@ -5,12 +5,13 @@ from contextlib import closing
 from pathlib import Path
 
 from app import ideas, main
-from app.db import connect
+from app import core
+from app.db import connect, save_texts
 from app.projects import ensure_standing, load_types
-from app.runs import create_task, list_runs, start_run
+from app.runs import create_task, start_run, whole_runs
 from conftest import link, uid
 
-TYPES = load_types(main.TYPES_DIR)
+TYPES = load_types(core.TYPES_DIR)
 
 
 def _ideas_project(settings) -> int:
@@ -24,8 +25,9 @@ def _say(settings, project_id, title, text, reply, follows=None) -> int:
     with closing(connect(settings.db_path)) as conn:
         task_id = create_task(conn, project_id, title, text, "docs", "ollama", follows)
         run_id = start_run(conn, task_id, "ollama")
-        conn.execute("UPDATE runs SET stdout = ?, exit_code = 0, finished_at = started_at "
-                     "WHERE id = ?", (reply, run_id))
+        conn.execute("UPDATE runs SET exit_code = 0, finished_at = started_at "
+                     "WHERE id = ?", (run_id,))
+        save_texts(conn, run_id, stdout=reply)
         conn.commit()
     return run_id
 
@@ -63,7 +65,7 @@ def test_threads_group_follow_ups_under_their_idea(client, settings):
     other = _say(settings, project_id, "Recipe app", "meal plans", "Who is it for?")
     reply = _say(settings, project_id, "Follow-up: Fishing game", "PC", "Then Godot.", first)
     with closing(connect(settings.db_path)) as conn:
-        found = ideas.threads(list_runs(conn, project_id))
+        found = ideas.threads(whole_runs(conn, project_id))
     assert [(t["root"], [r["id"] for r in t["runs"]]) for t in found] == [
         (first, [first, reply]), (other, [other])]
 

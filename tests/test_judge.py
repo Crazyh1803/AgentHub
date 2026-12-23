@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import db, ideas, main, runs
+from app.routes import runs as runs_routes
 
 
 @pytest.fixture
@@ -26,8 +27,8 @@ def hub(client, settings):
     with closing(db.connect(settings.db_path)) as conn:
         uid = conn.execute("SELECT uid FROM projects").fetchone()["uid"]
     change("INSERT INTO tasks (id, project_id, title, type, status, created_at) VALUES (1, 1, 'Work', 'code', 'done', 'x')")
-    change("INSERT INTO runs (id, task_id, agent, started_at, finished_at, duration_s, exit_code, stdout) "
-           "VALUES (1, 1, 'codex', '2026-12-20T10:00:00+00:00', '2026-12-20T10:01:00+00:00', 60, 0, 'made it')")
+    change("INSERT INTO runs (id, task_id, agent, started_at, finished_at, duration_s, exit_code) "
+           "VALUES (1, 1, 'codex', '2026-12-20T10:00:00+00:00', '2026-12-20T10:01:00+00:00', 60, 0)")
 
     def press(verdict, reason="", project=uid, seen=None):
         """As the page does it: `seen` is what it showed, by default what is so now."""
@@ -56,7 +57,7 @@ def test_accept_reject_and_change(hub):
 def test_the_run_lists_say_it(hub):
     assert "· accepted" not in hub.client.get("/runs/recent").text
     hub.press("accept", "just right")
-    for page in ("/runs/recent", f"/projects/{hub.uid}"):
+    for page in ("/runs/recent", f"/projects/{hub.uid}/runs"):
         html = hub.client.get(page).text
         assert "· accepted" in html and 'title="just right"' in html
 
@@ -89,7 +90,7 @@ def test_an_old_tab_does_not_change_a_newer_answer(hub):
 
 
 def test_a_project_deleted_meanwhile_is_not_found(hub, monkeypatch):
-    monkeypatch.setattr(main, "judge", lambda conn, *args: conn.execute("DELETE FROM projects WHERE id = 1"))
+    monkeypatch.setattr(runs_routes, "judge", lambda conn, *args: conn.execute("DELETE FROM projects WHERE id = 1"))
     reply = hub.client.post("/runs/1/judge", data={"verdict": "accept", "project": hub.uid})
     assert reply.status_code == 404
 

@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 from app import main, social_trends
+from app import engine
+from app import core
 from app.adapters.base import RunResult
 from app.db import connect
 
@@ -33,8 +35,8 @@ class FakeClaude:
 
 @pytest.fixture
 def social(client, settings, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FakeClaude()})
-    monkeypatch.setattr(main, "health", {"claude_code": True})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeClaude()})
+    monkeypatch.setattr(core, "health", {"claude_code": True})
     monkeypatch.setattr(social_trends, "load_config", lambda: social_trends.Config(brand_id="42"))
     FakeClaude.seen, FakeClaude.answer, FakeClaude.exit_code = [], BRIEF, 0
     client.post("/projects", data={"name": "Social", "type": "social", "goal": "Indie app videos"})
@@ -88,7 +90,7 @@ def test_no_brief_without_markers_or_after_a_failure(client, social, settings, a
     run_id = int(client.post(f"/projects/{project_id}/trends").headers["HX-Redirect"].rsplit("/", 1)[1])
     assert not list((folder / "notes").glob("trends/*.md"))
     with closing(connect(settings.db_path)) as conn:
-        stderr = conn.execute("SELECT stderr FROM runs WHERE id = ?", (run_id,)).fetchone()["stderr"] or ""
+        stderr = conn.execute("SELECT unpack(stderr) AS stderr FROM run_texts WHERE run_id = ?", (run_id,)).fetchone()["stderr"] or ""
     assert ("no brief between" in stderr) == (code == 0)
 
 
@@ -99,7 +101,7 @@ def test_a_brief_that_cant_be_saved_is_noted_on_the_run(client, social, settings
     monkeypatch.setattr(social_trends, "save", refuse)
     run_id = int(client.post(f"/projects/{project_id}/trends").headers["HX-Redirect"].rsplit("/", 1)[1])
     with closing(connect(settings.db_path)) as conn:
-        stderr = conn.execute("SELECT stderr FROM runs WHERE id = ?", (run_id,)).fetchone()["stderr"]
+        stderr = conn.execute("SELECT unpack(stderr) AS stderr FROM run_texts WHERE run_id = ?", (run_id,)).fetchone()["stderr"]
     assert "not saved or committed: disk full" in stderr
 
 
@@ -108,10 +110,10 @@ def test_trend_brief_refuses_without_brand_agent_or_while_busy(client, social, m
     monkeypatch.setattr(social_trends, "load_config", lambda: social_trends.Config())
     assert "Set brand_id" in client.post(f"/projects/{project_id}/trends").text
     monkeypatch.setattr(social_trends, "load_config", lambda: social_trends.Config(brand_id="42"))
-    monkeypatch.setattr(main, "health", {"claude_code": False})
+    monkeypatch.setattr(core, "health", {"claude_code": False})
     assert "isn&#39;t available" in client.post(f"/projects/{project_id}/trends").text
-    monkeypatch.setattr(main, "health", {"claude_code": True})
-    monkeypatch.setattr(main, "_busy", lambda conn, pid: True)
+    monkeypatch.setattr(core, "health", {"claude_code": True})
+    monkeypatch.setattr(core, "busy", lambda conn, pid: True)
     assert "already has a run in progress" in client.post(f"/projects/{project_id}/trends").text
     assert FakeClaude.seen == []
 
@@ -127,22 +129,22 @@ def test_the_project_stays_held_until_the_brief_is_saved(client, social, monkeyp
     held = []
     real_save = social_trends.save
     def save(folder, text, today):
-        with closing(connect(main.settings.db_path)) as conn:
-            held.append(main._busy(conn, project_id))
+        with closing(connect(core.settings.db_path)) as conn:
+            held.append(core.busy(conn, project_id))
         return real_save(folder, text, today)
     monkeypatch.setattr(social_trends, "save", save)
     client.post(f"/projects/{project_id}/trends")
     assert held == [True]
-    with closing(connect(main.settings.db_path)) as conn:
-        assert not main._busy(conn, project_id)
+    with closing(connect(core.settings.db_path)) as conn:
+        assert not core.busy(conn, project_id)
 
 
 def test_a_limited_trend_run_is_not_offered_to_another_agent(client, social, monkeypatch):
     project_id, _ = social
     run_id = int(client.post(f"/projects/{project_id}/trends").headers["HX-Redirect"].rsplit("/", 1)[1])
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         run = conn.execute("SELECT r.*, t.title FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.id = ?",
                            (run_id,)).fetchone()
-    assert main._hub_only(run)
-    assert not main._hub_only({"title": "Schedule a meeting"})
-    assert main._hub_only({"title": "Schedule 2026-12-03-x in Metricool"})
+    assert engine._hub_only(run)
+    assert not engine._hub_only({"title": "Schedule a meeting"})
+    assert engine._hub_only({"title": "Schedule 2026-12-03-x in Metricool"})

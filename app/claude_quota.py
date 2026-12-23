@@ -18,7 +18,6 @@ import json
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 from collections.abc import Callable
@@ -27,6 +26,7 @@ from pathlib import Path
 
 import yaml
 
+from app.log import log
 from app.procs import NO_WINDOW
 from app.usage_tap import save
 
@@ -192,7 +192,7 @@ def refresh(capabilities_file: Path, then: Callable[[], object] | None = None, w
         found = settings(capabilities_file)
     except Exception as exc:        # a bad path or file: keep the last reading
         found, problem = None, f"usage.ask settings: {type(exc).__name__}: {exc}"
-        print(f"Agent Hub: Claude usage not refreshed: {problem}", file=sys.stderr)
+        log.warning(f"Claude usage not refreshed: {problem}")
         return problem
     if found is None:
         return None
@@ -206,20 +206,20 @@ def refresh(capabilities_file: Path, then: Callable[[], object] | None = None, w
     except NotLocal as exc:
         problem = f"{exc}; asking is off until the hub restarts"
         _stopped.append(problem)
-        print(f"Agent Hub: Claude usage not refreshed: {problem}", file=sys.stderr)
+        log.warning(f"Claude usage not refreshed: {problem}")
     except QuotaError as exc:
         problem = str(exc)
-        print(f"Agent Hub: Claude usage not refreshed: {problem}", file=sys.stderr)
+        log.warning(f"Claude usage not refreshed: {problem}")
     except Exception as exc:        # never break the caller
         problem = f"{type(exc).__name__}: {exc}"
-        print(f"Agent Hub: Claude usage not refreshed: {problem}", file=sys.stderr)
+        log.warning(f"Claude usage not refreshed: {problem}")
     finally:
         _asking.release()
     if then is not None:
         try:
             then()
         except Exception as exc:
-            print(f"Agent Hub: usage re-read failed: {type(exc).__name__}", file=sys.stderr)
+            log.warning(f"usage re-read failed: {type(exc).__name__}")
     return problem
 
 

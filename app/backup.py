@@ -42,7 +42,8 @@ from pathlib import Path
 import yaml
 
 from app import instance, restart
-from app.db import ID_FLOOR, raise_floor
+from app.db import ID_FLOOR, needs_migration, raise_floor
+from app.log import log
 from app.settings import ROOT, SETTINGS_FILE, load_settings, read_config
 
 CONFIG_DIR = ROOT / "config"
@@ -225,7 +226,7 @@ def _prune(db_path: Path) -> None:
             try:
                 old.path.unlink()
             except OSError as exc:      # open elsewhere: next time
-                print(f"Agent Hub: could not remove an old backup: {exc}", file=sys.stderr)
+                log.warning(f"could not remove an old backup: {exc}")
 
 
 def _opens(backup: Backup) -> bool:
@@ -263,18 +264,19 @@ def _try(db_path: Path, kind: str) -> None:
         _problem = ""
     except Exception as exc:        # noqa: BLE001 (a backup must never stop the hub)
         _problem = str(exc) or type(exc).__name__
-        print(f"Agent Hub: {kind} backup failed: {_problem}", file=sys.stderr)
+        log.warning(f"{kind} backup failed: {_problem}")
 
 
 def before_start(db_path: Path) -> None:
     """Before the hub opens its database: back it up if this is other code
-    than the newest backup was made under (or there is none yet). Raises
+    than the newest backup was made under (or there is none yet), or if it
+    will migrate the database (RV13: an older backup was restored, say). Raises
     BackupError if it can't: new code may change the database for good."""
     if not db_path.is_file() or db_path.stat().st_size == 0:
         return                      # a new hub
     newest = next(iter(backups(db_path)), None)
     now = _commit(instance.code_version())
-    if newest is not None and (not now or _commit(_made_under(newest)) == now):
+    if newest is not None and (not now or _commit(_made_under(newest)) == now) and not _will_migrate(db_path):
         return
     try:
         make(db_path, "upgrade")
@@ -285,7 +287,14 @@ def before_start(db_path: Path) -> None:
             make(db_path, "upgrade", folder=_default_folder(db_path))
         except BackupError as again:
             raise BackupError(_NO_START.format(again)) from again
-        print(f"Agent Hub: backed up beside the database instead. {exc}", file=sys.stderr)
+        log.warning(f"backed up beside the database instead. {exc}")
+
+
+def _will_migrate(db_path: Path) -> bool:
+    try:
+        return needs_migration(db_path)
+    except sqlite3.Error:
+        return True                 # the backup says what is wrong with it
 
 
 _NO_START = ("The hub has new code and did not start, because its history could not be backed up first. {} "
@@ -323,7 +332,7 @@ def start(db_path: Path) -> Callable[[], None]:
                 if daily_due(db_path, datetime.now()):
                     _try(db_path, "daily")
             except Exception as exc:        # noqa: BLE001 (never let the timer die)
-                print(f"Agent Hub: the backup timer failed: {exc}", file=sys.stderr)
+                log.warning(f"the backup timer failed: {exc}")
             stop.wait(CHECK_EVERY_S)
 
     threading.Thread(target=loop, name="hub-backups", daemon=True).start()

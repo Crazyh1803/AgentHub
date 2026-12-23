@@ -16,6 +16,7 @@
 {% if tab == "general" %}
 <section class="panel settings-general">
   <h2>General</h2>
+  <p class="muted">How every page is built, in this theme: <a href="/style">the style page</a>.</p>
   <label>Theme
     <select class="theme-picker" name="theme" hx-post="/settings/theme" hx-trigger="change" hx-swap="none" hx-sync="this:queue last"
             data-saved="{{ theme }}" data-status="theme-status" data-theme-href="/themes/THEME.css?v={{ asset_version }}">
@@ -95,6 +96,13 @@
 {% elif tab == "backups" %}
 {% include "_backups.html" %}
 <script src="/static/restart.js?v={{ asset_version }}" defer></script>
+{% elif tab == "diagnostics" %}
+<section id="diagnostics" class="panel">
+  <h2>Diagnostics</h2>
+  <p class="muted">How the hub is doing, for a bug report. It names runs by number and leaves out project names, tasks, outputs and what the log's messages say. Those are in <code>{{ log_file }}</code>, on this computer.</p>
+  <p><button type="button" data-copy="#diagnostics-report">Copy report</button> <a class="button quiet" href="/settings?tab=diagnostics">Refresh</a></p>
+  <pre class="block" id="diagnostics-report">{{ report }}</pre>
+</section>
 {% elif tab == "project" %}
 {% if not project.watch_only %}{% include "_agent_tools.html" %}{% endif %}
 {% if not standing %}{% include "_delete.html" %}{% endif %}

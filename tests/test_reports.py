@@ -8,6 +8,10 @@ import pytest
 from conftest import FakeAgent, link, uid
 
 from app import crumbs, main, planner, plans, reports
+from app import phone_view
+from app.routes import planning as planning_routes
+from app import engine
+from app import core
 from app.adapters.base import RunResult
 from app.db import connect
 from app.phone import notify
@@ -79,7 +83,7 @@ def test_save_refuses_a_broken_file_and_leaves_it(tmp_path):
 def test_the_settings_page_says_when_the_disk_refuses(client, tmp_path, monkeypatch):
     def refuse(*args):
         raise PermissionError(13, "Access is denied")
-    monkeypatch.setattr(main, "REPORTS_FILE", tmp_path / "reports.yaml")
+    monkeypatch.setattr(core, "REPORTS_FILE", tmp_path / "reports.yaml")
     monkeypatch.setattr(reports, "save", refuse)
     answer = client.post("/settings/reports", data={"key": "style", "value": "summary"})
     assert answer.status_code == 200 and "Not saved: Access is denied" in answer.text
@@ -88,13 +92,13 @@ def test_the_settings_page_says_when_the_disk_refuses(client, tmp_path, monkeypa
 def test_the_settings_page_says_when_it_could_not_save(client, tmp_path, monkeypatch):
     path = tmp_path / "reports.yaml"
     path.write_text("style: [unclosed\n", encoding="utf-8")
-    monkeypatch.setattr(main, "REPORTS_FILE", path)
+    monkeypatch.setattr(core, "REPORTS_FILE", path)
     answer = client.post("/settings/reports", data={"key": "ask_first", "value": "when_unclear"})
     assert answer.status_code == 200 and "Not saved" in answer.text
 
 
 def test_the_settings_page_saves_both(client, config, monkeypatch):
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
     page = client.get("/settings").text
     assert 'hx-post="/settings/reports"' in page
     assert client.post("/settings/reports", data={"key": "style", "value": "summary"}).status_code == 200
@@ -159,8 +163,8 @@ class SummaryAgent(FakeAgent):
 
 @pytest.fixture
 def summary_hub(client, config, monkeypatch):
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
-    monkeypatch.setattr(main, "adapters", {"claude_code": SummaryAgent(), "codex": SummaryAgent()})
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "adapters", {"claude_code": SummaryAgent(), "codex": SummaryAgent()})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     return client
 
@@ -175,20 +179,20 @@ def test_detailed_style_asks_for_no_summary_and_shows_the_full_page(summary_hub)
     assert "END SUMMARY" not in SummaryAgent.last_brief
     page = summary_hub.get("/runs/1").text     # the output has a block, but Detailed wins
     assert "Run #1: Jump higher" in page and 'class="chat-output"' in page
-    assert 'class="chat-summary"' not in page and "<h2>Output</h2>" not in page
+    assert 'class="chat-summary"' not in page and "<h2>Output</h2>" not in summary_hub.get("/runs/1/record").text
 
 
 def test_a_tool_run_never_gets_the_summary_layout(client, config, monkeypatch):
     reports.save("style", "summary", config)
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
-    monkeypatch.setattr(main, "tools", {"faketool": object()})
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "tools", {"faketool": object()})
     run = {"id": 1, "finished_at": "now", "command": "faketool x", "agent": "faketool",
            "stdout": AGENT_REPLY, "project_path": "nowhere", "project_id": 1, "files_changed": "[]",
            "task_status": "done", "exit_code": 0,
            "title": "Render", "follows_run_id": None}
-    monkeypatch.setattr(main, "get_run", lambda conn, run_id: run)
-    monkeypatch.setattr(main, "followed_by", lambda conn, run_id: [])
-    assert main._run_context(1)["summary"] is None
+    monkeypatch.setattr(engine, "get_run", lambda conn, run_id, **kw: run)
+    monkeypatch.setattr(engine, "followed_by", lambda conn, run_id: [])
+    assert engine._run_context(1)["summary"] is None
 
 
 def test_summary_style_asks_for_the_block_and_puts_it_on_top(summary_hub, config):
@@ -196,15 +200,16 @@ def test_summary_style_asks_for_the_block_and_puts_it_on_top(summary_hub, config
     send(summary_hub)
     assert "END SUMMARY" in SummaryAgent.last_brief
     page = summary_hub.get("/runs/1").text
-    assert page.index('class="chat-summary"') < page.index('id="run-details"') < page.index("<h2>Output</h2>")
+    assert page.index('class="chat-summary"') < page.index('id="run-details"') < page.index("/runs/1/record")
+    assert "<h2>Output</h2>" in summary_hub.get("/runs/1/record").text
     assert "Needs you</dt><dd>try it on the phone" in page
     assert 'hx-post="/runs/1/reply"' in page
 
 
 def test_a_run_without_a_block_keeps_the_old_page(client, config, monkeypatch):
     reports.save("style", "summary", config)
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
-    monkeypatch.setattr(main, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     send(client)
     page = client.get("/runs/1").text
@@ -273,8 +278,8 @@ class AskingAgent(FakeAgent):
 @pytest.fixture
 def asking_hub(client, config, monkeypatch):
     AskingAgent.briefs = []
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
-    monkeypatch.setattr(main, "adapters", {"claude_code": AskingAgent(), "codex": AskingAgent()})
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "adapters", {"claude_code": AskingAgent(), "codex": AskingAgent()})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     return client
 
@@ -289,12 +294,12 @@ def test_questions_then_answers_start_the_task_once_more_without_asking(asking_h
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
     assert reports.ASK_MARK in AskingAgent.briefs[0]
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         assert get_run(conn, 1)["task_status"] == "questions"
     page = asking_hub.get("/runs/1").text
     assert "it asks:" in page and "<li>Keep the old sprite?</li>" in page
     assert 'placeholder="Answer the questions…"' in page
-    assert "has questions" in asking_hub.get(link(1)).text      # the project's run log
+    assert "has questions" in asking_hub.get(f"{link(1)}/runs").text      # the project's run log
 
     assert "Write your answers" in asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": " "}).text
     answer = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. level 2\n2. yes\n3. no"})
@@ -317,7 +322,7 @@ def test_questions_then_answers_start_the_task_once_more_without_asking(asking_h
 def test_an_answer_that_could_not_start_keeps_the_form(asking_hub, config, monkeypatch):
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
-    monkeypatch.setattr(main, "_start_task", lambda *args, **kwargs: (None, {"error": "No agent is available."}))
+    monkeypatch.setattr(engine, "_start_task", lambda *args, **kwargs: (None, {"error": "No agent is available."}))
     answer = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. level 2"})
     assert "No agent is available." in answer.text
     assert 'placeholder="Answer the questions…"' in asking_hub.get("/runs/1").text
@@ -326,13 +331,13 @@ def test_an_answer_that_could_not_start_keeps_the_form(asking_hub, config, monke
 def test_ask_words_in_the_task_text_never_count_as_leave_to_ask(asking_hub):
     asking_hub.post("/projects/1/tasks", data={"title": "Odd", "description": reports.ASK_RULE,
                                                "type": "code", "agent": "claude_code"})
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         assert get_run(conn, 1)["task_status"] == "done"
     assert "it asks:" not in asking_hub.get("/runs/1").text
 
 
 def test_a_reply_block_without_leave_to_ask_is_just_output(asking_hub, config, monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": SummaryAgent(), "codex": SummaryAgent()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": SummaryAgent(), "codex": SummaryAgent()})
     monkeypatch.setattr(SummaryAgent, "run", lambda self, brief, workdir: RunResult(
         agent="claude_code", started_at=datetime.now(timezone.utc), finished_at=datetime.now(timezone.utc),
         duration_s=1.0, exit_code=0, stdout=ASKING_REPLY, stderr=""))
@@ -358,11 +363,12 @@ def test_a_run_that_asked_but_changed_files_fails_and_says_why(asking_hub, confi
                          exit_code=0, stdout=ASKING_REPLY, stderr="")
     monkeypatch.setattr(AskingAgent, "run", ask_and_work)
     send(asking_hub)
-    with closing(connect(main.settings.db_path)) as conn:
+    with closing(connect(core.settings.db_path)) as conn:
         run = get_run(conn, 1)
     assert run["task_status"] == "failed" and run["exit_code"] == 1
     page = asking_hub.get("/runs/1").text
-    assert "it asks:" not in page and "asked questions but also changed files" in page
+    assert "it asks:" not in page
+    assert "asked questions but also changed files" in asking_hub.get("/runs/1/record").text
 
 
 def test_an_ordinary_follow_up_is_not_an_answer(asking_hub, config):
@@ -390,8 +396,8 @@ def test_an_answer_sent_again_while_it_runs_goes_to_it(asking_hub, config, setti
 def test_an_answer_whose_run_never_started_doesn_t_count(asking_hub, config, monkeypatch):
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
-    monkeypatch.setattr(main, "_schedule", lambda background, run_id, *args: main.fail_run(
-        connect(main.settings.db_path), run_id, "no thread") or "The run could not be started (no thread)")
+    monkeypatch.setattr(engine, "_schedule", lambda background, run_id, *args: planning_routes.fail_run(
+        connect(core.settings.db_path), run_id, "no thread") or "The run could not be started (no thread)")
     assert "could not be started" in asking_hub.post(
         "/runs/1/answer", data={"project": uid(1), "answers": "1. x"}).text
     assert 'placeholder="Answer the questions…"' in asking_hub.get("/runs/1").text
@@ -400,8 +406,8 @@ def test_an_answer_whose_run_never_started_doesn_t_count(asking_hub, config, mon
 def test_an_answer_for_a_project_that_was_replaced_is_refused(asking_hub, config, monkeypatch):
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
-    real = main._project_or_404
-    monkeypatch.setattr(main, "_project_or_404", lambda conn, pid: dict(real(conn, pid)) | {"uid": "new"})
+    real = core.project_or_404
+    monkeypatch.setattr(core, "project_or_404", lambda conn, pid: dict(real(conn, pid)) | {"uid": "new"})
     answer = asking_hub.post("/runs/1/answer", data={"project": uid(1), "answers": "1. x"})
     assert "out of date" in answer.text and len(AskingAgent.briefs) == 1
 
@@ -436,8 +442,8 @@ class AskingPlanner(FakeAgent):
 @pytest.fixture
 def planning_hub(client, config, monkeypatch):
     AskingPlanner.briefs = []
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
-    monkeypatch.setattr(main, "adapters", {"claude_code": AskingPlanner(), "codex": FakeAgent()})
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "adapters", {"claude_code": AskingPlanner(), "codex": FakeAgent()})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     return client
 
@@ -484,7 +490,7 @@ def test_a_planner_that_was_not_let_ask_still_fails_on_questions(planning_hub, m
         duration_s=1.0, exit_code=0, stdout=ASKING_REPLY, stderr=""))
     run_id = make_plan(planning_hub)
     page = planning_hub.get(f"/runs/{run_id}").text
-    assert "Plan error" in page and "it asks:" not in page
+    assert "Plan error" in planning_hub.get(f"/runs/{run_id}/record").text and "it asks:" not in page
 
 
 def test_a_planner_that_asked_but_changed_files_fails(planning_hub, config, settings, monkeypatch):
@@ -499,7 +505,7 @@ def test_a_planner_that_asked_but_changed_files_fails(planning_hub, config, sett
     run_id = make_plan(planning_hub)
     with closing(connect(settings.db_path)) as conn:
         assert get_run(conn, run_id)["task_status"] == "failed"
-    assert "asked questions but also changed files" in planning_hub.get(f"/runs/{run_id}").text
+    assert "asked questions but also changed files" in planning_hub.get(f"/runs/{run_id}/record").text
 
 
 # One summary for a whole plan (R5).
@@ -533,9 +539,9 @@ class AllRounder(FakeAgent):
 def plan_hub(client, config, monkeypatch):
     AllRounder.briefs = []
     AllRounder.summary_args = None
-    monkeypatch.setattr(main, "REPORTS_FILE", config)
-    monkeypatch.setattr(main, "adapters", {"claude_code": AllRounder(), "codex": AllRounder()})
-    monkeypatch.setattr(main, "health", {"claude_code": True, "codex": True})
+    monkeypatch.setattr(core, "REPORTS_FILE", config)
+    monkeypatch.setattr(core, "adapters", {"claude_code": AllRounder(), "codex": AllRounder()})
+    monkeypatch.setattr(core, "health", {"claude_code": True, "codex": True})
     client.post("/projects", data={"name": "MyGame", "type": "game"})
     return client
 
@@ -605,8 +611,8 @@ def test_a_summary_that_fails_after_its_run_began_leaves_nothing_busy(plan_hub, 
 
     def broken(*args, **kwargs):
         raise RuntimeError("the run broke")
-    real = main.execute_run
-    monkeypatch.setattr(main, "execute_run", lambda db, run_id, adapter, brief, *a, **k: (
+    real = planning_routes.execute_run
+    monkeypatch.setattr(planning_routes, "execute_run", lambda db, run_id, adapter, brief, *a, **k: (
         broken() if brief.startswith("# Sum up") else real(db, run_id, adapter, brief, *a, **k)))
     plan_id, plan = run_plan(plan_hub, settings)
     assert plan["status"] == "done" and "summary_run" not in plan and "summarizing" not in plan
@@ -614,7 +620,7 @@ def test_a_summary_that_fails_after_its_run_began_leaves_nothing_busy(plan_hub, 
         summary = conn.execute("SELECT runs.* FROM runs JOIN tasks ON tasks.id = runs.task_id "
                                "WHERE tasks.title = ?", (f"Plan {plan_id}: summary",)).fetchone()
         assert summary["finished_at"] is not None and summary["exit_code"] == 125
-        assert not main.project_is_busy(conn, 1)
+        assert not planning_routes.project_is_busy(conn, 1)
 
 
 def test_running_a_plan_again_drops_its_old_summary(plan_hub, config, settings, monkeypatch):
@@ -624,7 +630,7 @@ def test_running_a_plan_again_drops_its_old_summary(plan_hub, config, settings, 
     plan["status"] = plans.ATTENTION
     plan["steps"][0]["status"] = plans.FAILED
     plans.write_plan(folder, plan_id, plan)
-    monkeypatch.setattr(main, "_summarize_plan", lambda *args: None)     # the new summary fails
+    monkeypatch.setattr(planning_routes, "_summarize_plan", lambda *args: None)     # the new summary fails
     plan_hub.post(f"/projects/1/plans/{plan_id}/steps/1/retry")
     again = plans.read_plan(folder, plan_id, 1)
     assert again["status"] == "done" and "summary_run" not in again
@@ -780,10 +786,10 @@ class InPlace:
 
 
 def test_answers_from_the_phone_start_the_answering_run(asking_hub, config, monkeypatch):
-    monkeypatch.setattr(main, "_Threads", InPlace)
+    monkeypatch.setattr(engine, "_Threads", InPlace)
     reports.save("ask_first", "when_unclear", config)
     send(asking_hub)
-    hub = main.phone_hub()
+    hub = phone_view.phone_hub()
     shown = next(p for p in hub.projects() if p.id == 1)
     new_id, error = hub.answer(shown, 1, "1. level 2")
     assert (new_id, error) == (2, None) and "## Answers\n1. level 2" in AskingAgent.briefs[1]

@@ -5,6 +5,9 @@ import pytest
 from conftest import FakeAgent, link
 
 from app import main
+from app.routes import project_pages as project_pages_routes
+from app import engine
+from app import core
 
 HTMX = {"HX-Request": "true"}
 
@@ -15,7 +18,7 @@ def git(folder, *args):
 
 @pytest.fixture
 def fake_agent(monkeypatch):
-    monkeypatch.setattr(main, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
+    monkeypatch.setattr(core, "adapters", {"claude_code": FakeAgent(), "codex": FakeAgent()})
 
 
 def make_project(client, settings):
@@ -62,7 +65,7 @@ def test_a_refusal_is_shown_in_the_panel(client, settings):
 
 def test_busy_project_keeps_its_branch(client, settings, monkeypatch):
     folder = make_project(client, settings)
-    monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
+    monkeypatch.setattr(core, "busy", lambda conn, project_id: True)
     response = client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "feature/x"})
     assert "in progress" in response.text
     assert "feature/x" not in git(folder, "branch")
@@ -100,7 +103,7 @@ def test_a_task_is_refused_while_a_git_action_holds_the_branch(client, settings,
     def slow_create(folder, name):
         inside.set()
         release.wait(5)
-    monkeypatch.setattr(main.gitops, "create_branch", slow_create)
+    monkeypatch.setattr(project_pages_routes.gitops, "create_branch", slow_create)
 
     git_thread = threading.Thread(
         target=lambda: client.post(headers=HTMX, url="/projects/1/git/branch", data={"name": "x"}))
@@ -110,7 +113,7 @@ def test_a_task_is_refused_while_a_git_action_holds_the_branch(client, settings,
         response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
         assert "HX-Redirect" not in response.headers
         assert "already has a run in progress" in response.text
-        assert not main._admission.locked()   # never held through the git command
+        assert not core.admission.locked()   # never held through the git command
     finally:
         release.set()
         git_thread.join(5)
@@ -140,7 +143,7 @@ def test_a_project_removed_before_admission_is_a_404_not_a_broken_run(client, se
     from contextlib import closing
     from app.db import connect
     make_project(client, settings)
-    planned = main._plan_task
+    planned = engine._plan_task
 
     def plan_then_removed(conn, project, form):
         result = planned(conn, project, form)
@@ -148,7 +151,7 @@ def test_a_project_removed_before_admission_is_a_404_not_a_broken_run(client, se
             other.execute("DELETE FROM projects WHERE id = 1")
             other.commit()
         return result
-    monkeypatch.setattr(main, "_plan_task", plan_then_removed)
+    monkeypatch.setattr(engine, "_plan_task", plan_then_removed)
     response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
     assert response.status_code == 404
 
@@ -159,7 +162,7 @@ def test_a_new_project_reusing_the_id_does_not_get_the_run(client, settings, mon
     from contextlib import closing
     from app.db import connect
     make_project(client, settings)
-    planned = main._plan_task
+    planned = engine._plan_task
 
     def plan_then_replaced(conn, project, form):
         result = planned(conn, project, form)
@@ -170,7 +173,7 @@ def test_a_new_project_reusing_the_id_does_not_get_the_run(client, settings, mon
                           (str(settings.projects_root / "Other"),))
             other.commit()
         return result
-    monkeypatch.setattr(main, "_plan_task", plan_then_replaced)
+    monkeypatch.setattr(engine, "_plan_task", plan_then_replaced)
     response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
     assert response.status_code == 404
     with closing(connect(settings.db_path)) as conn:
@@ -186,7 +189,7 @@ def test_a_removal_never_takes_a_new_project_that_reused_the_id(client, settings
     make_project(client, settings)
     replacement = settings.projects_root / "Other"
     replacement.mkdir()
-    real_is_standing = main.is_standing
+    real_is_standing = project_pages_routes.is_standing
 
     def replaced_meanwhile(project_type):
         with closing(connect(settings.db_path)) as other:
@@ -196,7 +199,7 @@ def test_a_removal_never_takes_a_new_project_that_reused_the_id(client, settings
                           (str(replacement),))
             other.commit()
         return real_is_standing(project_type)
-    monkeypatch.setattr(main, "is_standing", replaced_meanwhile)
+    monkeypatch.setattr(project_pages_routes, "is_standing", replaced_meanwhile)
     response = client.post("/projects/1/delete", data={"delete_folder": "1"})
     assert response.status_code == 404
     assert replacement.is_dir()
@@ -207,7 +210,7 @@ def test_the_same_folder_reimported_in_the_same_second_is_a_new_project(client, 
     from contextlib import closing
     from app.db import connect
     make_project(client, settings)
-    planned = main._plan_task
+    planned = engine._plan_task
 
     def plan_then_reimported(conn, project, form):
         result = planned(conn, project, form)
@@ -218,7 +221,7 @@ def test_the_same_folder_reimported_in_the_same_second_is_a_new_project(client, 
                           (row["name"], row["type"], row["path"], row["created_at"]))
             other.commit()
         return result
-    monkeypatch.setattr(main, "_plan_task", plan_then_reimported)
+    monkeypatch.setattr(engine, "_plan_task", plan_then_reimported)
     response = client.post("/projects/1/tasks", data={"title": "T", "type": "code"})
     assert response.status_code == 404
 
@@ -338,7 +341,7 @@ def test_open_pull_request_says_it_is_working(client, settings, monkeypatch):
 
 def test_busy_redraw_waits_while_a_panel_request_is_pending(client, settings, monkeypatch):
     make_project(client, settings)
-    monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
+    monkeypatch.setattr(core, "busy", lambda conn, project_id: True)
     panel = client.get("/projects/1/git").text
     assert "every 5s [!document.querySelector('#git .htmx-request')]" in panel
 

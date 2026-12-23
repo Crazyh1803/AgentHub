@@ -15,13 +15,13 @@ Only the rules live here; app/main.py starts the runs. Deleting this file
 and its route and button removes the feature.
 """
 
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 
 from app import limits
+from app.log import log
 from app.settings import SETTINGS_FILE, read_config
 from app.stopping import EXIT_STOPPED
 from app.tools.base import ParamError, parse_params
@@ -50,7 +50,7 @@ def load_config(path: Path = SETTINGS_FILE) -> Config:
     except FileNotFoundError:
         raw = {}
     except (OSError, yaml.YAMLError) as exc:
-        print(f"Agent Hub: automatic fix and retry is off: {exc}", file=sys.stderr)
+        log.warning(f"automatic fix and retry is off: {exc}")
         return Config(auto=False, problem=" ".join(str(exc).split()))
     if not isinstance(raw, dict):
         raw = {}

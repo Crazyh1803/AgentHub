@@ -38,3 +38,13 @@ def test_claude_md_points_at_files_that_exist():
     named = [name for name in re.findall(r"`([^`]+\.(?:md|yaml))`", text) if "wada" not in name]     # local only
     assert len(named) > 5
     assert [name for name in named if not (Path(ROOT) / name).is_file()] == []
+
+
+def test_architecture_is_the_frame_and_links_every_feature_page():
+    """RV19: about 400 lines of current structure; each feature on its own page."""
+    text = (ROOT / "ARCHITECTURE.md").read_text(encoding="utf-8")
+    assert len(text.splitlines()) < 450
+    linked = set(re.findall(r"\]\((docs/[\w/.-]+\.md)\)", text))
+    pages = {path.relative_to(ROOT).as_posix() for path in (ROOT / "docs" / "features").glob("*.md")}
+    assert len(pages) > 30 and pages <= linked
+    assert [name for name in linked if not (ROOT / name).is_file()] == []

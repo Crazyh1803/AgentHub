@@ -3,6 +3,7 @@ import os
 from contextlib import closing
 
 from app import launch, main
+from app import core
 from app.db import connect
 from conftest import FakeTool
 
@@ -69,7 +70,7 @@ def test_the_launch_route_starts_only_what_the_menu_offers(client, settings, mon
     exe.write_text("x", encoding="utf-8")
     caps = tmp_path / "capabilities.yaml"
     caps.write_text(f"godot:\n  executable: {exe.as_posix()}\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
     started = []
     monkeypatch.setattr(launch, "start", lambda args, cwd: started.append((args, cwd)))
     client.post("/projects", data={"name": "Sloth", "type": "game"})
@@ -135,11 +136,11 @@ class FakeAndroid(FakeTool):
 def test_the_launch_route_starts_an_android_build_run(client, settings, monkeypatch, tmp_path):
     caps = tmp_path / "capabilities.yaml"
     caps.write_text("android_build:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
     android = FakeAndroid()
     android.problem = "No Android signing file"
-    monkeypatch.setattr(main, "tools", {"android_build": android})
-    monkeypatch.setattr(main, "tool_health", {"android_build": True})
+    monkeypatch.setattr(core, "tools", {"android_build": android})
+    monkeypatch.setattr(core, "tool_health", {"android_build": True})
     client.post("/projects", data={"name": "Seesaw", "type": "game"})
     _android(settings.projects_root / "Seesaw")
 
@@ -169,7 +170,7 @@ def test_the_launch_route_starts_an_android_build_run(client, settings, monkeypa
 
 
 def test_a_recipe_named_android_build_offers_no_builds(client, settings, monkeypatch):
-    monkeypatch.setattr(main, "tools", {"android_build": FakeTool()})   # no signing_problem()
+    monkeypatch.setattr(core, "tools", {"android_build": FakeTool()})   # no signing_problem()
     client.post("/projects", data={"name": "Seesaw", "type": "game"})
     _android(settings.projects_root / "Seesaw")
     assert "Build debug APK" not in client.get("/projects/1").text
@@ -202,8 +203,8 @@ def test_the_version_line_and_set_form(client, settings, monkeypatch, tmp_path):
     from app import android_version
     caps = tmp_path / "capabilities.yaml"
     caps.write_text("android_build:\n  can_drive: [hub]\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroid()})
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "tools", {"android_build": FakeAndroid()})
     client.post("/projects", data={"name": "Seesaw", "type": "game"})
     folder = settings.projects_root / "Seesaw"
     _android(folder)
@@ -228,8 +229,8 @@ def test_set_version_is_refused_while_busy_or_without_a_version(client, settings
     from app import android_version
     caps = tmp_path / "capabilities.yaml"
     caps.write_text("android_build:\n  can_drive: [hub]\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroid()})
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "tools", {"android_build": FakeAndroid()})
     client.post("/projects", data={"name": "Seesaw", "type": "game"})
     folder = settings.projects_root / "Seesaw"
     _android(folder)
@@ -239,10 +240,10 @@ def test_set_version_is_refused_while_busy_or_without_a_version(client, settings
     gradle = folder / "android/app/build.gradle"
     gradle.parent.mkdir(parents=True)
     gradle.write_text("versionCode 1\nversionName '1.0'\n", encoding="utf-8")
-    monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
+    monkeypatch.setattr(core, "busy", lambda conn, project_id: True)
     assert "Wait for the running task" in client.post("/projects/1/android-version",
                                                      data={"code": "2", "name": "1.1"}).text
-    monkeypatch.setattr(main, "_busy", lambda conn, project_id: False)
+    monkeypatch.setattr(core, "busy", lambda conn, project_id: False)
     for name in ("1\\0", "1\x00", "${evil}"):
         refused = client.post("/projects/1/android-version", data={"code": "2", "name": name}).text
         assert "may only use letters, digits" in refused
@@ -293,9 +294,9 @@ def test_a_gradle_project_that_is_not_android_offers_no_builds(tmp_path):
 def test_the_launch_route_builds_a_top_level_app_with_dir_dot(client, settings, monkeypatch, tmp_path):
     caps = tmp_path / "capabilities.yaml"
     caps.write_text("android_build:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroid()})
-    monkeypatch.setattr(main, "tool_health", {"android_build": True})
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "tools", {"android_build": FakeAndroid()})
+    monkeypatch.setattr(core, "tool_health", {"android_build": True})
     client.post("/projects", data={"name": "Seesaw", "type": "game"})
     folder = settings.projects_root / "Seesaw"
     _top_level_android(folder)
@@ -332,9 +333,9 @@ class FakeAndroidWithVersion(FakeAndroid):
 def test_the_add_gradle_wrapper_button_makes_the_builds_work(client, settings, monkeypatch, tmp_path):
     caps = tmp_path / "capabilities.yaml"
     caps.write_text("android_build:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroidWithVersion()})
-    monkeypatch.setattr(main, "tool_health", {"android_build": True})
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "tools", {"android_build": FakeAndroidWithVersion()})
+    monkeypatch.setattr(core, "tool_health", {"android_build": True})
     client.post("/projects", data={"name": "Seesaw", "type": "game"})
     folder = settings.projects_root / "Seesaw"
     _top_level_android(folder)
@@ -349,12 +350,12 @@ def test_the_add_gradle_wrapper_button_makes_the_builds_work(client, settings, m
 
 
 def test_the_wrapper_button_is_refused_while_a_run_is_going(client, settings, monkeypatch, tmp_path):
-    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroidWithVersion()})
-    monkeypatch.setattr(main, "tool_health", {"android_build": True})
+    monkeypatch.setattr(core, "tools", {"android_build": FakeAndroidWithVersion()})
+    monkeypatch.setattr(core, "tool_health", {"android_build": True})
     client.post("/projects", data={"name": "Seesaw", "type": "game"})
     folder = settings.projects_root / "Seesaw"
     _top_level_android(folder)
-    monkeypatch.setattr(main, "_busy", lambda conn, project_id: True)
+    monkeypatch.setattr(core, "busy", lambda conn, project_id: True)
     assert "already has a run" in client.post("/projects/1/android/wrapper").text
     assert not (folder / WRAPPER).exists()
 
@@ -425,7 +426,7 @@ def test_a_native_android_app_or_a_print_gets_no_make_it(tmp_path):
 
 def test_make_it_shows_on_the_page_and_is_not_a_launch(client, settings, monkeypatch):
     from app.tools.windows_build import WindowsBuild
-    monkeypatch.setattr(main, "tools", {"android_build": FakeAndroid(), "windows_build": WindowsBuild()})
+    monkeypatch.setattr(core, "tools", {"android_build": FakeAndroid(), "windows_build": WindowsBuild()})
     client.post("/projects", data={"name": "Seesaw", "type": "website"})
     (settings.projects_root / "Seesaw" / "index.html").write_text("", encoding="utf-8")
     page = client.get("/projects/1").text

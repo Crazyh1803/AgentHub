@@ -1,8 +1,11 @@
 {% extends "base.html" %}
+{% block usage_query %}?compact=1{% endblock %}
 {% block subheader %}
 {% include "_squirrel.html" %}
 {% endblock %}
 {% block content %}
+{# RV22: what needs you first, then what is running, then the Workbench and Live, then the rest. #}
+{% include "_inbox.html" %}
 {% include "_workbench.html" %}
 <details id="discover" class="panel">
   <summary><h2>Discover</h2> <span class="muted">folders and GitHub repos not on the board yet</span></summary>

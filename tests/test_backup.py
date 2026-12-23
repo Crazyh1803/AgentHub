@@ -10,6 +10,8 @@ from datetime import datetime, timedelta
 import pytest
 
 from app import backup, ideas, instance, main
+from app.routes import hub_settings as hub_settings_routes
+from app import core
 from app.db import connect, init_db
 from app.runs import create_task, start_run
 
@@ -408,7 +410,7 @@ def test_settings_come_back_only_when_asked_and_only_local_ones(db, tmp_path, mo
         file.writestr("config/../evil.local.yaml", "x")
         file.writestr("config/settings.yaml", "x")
     local.write_text("style: detailed\n", encoding="utf-8")
-    monkeypatch.setattr(backup, "load_settings", lambda: main.settings.__class__(tmp_path, db, "comfy"))
+    monkeypatch.setattr(backup, "load_settings", lambda: core.settings.__class__(tmp_path, db, "comfy"))
     backup.restore(db, made.path)
     assert local.read_text(encoding="utf-8") == "style: detailed\n"
     said = backup.restore(db, made.path, with_settings=True)
@@ -421,7 +423,7 @@ def test_settings_come_back_only_when_asked_and_only_local_ones(db, tmp_path, mo
 
 @pytest.fixture
 def command(db, tmp_path, monkeypatch):
-    monkeypatch.setattr(backup, "load_settings", lambda: main.settings.__class__(tmp_path, db, "comfy"))
+    monkeypatch.setattr(backup, "load_settings", lambda: core.settings.__class__(tmp_path, db, "comfy"))
     launched = []
     monkeypatch.setattr(backup.restart, "launch", lambda again, log: launched.append(again))
     return launched
@@ -431,7 +433,7 @@ def test_the_command_restores_the_database_it_was_given(db, tmp_path, command, m
     add_project(db, tmp_path / "farm")
     made = backup.make(db, "daily", DAY)
     add_run(db, title="new")
-    monkeypatch.setattr(backup, "load_settings", lambda: main.settings.__class__(tmp_path, tmp_path / "other.db", "comfy"))
+    monkeypatch.setattr(backup, "load_settings", lambda: core.settings.__class__(tmp_path, tmp_path / "other.db", "comfy"))
     line = backup.restore_command(db, made.path, False, ["python", "-m", "uvicorn", "--port", "8000"])
     assert line[1:3] == ["-m", "app.backup"]
     assert backup.main(line[3:]) == 0
@@ -496,7 +498,7 @@ def test_restore_stops_the_hub_and_hands_over(client, settings, monkeypatch):
     made = backup.make(settings.db_path, "manual")
     started, quits = [], []
     monkeypatch.setattr(main.threading, "Timer", Timers)
-    monkeypatch.setattr(main.restart, "start_helper", lambda pid, host, port, again, log: started.append(again))
+    monkeypatch.setattr(hub_settings_routes.restart, "start_helper", lambda pid, host, port, again, log: started.append(again))
     monkeypatch.setattr(instance, "request_quit", lambda: quits.append(1))
     url, data, page = "/settings/backups/restore", {"name": made.path.name, "with_settings": "1"}, {"HX-Request": "true"}
     assert client.post(url, data=data).status_code == 403                       # only its own button
@@ -509,14 +511,14 @@ def test_restore_stops_the_hub_and_hands_over(client, settings, monkeypatch):
         at = started[0].index("--then")
         assert started[0][1:at] == ["-m", "app.backup", "restore", str(made.path.resolve()), "--database",
                                     str(settings.db_path.resolve()), "--with-settings"]
-        assert started[0][at + 1:] == main.restart.command()
+        assert started[0][at + 1:] == hub_settings_routes.restart.command()
     finally:
         instance.release("restart")
 
 
 def test_restore_waits_for_work_to_finish(client, settings, monkeypatch):
     made = backup.make(settings.db_path, "manual")
-    monkeypatch.setattr(main, "_hub_working", lambda: True)
+    monkeypatch.setattr(core, "hub_working", lambda: True)
     said = client.post("/settings/backups/restore", data={"name": made.path.name}, headers={"HX-Request": "true"}).text
     assert "Something is running" in said and not instance.quitting.is_set()
 

@@ -1,6 +1,7 @@
 """PA2: state-changing requests from another site are refused."""
 
 from app import main
+from app import core
 
 FORM = {"url": ""}           # an ordinary, harmless POST: clears the phone address
 
@@ -32,7 +33,7 @@ def test_another_port_on_the_same_machine_is_another_site(client):
 
 
 def test_the_hub_url_host_is_accepted_even_when_host_differs(client, monkeypatch):
-    monkeypatch.setattr(main, "hub_url", lambda: "https://laptop.example.ts.net")
+    monkeypatch.setattr(core, "hub_url", lambda: "https://laptop.example.ts.net")
     headers = {"Origin": "https://laptop.example.ts.net"}
     assert client.post("/settings/hub-url", data=FORM, headers=headers).status_code == 200
 
@@ -56,7 +57,7 @@ def test_loopback_hosts_pass_on_any_port(client):
 
 
 def test_the_phone_host_passes_and_its_origin_must_match_exactly(client, monkeypatch):
-    monkeypatch.setattr(main, "hub_url", lambda: "https://laptop.example.ts.net")
+    monkeypatch.setattr(core, "hub_url", lambda: "https://laptop.example.ts.net")
     headers = {"Host": "laptop.example.ts.net", "Origin": "https://laptop.example.ts.net"}
     assert client.post("/settings/hub-url", data=FORM, headers=headers).status_code == 200
     headers["Origin"] = "http://laptop.example.ts.net:8188"           # another port: another site
@@ -65,6 +66,6 @@ def test_the_phone_host_passes_and_its_origin_must_match_exactly(client, monkeyp
 
 
 def test_the_phone_host_does_not_trust_its_http_origin(client, monkeypatch):
-    monkeypatch.setattr(main, "hub_url", lambda: "https://laptop.example.ts.net")
+    monkeypatch.setattr(core, "hub_url", lambda: "https://laptop.example.ts.net")
     headers = {"Host": "laptop.example.ts.net", "Origin": "http://laptop.example.ts.net"}
     assert client.post("/settings/hub-url", data=FORM, headers=headers).status_code == 403

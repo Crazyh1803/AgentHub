@@ -4,6 +4,7 @@ import pytest
 from conftest import FakeTool
 
 from app import main, pipeline
+from app import core
 from app.db import connect, init_db
 from app.projects import create_project, load_types
 from app.runs import followed_by, get_run, list_runs
@@ -103,9 +104,9 @@ def test_the_project_is_free_again_even_if_a_step_crashes(conn, settings):
 def print_project(client, monkeypatch, tmp_path):
     caps = tmp_path / "capabilities.yaml"
     caps.write_text("openscad:\n  can_drive: [hub]\ncreality_print:\n  can_drive: [hub]\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
-    monkeypatch.setattr(main, "tools", {"openscad": Model(), "creality_print": Slicer()})
-    monkeypatch.setattr(main, "tool_health", {"openscad": True, "creality_print": True})
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "tools", {"openscad": Model(), "creality_print": Slicer()})
+    monkeypatch.setattr(core, "tool_health", {"openscad": True, "creality_print": True})
     client.post("/projects", data={"name": "Bracket", "type": "3d-print"})
     return caps
 
@@ -137,7 +138,7 @@ def test_running_the_pipeline_from_the_page(client, print_project, settings):
 
 
 def test_the_pipeline_is_refused_when_a_step_cannot_run(client, print_project, monkeypatch):
-    monkeypatch.setattr(main, "tool_health", {"openscad": True, "creality_print": False})
+    monkeypatch.setattr(core, "tool_health", {"openscad": True, "creality_print": False})
     response = client.post("/projects/1/pipeline", data={"title": "Wider"})
     assert "HX-Redirect" not in response.headers
     assert "creality_print:" in response.text and "unavailable" in response.text

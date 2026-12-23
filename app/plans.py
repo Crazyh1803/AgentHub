@@ -41,6 +41,7 @@ notes (`change`) or a tool's new input, following its last try (`redo_of`).
 import dataclasses
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -90,9 +91,14 @@ def read_summarizing(folder: Path, plan_id: int, project_id: int) -> tuple[dict 
 def read_plan(folder: Path, plan_id: int, project_id: int | None = None) -> dict | None:
     """The plan, or None. A plan left `running` by a hub restart (its project
     is not active) reads as `attention`, its running step as failed."""
+    path = plan_path(folder, plan_id)
     try:
-        plan = json.loads(plan_path(folder, plan_id).read_text(encoding="utf-8"))
+        plan = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return None
+    if not (isinstance(plan, dict) and isinstance(plan.get("steps", []), list)
+            and all(isinstance(step, dict) for step in plan.get("steps", []))):
+        logging.getLogger("agenthub").warning("plan file %s is not a plan: left out", path)
         return None
     if project_id is not None and not is_active(project_id):
         _recover(plan)
@@ -103,8 +109,8 @@ def _recover(plan: dict) -> None:
     """A plan left `running` by a hub restart, as it reads (read_plan)."""
     if plan.get("status") == RUNNING:
         plan["status"] = DRAFT if plan.pop("single", None) else ATTENTION
-        for step in plan["steps"]:
-            if step["status"] == RUNNING:
+        for step in plan.get("steps", []):
+            if step.get("status") == RUNNING:
                 step["status"], step["note"] = FAILED, "the hub stopped while this step ran"
 
 
@@ -137,16 +143,16 @@ def _swap_in(temp: Path, path: Path) -> None:
             time.sleep(0.02)
 
 
-def list_plans(folder: Path, project_id: int | None = None) -> list[tuple[int, dict]]:
-    """(id, plan) for every plan in the project, newest first."""
-    plans = []
-    for path in (folder / "runs").glob("*-plan.json"):
-        number = path.name.removesuffix("-plan.json")
-        if number.isdigit():
-            plan = read_plan(folder, int(number), project_id)
-            if plan is not None:
-                plans.append((int(number), plan))
-    return sorted(plans, key=lambda item: item[0], reverse=True)
+def plan_ids(folder: Path) -> list[int]:
+    """The numbers of the project's plan files, newest first, without reading them."""
+    names = (path.name.removesuffix("-plan.json") for path in (folder / "runs").glob("*-plan.json"))
+    return sorted((int(name) for name in names if name.isdigit()), reverse=True)
+
+
+def list_plans(folder: Path, project_id: int | None = None, ids: list[int] | None = None) -> list[tuple[int, dict]]:
+    """(id, plan) for every plan in the project, newest first, or for these `ids`."""
+    found = ((number, read_plan(folder, number, project_id)) for number in (plan_ids(folder) if ids is None else ids))
+    return [(number, plan) for number, plan in found if plan is not None]
 
 
 def new_plan(description: str, steps: list[Step], planned_by: dict) -> dict:

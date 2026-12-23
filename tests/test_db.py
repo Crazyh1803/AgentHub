@@ -33,7 +33,7 @@ def add_task(conn, project_id, type="code"):
 
 def test_init_creates_the_tables(conn):
     rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-    assert {row["name"] for row in rows} == {"projects", "tasks", "runs", "assets", "id_floor"}
+    assert {row["name"] for row in rows} == {"projects", "tasks", "runs", "assets", "id_floor", "run_texts"}
 
 
 def test_init_is_safe_to_run_twice(conn):

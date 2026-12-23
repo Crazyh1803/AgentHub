@@ -1,3 +1,4 @@
+{% from "_long_text.html" import long_text %}
 {# While the run (or its pipeline) is going this section reloads itself every 2 seconds. #}
 <div id="run" {% if run.finished_at is none or pipeline_running %}hx-get="/runs/{{ run.id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   {# C1: the thread as a chat, oldest turn first; the record of this run folds below. #}
@@ -25,7 +26,7 @@
         </dl>
         {% else %}
         {% if t.failed %}<p class="failed">{% if t.run.exit_code == 130 %}Stopped.{% else %}Failed (exit code {{ t.run.exit_code }}).{% endif %}</p>{% endif %}
-        <pre class="chat-output">{{ t.output or "(no output)" }}</pre>
+        {{ long_text(t.run.id, "stdout", t.output or "(no output)", "chat-output") }}
         {% endif %}
         {% if t.pictures %}
         <div class="chat-pictures">
@@ -53,7 +54,15 @@
       <button type="submit">Stop</button>
     </form>
     {% endif %}
-    {% if not pipeline_running %}{% include "_judge.html" %}{% endif %}
+    {# RV24: the evidence in one line, then the decision. #}
+    {% if run.finished_at is not none and not pipeline_running %}
+    <p class="evidence muted">
+      {% if files_changed %}Changed {{ files_changed|length }} file{{ "s" if files_changed|length != 1 }}: {{ files_changed[:4]|join(", ") }}{% if files_changed|length > 4 %} and {{ files_changed|length - 4 }} more{% endif %}{% else %}Changed no files{% endif %}
+      {% if run.duration_s is not none %}· {{ run.duration_s|round|int }} s{% endif %}{% if run.tokens_in is not none %} · {{ run|run_tokens }} tokens{% endif %}
+      · <a href="#run-details" hx-on:click="document.getElementById('run-details').open = true">See the diff and brief</a>
+    </p>
+    {% include "_decision.html" %}
+    {% endif %}
     {% if limited %}
     <div class="limit-retry">
       <p class="error" role="alert">{{ run.agent }} hit its usage limit, so this task did not run.
@@ -71,6 +80,21 @@
         {% endfor %}
       </form>
       <div id="retry-result"></div>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% if cut_off %}
+    <div class="limit-retry">
+      <p class="error" role="alert">The hub stopped while this run was going, so it did not finish.
+        Nothing starts it again by itself.
+        {% if retried %}It was sent again as <a href="/runs/{{ retried.id }}">run #{{ retried.id }}</a> ({{ retried.agent }}).
+        {% elif not run_again %}Start it again where it came from: its plan or pipeline, the Content board, or the task form for a tool.{% endif %}</p>
+      {% if run_again %}
+      <form hx-post="/runs/{{ run.id }}/run-again" hx-target="#run-again-result" hx-swap="innerHTML">
+        <input type="hidden" name="project" value="{{ run.project_uid }}">
+        <button type="submit">Run again with {{ run.agent }}</button>
+      </form>
+      <div id="run-again-result"></div>
       {% endif %}
     </div>
     {% endif %}
@@ -107,7 +131,7 @@
     <form class="chat-bar" hx-post="/runs/{{ run.id }}/reply" hx-target="#reply-result" hx-swap="innerHTML"
       hx-disabled-elt="find button" hx-sync="this:drop">
       <input type="hidden" name="project" value="{{ run.project_uid }}">
-      <textarea name="message" rows="1" required aria-label="Your reply"
+      <textarea id="reply-message" name="message" rows="1" required aria-label="Your reply"
         placeholder="{{ 'Answer the questions…' if questions else 'Reply to ' ~ run.agent ~ '…' }}"></textarea>
       <button type="submit">{{ "Answer" if questions else "Send" }}</button>
     </form>
@@ -158,30 +182,9 @@
     {% endif %}
   </section>
 
-  {% if run.finished_at is not none %}
-  {% if summary or questions %}{# otherwise the output is already in the chat #}
-  <section class="panel">
-    <h2>Output</h2>
-    <pre class="block">{{ run.stdout or "(no output)" }}</pre>
-  </section>
-  {% endif %}
-  {% if run.diff %}
-  <section class="panel">
-    <h2>Diff</h2>
-    <pre class="block">{{ run.diff }}</pre>
-  </section>
-  {% endif %}
-  {% if run.stderr %}
-  <section class="panel">
-    <h2>Errors and log (stderr)</h2>
-    <pre class="block">{{ run.stderr }}</pre>
-  </section>
-  {% endif %}
-  {% endif %}
-
-  <section class="panel">
-    <h2>{{ "Parameters" if is_tool else "Brief sent" }}</h2>
-    <pre class="block">{{ brief or "(not written yet)" }}</pre>
-  </section>
+  {# RV12: the long texts are read when the details are opened. #}
+  <div hx-get="/runs/{{ run.id }}/record" hx-trigger="intersect once, again" hx-request='{"timeout": 30000}' hx-swap="outerHTML">
+    <section class="panel"><p class="muted">Reading the record...</p></section>
+  </div>
   </details>
 </div>

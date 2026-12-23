@@ -170,15 +170,16 @@ def test_a_project_with_no_windows_build_gets_no_menu_item(tmp_path):
 def test_the_launch_route_starts_a_windows_build_run(client, settings, monkeypatch, tmp_path):
     from contextlib import closing
     from app import main
+    from app import core
     from app.db import connect
     caps = tmp_path / "capabilities.yaml"
     caps.write_text("windows_build:\n  can_drive: [hub]\n  run_timeout_minutes: 2\n", encoding="utf-8")
-    monkeypatch.setattr(main, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
     tool = WindowsBuild()
     monkeypatch.setattr(tool, "run", lambda text, workdir: windows_build.make_result(
         "windows_build", datetime.now(timezone.utc), 0, "", ""))
-    monkeypatch.setattr(main, "tools", {"windows_build": tool})
-    monkeypatch.setattr(main, "tool_health", {"windows_build": True})
+    monkeypatch.setattr(core, "tools", {"windows_build": tool})
+    monkeypatch.setattr(core, "tool_health", {"windows_build": True})
     client.post("/projects", data={"name": "Seesaw", "type": "utility"})
     folder = settings.projects_root / "Seesaw"
     _electron(folder, installed=False)
