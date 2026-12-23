@@ -47,6 +47,7 @@
            title="Theme, quality, agents and tools{% if current_project_id %}, this project{% endif %}">&#9881; Settings{% if agents_down %} <span class="badge">{{ agents_down }} agent{{ "s" if agents_down > 1 }} down</span>{% endif %}</a>
       </div>
     </header>
+    {% include "_logged_out.html" %}
     {% if disk_low %}<p class="disk-low-banner" role="status">{{ disk_low }} <a href="/settings?tab=tools">Tools &amp; disk</a></p>{% endif %}
     {% if backup_problem %}<p class="disk-low-banner" role="status">The last automatic backup failed. {{ backup_problem }} <a href="/settings?tab=backups">Backups</a></p>{% endif %}
   </div>

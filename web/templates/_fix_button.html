@@ -1,0 +1,1 @@
+{% set label = fix_button(name) %}{% if label %}<button type="button" class="quiet" hx-post="/fix/{{ name }}" hx-target="closest .fix" hx-swap="outerHTML" hx-disabled-elt="this" title="Opens a window on the hub's computer">{{ label }}</button>{% endif %}

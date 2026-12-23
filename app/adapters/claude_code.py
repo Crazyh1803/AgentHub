@@ -7,7 +7,7 @@ The reply comes as one JSON result (RV6): the run keeps its text, as plain
 import json
 from pathlib import Path
 
-from app.adapters.base import Adapter, RunResult
+from app.adapters.base import Adapter, RunResult, run_command
 
 
 class ClaudeCode(Adapter):
@@ -24,6 +24,17 @@ class ClaudeCode(Adapter):
                       "--tools", ""]
     # Exits non-zero when nobody is logged in (then every run would fail).
     check_args = ["auth", "status"]
+
+    def logged_out(self) -> str:
+        """`claude auth status` answers in JSON, with loggedIn false when nobody is."""
+        answer = run_command(self.name, self.executable, self.check_args, Path.home(), self.check_timeout_s)
+        try:
+            status = json.loads(answer.stdout)
+        except ValueError:
+            return ""
+        if isinstance(status, dict) and status.get("loggedIn") is False:
+            return "Claude is logged out. To log in, run claude auth login in a terminal."
+        return ""
 
     def run(self, brief: str, workdir: Path) -> RunResult:
         return read_result(super().run(brief, workdir))

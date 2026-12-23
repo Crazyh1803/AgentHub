@@ -135,6 +135,7 @@ agent-hub/
     workbench.py     # (added, W1 2026-12-08) home board: buckets, Workbench cap and swap, Dan's card notes
     crumbs.py        # (added 2026-12-09) events listener: fills a project's breadcrumb after a run or plan
     scanner.py       # (added, W4) a folder's health: last change, kinds of work, git state (cached in memory)
+    fixes.py         # (added) the Log in / Start buttons, from config/fixes.yaml; routes in routes/fixes.py; deletable
     opener.py        # (added, W4) open a project's folder in Files, VS Code or a terminal
     watch.py         # (added, W5) watch-only projects: add, Make it a hub project, the POST guard
     discover.py      # (added, W5) the Discover drawer: folders under the scan roots, unmapped GitHub repos
@@ -260,6 +261,8 @@ agent-hub/
       _pulls.html    # (added, GH5) the Git panel's Pull requests: list with links, Open, Delete branch on GitHub
       _github_choice.html # (added, GH4) "Also create a GitHub repo" + Public, in New project and Add an existing folder
       _health.html   # adapter and tool availability + Recheck button (Settings > Agents and tools since L3)
+      _agent_badge.html, _fix.html, _fix_button.html   # (added) one agent's state; its Log in / Start button (POST /fix/<name>, which then looks again every 5 s)
+      _logged_out.html                        # (added) banner on every page: an agent is logged out, and how to log in
       settings.html  # (added, v0.4 L3) Settings: General, Agents and tools, This project
       _play_menu.html # (added, v0.4 L2) the project's Play and Build menus
       _task.html     # task form, brief preview and Send button; htmx swaps it
@@ -376,7 +379,8 @@ links (`?tab=general|agents|project`, no script):
   "stop the hub when its last browser tab closes" (`POST
   /settings/close-with-browser` saves `close_with_browser` in
   `config/settings.local.yaml`; read only at start, so the page says so)
-- **Agents and tools**: `_health.html` and Recheck, unchanged
+- **Agents and tools**: `_health.html` and Recheck, with a Log in or Start button
+  beside what is down and has an entry in `config/fixes.yaml` (GitHub's login too)
 - **This project** (only with `?project=<id>` of a project that exists;
   the header's link adds it on project pages, and the project page links
   straight to it): `_agent_tools.html` and `_delete.html`, moved off the

@@ -100,10 +100,32 @@ def test_recheck_runs_the_checks_again(client, monkeypatch):
     from app import core
 
     monkeypatch.setattr(hub_settings_routes, "check_health", lambda adapters, *_: {"claude_code": False, "codex": True})
+    monkeypatch.setattr(hub_settings_routes, "check_logins", lambda *_: {})
     section = client.post("/health/recheck").text
     assert "claude_code: unavailable" in section
     assert "codex: available" in section
     assert "codex: available" in client.get("/settings?tab=agents").text
+
+
+def test_a_logged_out_agent_is_named_on_every_page_until_recheck(client, monkeypatch):
+    from app import core
+    from app.routes import hub_settings as hub_settings_routes
+
+    monkeypatch.setattr(core, "logged_out", {})       # put back after the test
+    note = "Claude is logged out."
+    monkeypatch.setattr(hub_settings_routes, "check_health", lambda *_: {"claude_code": False})
+    monkeypatch.setattr(hub_settings_routes, "check_logins", lambda *_: {"claude_code": note})
+    section = client.post("/health/recheck").text
+    assert "claude_code: logged out" in section
+    assert 'id="logged-out" hx-swap-oob="true"' in section and note in section
+    page = client.get("/").text
+    assert note in page and "hx-swap-oob" not in page.split('id="logged-out"')[1][:30]
+
+    monkeypatch.setattr(hub_settings_routes, "check_health", lambda *_: {"claude_code": True})
+    monkeypatch.setattr(hub_settings_routes, "check_logins", lambda *_: {})
+    section = client.post("/health/recheck").text
+    assert 'id="logged-out"' in section and note not in section        # the banner is replaced by nothing
+    assert note not in client.get("/").text
 
 
 def test_unknown_project_is_a_404(client):

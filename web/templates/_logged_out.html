@@ -1,0 +1,6 @@
+{# Agents that need a login, on every page; Recheck sends it again to replace the one shown. #}
+<div id="logged-out"{% if rechecked %} hx-swap-oob="true"{% endif %}>
+  {% for name, note in logged_out.items() %}
+  <p id="login-{{ name }}" class="disk-low-banner fix" role="status">{{ note }} {% include "_fix_button.html" %}</p>
+  {% endfor %}
+</div>

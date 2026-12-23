@@ -1,7 +1,7 @@
 {# Sketchbook (standing, Dan 2026-12-02): the prompt box. htmx swaps it on an error or a rewrite. #}
 <section id="sketch-form" class="panel">
   <h2>New sketch</h2>
-  <p class="muted">ComfyUI draws on this computer, so sketches cost no tokens{% if not comfy_up %}. ComfyUI isn't running right now: start it (<code>ak-comfy</code> does), then press Recheck in Settings{% endif %}.</p>
+  <p class="muted">ComfyUI draws on this computer, so sketches cost no tokens{% if not comfy_up %}. ComfyUI isn't running right now{% endif %}.{% if not comfy_up %} {% with name = "comfyui" %}{% include "_fix.html" %}{% endwith %}{% endif %}</p>
   {% if sketch_form.based_prompt %}
   <p class="muted">Based on: {{ sketch_form.based_prompt }} <a href="#sketch-form" hx-get="/projects/{{ project.uid }}" hx-select="#sketch-form" hx-target="#sketch-form" hx-swap="outerHTML">Start over</a></p>
   {% endif %}

@@ -54,6 +54,7 @@ if instance.is_desktop():     # closing its window stops the hub (app/desktop.py
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 adapters = load_adapters()
 health: dict[str, bool] = {}    # adapter name -> available; filled at startup
+logged_out: dict[str, str] = {}     # adapter name -> how to log in, if that is why it is down
 tools = load_tools(CAPABILITIES_FILE)   # v0.3: programs the hub runs itself (app/tools/)
 tool_health: dict[str, bool] = {}   # tool name -> available; filled at startup
 WATCH_ONLY_ERROR = "This project is watch-only: make it a hub project first (on its page)."
@@ -183,6 +184,7 @@ def page(request: Request, template: str, context: dict) -> HTMLResponse:
     context["close_with_browser"] = settings.close_with_browser
     context["desktop"] = instance.is_desktop()
     context["health"] = health
+    context["logged_out"] = logged_out
     context["tool_health"] = tool_health
     context["quality_positions"] = quality.POSITIONS
     context["quality_default"] = quality.load(QUALITY_FILE).default
