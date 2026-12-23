@@ -3,8 +3,8 @@
 Such a reply goes to the best quality position's model, never to the cheap
 one that summed up the plan, and its brief asks for one before-and-after
 picture. The run's page also shows each changed picture as it was, from the
-hub's own snapshot commit (app/runs.py), so the before never depends on the
-agent. Which replies: Dan's tick in the reply bar; without one (the phone),
+hub's own commits (app/runs.py), so neither depends on the agent or on later
+work. Which replies: Dan's tick in the reply bar; without one (the phone),
 `is_art_thread()`.
 """
 import json
@@ -23,6 +23,7 @@ from app.procs import NO_WINDOW
 HEADING = "## Dan judges this by eye: show him a before and after"
 THREAD_RUNS = 8             # how far back a conversation is about art
 MAX_PAIRS = 3
+COMPARISON = re.compile(r"(?i)^assets/previews/reply_\d+_\d+_compare\.png$")      # what request() asks for
 MAX_BYTES = 25 * 1024 * 1024
 GIT_TIMEOUT_S = 20
 TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
@@ -70,44 +71,66 @@ class Shown:
     pairs: list[str] = field(default_factory=list)  # changed pictures that were there before
     new: list[str] = field(default_factory=list)    # pictures there was no before of
     more: int = 0
+    lost: bool = False                              # pictures changed, but the run's commit isn't there
 
 
 def shown(folder: Path, run) -> Shown:
-    """What the run's page shows for a reply about looks."""
-    main, rest = outputs.for_check(folder, outputs.check_files(folder, _files(run), run["stdout"], tool=False))
-    pictures = [o.path for o in main + rest.files if o.kind == "image" and Path(o.path).suffix.lower() in TYPES]
-    found = Shown(next((p for p in pictures if outputs.OVERVIEWS[0].search(Path(p).stem.lower())), None))
-    others = [p for p in pictures if p != found.comparison]
-    there = existed(folder, run["id"], others)
+    """What the run's page shows for a reply about looks: only what the run
+    changed, all of it from its own commits, so later work never alters it."""
+    changed = [rel for rel in _files(run) if Path(rel).suffix.lower() in TYPES]
+    result = _result(folder, run["id"]) if changed else None
+    if result is None:
+        return Shown(lost=bool(changed))
+    kept = _listed(folder, result, changed)
+    pictures = [rel for rel in changed if rel in kept]
+    comparison = next((rel for rel in pictures if COMPARISON.search(rel)), None)
+    others = [rel for rel in pictures if rel != comparison]
+    base = _base(folder, run["id"])
+    there = _listed(folder, base, others) if base and others else set()
     pairs, new = [p for p in others if p in there], [p for p in others if p not in there]
-    found.pairs, found.new = pairs[:MAX_PAIRS], new[:MAX_PAIRS]
-    found.more = len(others) - len(found.pairs) - len(found.new)
-    return found
+    new_shown = [] if comparison or pairs else new[:MAX_PAIRS]
+    return Shown(comparison, pairs[:MAX_PAIRS], new_shown,
+                 len(others) - len(pairs[:MAX_PAIRS]) - len(new_shown))
 
 
-def existed(folder: Path, run_id: int, paths: list[str]) -> set[str]:
-    """Which of these files the project had just before the run."""
-    base = _base(folder, run_id) if paths else None
-    return _listed(folder, base, paths) if base is not None else set()
+def main_pictures(folder: Path, run_id: int, files: list[str]) -> list[str]:
+    """Of the files a check was about, its main pictures (as outputs.for_check()
+    picks them), read from the run's own commit."""
+    pictures = [rel for rel in files if Path(rel).suffix.lower() in TYPES]
+    result = _result(folder, run_id) if pictures else None
+    if result is None:
+        return []
+    kept = _listed(folder, result, pictures)
+    pictures = [rel for rel in pictures if rel in kept]
+    for pattern in outputs.OVERVIEWS:
+        found = [rel for rel in pictures if pattern.search(Path(rel).stem.lower())]
+        if found:
+            return found[:MAX_PAIRS]
+    return pictures[:MAX_PAIRS]
 
 
-def _listed(folder: Path, base: str, paths: list[str]) -> set[str]:
-    listed = _git(folder, "--literal-pathspecs", "ls-tree", "-r", "--name-only", "-z", base, "--", *paths) or b""
-    return set(listed.decode("utf-8", "replace").split("\0")) & set(paths)
-
-
-def before(folder: Path, run_id: int, rel: str) -> bytes | None:
-    """A picture as it was just before the run, or None."""
-    parts = rel.replace("\\", "/").split("/")
-    if Path(rel).suffix.lower() not in TYPES or parts[0].casefold() == "runs":
+def picture(folder: Path, run_id: int, rel: str, after: bool) -> bytes | None:
+    """A picture as it was just before the run, or as the run left it (`after`), or None."""
+    if ("\0" in rel or Path(rel).suffix.lower() not in TYPES
+            or rel.replace("\\", "/").split("/")[0].casefold() == "runs"):
         return None
-    base = _base(folder, run_id)
-    if base is None or rel not in _listed(folder, base, [rel]):
+    commit = _result(folder, run_id) if after else _base(folder, run_id)
+    if commit is None or rel not in _listed(folder, commit, [rel]):
         return None
-    size = _git(folder, "cat-file", "-s", f"{base}:{rel}")
+    size = _git(folder, "cat-file", "-s", f"{commit}:{rel}")
     if size is None or int(size) > MAX_BYTES:
         return None
-    return _git(folder, "cat-file", "blob", f"{base}:{rel}")
+    return _git(folder, "cat-file", "blob", f"{commit}:{rel}")
+
+
+def _listed(folder: Path, commit: str, paths: list[str]) -> set[str]:
+    """Which of these files the project had in that commit."""
+    found: set[str] = set()
+    for start in range(0, len(paths), 100):         # Windows refuses a very long command
+        listed = _git(folder, "--literal-pathspecs", "ls-tree", "-r", "--name-only", "-z", commit, "--",
+                      *paths[start:start + 100]) or b""
+        found |= set(listed.decode("utf-8", "replace").split("\0"))
+    return found & set(paths)
 
 
 def _files(run) -> list[str]:
@@ -115,13 +138,22 @@ def _files(run) -> list[str]:
 
 
 def _base(folder: Path, run_id: int) -> str | None:
-    """The commit the run started from: its snapshot, else the one before its own commit."""
-    for subject, whole, commit in ((f"hub: snapshot before run {run_id}", True, "{}"), (f"hub: run {run_id} - ", False, "{}~1")):
-        found = _git(folder, "log", "--all", "--format=%H %s", "--fixed-strings", "--grep", subject) or b""
-        for line in found.decode("utf-8", "replace").splitlines():
-            sha, _, text = line.partition(" ")
-            if text == subject if whole else text.startswith(subject):
-                return commit.format(sha)
+    """The commit the run started from: its snapshot, else the one before its own."""
+    result = _result(folder, run_id)
+    return _find(folder, f"hub: snapshot before run {run_id}", whole=True) or (result and f"{result}~1")
+
+
+def _result(folder: Path, run_id: int) -> str | None:
+    """The run's own commit: the project as it left it."""
+    return _find(folder, f"hub: run {run_id} - ")
+
+
+def _find(folder: Path, subject: str, whole: bool = False) -> str | None:
+    found = _git(folder, "log", "--all", "--format=%H %s", "--fixed-strings", "--grep", subject) or b""
+    for line in found.decode("utf-8", "replace").splitlines():
+        sha, _, text = line.partition(" ")
+        if text == subject if whole else text.startswith(subject):
+            return sha
     return None
 
 
@@ -132,7 +164,7 @@ def _git(folder: Path, *args: str) -> bytes | None:
         return None
     try:
         done = subprocess.run([git, *args], cwd=folder, capture_output=True, timeout=GIT_TIMEOUT_S, creationflags=NO_WINDOW)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         log.warning(f"the picture before a run couldn't be read: {exc}")
         return None
     return done.stdout if done.returncode == 0 else None

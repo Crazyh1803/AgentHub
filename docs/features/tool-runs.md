@@ -738,11 +738,13 @@ its last 8 runs), and names the model with and without it. Ticked,
 and its brief `art_reply.request()`: change only what was asked, compare, and
 save one before-and-after picture. The run's page tells such a run by that
 heading in its brief and loads `/runs/<id>/before-after`: the approved look, the
-agent's comparison, and each changed picture beside `/runs/<id>/before?path=`,
-the same file in the commit the hub made before the run (at most 3 pairs). If
+agent's comparison (`assets/previews/reply_*_compare.png`), and at most 3 changed
+pictures, `/runs/<id>/before?path=` beside `/runs/<id>/after?path=`: the file in
+the hub's snapshot and in the run's own commit, so later work never alters them. If
 no picture changed, it says so. Not ticked, a reply keeps its run's model,
 except after a planner or summary run (`_usual_model()`): those used the cheap
-planning model, so the quality setting picks. The phone has no tick, so the
+planning model, so the quality setting picks, or a stronger one if that is the
+same model. The phone has no tick, so the
 conversation decides, and the message before Start says so. In a plan, Change it on a picture
 step uses the best model too (`planning._step_model()`), and the next check shows
 what he checked last as Before.

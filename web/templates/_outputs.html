@@ -3,7 +3,7 @@
 {% macro listed(files, big=false) %}
   <ul class="output-list{{ ' output-main' if big }}">
     {% for path in (earlier if big else []) %}
-    {% set url = "/runs/" ~ run.id ~ "/before?path=" ~ (path|urlencode) %}
+    {% set url = "/runs/" ~ earlier_run ~ "/after?path=" ~ (path|urlencode) %}
     <li class="output">
       <p><strong>Before (what you checked last)</strong></p>
       <a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="Before: {{ path }}" loading="lazy"></a>

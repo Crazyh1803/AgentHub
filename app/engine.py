@@ -275,11 +275,16 @@ def _reply_context(run) -> dict:
 
 def _usual_model(run) -> str | None:
     """The model a plain reply to `run` goes on with: its own, except after a
-    plan's planner or summary, which the cheap planning model wrote (AC3)."""
-    kept = run["model"] if run["model"] in model_choices(run["agent"], core.CAPABILITIES_FILE) else None
-    if kept and not art_reply.CHEAP.match(run["title"]):
+    plan's planner or summary, which the cheap planning model wrote (AC3): then
+    the quality setting's, or a stronger one if that is the same model."""
+    agent, position = run["agent"], quality.load(core.QUALITY_FILE).pick(None)
+    kept = run["model"] if run["model"] in model_choices(agent, core.CAPABILITIES_FILE) else None
+    planning = planner.load_config().models.get(agent)
+    follow_up = run["title"].startswith("Follow-up: ")
+    if kept and not (art_reply.CHEAP.match(run["title"]) and (kept == planning or not follow_up)):
         return kept
-    return _quality_model(run["agent"], quality.load(core.QUALITY_FILE).pick(None))
+    stronger = [_quality_model(agent, name) for name in (position, "balanced", "best")]
+    return next((model for model in stronger if model != kept), stronger[0])
 
 
 def _about_looks(form: dict, run_id: int, art: bool | None = None) -> bool:

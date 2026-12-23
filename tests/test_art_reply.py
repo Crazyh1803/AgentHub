@@ -1,12 +1,14 @@
 """AC3: better replies (.ai/plans/answerable-checks.md)."""
 import json
 import subprocess
+import time
 from contextlib import closing
 
 import pytest
 
 from app import art_reply, core, engine, look, phone_view, plans, reports
 from app.db import connect
+from app.phone import chat as phone_chat
 from app.routes import planning
 from conftest import FakeAgent
 from tests.test_chat import reply, run_row
@@ -106,11 +108,12 @@ def test_a_reply_that_changed_no_picture_says_so(studio):
 
 
 @pytest.mark.parametrize("path", ["", "../x.png", "runs/1-brief.md", "runs/x.png", "src/hello.txt", ":/art/hat.png",
-                                  "art/*.png", "C:/x.png", "--help.png"])
+                                  "art/*.png", "C:/x.png", "--help.png", "a\0.png"])
 def test_only_a_picture_of_the_project_is_served(studio, path):
     task(studio)
     reply(studio, 1, "Make it red")
     assert studio.get("/runs/2/before", params={"path": path}).status_code == 404
+    assert studio.get("/runs/2/after", params={"path": path}).status_code == 404
 
 
 def test_run_12_is_not_taken_for_run_1(tmp_path):
@@ -121,23 +124,78 @@ def test_run_12_is_not_taken_for_run_1(tmp_path):
         (tmp_path / "a.png").write_bytes(data)
         git("add", "-A")
         git("commit", "-qm", f"hub: snapshot before run {number}")
-    assert art_reply.before(tmp_path, 1, "a.png") == b"one" and art_reply.before(tmp_path, 12, "a.png") == b"twelve"
-    assert art_reply.before(tmp_path, 2, "a.png") is None
+    assert art_reply.picture(tmp_path, 1, "a.png", False) == b"one" and art_reply.picture(tmp_path, 12, "a.png", False) == b"twelve"
+    assert art_reply.picture(tmp_path, 2, "a.png", False) is None
 
 
-def test_the_agent_s_comparison_comes_first(studio):
+def test_later_work_never_alters_an_older_reply(studio):
     task(studio)
-    (studio.folder / "sheet_compare.png").write_bytes(b"both")
-    shown = art_reply.shown(studio.folder, {"id": 1, "stdout": "", "files_changed": json.dumps(["art/hat.png", "sheet_compare.png"])})
-    assert (shown.comparison, shown.pairs, shown.new) == ("sheet_compare.png", [], ["art/hat.png"])
+    reply(studio, 1, "Make it red")
+    before = studio.get("/runs/2/before-after").text
+    reply(studio, 2, "Make it blue")
+    (studio.folder / "art/hat.png").unlink()
+    assert studio.get("/runs/2/before-after").text == before
+    assert studio.get("/runs/2/after?path=art/hat.png").content == b"\x89PNG hat 2"
+    assert studio.get("/runs/3/before?path=art/hat.png").content == b"\x89PNG hat 2"
 
 
-def test_the_phone_does_the_same_and_says_so_before_start(studio):
+def test_only_the_asked_for_file_is_the_comparison(studio, monkeypatch):
+    sheet, other = "assets/previews/reply_1_101112_compare.png", "art/contact_lens.png"
+
+    def run(self, brief, workdir):
+        for rel in (sheet, other):
+            (workdir / rel).parent.mkdir(parents=True, exist_ok=True)
+            (workdir / rel).write_bytes(b"x%d" % len(brief))
+        done = FakeAgent.run(self, brief, workdir)
+        done.stdout = "CHECK PICTURE: art/unchanged.png"
+        return done
+    (studio.folder / "art").mkdir(exist_ok=True)
+    (studio.folder / "art/unchanged.png").write_bytes(b"old")
+    monkeypatch.setattr(Painter, "run", run)
+    task(studio)
+    shown = art_reply.shown(studio.folder, run_row(1))
+    assert (shown.comparison, shown.pairs, shown.new, shown.more) == (sheet, [], [], 1)
+    assert studio.get(f"/runs/1/after?path={sheet}").status_code == 200
+    gone = {"id": 99, "files_changed": '["art/hat.png"]'}
+    assert art_reply.shown(studio.folder, gone).lost
+
+
+def test_fast_still_never_answers_with_the_summary_s_model(studio, monkeypatch, tmp_path):
+    fast = tmp_path / "quality.yaml"
+    fast.write_text(core.QUALITY_FILE.read_text(encoding="utf-8").replace("default: balanced", "default: fast"), encoding="utf-8")
+    assert "default: fast" in fast.read_text(encoding="utf-8")
+    monkeypatch.setattr(core, "QUALITY_FILE", fast)
+    Painter.paints = False
+    for number, title in enumerate(("Plan 7: summary", "Follow-up: Plan 7: summary"), 1):
+        task(studio, title)
+        assert engine._usual_model(run_row(number)) == "sonnet"
+    task(studio, "Follow-up: Plan 7: summary", "opus")         # one already lifted keeps its model
+    assert engine._usual_model(run_row(3)) == "opus"
+
+
+def test_the_phone_does_the_same_and_says_so_before_start(studio, monkeypatch):
     task(studio)
     phone = phone_view.phone_hub()
     project = phone.projects()[0]
     form = phone.task_form("Make it red", "", type="other", agent="auto", follows="1")
     assert phone.preview_task(project, form) == ("claude_code", None) and form["art"] == "1"
+    chat = object.__new__(phone_chat.Chat)
+    chat._hub, chat._hub_url = phone, lambda: ""
+    pending = phone_chat.Pending("task", project, "Make it red", "", {"type": "other"}, follows=1)
+    assert "About looks: uses the agent's best model" in chat._preview(pending)[0]
+    assert "Started run 2" in chat._start(pending)
+    for _ in range(100):                    # it runs on a thread of its own
+        if run_row(2)["finished_at"]:
+            break
+        time.sleep(0.1)
+    assert Painter.models[-1] == "opus" and art_reply.HEADING in Painter.briefs[-1]
+    monkeypatch.setattr(core, "adapters", {"ollama": Painter()})        # Ollama only writes text
+    monkeypatch.setattr(core, "health", {"ollama": True})
+    form = phone.task_form("Make it red", "", type="other", agent="ollama", follows="1")
+    agent, _ = phone.preview_task(project, form)
+    assert agent == "ollama" and "art" not in form
+    pending.overrides["agent"] = "ollama"
+    assert "About looks" not in chat._preview(pending)[0]
     form = phone.task_form("New hat", "", type="other")
     phone.preview_task(project, form)
     assert "art" not in form
@@ -160,6 +218,32 @@ def test_a_change_to_a_checked_picture_gets_the_best_model():
     assert not planning._art_change({"shows": "picture"}) and not planning._art_change({"change": "Shorter"})
 
 
+def test_the_change_runs_on_the_best_model(hub, monkeypatch, settings, tmp_path):  # noqa: F811
+    class Artist(Planner):
+        """Plans, then paints: the model of each paint job."""
+        used = []
+
+        def run(self, brief, workdir):
+            if "CHECK PICTURE" not in brief:
+                return super().run(brief, workdir)
+            self.used.append(self.model)
+            (workdir / "hero.png").write_bytes(b"hero %d" % len(self.used))
+            return FakeAgent.run(self, brief, workdir)
+    caps = tmp_path / "caps.yaml"
+    caps.write_text("claude_code:\n  models: [haiku, sonnet, opus]\n", encoding="utf-8")
+    monkeypatch.setattr(core, "CAPABILITIES_FILE", caps)
+    monkeypatch.setattr(core, "adapters", {"claude_code": Artist()})
+    monkeypatch.setattr(core, "health", {"claude_code": True})
+    monkeypatch.setattr(Artist, "answer", json.dumps([
+        {"title": "Hero", "worker": "agent", "task_type": "code", "input": "Paint him", "check": True, "shows": "picture"}]))
+    plan_id = make_plan(hub)
+    hub.post(f"/projects/1/plans/{plan_id}/run")
+    folder = next(settings.projects_root.glob("*"))
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    hub.post(f"/projects/1/plans/{plan_id}/steps/1/change", data={"seen": step["run_id"], "check_change_1": "Wider shoulders"})
+    assert Artist.used == ["sonnet", "opus"]
+
+
 def test_the_next_check_shows_what_he_checked_before(hub, monkeypatch, settings):  # noqa: F811
     monkeypatch.setitem(core.tools, "faketool", PictureTool())
     monkeypatch.setattr(Planner, "answer", json.dumps([
@@ -173,4 +257,4 @@ def test_the_next_check_shows_what_he_checked_before(hub, monkeypatch, settings)
     again = plans.read_plan(folder, plan_id, 1)["steps"][0]
     page = hub.get(f"/runs/{again['run_id']}/outputs?plan={plan_id}&step=1").text
     assert len(again["tries"]) == 2 and page.index("Before (what you checked last)") < page.index("<strong>After</strong>")
-    assert hub.get(f"/runs/{again['run_id']}/before?path=out/carrot.png").content == b"prompt=single"
+    assert hub.get(f"/runs/{step['run_id']}/after?path=out/carrot.png").content == b"prompt=single"

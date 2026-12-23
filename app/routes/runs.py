@@ -164,7 +164,7 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
         raise HTTPException(status_code=404, detail="Run not found")
     folder = Path(run["project_path"])
     found = outputs.outputs(folder, json.loads(run["files_changed"] or "[]"))
-    choose, main_files, done, old, ask, must_pick, approved, earlier = None, [], "", False, "", [], [], []
+    choose, main_files, done, old, ask, must_pick, approved, earlier = None, [], "", False, "", [], [], (None, [])
     if plan is not None and step is not None:
         saved = plans.read_plan(folder, plan, run["project_id"]) or {"steps": []}
         waiting = next((s for s in saved["steps"] if s["number"] == step and s["status"] == plans.CHECKING), None)
@@ -182,21 +182,19 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
                 choose = f"/projects/{run['project_uid']}/plans/{plan}/steps/{step}/choose"
     context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose,
                "main_files": main_files, "done": done, "old": old, "ask": ask, "must_pick": must_pick,
-               "approved": approved, "earlier": earlier, "look_types": look.TYPES, "project": {"uid": run["project_uid"]}}
+               "approved": approved, "earlier_run": earlier[0], "earlier": earlier[1], "look_types": look.TYPES, "project": {"uid": run["project_uid"]}}
     return core.templates.TemplateResponse(request, "_outputs.html", context)
 
 
-def _checked_before(step: dict, folder: Path, run) -> list[str]:
-    """AC3: after Change it, the main pictures of the try Dan checked, as they were then."""
+def _checked_before(step: dict, folder: Path, run) -> tuple[int | None, list[str]]:
+    """AC3: after Change it, the try Dan checked and its main pictures."""
     if len(step.get("tries") or ()) < 2:
-        return []
+        return None, []
     with closing(connect(core.settings.db_path)) as conn:
         last = get_run(conn, step["tries"][-2])
     if last is None or last["project_id"] != run["project_id"]:
-        return []
-    main = [o.path for o in outputs.for_check(folder, plans.result_files(step, folder, last))[0] if o.kind == "image"]
-    there = art_reply.existed(folder, run["id"], main)
-    return [path for path in main if path in there and Path(path).suffix.lower() in art_reply.TYPES][:art_reply.MAX_PAIRS]
+        return None, []
+    return last["id"], art_reply.main_pictures(folder, last["id"], plans.result_files(step, folder, last))
 
 
 def _run_or_404(run_id: int):
@@ -221,10 +219,20 @@ def before_after(request: Request, run_id: int) -> HTMLResponse:
 @router.get("/runs/{run_id}/before")
 def picture_before(run_id: int, path: str = "") -> Response:
     """AC3: a picture as it was just before the run (from the hub's snapshot)."""
+    return _picture(run_id, path, after=False)
+
+
+@router.get("/runs/{run_id}/after")
+def picture_after(run_id: int, path: str = "") -> Response:
+    """AC3: a picture as the run left it (from its commit), whatever changed it since."""
+    return _picture(run_id, path, after=True)
+
+
+def _picture(run_id: int, path: str, after: bool) -> Response:
     run = _run_or_404(run_id)
-    data = art_reply.before(Path(run["project_path"]), run_id, path)
+    data = art_reply.picture(Path(run["project_path"]), run_id, path, after)
     if data is None:
-        raise HTTPException(status_code=404, detail="No such picture before this run")
+        raise HTTPException(status_code=404, detail="No such picture in this run")
     return Response(data, media_type=art_reply.TYPES[Path(path).suffix.lower()],
                     headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 

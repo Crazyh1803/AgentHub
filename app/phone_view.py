@@ -54,6 +54,8 @@ def phone_hub() -> PhoneHub:
             if not plan["error"] and core.busy(conn, found["id"]):
                 plan["error"] = core.BUSY_ERROR
         agent = plan["route"].agent if plan["route"] is not None else form["agent"]
+        if agent == "ollama":       # it writes text only: no before and after
+            form.pop("art", None)
         return agent, plan["error"]
 
     def start_task(shown: PhoneProject, form: dict, expect_agent: str | None = None):

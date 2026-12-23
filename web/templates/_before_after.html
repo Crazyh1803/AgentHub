@@ -1,4 +1,4 @@
-{# AC3: what a reply about looks changed, beside how it was. The before comes from the hub's own snapshot. #}
+{# AC3: what a reply about looks changed, beside how it was. Both come from the hub's own commits. #}
 {% macro picture(url, label) %}
 <li class="output"><p><strong>{{ label }}</strong></p>
   <a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="{{ label }}" loading="lazy"></a></li>
@@ -9,7 +9,7 @@
   <ul class="output-list output-main before-after">
     {% if loop.first and not shown.comparison %}{{ looks() }}{% endif %}
     {{ picture("/runs/" ~ run.id ~ "/before?path=" ~ (path|urlencode), "Before") }}
-    {{ picture(base ~ (path|urlencode), "After") }}
+    {{ picture("/runs/" ~ run.id ~ "/after?path=" ~ (path|urlencode), "After") }}
   </ul>
   <p class="output-name"><code>{{ path }}</code></p>
   {% endfor %}
@@ -21,18 +21,20 @@
   <ul class="output-list">{{ looks() }}</ul>
   {% endif %}
   {% if shown.comparison %}
-  <ul class="output-list output-main">{{ picture(base ~ (shown.comparison|urlencode), "Before and after, side by side") }}</ul>
+  <ul class="output-list output-main">{{ picture("/runs/" ~ run.id ~ "/after?path=" ~ (shown.comparison|urlencode), "Before and after, side by side") }}</ul>
   {% if shown.pairs %}
   <details><summary>Each changed picture, before and after ({{ shown.pairs|length }})</summary>{{ pairs() }}</details>
   {% endif %}
   {% else %}
   {{ pairs() }}
   {% endif %}
-  {% if shown.new and not shown.pairs and not shown.comparison %}
+  {% if shown.new %}
   <p class="muted">These pictures are new, so there is no before.</p>
-  <ul class="output-list output-main">{% for path in shown.new %}{{ picture(base ~ (path|urlencode), "New") }}{% endfor %}</ul>
+  <ul class="output-list output-main">{% for path in shown.new %}{{ picture("/runs/" ~ run.id ~ "/after?path=" ~ (path|urlencode), "New") }}{% endfor %}</ul>
   {% endif %}
   {% if shown.more %}<p class="muted">{{ shown.more }} more picture{{ "s" if shown.more != 1 }} changed: see Changed above.</p>{% endif %}
+  {% elif shown.lost %}
+  <p class="muted">The hub can't find its saved copy of this run's pictures, so there is no before and after.</p>
   {% else %}
   <p class="muted">This run changed no picture. If you asked for a change to how something looks, it wasn't made: read its answer above, then reply.</p>
   {% endif %}
