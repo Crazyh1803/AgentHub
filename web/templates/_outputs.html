@@ -2,6 +2,13 @@
    waiting for a check (AC1), the main pictures show first and the rest is folded. #}
 {% macro listed(files, big=false) %}
   <ul class="output-list{{ ' output-main' if big }}">
+    {% for path in (earlier if big else []) %}
+    {% set url = "/runs/" ~ earlier_run ~ "/after?path=" ~ (path|urlencode) %}
+    <li class="output">
+      <p><strong>Before (what you checked last)</strong></p>
+      <a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="Before: {{ path }}" loading="lazy"></a>
+    </li>
+    {% endfor %}
     {% for look in (approved if big else []) %}
     {% set url = base ~ (look.path|urlencode) %}
     <li class="output output-look">
@@ -10,9 +17,9 @@
     </li>
     {% endfor %}
     {% for item in files %}
-    {% set url = base ~ (item.path|urlencode) %}
+    {% set url = ("/runs/" ~ run.id ~ "/after?path=" if item.path in saved else base) ~ (item.path|urlencode) %}
     <li class="output output-{{ item.kind }}">
-      {% if big and approved %}<p><strong>New</strong></p>{% endif %}
+      {% if big and (approved or earlier) %}<p><strong>{{ "After" if earlier else "New" }}</strong></p>{% endif %}
       {% if item.kind == "image" %}
       <a href="{{ url }}" target="_blank" rel="noopener"><img src="{{ url }}" alt="{{ item.path }}" loading="lazy"></a>
       {% elif item.kind == "model" and item.picture %}

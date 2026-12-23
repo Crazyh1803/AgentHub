@@ -1905,6 +1905,26 @@ form.git-new {
   padding-left: var(--s4);
 }
 
+/* AC3: the tick for a reply about looks, under the box. */
+.chat-bar {
+  flex-wrap: wrap;
+}
+
+.chat-art {
+  flex-basis: 100%;
+  font-size: var(--t1);
+}
+
+/* AC3: the approved look, before and after in one row; small sprites, large enough to compare. */
+.before-after {
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+}
+
+.before-after .output img {
+  min-height: 16rem;
+  object-fit: contain;
+}
+
 .chat-hint {
   margin: var(--s1) 0 0;
   font-size: var(--t1);

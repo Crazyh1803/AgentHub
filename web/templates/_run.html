@@ -54,6 +54,9 @@
       <button type="submit">Stop</button>
     </form>
     {% endif %}
+    {% if before_after and not questions %}
+    <div hx-get="/runs/{{ run.id }}/before-after" hx-trigger="load" hx-swap="outerHTML" hx-request='{"timeout": 30000}'><p class="muted">Loading the before and after…</p></div>
+    {% endif %}
     {# RV24: the evidence in one line, then the decision. #}
     {% if run.finished_at is not none and not pipeline_running %}
     <p class="evidence muted">
@@ -75,6 +78,7 @@
         <input type="hidden" name="description" value="{{ run.description }}">
         <input type="hidden" name="type" value="{{ run.task_type }}">
         <input type="hidden" name="follows_run_id" value="{{ run.follows_run_id or '' }}">
+        {% if before_after %}<input type="hidden" name="art" value="1"><input type="hidden" name="quality" value="best">{% endif %}
         {% for name in retry_agents %}
         <button type="submit" name="agent" value="{{ name }}">Retry with {{ name }}</button>
         {% endfor %}
@@ -134,6 +138,7 @@
       <textarea id="reply-message" name="message" rows="1" required aria-label="Your reply"
         placeholder="{{ 'Answer the questions…' if questions else 'Reply to ' ~ run.agent ~ '…' }}"></textarea>
       <button type="submit">{{ "Answer" if questions else "Send" }}</button>
+      {% if not questions %}{% include "_reply_art.html" %}{% endif %}
     </form>
     <p class="muted chat-hint">{% if questions %}{{ "The plan is written" if is_planner else "The task runs again" }} with your answers. It won't ask a second time.{% else %}Starts a follow-up with {{ run.agent }}. Enter sends, Shift+Enter starts a new line.{% endif %}</p>
     <p id="reply-result" class="error" role="alert"></p>

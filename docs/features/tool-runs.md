@@ -730,6 +730,26 @@ that failed before it was saved) is never listed as a reply. So a
 reply is a follow-up of that run, and its run page carries on the chat. The plan
 table, Details and approval stay below, unchanged.
 
+**Replies about looks** *(AC3, Dan 2026-12-23, `app/art_reply.py`)*: the bar
+(`_reply_art.html`) has a tick, "This is about how it looks", set when the
+conversation made or changed a picture, model or video (`is_art_thread()`,
+its last 8 runs), and names the model with and without it. Ticked,
+`engine._about_looks()` gives the follow-up the best quality position's model
+and its brief `art_reply.request()`: change only what was asked, compare, and
+save one before-and-after picture. The run's page tells such a run by that
+heading in its brief and loads `/runs/<id>/before-after`: the approved look, the
+agent's comparison (`assets/previews/reply_*_compare.png`), and at most 3 changed
+pictures, `/runs/<id>/before?path=` beside `/runs/<id>/after?path=`: the file in
+the hub's snapshot and in the run's own commit, so later work never alters them. If
+no picture changed, it says so. Answering its questions, Run again and a usage-limit
+retry keep it about looks. Not ticked, a reply keeps its run's model,
+except after a planner or summary run (`_usual_model()`): those used the cheap
+planning model, so the quality setting picks, or a stronger one if that is the
+same model. The phone has no tick, so the
+conversation decides, and the message before Start says so. In a plan, Change it on a picture
+step uses the best model too (`planning._step_model()`), and the next check shows
+what he checked last as Before.
+
 ### Printer (Moonraker) *(v0.3 step 6)*
 
 `app/tools/printer.py`, for the Creality K1 SE once it runs Moonraker (any

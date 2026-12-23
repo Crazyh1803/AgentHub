@@ -828,7 +828,10 @@ def test_picture_choices_are_only_shown_for_the_latest_check_with_multiple_pictu
     assert "out/carrot.png" in older and "out/turnip.png" in older
     assert "Use this one" not in older
     latest = hub.get(f"/runs/{step['run_id']}/outputs{query}").text
-    assert "out/carrot.png" in latest and "out/turnip.png" not in latest
+    # AC3: the first try's pictures are the Before; only the carrot is this try's own.
+    assert latest.count("Before (what you checked last)") == 2
+    assert f"/runs/{step['run_id']}/after?path=out/carrot.png" in latest
+    assert latest.count("turnip.png") == latest.count(f"/runs/{first}/after?path=out/turnip.png") + 1      # its alt text
     assert "Use this one" not in latest
 
 

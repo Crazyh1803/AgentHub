@@ -319,6 +319,8 @@ class Chat:
                  f"Type: {form['type']}", f"Agent: {agent}"]
         if pending.follows:
             lines.append(f"Follows: run {pending.follows}")
+        if form.get("art"):         # AC3
+            lines.append("About looks: uses the agent's best model, and makes a before and after")
         if form["description"] and form["description"] != form["title"]:
             text = form["description"]
             lines.append(f"Description: {text if len(text) <= 300 else text[:299] + '…'}")
