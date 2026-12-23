@@ -10,6 +10,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app import look
+
 IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 MODELS = {".glb", ".gltf", ".blend", ".fbx", ".obj", ".stl"}
 VIDEOS = {".mp4", ".webm", ".mov"}
@@ -71,7 +73,7 @@ def _described(folder: Path, changed: list[str]) -> tuple[list[Output], int]:
     for rel in changed:
         rel = rel.replace("\\", "/")
         top = rel.split("/", 1)[0].casefold()
-        if top in ("runs", ".git"):
+        if top in ("runs", ".git") or look.inside(rel):       # AC2: the reference is not a result
             continue
         if Path(rel).suffix.lower() in SIDECARS:
             hidden += 1
@@ -175,7 +177,7 @@ def check_files(folder: Path, changed: list[str], report: str | None, tool: bool
             path = (root / text.strip()).resolve()
             if path.is_relative_to(root) and path.is_file() and path.suffix.lower() in SHOWN:
                 rel = path.relative_to(root).as_posix()
-                if rel not in named and rel not in changed:
+                if rel not in named and rel not in changed and not look.inside(rel):
                     named.append(rel)
         except (OSError, ValueError):
             continue

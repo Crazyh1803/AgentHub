@@ -118,6 +118,7 @@ agent-hub/
     chat.py          # (added, C1) a run's follow-up thread as chat turns
     play.py          # (added, v0.4 W3) which project files the Play button may serve
     launch.py        # (added, v0.4 L2) the Play menu: what a folder can open, and starting it
+    look.py          # (added, AC2) the pictures Dan locked as the approved look; guards them during a run
     outputs.py       # (added, v0.4 L6) what a run made, as images, model previews, videos, sounds, text
     ideas.py         # (added, 2026-12-02) the Ideas project: idea threads, Make this a project
     inbox.py         # (RV22) Home's Needs you (questions, checks, plans, results, cut-off runs) and Running now
@@ -265,7 +266,7 @@ agent-hub/
       _pipeline.html # (added, v0.3) the type's pipeline: steps, parameters, Run button
       _plans.html    # (added, v0.4) the project's plans (the Plans tab since L4)
       _plan_form.html # (added, v0.4 L4) the Make a plan form, in What next?
-      _outputs.html  # (added, v0.4 L6) what a run made, loaded under a plan step
+      _outputs.html  # (added, v0.4 L6) what a run made, loaded under a plan step; _look.html, _lock_look.html: the approved looks (AC2)
       plan.html      # (added, v0.4) one plan; _plan.html is its section (edit, approve, follow)
       _runs.html     # run log table on the project page
       _run_rows.html  # one page of it (RV12); _plan_rows.html: the same for the plans

@@ -160,6 +160,27 @@ class ComfyUI(Tool):
                 "prompt": prompt, "seeds": seeds, "stems": stems, "out": Path(out).as_posix(),
                 "image": image, "load": load, "strength": strength, "uploaded": None}
 
+    def with_look(self, text: str, picture: str, workdir: Path) -> str:
+        """AC2: a step's parameters, starting from the approved look `picture`
+        when they name no image (one made from it, say): with the
+        `<workflow>-img2img` beside a text-only workflow, or one that already
+        starts from a picture. Raises ParamError when there is no way to:
+        from text alone it would draw something new."""
+        params = dict(parse_params(text))
+        if params.get("image", "").strip():
+            return text
+        name = params.get("workflow", "").strip() or self.default_workflow
+        graph = _load_graph(self._workflow_file(name, workdir))
+        if not any(node.get("class_type") == LOAD_IMAGE for node in graph.values()):
+            try:
+                self._workflow_file(f"{name}-img2img", workdir)
+            except ParamError:
+                raise ParamError(f"the workflow {name} makes pictures from text only, so it can't match {picture}: "
+                                 "use z-image-turbo-img2img, or wan22-i2v for a video") from None
+            name = f"{name}-img2img"
+        given = [line for line in text.splitlines() if line.split("=", 1)[0].strip() not in ("workflow", "image")]
+        return "\n".join([f"workflow={name}", f"image={picture}", *given])
+
     def _workflow_file(self, name: str, workdir: Path) -> Path:
         for folder in [workdir / "workflows", *self.workflow_dirs]:
             path = folder / f"{name}.json"

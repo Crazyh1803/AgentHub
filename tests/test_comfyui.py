@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -370,3 +371,21 @@ def test_a_workflow_with_two_pictures_to_load_is_refused(tool, comfy, project, w
     (workflows / "two-pictures.json").write_text(json.dumps(graph), encoding="utf-8")
     result = tool.run("prompt=crate\nworkflow=two-pictures\nimage=source.png\nstrength=0.5", project)
     assert result.exit_code == EXIT_BAD_INPUT and "doesn't apply" in result.stderr
+
+
+def test_a_step_that_must_match_a_look_starts_from_its_picture(tool, workflows, project):
+    """AC2: only where a workflow can start from a picture, and never over one the step names."""
+    from app.tools.base import ParamError, parse_params
+    tool.workflow_dirs = [Path(__file__).resolve().parents[1] / "config" / "workflows", workflows]
+    (workflows / "z-image-turbo.json").write_text(json.dumps(WORKFLOW), encoding="utf-8")
+    text = "prompt=the hero jumps\nworkflow=z-image-turbo\ncount=2"
+    params = dict(parse_params(tool.with_look(text, "assets/look/hero.png", project)))
+    assert params == {"prompt": "the hero jumps", "workflow": "z-image-turbo-img2img", "count": "2",
+                      "image": "assets/look/hero.png"}
+    video = dict(parse_params(tool.with_look("prompt=x\nworkflow=wan22-i2v", "hero.png", project)))
+    assert (video["workflow"], video["image"]) == ("wan22-i2v", "hero.png")
+    same = "prompt=x\nimage=b.png\nworkflow=z-image-turbo"
+    assert tool.with_look(same, "hero.png", project) == same
+    for text in ("prompt=x\nworkflow=wan21-t2v", "prompt=x\nworkflow=nope"):
+        with pytest.raises(ParamError):
+            tool.with_look(text, "hero.png", project)

@@ -552,6 +552,29 @@ overview picture, else previews, else the first 6) and the page folds the rest
 under "Working files"; the phone sends the main ones first. An agent step whose check
 needs a picture is told to save one overview (`main._overview_request()`).
 
+*(AC2, Dan 2026-12-23)* The locked look (`app/look.py`, `app/routes/look.py`):
+pictures Dan approved, the reference for later art. No new concept: files of
+the project. Lock as approved look (under a picture at a check, or in the
+Assets tab) copies the picture to `assets/look/` and lists it in
+`assets/look/look.json`; the same name replaces it. No picture there is ever
+overwritten, and a step keeps which ones its try was made from (`matched`), so
+its check shows those. The folder's files are never a run's result. `build_brief()` names
+the looks in every agent's brief (never cut; not in Qwen's, which can't see
+pictures). The planner is told them and gives a step `look`: a name, or
+`none`; Dan can change it on a draft. `look.for_step()` says which looks a
+result must match: the named one, else those its title or input mentions,
+else all (at most 3). The check shows them first, in `_outputs.html`, and
+`check_question()` asks about them; the phone sends one after the new
+pictures, so their numbers stay. `mark_checks()` makes an agent's art step
+that names a look show a picture, and stop if a later step waits for it. A
+ComfyUI step that names a look but no `image=` starts from it where its
+workflow has a way to (`ComfyUI.with_look()`), and fails, saying so, where it
+hasn't; an `image=` of another look becomes the one it must match. `execute_run()` holds the
+folder during a run (`look.hold()`, `look.release()`): a changed or deleted
+look is put back, and the run's report says so; what Dan locks meanwhile stays. If it can't be put back, the run fails and
+the next one starts by trying again. A step whose named look isn't locked any
+more fails before it runs.
+
 *(IP4)* Starting from a picture. ComfyUI's `image=` is a picture in the
 project. The tool uploads it once per run (`ComfyUI._upload()`, shared
 with model3d) and puts it into the workflow's LoadImage node.

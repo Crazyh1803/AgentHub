@@ -18,8 +18,18 @@ approved though no art had been made. No new concept: still a flag on a step.
   the rest are folded under "Working files". An agent whose step stops for
   his check is asked to make that one overview picture.
 
-## Next, each its own change
-- AC2 locked look: the approved picture is kept as the reference, given to
-  later art steps and shown beside each new result.
+## AC2 locked look (2026-12-23)
+- **Dan locks it.** "Lock as approved look" under any picture, at a check or in
+  the Assets tab, with a short name (Hero). Locking isn't an answer to the check.
+- **A copy.** It is kept in `assets/look/`; a run that changes it has it put back.
+- **Every agent gets it.** Each brief names the looks and says to work from the
+  picture. The planner says which look a step must match, or none; Dan can
+  change that on the plan. A ComfyUI step that must match starts from the picture.
+- **Always beside the result.** The check shows it first and asks if the new
+  picture matches; the phone sends it after the new ones.
+- Art that must match a look stops for Dan before other steps build on it.
+- Not promised: that the art matches. An AI can still drift; he sees it sooner.
+
+## Next, its own change
 - AC3 better replies: feedback on a finished plan doesn't go to the model
   that wrote its summary; art changes show a before and after.

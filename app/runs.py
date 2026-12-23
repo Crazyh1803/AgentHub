@@ -15,7 +15,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import events, reports, state, stopping, tokens
+from app import events, look, reports, state, stopping, tokens
 from app.adapters.base import EXIT_TIMED_OUT, Adapter, RunResult, make_result
 from app.db import NEXT_RUN_ID, connect, save_texts
 from app.heavy_lock import run_with_lock
@@ -274,11 +274,16 @@ def execute_run(
                 raise RunError("git was not found on PATH")
             (folder / "runs").mkdir(exist_ok=True)
             (folder / brief_path).write_text(brief, encoding="utf-8")
-            _stage(git, folder)
-            _commit(git, folder, f"hub: snapshot before run {run_id}")
-            base = _git(git, folder, "rev-parse", "HEAD").strip()
-
-            result = _do(run_id, adapter, brief, folder)
+            look.hold(folder)       # AC2: before the snapshot, so that never keeps a spoiled look
+            try:
+                _stage(git, folder)
+                _commit(git, folder, f"hub: snapshot before run {run_id}")
+                base = _git(git, folder, "rev-parse", "HEAD").strip()
+                result = _do(run_id, adapter, brief, folder)
+            finally:
+                put_back = look.release(folder)
+            if put_back:        # AC2: only Dan changes it
+                route_note = f"{route_note}; {LOOK_PUT_BACK}".lstrip("; ")
             if result.exit_code in (EXIT_TIMED_OUT, stopping.EXIT_STOPPED):
                 _free_index(git, folder, result.started_at.timestamp())
 
@@ -287,7 +292,7 @@ def execute_run(
             result.diff = _git(git, folder, "-c", f"core.attributesFile={DIFF_ATTRIBUTES.as_posix()}",
                                "diff", "--cached", base)
             names = _git(git, folder, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", base)
-            result.files_changed = names.splitlines()
+            result.files_changed = [name for name in names.splitlines() if not look.inside(name)]    # Dan's, not its
             _check_asked(run, result)       # before the report and STATE.md record it
             cut = _cut_diff(result.diff, run_id)
             report = run_markdown(run, dataclasses.replace(result, diff=cut), brief_path, route_note)
@@ -306,7 +311,7 @@ def execute_run(
             # Not RunError or OSError: a bug in the hub (a tool raising, say). Its
             # traceback goes on the run, for Report to Hub Maintenance (M5).
             log.exception("the hub's own part of the run failed")
-            detail = str(exc) if isinstance(exc, (RunError, OSError)) else traceback.format_exc().strip()
+            detail = str(exc) if isinstance(exc, (RunError, OSError, look.LookError)) else traceback.format_exc().strip()
             own = (f" (the run itself exited {result.exit_code})"
                    if result.exit_code not in (0, None, EXIT_HUB_ERROR) else "")
             result.stderr = f"{result.stderr}\nHub error{own}: {detail}".strip()
@@ -340,6 +345,7 @@ def _do(run_id: int, adapter: Adapter, brief: str, folder: Path) -> RunResult:
 
 
 INDEX_LOCK_WAIT_S = 10
+LOOK_PUT_BACK = "it changed the approved look, so the hub put that back"
 REASON_LIMIT = 500          # characters of why a result was accepted or rejected
 
 

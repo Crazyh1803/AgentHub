@@ -11,14 +11,14 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from app import (autoclose, backup, claude_quota, core, crumbs, events, hub_project, hub_tests, instance, keep_awake,
+from app import (autoclose, backup, claude_quota, core, crumbs, events, hub_project, hub_tests, instance, keep_awake, look,
                  log as hub_log, plans, same_origin, tokens, toolfinder, uid_paths, watch)
 from app.adapters import check_health
 from app.assets import asset_tree
 from app.db import NewerDatabase, connect, init_db
 from app.log import log
 from app.projects import ProjectError, ensure_standing, load_types
-from app.routes import drawer, git, hub, hub_settings, make, planning, project_pages, runs, sketches
+from app.routes import drawer, git, hub, hub_settings, look as look_routes, make, planning, project_pages, runs, sketches
 
 # RV18: deletable. Without app/routes/social.py (and app/social_*.py), or
 # without app/phone/ and app/phone_view.py, the hub runs without them.
@@ -190,7 +190,7 @@ async def _running(app: FastAPI):
 app = FastAPI(title="Agent Hub", lifespan=lifespan)
 # Each feature's routes join the app's own list (not include_router, which
 # nests them): the watch guard walks that list (app/watch.py).
-for _feature in (project_pages, planning, hub_settings, make, hub, drawer, sketches, runs, git, social, search):
+for _feature in (project_pages, planning, hub_settings, make, hub, drawer, sketches, runs, git, look_routes, social, search):
     if _feature is None:
         continue
     app.router.routes.extend(_feature.router.routes)
@@ -207,7 +207,7 @@ app.mount("/themes", StaticFiles(directory=core.THEMES_DIR), name="themes")
 FILES_PAGE = 200
 SHOWN_CHARS = 100_000
 # Read at each use: a template that is imported keeps the globals it first saw.
-core.templates.env.globals.update(files_page=lambda: FILES_PAGE, shown_chars=lambda: SHOWN_CHARS,
+core.templates.env.globals.update(files_page=lambda: FILES_PAGE, look_types=lambda: look.TYPES, shown_chars=lambda: SHOWN_CHARS,
                                   has_search=search is not None)
 
 

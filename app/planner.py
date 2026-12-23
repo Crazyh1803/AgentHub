@@ -142,6 +142,7 @@ class Step:
     check: bool = False         # CK1: stop after this step for Dan's check
     look_for: str = ""          # AC1: the one question his check asks
     shows: str = ""             # AC1: "picture" if his check needs one; "" = whatever it made
+    look: str = ""              # AC2: the approved look its picture must match, or "none"; "" = not said
 
 
 PICTURE = "picture"
@@ -270,6 +271,7 @@ def _step(number: int, data: dict, tool_health, drivers, ollama_available, rules
         check=data.get("check") is True,
         look_for=" ".join(_text(data, "look_for").split())[:LOOK_FOR_CHARS],
         shows=PICTURE if _text(data, "shows").lower() == PICTURE else "",
+        look=" ".join(_text(data, "look").split())[:LOOK_FOR_CHARS],
     )
     if not step.title:
         step.verdict, step.note = DROPPED, "no title"
@@ -430,12 +432,13 @@ Example:
 
 def planner_brief(description: str, project: Mapping, workers: Mapping[str, str],
                   rules: Sequence[Rule], max_steps: int, files: Sequence[str] = (),
-                  capabilities: Sequence[str] = (), ask: str = "") -> str:
+                  capabilities: Sequence[str] = (), ask: str = "", looks: Sequence[tuple[str, str]] = ()) -> str:
     """The brief that asks an agent for a plan. `workers` is each free
     worker's name and what it does (a tool's docstring); `files` are paths
     already in the project, so the plan builds on them; `capabilities` the
     names a step with no worker may need (G1); `ask` the leave to ask
-    questions instead of planning (R4), placed before the answer format."""
+    questions instead of planning (R4), placed before the answer format;
+    `looks` the approved looks (AC2), as (name, path)."""
     lines = [
         f"{HEADING} \"{project.get('name', '')}\"",
         "",
@@ -525,6 +528,15 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
                   "(a still; strength=0.5-0.8, higher moves further from it) or workflow=wan22-i2v (a video",
                   "that starts from it). For a picture an earlier step makes, write image=step:N (N in",
                   "\"after\"): the hub uses the one the owner picks at step N's check."]
+    if looks:                       # AC2: what Dan locked
+        lines += ["", "## Approved looks (locked by the owner)", *(f"- {name}: {path}" for name, path in looks),
+                  "Give every step that makes or changes a picture, sprite, video or model a \"look\": the",
+                  "name of the look above that its result must match, or \"none\" if it shows none of them.",
+                  "The hub gives the step that picture and shows it beside the result at the check.",
+                  "Build all art of one of them from its picture: never plan steps that redraw it from",
+                  "text, or that patch it together from other drawings. A step that must match a look",
+                  "also stops for the owner's check before other steps build on it.",
+                  *(["A comfyui step takes it as image=<its path>, as above."] if "comfyui" in workers else [])]
     lines += ["", "## What no agent can do",
               "Agents and ollama write text and code only. They can't make images, speech, music,",
               "sound or video themselves, and must not fake it (no placeholder files)."]

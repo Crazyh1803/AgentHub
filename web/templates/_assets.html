@@ -9,6 +9,7 @@
   {% if uploaded %}
   <p class="muted">Saved {% for path in uploaded %}<code>{{ path }}</code>{{ ", " if not loop.last }}{% endfor %}.</p>
   {% endif %}
+  <div id="look" hx-get="/projects/{{ project.uid }}/look" hx-trigger="load" hx-swap="outerHTML"></div>
   <form class="upload" hx-post="/projects/{{ project.uid }}/upload" hx-target="#assets"
         hx-swap="outerHTML" hx-encoding="multipart/form-data" hx-disabled-elt="find button">
     <label>

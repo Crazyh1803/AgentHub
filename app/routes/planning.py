@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-from app import chat, core, engine, fixretry, ideas, instance, mcp_config, outputs, pipeline, planner, plans, proposals, quality, reports, research, stopping, toolfinder
+from app import chat, core, engine, fixretry, ideas, instance, look, mcp_config, outputs, pipeline, planner, plans, proposals, quality, reports, research, stopping, toolfinder
 from app.adapters import model_choices, run_model, run_timeout_s
 from app.assets import list_assets
 from app.db import connect, TASK_TYPES
@@ -719,6 +719,7 @@ def _rows_from_form(form: dict) -> list[dict]:
             "check": form.get(f"check_{key}") == "1",       # CK3: stop for Dan's check
             "look_for": form.get(f"look_for_{key}", ""),    # AC1: what his check asks
             "shows": form.get(f"shows_{key}", ""),
+            "look": form.get(f"look_{key}", ""),            # AC2: the approved look it must match
             "delete": bool(form.get(f"delete_{key}")),
         })
     return rows
@@ -928,6 +929,10 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
     worker = step["worker"]
     if worker == planner.NO_WORKER and step.get("needs"):
         return _prepare_needs_step(project, step, plan)
+    gone = look.missing(folder, step) if worker != planner.OLLAMA else ""
+    if gone:        # AC2: never on without what it must match
+        raise plans.StepError(f"Must match your approved look {gone}, which isn't locked any more: "
+                              f"lock a picture as {gone} (Assets tab), then Retry")
     settings_quality = quality.load(core.QUALITY_FILE)
     position = settings_quality.pick(plan.get("quality"))
     if worker not in (planner.AGENT, planner.OLLAMA) and worker not in core.tools:
@@ -939,8 +944,20 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
         route = pick_tool(worker, core.tool_health, engine._drivers(project, worker))
         if route.agent is None:
             raise plans.StepError(route.reason)
-        params = settings_quality.tool_params(worker, step_pictures(project, step["input"], plan), position)
-        return core.tool_for_run(worker), params, worker, worker, None, f"{route.reason}; quality: {position}"
+        approved = look.named(folder, step.get("look"))
+        step["matched"] = [(one.name, one.path) for one in look.for_step(folder, step)]
+        text = look.with_current(folder, step_pictures(project, step["input"], plan), approved)
+        params = settings_quality.tool_params(worker, text, position)
+        note = f"{route.reason}; quality: {position}"
+        if approved and hasattr(core.tools[worker], "with_look"):      # AC2: text alone would draw something new
+            asked = params
+            try:
+                params = core.tools[worker].with_look(params, approved.path, folder)
+            except ParamError as exc:
+                raise plans.StepError(f"Must match your approved look {approved.name}, but {exc}. Or, before the plan "
+                                      "starts, set Must match to None of them") from exc
+            note += f"; starts from your approved look {approved.name}" if params != asked else ""
+        return core.tool_for_run(worker), params, worker, worker, None, note
     with closing(connect(core.settings.db_path)) as conn:
         assets = list_assets(conn, project["id"])
         if worker == "ollama":
@@ -976,8 +993,9 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
         extra = f" other than {', '.join(sorted(authors))}" if authors else ""
         raise plans.StepError(f"No agent{extra} is available. Check the CLIs, then press Recheck.")
     model = engine._quality_model(route.agent, position)
+    step["matched"] = [(one.name, one.path) for one in look.for_step(folder, step)]      # AC2: what its check compares with
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
-    text += _change_request(step) + picks_for(step, plan) + _overview_request(step, plan_id)
+    text += _change_request(step) + picks_for(step, plan) + _look_request(step, folder) + _overview_request(step, plan_id, folder)
     # The plan's last runs: what came just before; for a change (CK2), the try Dan checked and its own thread.
     follows = step.get("redo_of") or plan.get("last_run_id")
     with closing(connect(core.settings.db_path)) as conn:
@@ -1070,17 +1088,31 @@ def picks_for(step: dict, plan: dict) -> str:
             f"Use the one he picked, not the others:\n{lines}")
 
 
-def _overview_request(step: dict, plan_id: int) -> str:
+def _look_request(step: dict, folder: Path) -> str:
+    """AC2: which approved look this step must match, when it says ("" if not)."""
+    approved = look.named(folder, step.get("look"))
+    if approved:
+        return (f"\n\nWhat you make here must match the approved look {approved.name}: open {approved.path} first "
+                "and work from it.")
+    if (step.get("look") or "").strip().casefold() == look.NONE and look.looks(folder):
+        return "\n\nWhat you make here shows none of the approved looks, so it needn't match them."
+    return ""
+
+
+def _overview_request(step: dict, plan_id: int, folder: Path | None = None) -> str:
     """AC1: asks an agent for the one picture Dan's check will show. Its name
     is this plan's, step's and try's own, so no other run overwrites it."""
     if not step.get("check") or step.get("shows") != planner.PICTURE:
         return ""
     path = f"assets/previews/plan_{plan_id}_step_{step['number']}_try_{len(step.get('tries') or ()) + 1}_overview.png"
+    approved = look.for_step(folder, step) if folder else []
+    beside = (f"the approved look it must match ({', '.join(one.path for one in approved)}) beside it at the same size"
+              if approved else "the picture it must match beside it if there is one")
     asked = f" He will be asked: {step['look_for']}" if step.get("look_for") else ""
     return ("\n\nDan checks the result by looking at one picture, not at code or loose files." + asked +
             f"\nSave that picture as {path}: the finished result as it "
             "looks in use (real colours, not masks or single layers), large enough to judge, with a short label "
-            "under each part, and the picture it must match beside it if there is one. End your "
+            f"under each part, and {beside}. End your "
             f"report with the line CHECK PICTURE: {path}\nIf you can't make the real result, say why, save no "
             "picture and leave that line out: never a placeholder.")
 
@@ -1115,7 +1147,7 @@ def _prepare_qwen_step(step: dict, folder: Path, assets, plan: dict):
     if step.get("file"):
         text += f"\n\nReply with only the full text for {step['file']}: no path line, no fence."
     brief = build_brief(step["title"], text, folder, assets, budget_for("ollama", core.CAPABILITIES_FILE),
-                        (), adapter.output_rules or OUTPUT_RULES)
+                        (), adapter.output_rules or OUTPUT_RULES, with_look=False)
     runner = plans.AfterRun(adapter, plans.write_answer(step["file"])) if step.get("file") else adapter
     return runner, brief.text, "ollama", "ollama", adapter.model, "Qwen, no tokens"
 
@@ -1193,6 +1225,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "run_alone": {s["number"]: plans.can_run_alone(plan, s) for s in plan["steps"]},
         "workers": ["agent", "ollama", *(name for name, d in engine._hub_tools(project).items() if "hub" in d)],
         "task_types": TASK_TYPES,
+        "looks": look.looks(Path(project["path"])),     # AC2: what a step can be told to match
         "quality_positions": quality.POSITIONS,
         "quality_position": position,
         "quality_default": settings_quality.default,
