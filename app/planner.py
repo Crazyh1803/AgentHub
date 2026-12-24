@@ -544,6 +544,8 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
                   "no picture in the project shows, " + (
                       "ask the owner for a picture of it." if ask else
                       "say so in the last step's reason and plan only what works without it."),
+                  "Nor for an exact change to finished art, such as a new shirt colour: it ignores it or redraws",
+                  "the character. An agent recolours the pixels with a script and leaves the drawing alone.",
                   "When the starting picture already shows the view, leave the view out of the prompt."]
     if looks:                       # AC2: what Dan locked
         lines += ["", "## Approved looks (locked by the owner)", *(f"- {name}: {path}" for name, path in looks),

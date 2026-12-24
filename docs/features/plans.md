@@ -601,7 +601,9 @@ side, back, three-quarter or other view, is `blocked` on the draft, with what to
 instead; the same check runs before the step starts and when Dan changes it. It
 reads words, not the picture: the starting file's name decides if it names a view, else
 the look or the step that made it, and one that shows that view passes, and so does a prompt that doesn't name a view. The planner is
-told to ask for the missing view instead.
+told to ask for the missing view instead. It is also told to give an exact recolour
+to an agent: measured 2026-12-24 on the GagaBall hero (blond hair, green shirt),
+strength 0.6 and 0.7 changed nothing, 0.8 half of it, 0.9 made another character.
 
 *(IP4)* Starting from a picture. ComfyUI's `image=` is a picture in the
 project. The tool uploads it once per run (`ComfyUI._upload()`, shared

@@ -97,7 +97,7 @@ def test_a_front_view_is_only_refused_from_another_side(image, found):
 @pytest.mark.parametrize(("ask", "says"), [("ASK", "ask the owner for a picture"), ("", "last step's reason")])
 def test_the_planner_is_told(ask, says):
     brief = " ".join(planner_brief("Hero", {"name": "Fight"}, {"comfyui": "images"}, (), 12, ask=ask).split())
-    assert "it can't turn a character" in brief and says in brief
+    assert "it can't turn a character" in brief and says in brief and "An agent recolours" in brief
 
 
 # -- PS2: never start from a comparison sheet ---------------------------------
