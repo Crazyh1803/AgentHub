@@ -781,18 +781,23 @@ def _restore_try(folder: Path, revert, run_id: int, latest: int) -> tuple[str | 
     settings = engine._saved_params(run) if run else None
     if not settings:
         return gone, ""
-    made = [Path(name) for name in outputs.check_files(folder, json.loads(run["files_changed"] or "[]"), run["stdout"], tool=True)
+    changed = json.loads(run["files_changed"] or "[]")
+    made = [Path(name) for name in outputs.check_files(folder, changed, run["stdout"], tool=True)
             if Path(name).suffix.lower() in outputs.IMAGES | outputs.VIDEOS]
-    names = sorted({path.as_posix() for one in made for path in (one, one.with_suffix(".json"), Path(f"{one}.json"))})
+    names = sorted({path.as_posix() for one in made for path in (one, one.with_suffix(".json"), Path(f"{one}.json"))}
+                   | {name for name in changed if name.endswith(".json") and not name.startswith("runs/")})   # one for several
     try:
         commit, now = revert.find_commit(folder, run_id), revert.find_commit(folder, latest)
         if not made or commit is None or now is None:
             return gone, ""
-        there = [name for name in revert.git(folder, "ls-tree", "-r", "--name-only", "-z", commit, "--", *names).split(chr(0))
-                 if name]
+        there, left = ([name for name in revert.git(folder, "ls-tree", "-r", "--name-only", "-z", tree, "--", *names)
+                        .split(chr(0)) if name] for tree in (commit, now))
         if not {one.as_posix() for one in made} <= set(there):
             return gone, ""
-        if revert.git(folder, "diff", "--name-only", now, "--", *there).strip():
+        if not revert.git(folder, "diff", "--name-only", commit, "--", *there).strip():
+            return None, settings       # they are back already (the plan couldn't be saved then)
+        new = [name for name in there if name not in left and (folder / name).exists()]     # git's diff doesn't show these
+        if new or revert.git(folder, "diff", "--name-only", now, "--", *there).strip():
             return "Those files changed after the latest try, so nothing was brought back.", ""
         revert.git(folder, "restore", f"--source={commit}", "--worktree", "--", *there)
     except revert.GitError as exc:

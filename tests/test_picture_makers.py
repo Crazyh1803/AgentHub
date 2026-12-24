@@ -310,6 +310,13 @@ def test_a_video_comes_back_too_even_if_the_run_changed_no_file(hub, tmp_path, m
     monkeypatch.setattr(engine, "_saved_params", lambda run: "prompt=x")
     assert planning._restore_try(tmp_path, revert, 1, 2) == (None, "prompt=x")
     assert (tmp_path / "clip.mp4").read_text() == (tmp_path / "clip.mp4.json").read_text() == "first"
+    assert planning._restore_try(tmp_path, revert, 1, 2) == (None, "prompt=x")      # again: they are back already
+    # The latest try has no such file, and one that git doesn't know is there now: his, so it stays.
+    git("rm", "-q", "--cached", "clip.mp4")
+    git("commit", "-qm", "hub: run 3 - Clip")
+    (tmp_path / "clip.mp4").write_text("his own")
+    assert "changed after the latest try" in planning._restore_try(tmp_path, revert, 1, 3)[0]
+    assert (tmp_path / "clip.mp4").read_text() == "his own"
 
 
 def test_a_worse_try_gives_the_last_pictures_back(checked):
