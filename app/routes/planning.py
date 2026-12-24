@@ -753,31 +753,51 @@ def _give_to_agent(step: dict) -> None:
 
 
 def _try_back(project, plan_id: int, number: int, seen: str) -> str | None:
-    """PM3: bring back the pictures of the try before `seen`, from that run's commit."""
+    """PM3: bring back what the try before `seen` made, from that run's
+    commit. Claimed as Revert is (runs.revert_run): no run or git action meanwhile."""
     folder, revert = Path(project["path"]), core.optional("app.revert")
     if not seen.isdecimal():
         return "Which try did you look at? Reload the page."
     if revert is None:
         return "Bringing a try back needs the Revert module, which this hub doesn't have."
+    with core.admission, closing(connect(core.settings.db_path)) as conn:
+        if core.busy(conn, project["id"]):
+            return "A run, plan, pipeline or git action is in progress. Try again when it is done."
+        core.claimed.add(project["id"])
+    try:
+        return plans.last_try_back(folder, plan_id, project["id"], number, int(seen),
+                                   lambda run_id: _restore_try(folder, revert, run_id, int(seen)))
+    finally:
+        with core.admission:
+            core.claimed.discard(project["id"])
 
-    def restore(run_id: int) -> tuple[str | None, str]:
-        with closing(connect(core.settings.db_path)) as conn:
-            run = get_run(conn, run_id)
-        try:
-            commit = revert.find_commit(folder, run_id)
-            made = [name for name in json.loads((run and run["files_changed"]) or "[]")
-                    if Path(name).suffix.lower() in outputs.IMAGES | {".json"} and not name.startswith("runs/")]
-            if commit is None or not made:
-                return f"The pictures of run #{run_id} can't be found any more.", ""
-            there = revert.git(folder, "ls-tree", "-r", "--name-only", "-z", commit, "--", *made).split(chr(0))
-            if not any(there):
-                return f"The pictures of run #{run_id} can't be found any more.", ""
-            revert.git(folder, "restore", f"--source={commit}", "--worktree", "--", *filter(None, there))
-        except revert.GitError as exc:
-            return f"The pictures of run #{run_id} couldn't be brought back: {exc}", ""
-        return None, engine._saved_params(run) or ""
 
-    return plans.last_try_back(folder, plan_id, project["id"], number, int(seen), restore)
+def _restore_try(folder: Path, revert, run_id: int, latest: int) -> tuple[str | None, str]:
+    """Put back the pictures and videos of run `run_id`, with the .json beside
+    each, if they are still as run `latest` left them. (Why not or None, its settings.)"""
+    gone = f"What run #{run_id} made can't be found any more."
+    with closing(connect(core.settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    settings = engine._saved_params(run) if run else None
+    if not settings:
+        return gone, ""
+    made = [Path(name) for name in outputs.check_files(folder, json.loads(run["files_changed"] or "[]"), run["stdout"], tool=True)
+            if Path(name).suffix.lower() in outputs.IMAGES | outputs.VIDEOS]
+    names = sorted({path.as_posix() for one in made for path in (one, one.with_suffix(".json"), Path(f"{one}.json"))})
+    try:
+        commit, now = revert.find_commit(folder, run_id), revert.find_commit(folder, latest)
+        if not made or commit is None or now is None:
+            return gone, ""
+        there = [name for name in revert.git(folder, "ls-tree", "-r", "--name-only", "-z", commit, "--", *names).split(chr(0))
+                 if name]
+        if not {one.as_posix() for one in made} <= set(there):
+            return gone, ""
+        if revert.git(folder, "diff", "--name-only", now, "--", *there).strip():
+            return "Those files changed after the latest try, so nothing was brought back.", ""
+        revert.git(folder, "restore", f"--source={commit}", "--worktree", "--", *there)
+    except revert.GitError as exc:
+        return f"What run #{run_id} made couldn't be brought back: {exc}", ""
+    return None, settings
 
 
 def _answer_check(background, project, plan_id: int, step: dict, action: str, form: dict,

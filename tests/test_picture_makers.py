@@ -1,6 +1,7 @@
 """PM1-PM3: who draws what, and a better try at a picture Dan doesn't like (.ai/plans/picture-makers.md)."""
 import io
 import json
+import subprocess
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -8,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from PIL import Image
 
-from app import core, engine, limits, picture_help, planner, plans, tool_rewrite
+from app import core, engine, limits, picture_help, planner, plans, revert, tool_rewrite
 from app.adapters.base import RunResult
 from app.db import connect
 from app.planner import check_plan
@@ -294,6 +295,23 @@ def test_try_again_for_me_needs_no_words(checked):
     assert "Try again for me" not in client.get(f"/projects/1/plans/{plan_id}").text
 
 
+def test_a_video_comes_back_too_even_if_the_run_changed_no_file(hub, tmp_path, monkeypatch):  # noqa: F811
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    for number, text in ((1, "first"), (2, "second")):
+        (tmp_path / "clip.mp4").write_text(text)
+        (tmp_path / "clip.mp4.json").write_text(text)
+        git("add", "-A")
+        git("commit", "-qm", f"hub: run {number} - Clip")
+    run = {"files_changed": "[]", "stdout": "Saved clip.mp4"}
+    monkeypatch.setattr(planning, "get_run", lambda conn, run_id: run)
+    monkeypatch.setattr(engine, "_saved_params", lambda run: "prompt=x")
+    assert planning._restore_try(tmp_path, revert, 1, 2) == (None, "prompt=x")
+    assert (tmp_path / "clip.mp4").read_text() == (tmp_path / "clip.mp4.json").read_text() == "first"
+
+
 def test_a_worse_try_gives_the_last_pictures_back(checked):
     client, folder, plan_id, change = checked
     where = f"/projects/1/plans/{plan_id}"
@@ -304,7 +322,22 @@ def test_a_worse_try_gives_the_last_pictures_back(checked):
     _, second = change(again="1")
     assert (folder / "hero.png").read_text() != kept and button in client.get(where).text
     assert "Look at its latest try" in client.post(f"{where}/steps/1/back", data={"seen": str(first["run_id"])}).text
-    client.post(f"{where}/steps/1/back", data={"seen": str(second["run_id"])})
+    back = {"seen": str(second["run_id"])}
+    newest, brief = (folder / "hero.png").read_text(), folder / f"runs/{first['run_id']}-brief.md"
+    (folder / "hero.png").write_text("he edited it since")
+    assert "changed after the latest try" in client.post(f"{where}/steps/1/back", data=back).text
+    assert (folder / "hero.png").read_text() == "he edited it since"
+    (folder / "hero.png").write_text(newest)
+    core.claimed.add(1)                                         # a git action, say
+    assert "in progress" in client.post(f"{where}/steps/1/back", data=back).text
+    core.claimed.discard(1)
+    said = brief.read_text(encoding="utf-8")
+    brief.unlink()                                              # its settings are gone: all or nothing
+    assert "found any more" in client.post(f"{where}/steps/1/back", data=back).text
+    assert (folder / "hero.png").read_text() == newest
+    brief.write_text(said, encoding="utf-8")
+    client.post(f"{where}/steps/1/back", data=back)
+    assert 1 not in core.claimed
     step = plans.read_plan(folder, plan_id, 1)["steps"][0]
     assert (folder / "hero.png").read_text() == kept
     assert step["status"] == "checking" and step["run_id"] == first["run_id"] and step["tries"] == first["tries"]
