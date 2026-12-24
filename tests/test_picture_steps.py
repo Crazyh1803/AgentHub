@@ -81,6 +81,13 @@ def test_the_picture_itself_decides_over_the_step_that_made_it():
     assert repaint.problem(comfy(SIDE, image="hero_front.png")["input"], comfy(SIDE, look="Hero side"), [])
 
 
+@pytest.mark.parametrize(("image", "found"), [("hero_right.png", True), ("hero_left.png", False),
+                                              ("hero_side.png", False)])
+def test_the_opposite_side_is_another_view(image, found):
+    step = comfy("side view, facing left", image=image)
+    assert bool(repaint.problem(step["input"], step, [step])) == found
+
+
 @pytest.mark.parametrize(("image", "found"), [("hero_side.png", True), ("hero_front.png", False), ("hero.png", False)])
 def test_a_front_view_is_only_refused_from_another_side(image, found):
     step = comfy("front view of the kid", image=image)
@@ -162,6 +169,19 @@ def test_a_sheet_picked_before_this_rule_is_passed_over(monkeypatch, old_pick):
         assert planning.picks_for({"after": [1]}, plan) == ""
     with pytest.raises(plans.StepError, match="comparison sheet"):
         planning.step_pictures({}, f"image={SHEET}", plan)
+
+
+def test_a_picked_picture_that_is_gone_is_never_swapped_for_another(monkeypatch):
+    plan = {"steps": [{"number": 1, "title": "Clean", "status": "done", "run_id": 5, "picked": "a.png"}]}
+    monkeypatch.setattr(planning, "check_choices", lambda project, run_id: [outputs.Output("b.png", "image", "b.png")])
+    with pytest.raises(plans.StepError, match="a.png, which you picked"):
+        planning.step_pictures({}, "image=step:1", plan)
+
+
+def test_a_new_sheet_does_not_hide_the_unchanged_picture_it_shows(tmp_path):
+    made(tmp_path, SHEET, "art/hero.png")
+    files = outputs.check_files(tmp_path, [SHEET], "CHECK PICTURE: art/hero.png", tool=False)
+    assert [o.path for o in outputs.choices(tmp_path, files)] == ["art/hero.png"]
 
 
 # -- PS1: plain words at a ComfyUI check --------------------------------------
@@ -284,3 +304,9 @@ def test_an_answer_with_no_settings_fails_the_try_and_no_agent_fixes_it(picture_
     assert step["input"] == "prompt=a kid\nout=art" and (folder / "hero.png").read_text() == "out=art; prompt=a kid"
     with closing(connect(core.settings.db_path)) as conn:
         assert "Press Retry on the plan" in fixretry.why_not(get_run(conn, step["run_id"]), True, [])
+
+
+def test_a_run_that_never_got_the_graphics_card_has_nothing_to_fix():
+    run = {"finished_at": "now", "exit_code": heavy_lock.EXIT_LOCK_TIMEOUT, "stdout": "",
+           "stderr": f"Gave up after 30 min {heavy_lock.LOCK_BUSY} (held by: comfy). Not run."}
+    assert "never started" in fixretry.why_not(run, True, [])

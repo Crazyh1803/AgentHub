@@ -105,6 +105,9 @@ def step_pictures(project, text: str, plan: dict) -> str:
                 raise plans.StepError(f"image=step:{number}: {source['picked']}, picked at step {number}, is a "
                                       "video, and image= needs a picture. Give it a picture in the project.")
             return match.group(1) + source["picked"]
+        if source.get("picked") and not (outputs.is_sheet(source["picked"]) or outputs.like_a_sheet(source["picked"])):
+            raise plans.StepError(f"image=step:{number}: {source['picked']}, which you picked at step {number}, isn't "
+                                  "there any more. Put it back, or set image= to another picture")
         found = [o.path for o in made if o.kind == "image"]
         if not found and any(o.kind == "video" for o in made):
             raise plans.StepError(f"image=step:{number}: step {number} made video, not a picture, and image= "

@@ -41,6 +41,8 @@ VIEWS = {
               rf"|\bfac(?:e|es|ing){_WHO} (?:the )?(?:viewer|camera|front|forwards?)\b",
               {"front"}),
 }
+TOWARD = re.compile(rf"\b(?:fac(?:e|es|ing)|turn(?:s|ed|ing)?){_WHO} (?:to )?(?:the )?(left|right)\b(?! now)", re.I)
+WAYS = {"left": {"left", "west"}, "right": {"right", "east"}}
 VIEW_WORDS = set().union(*(words for _, _, words in VIEWS.values()))
 
 
@@ -80,12 +82,22 @@ def problem(text: str, step: Mapping, steps: Sequence[Mapping], words: str = "",
             continue
         if view == "front" and not said & VIEW_WORDS:
             continue        # most pictures are from the front, and few names say so
-        if not (said & name_words or asked.search(told)):
+        shown = said & name_words or asked.search(told)
+        if shown and view == "side" and _other_way(f"{params.get('prompt', '')}\n{words}", said, told):
+            shown, called = False, "facing the other way"
+        if not shown:
             return (f"ComfyUI can't show a picture {called}: it paints over the one it starts from and keeps its pose. "
                     "Get that view drawn first (Gemini can, with your approved picture attached), lock it as an "
                     "approved look, and start from it. If the starting picture already shows that view, leave the "
                     "view out of the prompt")
     return ""
+
+
+def _other_way(asked: str, said: set[str], told: str) -> bool:
+    """Whether it asks for the side view that faces the opposite way."""
+    wanted = {way.lower() for way in TOWARD.findall(asked)}
+    has = {way for way, names in WAYS.items() if said & names} or {way.lower() for way in TOWARD.findall(told)}
+    return bool(wanted and has and not wanted & has)
 
 
 def _words(name: str) -> set[str]:

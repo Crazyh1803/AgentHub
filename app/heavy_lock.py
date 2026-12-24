@@ -41,6 +41,7 @@ from app.adapters.base import RunResult, make_result
 from app.settings import SETTINGS_FILE, read_config
 from app.tools.base import Tool
 
+LOCK_BUSY = "waiting for the local GPU lock"      # in the error of a run that never started
 EXIT_LOCK_TIMEOUT = 4           # the same code ak-* scripts exit with
 POLL_S = 2.0
 
@@ -157,8 +158,8 @@ def run_with_lock(runner, text: str, workdir: Path, config: LockConfig | None = 
             result = runner.run(text, workdir)
     except (LockTimeout, LockStopped) as exc:
         code, why = (stopping.EXIT_STOPPED, "Stopped while waiting for the local GPU lock.") if isinstance(
-            exc, LockStopped) else (EXIT_LOCK_TIMEOUT, f"Gave up after {round(config.wait_s / 60)} min waiting "
-                                                       f"for the local GPU lock (held by: {exc}).")
+            exc, LockStopped) else (EXIT_LOCK_TIMEOUT, f"Gave up after {round(config.wait_s / 60)} min "
+                                                       f"{LOCK_BUSY} (held by: {exc}).")
         result = make_result(getattr(runner, "name", job), started, code, "", f"{why} Not run.")
         if isinstance(runner, Tool):
             result.command = f"{runner.executable} (not run: the local GPU lock stayed busy)"

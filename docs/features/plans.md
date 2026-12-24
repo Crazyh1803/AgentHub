@@ -591,7 +591,7 @@ sheets the hub asks agents for (`outputs.is_sheet()`, by name) and any other
 comparison or overview when a single picture is there too. So a sheet can't be
 picked, `image=step:N` never becomes one, and an `image=` naming one fails the
 step. The check still shows the sheet first, with the pictures to pick from under
-it. A step that made only a sheet can't be approved while a later step starts from
+it. If a picked file is gone, the step fails rather than take another. A step that made only a sheet can't be approved while a later step starts from
 its picture. Agents are told to save each finished picture as its own file too.
 
 *(PS3)* A repaint can't turn a character (`app/repaint.py`). img2img keeps its

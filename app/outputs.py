@@ -134,8 +134,13 @@ def choices(folder: Path, changed: list[str]) -> list[Output]:
     another only if a picture that isn't one is there too."""
     main, rest = for_check(folder, changed)
     picks = [o for o in main + rest.files if o.can_pick and not is_sheet(o.path)]
-    single = [o for o in picks if o.kind != "image" or not OVERVIEWS[0].search(Path(o.path).stem.lower())]
+    single = [o for o in picks if o.kind != "image" or not like_a_sheet(o.path)]
     return single if any(o.kind == "image" for o in single) else picks
+
+
+def like_a_sheet(path: str) -> bool:
+    """PS2: whether its name sounds like a comparison or overview; it may still be a single picture."""
+    return OVERVIEWS[0].search(Path(path).stem.lower()) is not None
 
 
 def is_sheet(path: str) -> bool:
@@ -168,10 +173,10 @@ def _sprites_in(folder: Path, places: list[str]) -> list[str]:
 
 def check_files(folder: Path, changed: list[str], report: str | None, tool: bool) -> list[str]:
     """AC1: the files a check is about: what the run changed, or, when that
-    has no picture or video, also the existing ones it says are its result
+    has no picture or video (a comparison sheet alone doesn't count, PS2), also the existing ones it says are its result
     (making the same picture again changes no file). A picture an agent only
     mentions doesn't count: a blocked run names the art it lacked."""
-    if any(o.can_pick for o in _described(folder, changed)[0]):
+    if any(o.can_pick and not is_sheet(o.path) for o in _described(folder, changed)[0]):
         return changed
     report = report or ""
     if tool:
