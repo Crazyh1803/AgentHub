@@ -576,9 +576,9 @@ def rest_if_limited(run, minutes: int = limits.DEFAULT_REST_MINUTES) -> bool:
 def _cannot_draw(step: dict, folder: Path, run, minutes: int) -> bool:
     """PM2: whether a drawing step made no picture as its agent's picture tool
     is out; that agent then draws nothing until it is back. The run itself may say it went well."""
-    if not step.get("draws") or not limits.pictures_out(run["stdout"], run["stderr"]):
+    if not step.get("draws") or run["exit_code"] == EXIT_STOPPED or not limits.pictures_out(run["stdout"], run["stderr"]):
         return False
-    if any(Path(name).suffix.lower() in outputs.IMAGES for name in result_files(step, folder, run)):
+    if any(Path(name).suffix.lower() in outputs.IMAGES and (folder / name).is_file() for name in result_files(step, folder, run)):
         return False
     limits.rest_pictures(run["agent"], f"{run['stdout']}\n{run['stderr']}", minutes)
     return True
@@ -645,7 +645,8 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                 run = get_run(conn, run_id)
                 ok = run["exit_code"] == 0
                 undrawn = _cannot_draw(step, folder, run, rest_minutes)
-                limited = (step["worker"] == "agent" and rest_if_limited(run, rest_minutes)) or undrawn
+                # Out of pictures only: the agent still gets other work, which says so if it is out of that too.
+                limited = undrawn or (step["worker"] == "agent" and rest_if_limited(run, rest_minutes))
                 plan = read_plan(folder, plan_id)
                 for saved in plan["steps"]:
                     if saved["number"] != step["number"]:

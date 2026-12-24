@@ -57,6 +57,7 @@ from app import stopping
 from app.adapters.base import EXIT_NOT_FOUND, EXIT_TIMED_OUT, RunResult, make_result
 from app.tools.base import EXIT_BAD_INPUT, ParamError, Tool, number_param, parse_params
 
+MODEL_FOLDERS = {"unet_name": "diffusion_models", "clip_name": "text_encoders", "vae_name": "vae"}
 PARAMS = ("prompt", "workflow", "seed", "count", "out", "name", "image", "strength")
 IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".webp")
 LOAD_IMAGE = "LoadImage"
@@ -107,15 +108,18 @@ class ComfyUI(Tool):
         return up
 
     def _has_edit_model(self) -> bool:
-        """PM1: False if ComfyUI says the edit workflow's model isn't installed:
-        a step with a picture then gets the usual workflow, as before."""
+        """PM1: False if ComfyUI says a model of the edit workflow isn't
+        installed: a step with a picture then gets the usual workflow."""
         try:
             graph = _load_graph(self._workflow_file(self.edit_workflow, ROOT))
-            have = self._get_json("/models/diffusion_models")
+            for name, kind in MODEL_FOLDERS.items():
+                needs = {node["inputs"][name] for node in graph.values() if name in node.get("inputs", {})}
+                have = json.loads(self._open(f"{self.url}/models/{kind}", self.check_timeout_s)) if needs else []
+                if needs and isinstance(have, list) and not needs <= set(have):
+                    return False
         except (ParamError, _Failed, ValueError):
-            return True             # can't tell: ComfyUI explains it when it draws
-        needs = [node["inputs"]["unet_name"] for node in graph.values() if "unet_name" in node.get("inputs", {})]
-        return not isinstance(have, list) or all(name in have for name in needs)
+            pass                    # can't tell: ComfyUI explains it when it draws
+        return True
 
     def command_line(self, text: str, workdir: Path) -> str:
         job = self._job(parse_params(text), workdir)
@@ -163,7 +167,7 @@ class ComfyUI(Tool):
         prompt = params.get("prompt", "").strip()
         if not prompt:
             raise ParamError("prompt= is required: what the image should show")
-        name = self._workflow_name(params, bool(params.get("image", "").strip()))
+        name = self._workflow_name(params, bool(params.get("image", "").strip()), workdir)
         if not name:
             raise ParamError("No workflow: set workflow= or `workflow` in config/capabilities.yaml")
         graph = _load_graph(self._workflow_file(name, workdir))
@@ -196,7 +200,7 @@ class ComfyUI(Tool):
         params = dict(parse_params(text))
         if params.get("image", "").strip():
             return text
-        name = self._workflow_name(params, True)
+        name = self._workflow_name(params, True, workdir)
         graph = _load_graph(self._workflow_file(name, workdir))
         if not any(node.get("class_type") == LOAD_IMAGE for node in graph.values()):
             try:
@@ -209,10 +213,18 @@ class ComfyUI(Tool):
         given = [line for line in text.splitlines() if line.split("=", 1)[0].strip() not in dropped]
         return "\n".join([f"workflow={name}", f"image={picture}", *given])
 
-    def _workflow_name(self, params: dict, from_picture: bool) -> str:
+    def _workflow_name(self, params: dict, from_picture: bool, workdir: Path) -> str:
         """The workflow a job names, else the default for how it starts."""
-        default = (self.edit_workflow if from_picture and self._edit_ready else "") or self.default_workflow
-        return params.get("workflow", "").strip() or default
+        named = params.get("workflow", "").strip()
+        if named or not from_picture or not self.edit_workflow:
+            return named or self.default_workflow
+        if self._edit_ready:
+            return self.edit_workflow
+        try:                        # its model isn't installed: the usual one that takes a picture
+            self._workflow_file(f"{self.default_workflow}-img2img", workdir)
+            return f"{self.default_workflow}-img2img"
+        except ParamError:
+            return self.default_workflow
 
     def _workflow_file(self, name: str, workdir: Path) -> Path:
         for folder in [workdir / "workflows", *self.workflow_dirs]:
@@ -347,9 +359,9 @@ class ComfyUI(Tool):
     def _get_bytes(self, path: str) -> bytes:
         return self._open(f"{self.url}{path}")
 
-    def _open(self, request) -> bytes:
+    def _open(self, request, timeout_s: float = 60) -> bytes:
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with urllib.request.urlopen(request, timeout=timeout_s) as response:
                 return response.read()
         except urllib.error.HTTPError as exc:
             # ComfyUI explains a refused workflow (missing model, bad node) in the body.

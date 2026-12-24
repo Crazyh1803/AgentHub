@@ -73,14 +73,22 @@ def test_strength_is_not_for_an_edit(klein, project):  # noqa: F811
     assert klein.with_look("prompt=x\nstrength=0.6", "full.png", project) == "workflow=flux2-klein-edit\nimage=full.png\nprompt=x"
 
 
-def test_without_the_model_a_picture_step_works_as_before(klein, comfy, monkeypatch):  # noqa: F811
-    assert klein.available() and klein._workflow_name({}, True) == "flux2-klein-edit"       # it can't tell: stays
-    real = klein._get_json
-    have = ["z_image_turbo.safetensors"]
-    monkeypatch.setattr(klein, "_get_json", lambda path: have if path.startswith("/models") else real(path))
-    assert klein.available() and klein._workflow_name({}, True) == "turbo"
-    have.append("flux-2-klein-4b-fp8.safetensors")
-    assert klein.available() and klein._workflow_name({}, True) == "flux2-klein-edit"
+def test_without_its_models_a_picture_step_works_as_before(klein, comfy, project, workflows):  # noqa: F811
+    def used():
+        assert klein.available()
+        assert klein.run("prompt=x\nimage=full.png", project).exit_code == 0
+        return "ReferenceLatent" in {node["class_type"] for node in comfy.queued[-1].values()}
+
+    (workflows / "turbo-img2img.json").write_text((workflows / "from-picture.json").read_text(), encoding="utf-8")
+    assert used()                                       # it can't tell: ComfyUI will
+    comfy.models = {"diffusion_models": ["flux-2-klein-4b-fp8.safetensors"],
+                    "text_encoders": ["qwen_3_4b_fp4_mixed.safetensors"], "vae": ["flux2-vae.safetensors"]}
+    assert used()
+    for folder in list(comfy.models):                   # any one of them missing
+        have, comfy.models[folder] = comfy.models[folder], ["other.safetensors"]
+        assert not used()
+        assert klein.with_look("prompt=x", "full.png", project).startswith("workflow=turbo-img2img")
+        comfy.models[folder] = have
 
 
 def test_the_hub_s_own_settings_name_it():
@@ -142,11 +150,13 @@ def test_a_drawing_step_goes_to_the_next_agent_when_one_has_no_pictures_left(hub
     class Out(FakeAgent):
         name = "gemini"
         runs = 0
+        code = 0
 
         def run(self, brief, workdir):
             Out.runs += 1
+            (workdir / "old.png").unlink(missing_ok=True)       # a picture it only deleted is no picture
             now = datetime.now(timezone.utc)
-            return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1, exit_code=0,
+            return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1, exit_code=self.code,
                              stdout=GONE, stderr="", tokens_in=1, tokens_out=1)
 
     class Draws(FakeAgent):
@@ -155,7 +165,7 @@ def test_a_drawing_step_goes_to_the_next_agent_when_one_has_no_pictures_left(hub
 
         def run(self, brief, workdir):
             if self.works:
-                Image.new("RGB", (4, 4)).save(workdir / "run.png")
+                Image.new("RGB", (4, 4), (90 * Out.code, 0, 0)).save(workdir / "run.png")
             now = datetime.now(timezone.utc)
             return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1, exit_code=0,
                              stdout="Drew it." if self.works else GONE, stderr="", tokens_in=1, tokens_out=1)
@@ -174,9 +184,14 @@ def test_a_drawing_step_goes_to_the_next_agent_when_one_has_no_pictures_left(hub
         hub.post(f"/projects/1/plans/{plan_id}/run")
         return plans.read_plan(folder, plan_id, 1)["steps"][0]
 
-    step = drawn()
-    assert step["status"] == "checking" and Out.runs == 1
-    assert run_of(step["run_id"])["agent"] == "codex"
+    for Out.code in (0, 1):             # it says so in a run that ends well, or fails with it
+        limits.clear()
+        Out.runs = 0
+        (folder / "old.png").write_text("x")
+        step = drawn()
+        assert step["status"] == "checking" and Out.runs == 1
+        assert run_of(step["run_id"])["agent"] == "codex"
+        assert limits.resting() == {}       # its other work goes on
     Draws.works = False
     step = drawn()
     assert step["status"] == "failed" and Out.runs == 1         # not asked again while it is out
