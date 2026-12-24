@@ -12,16 +12,17 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-from app import chat, core, engine, fixretry, ideas, instance, look, mcp_config, outputs, pipeline, planner, plans, proposals, quality, reports, research, stopping, toolfinder
+from app import chat, core, engine, fixretry, ideas, instance, look, mcp_config, outputs, pipeline, planner, plans, proposals, quality, repaint, reports, research, stopping, tool_rewrite, toolfinder
 from app.adapters import model_choices, run_model, run_timeout_s
 from app.assets import list_assets
 from app.db import connect, TASK_TYPES
 from app.log import log
 from app.packer import budget_for, build_brief, OUTPUT_RULES
+from app.plain_change import WithWords
 from app.projects import get_project, load_types
 from app.router import AUTO, load_routing, pick_agent, pick_tool
 from app.runs import add_note, create_task, execute_run, fail_run, followed_by, get_run, judge, project_is_busy, run_in_progress, start_run, thread_for
-from app.tools import tool_guides
+from app.tools import help_text, tool_guides
 from app.tools.base import ParamError, parse_params
 
 router = APIRouter()
@@ -91,7 +92,7 @@ def step_pictures(project, text: str, plan: dict) -> str:
         source = by_number.get(number)
         if source is None or source["status"] != "done" or not source.get("run_id"):
             raise plans.StepError(f"image=step:{number}: step {number} hasn't made its picture yet")
-        if source.get("picked"):
+        if source.get("picked") and not outputs.is_sheet(source["picked"]):    # PS2: an older plan's may be one
             if Path(source["picked"]).suffix.lower() in outputs.VIDEOS:
                 raise plans.StepError(f"image=step:{number}: {source['picked']}, picked at step {number}, is a "
                                       "video, and image= needs a picture. Give it a picture in the project.")
@@ -102,11 +103,18 @@ def step_pictures(project, text: str, plan: dict) -> str:
             raise plans.StepError(f"image=step:{number}: step {number} made video, not a picture, and image= "
                                   "needs a picture. Give it a picture in the project.")
         if len(found) != 1:
-            raise plans.StepError(f"image=step:{number}: step {number} made {len(found) or 'no'} pictures "
+            raise plans.StepError(f"image=step:{number}: step {number} made {len(found) or 'no'} pictures to start from "
                                   "and none was picked. Check it and press Use this one.")
         return match.group(1) + found[0]
 
-    return STEP_PICTURE.sub(picture, text)
+    text = STEP_PICTURE.sub(picture, text)
+    try:
+        start = parse_params(text).get("image", "")
+    except ParamError:
+        return text             # the tool says what is wrong with it
+    if outputs.is_sheet(start):         # PS2: it would draw every picture on it again
+        raise plans.StepError(f"{start} is a comparison sheet, not one picture: set image= to the picture itself")
+    return text
 
 
 @router.get("/projects/{project_id}/plans/{plan_id}", response_class=HTMLResponse)
@@ -747,6 +755,9 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
     users = plans.picture_users(plans.read_plan(Path(project["path"]), plan_id) or {"steps": []}, number)
     if users and action in ("ok", "choose"):    # AC1: a later step can't start from "any of them", or from a video
         images = [o.path for o in check_choices(project, int(seen)) if o.kind == "image"]
+        if not images and _made_a_sheet(project, int(seen)):       # PS2
+            return (f"This step only made a comparison sheet, and step {', '.join(map(str, users))} starts from its "
+                    "picture. Press Change it and ask for the picture saved on its own.")
         if (len(images) > 1 and action == "ok") or (images and action == "choose" and picked not in images):
             return f"{plans.PICK_FIRST}: step {', '.join(map(str, users))} starts from it."
     if action == "change":
@@ -754,10 +765,18 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
             change = form.get(f"check_change_{number}", form.get("change", ""))
         else:
             new_input = form.get(f"check_input_{number}", form.get("input", ""))
+            if step["worker"] in plans.WORD_TOOLS:      # PS1
+                error, change, new_input = _words_or_input(step, form.get(f"check_change_{number}", ""), new_input)
+                if error:
+                    return error
             try:
                 parse_params(new_input)
             except ParamError as exc:
                 return str(exc)
+            steps = (plans.read_plan(Path(project["path"]), plan_id) or {"steps": []})["steps"]
+            why = repaint.problem(new_input, step, steps, change or "")
+            if why:         # PS3
+                return f"{why}."
     error, plan = plans.answer_check(Path(project["path"]), plan_id, project["id"], step["number"],
                                      int(seen), change, new_input, picked)
     if not error:
@@ -791,16 +810,40 @@ def _judge_at_check(project_id: int, run_id: int, accepted: bool, reason: str) -
         log.warning(f"the answer at the check was not kept on run {run_id}: {exc}")
 
 
+def _words_or_input(step: dict, words: str, typed: str) -> tuple[str | None, str | None, str]:
+    """PS1: what Dan wrote at a ComfyUI step's check: (why not, his plain words
+    for Qwen or None, the settings). The phone sends one text as both."""
+    words, typed = words.strip(), typed.strip()
+    if not words:
+        return None, None, typed
+    if tool_rewrite.is_params(words):       # settings, not words: the phone's replace, the page's go on top
+        both = words != typed and tool_rewrite.is_params(typed)
+        return None, None, tool_rewrite.apply(typed, parse_params(words)) if both else words
+    if not engine._qwen_up():
+        return ("Ollama is not running, so Qwen can't read plain words. Start Ollama and try again, "
+                "or edit the settings (one name=value per line)."), None, typed
+    return None, words, step["input"] if typed in ("", words) else typed
+
+
+def _made_a_sheet(project, run_id: int) -> bool:
+    folder, files = _check_files(project, run_id)
+    return any(outputs.is_sheet(rel) and (folder / rel).is_file() for rel in files)
+
+
 def check_choices(project, run_id: int) -> list:
     """IP2: the pictures and videos run `run_id` made that a check can pick one of
     (outputs.Output items; none for a run that isn't this project's)."""
+    return outputs.choices(*_check_files(project, run_id))
+
+
+def _check_files(project, run_id: int) -> tuple[Path, list[str]]:
     with closing(connect(core.settings.db_path)) as conn:
         run = get_run(conn, run_id)
-    if run is None or run["project_id"] != project["id"]:
-        return []
     folder = Path(project["path"])
-    return outputs.choices(folder, outputs.check_files(folder, json.loads(run["files_changed"] or "[]"),
-                                                       run["stdout"], tool=run["agent"] in core.tools))
+    if run is None or run["project_id"] != project["id"]:
+        return folder, []
+    return folder, outputs.check_files(folder, json.loads(run["files_changed"] or "[]"),
+                                       run["stdout"], tool=run["agent"] in core.tools)
 
 
 def _run_one_step(background: BackgroundTasks, project, plan_id: int, plan: dict,
@@ -944,6 +987,9 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
         route = pick_tool(worker, core.tool_health, engine._drivers(project, worker))
         if route.agent is None:
             raise plans.StepError(route.reason)
+        why = repaint.problem(step["input"], step, plan["steps"], step.get("change") or "")
+        if why:         # PS3: also a plan approved before the hub checked for it
+            raise plans.StepError(why)
         approved = look.named(folder, step.get("look"))
         step["matched"] = [(one.name, one.path) for one in look.for_step(folder, step)]
         text = look.with_current(folder, step_pictures(project, step["input"], plan), approved)
@@ -957,6 +1003,9 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
                 raise plans.StepError(f"Must match your approved look {approved.name}, but {exc}. Or, before the plan "
                                       "starts, set Must match to None of them") from exc
             note += f"; starts from your approved look {approved.name}" if params != asked else ""
+        if step.get("change") and worker in plans.WORD_TOOLS:
+            asked = f"{tool_rewrite.ASKED}{' '.join(step['change'].split())}\n{params}"
+            return _with_words(step, plan, plan_id, folder), asked, worker, worker, None, f"{note}; your words, read by Qwen"
         return core.tool_for_run(worker), params, worker, worker, None, note
     with closing(connect(core.settings.db_path)) as conn:
         assets = list_assets(conn, project["id"])
@@ -1080,7 +1129,8 @@ def picks_for(step: dict, plan: dict) -> str:
         if number not in before and number in by_number:
             before.add(number)
             todo.extend(by_number[number].get("after") or ())
-    picked = [by_number[n] for n in sorted(before) if by_number[n].get("picked")]
+    picked = [by_number[n] for n in sorted(before)
+              if by_number[n].get("picked") and not outputs.is_sheet(by_number[n]["picked"])]
     if not picked:
         return ""
     lines = "\n".join(f"- step {s['number']} ({s['title']}): {s['picked']}" for s in picked)
@@ -1122,7 +1172,8 @@ def _overview_request(step: dict, plan_id: int, folder: Path | None = None) -> s
     return ("\n\nDan checks the result by looking at one picture, not at code or loose files." + asked +
             f"\nSave that picture as {path}: the finished result as it "
             "looks in use (real colours, not masks or single layers), large enough to judge, with a short label "
-            f"under each part, and {beside}. End your "
+            f"under each part, and {beside}. That picture is only for comparing: save each finished "
+            "picture as its own file too, because later steps start from those. End your "
             f"report with the line CHECK PICTURE: {path}\nIf you can't make the real result, say why, save no "
             "picture and leave that line out: never a placeholder.")
 
@@ -1146,6 +1197,18 @@ def _change_request(step: dict, with_answer: bool = False) -> str:
             f"{step['change']}\nChange what was made to match. Keep everything he didn't ask to change."
             + (" Compare your result with the picture he checked before you finish: the change must be plain to "
                "see, and nothing else worse." if _art_change(step) else ""))
+
+
+def _with_words(step: dict, plan: dict, plan_id: int, folder: Path):
+    """PS1: the step's tool, run with the settings Qwen makes of Dan's words."""
+    if not engine._qwen_up():
+        raise plans.StepError("Ollama is not running, so Qwen can't read your change; start it, then Retry")
+    qwen = copy.copy(core.adapters["ollama"])
+    qwen.model = run_model("ollama", core.CAPABILITIES_FILE)
+    qwen.run_timeout_s = run_timeout_s("ollama", core.CAPABILITIES_FILE)
+    return WithWords(core.tool_for_run(step["worker"]), qwen, help_text(core.tools[step["worker"]]), step["change"],
+                     step["input"], check=lambda text: repaint.problem(text, step, plan["steps"]),
+                     save=lambda text: plans.save_input(folder, plan_id, step["number"], text))
 
 
 def _prepare_qwen_step(step: dict, folder: Path, assets, plan: dict):

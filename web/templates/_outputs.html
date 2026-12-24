@@ -35,7 +35,7 @@
 {% endfor %}</pre>
       {% endif %}
       <p class="output-name"><code>{{ item.path }}</code>{% if item.kind == "removed" %} <span class="muted">removed</span>{% elif item.kind != "image" %} <a href="{{ url }}" target="_blank" rel="noopener">open</a>{% endif %}</p>
-      {% if choose and item.can_pick and (item.kind == "image" or not must_pick) %}
+      {% if choose and item.path in pickable %}
       <button type="button" hx-post="{{ choose }}" hx-vals='{{ {"seen": run.id|string, "picked": item.path}|tojson }}'
               hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Use this one</button>
       {% endif %}
@@ -48,7 +48,7 @@
 {% endmacro %}
 <div class="outputs">
   {% if ask %}<p class="check-ask"><strong>{{ ask }}</strong></p>{% endif %}
-  {% if must_pick and choose %}<p>Pick one with Use this one: step {{ must_pick|join(", ") }} starts from it.</p>{% endif %}
+  {% if must_pick and choose %}<p>Pick one with Use this one: step {{ must_pick|join(", ") }} starts from it. A comparison sheet is only for looking.</p>{% endif %}
   {% if done %}<p class="muted">What it says it did: {{ done }}</p>{% endif %}
   {% if old %}<p class="muted">This run didn't change these pictures: they were already there, and its report names them.</p>{% endif %}
   {% if main_files %}

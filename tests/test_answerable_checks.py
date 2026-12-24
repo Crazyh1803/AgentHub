@@ -84,7 +84,7 @@ def test_the_comparison_comes_first_and_the_rest_are_working_files(tmp_path):
     main_files, rest = outputs.for_check(tmp_path, names)
     assert [o.path for o in main_files] == ["zz_hero_compare.png"]
     assert len(rest.files) + rest.more == 51
-    assert outputs.choices(tmp_path, names)[0].path == "zz_hero_compare.png"
+    assert "zz_hero_compare.png" not in [o.path for o in outputs.choices(tmp_path, names)]     # PS2: only to look at
 
 
 def test_without_an_overview_the_first_six_pictures_are_the_main_ones(tmp_path):
@@ -204,7 +204,7 @@ def test_a_video_can_not_be_picked_for_a_step_that_starts_from_a_picture(hub, pi
 def test_the_phone_numbers_the_pictures_a_later_step_needs(tmp_path):
     names = made(tmp_path, "a.png", "b.png", "c_overview.png", "d.mp4")
     data = {"folder": tmp_path, "files": names, "pick_for": [2], "plan_id": 7, "step": 1, "run_id": 12}
-    assert sorted(pick for _, pick in notify.check_pictures(data)) == ["a.png", "b.png", "c_overview.png"]
+    assert sorted(pick for _, pick in notify.check_pictures(data)) == ["a.png", "b.png"]     # PS2: never the sheet
     assert "Step 2 starts from one of these pictures" in notify.check_message(data, "")[1]
 
 

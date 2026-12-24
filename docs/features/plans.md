@@ -484,7 +484,7 @@ after the message, so its buttons come first. Dan asked for the pictures;
 they go to his chat only. A picture that fails is logged, never retried.
 `plan_offer()` gives the chat a spec with `check_run` and `worker`;
 `Chat.offer()` shows **Looks good** (`o:`) and Leave it, and the hint
-"Reply ok if it looks good, change: and what to change (a tool: its new
+"Reply ok if it looks good, change: and what to change (a tool but ComfyUI: its new
 name=value lines), or no to leave it". Typed: ok, yes, approve, good or
 looks good answer the check replied to (or the latest); `change: <text>`
 (`chat.CHANGE`) answers the check replied to, else the only open one (two
@@ -574,6 +574,34 @@ folder during a run (`look.hold()`, `look.release()`): a changed or deleted
 look is put back, and the run's report says so; what Dan locks meanwhile stays. If it can't be put back, the run fails and
 the next one starts by trying again. A step whose named look isn't locked any
 more fails before it runs.
+
+*(PS1, Dan 2026-12-24)* Plain words at a ComfyUI check. The page and the phone
+take notes for a `plans.WORD_TOOLS` step, with its settings folded under them;
+both together means the words go on top of the edited settings. The next try's
+runner is `plain_change.WithWords`: inside one run, under the GPU lock, Qwen
+rewrites the settings (only `prompt`, `seed`, `count`, `strength`: never the
+starting picture or where it saves), then ComfyUI draws. The page never waits,
+and the run's report shows what Qwen changed. The new settings are saved on the
+step once the picture is made (`plans.save_input()`). If Qwen gives nothing
+usable the step fails and keeps his words for Retry; no agent tries to fix it,
+as its retry would draw without them. With Ollama down, words are refused at once.
+
+*(PS2)* Never start from a comparison sheet. `outputs.choices()` leaves out the
+sheets the hub asks agents for (`outputs.is_sheet()`, by name) and any other
+comparison or overview when a single picture is there too. So a sheet can't be
+picked, `image=step:N` never becomes one, and an `image=` naming one fails the
+step. The check still shows the sheet first, with the pictures to pick from under
+it. A step that made only a sheet can't be approved while a later step starts from
+its picture. Agents are told to save each finished picture as its own file too.
+
+*(PS3)* A repaint can't turn a character (`app/repaint.py`). img2img keeps its
+picture's pose, so a front view stays a front view. A ComfyUI step that starts
+from a picture or a look with a `z-image` workflow, and whose prompt asks for a
+side, back, three-quarter or other view, is `blocked` on the draft, with what to do
+instead; the same check runs before the step starts and when Dan changes it. It
+reads words, not the picture: a file, look or earlier step whose name says it shows
+that view passes, and so does a prompt that doesn't name a view. The planner is
+told to ask for the missing view instead.
 
 *(IP4)* Starting from a picture. ComfyUI's `image=` is a picture in the
 project. The tool uploads it once per run (`ComfyUI._upload()`, shared

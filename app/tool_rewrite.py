@@ -55,6 +55,27 @@ def rewrite_brief(tool: str, tool_help: str, previous: str, request: str) -> str
     return "\n\n".join(parts) + "\n"
 
 
+def changes(answer: str, previous: str, allowed: tuple[str, ...]) -> dict[str, str]:
+    """PS1: the `allowed` parameters Qwen's answer changes. `strength` only
+    counts with a starting picture. Raises ParamError if nothing changes; the
+    same settings with no seed are another try."""
+    before, said = parse_params(previous), {}
+    for line in answer.splitlines():
+        line = line.strip().strip("`")
+        if line and is_params(line):
+            said |= parse_params(line)
+    said = {name: value for name, value in said.items()
+            if name in allowed and value and (name != "strength" or before.get("image"))}
+    if not said or (before.get("seed") and all(before.get(name) == value for name, value in said.items())):
+        raise ParamError("Qwen found nothing to change")
+    return said
+
+
+def apply(text: str, changed: dict[str, str]) -> str:
+    """The parameters with the changed ones replaced or added."""
+    return "\n".join(f"{name}={value}" for name, value in (parse_params(text) | changed).items())
+
+
 def merge(previous: str, answer: str, request: str) -> str:
     """The new description: the last parameters with Qwen's changes on top,
     under a `# asked:` line. Lines in Qwen's answer that aren't name=value

@@ -19,7 +19,7 @@ hub job. A lock left by a dead ak-* script is cleared by the next ak-*
 script; the hub can't check that pid, so it waits up to `wait_minutes`.
 
 Settings: `heavy_jobs` in config/settings.yaml. Deleting this module means
-removing its two callers (runs.py, mcp_server.py) and nothing else.
+removing its callers (runs.py, mcp_server.py, plain_change.py) and nothing else.
 """
 
 import json

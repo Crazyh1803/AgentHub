@@ -705,6 +705,8 @@ def _try_fix(db_path: Path, project_id: int, folder: Path, plan_id: int, step: d
     agents that made fixes)."""
     if fix is None or step.get("phase") == "install":
         return None, []
+    if step.get("change") and step["worker"] in WORD_TOOLS:
+        return None, []         # PS1: a retry there would draw without his words
     with closing(connect(db_path)) as conn:
         run = get_run(conn, run_id)
     if run is None or run["exit_code"] == 0:
@@ -789,6 +791,7 @@ def set_agent(folder: Path, plan_id: int, number: int, agent: str) -> bool:
 
 
 TEXT_WORKERS = ("agent", "ollama")     # workers that read Dan's notes; a tool takes new input instead
+WORD_TOOLS = ("comfyui",)       # PS1: tools that take his words too, through Qwen (app/plain_change.py)
 
 
 def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_run: int,
@@ -798,7 +801,8 @@ def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_
     lock, only if its last try is still the run he looked at (`seen_run`).
     `change` and `new_input` both None: Looks good, the step is done. Otherwise
     Change it: the step is pending again, following that run (`redo_of`),
-    with his notes (`change`, for an agent or Qwen) or a tool's new input.
+    with his notes (`change`, for an agent or Qwen) or a tool's new input;
+    a WORD_TOOLS step takes either, or both (PS1).
     `picked` (IP2): Looks good, and the one picture of that run Dan chose
     (a path in the project; the caller checks the run made it).
     (Why not, or None; the plan as written.) The caller starts the plan
@@ -822,9 +826,13 @@ def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_
         elif looks_good:
             step["status"], step["note"] = "done", f"checked: looks good (run #{seen_run})"
             step.pop("picked", None)
-        elif step["worker"] in TEXT_WORKERS:
+        elif step["worker"] in TEXT_WORKERS or (change and step["worker"] in WORD_TOOLS):
             if not change:
                 return "Say what to change.", None
+            if new_input and step["worker"] in WORD_TOOLS:
+                step["input"] = new_input
+                if step.get("uses"):
+                    step["given_input"] = new_input
             step["status"], step["change"], step["redo_of"] = PENDING, change, seen_run
             step["note"] = f"to change (run #{seen_run}): {_cut(change)}"
         else:
@@ -837,6 +845,19 @@ def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_
             step["note"] = f"to run again with new input (after run #{seen_run})"
         write_plan(folder, plan_id, plan)
         return None, plan
+
+
+def save_input(folder: Path, plan_id: int, number: int, text: str) -> None:
+    """PS1: the settings a step's picture was made with, for his next change."""
+    with _lock:
+        plan = read_plan(folder, plan_id)
+        for step in plan["steps"] if plan else ():
+            if step["number"] == number:
+                step["input"] = text
+                if step.get("uses"):        # G3b: a recheck rebuilds the input from given_input
+                    step["given_input"] = text
+        if plan:
+            write_plan(folder, plan_id, plan)
 
 
 def _cut(text: str, size: int = 80) -> str:

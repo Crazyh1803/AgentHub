@@ -41,3 +41,13 @@ that had written the plan's summary.
 - **Before and after.** The agent makes one side-by-side picture. The hub also
   shows each changed picture as it was, from its own snapshot, so a before never
   depends on the agent, and says so when no picture changed.
+
+## PS1-PS3 picture steps (2026-12-24)
+GagaBall plan 1155: asked for a side view, ComfyUI painted three fronts, starting
+from step 1's comparison sheet, and the check took only name=value lines.
+- **PS1 plain words.** He types what to change; Qwen makes the settings, free.
+- **PS2 no sheets.** A comparison sheet is only to look at: never picked, never
+  a starting picture.
+- **PS3 no turning.** A repaint asked for another view is stopped before it
+  runs, and says to get that view drawn and locked first.
+- Not promised: a tool that can turn a character. None is installed.

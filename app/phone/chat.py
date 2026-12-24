@@ -48,7 +48,7 @@ from app.phone import commands
 from app.phone.commands import Command, Hub, Project
 from app.phone.links import plan_link, project_link, run_link
 from app.phone.telegram import TelegramError
-from app.plans import PICK_FIRST
+from app.plans import PICK_FIRST, TEXT_WORKERS, WORD_TOOLS
 
 TTL_S = 3600
 CARD_TTL_S = 7 * 24 * 3600      # SP8
@@ -530,7 +530,7 @@ class Chat:
                     "what to change, or no to leave it.")
         if pending.check_run is not None:       # CK5
             how = ("change: and its new name=value lines (a tool can't read notes)"
-                   if pending.worker not in ("agent", "ollama") else "change: and what to change")
+                   if pending.worker not in (*TEXT_WORKERS, *WORD_TOOLS) else "change: and what to change")
             if pending.pictures:        # IP2
                 return (f"\n\nReply ok if any of them will do, 1-{len(pending.pictures)} to pick that picture, "
                         f"{how}, or no to leave it.")

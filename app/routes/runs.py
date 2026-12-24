@@ -166,6 +166,7 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
     folder = Path(run["project_path"])
     found = outputs.outputs(folder, json.loads(run["files_changed"] or "[]"))
     choose, main_files, done, old, ask, must_pick, approved, earlier = None, [], "", False, "", [], [], (None, [])
+    pickable = []
     if plan is not None and step is not None:
         saved = plans.read_plan(folder, plan, run["project_id"]) or {"steps": []}
         waiting = next((s for s in saved["steps"] if s["number"] == step and s["status"] == plans.CHECKING), None)
@@ -178,10 +179,16 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
             approved = look.shown(folder, waiting) if any(o.can_pick for o in main_files) else []     # AC2
             earlier = _checked_before(waiting, folder, run)
             must_pick = plans.picture_users(saved, step)     # a later step starts from one of them
-            many = ([o for o in main_files + found.files if o.kind == "image"] if must_pick else main_files)
+            can = [o for o in outputs.choices(folder, files) if o.kind == "image" or not must_pick]
+            many = can if must_pick else [o for o in main_files if o in can]
+            pickable = [o.path for o in can]
+            if must_pick and len(many) > 1:     # PS2: a sheet to compare with, then the pictures to pick from
+                sheets = [o for o in main_files if o not in many]
+                main_files = sheets + many[:outputs.MAX_MAIN]
+                found.files = [o for o in found.files if o not in main_files]
             if len(many) > 1:
                 choose = f"/projects/{run['project_uid']}/plans/{plan}/steps/{step}/choose"
-    context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose,
+    context = {"outputs": found, "run": run, "base": f"/projects/{run['project_uid']}/play/", "choose": choose, "pickable": pickable,
                "main_files": main_files, "done": done, "old": old, "ask": ask, "must_pick": must_pick,
                "approved": approved, "earlier_run": earlier[0],
                # beside a Before, the After is this try's own too, whatever changed the file since

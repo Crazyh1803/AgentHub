@@ -25,6 +25,8 @@ TEXT_BYTES = 4000
 MAX_FILES = 40
 MAX_MAIN = 6                    # AC1: pictures a check shows before the working files
 OVERVIEWS = (re.compile(r"compar|contact|overview"), re.compile(r"preview|montage"))   # best first
+# PS2: a picture made only to compare, by the names the hub's own briefs ask for
+SHEET = re.compile(r"plan_\d+_step_\d+_try_\d+_overview|reply_.+_compare", re.I)
 PICTURE_PATH = r"[^\r\n\"`<>|*?]+?\.(?:png|jpe?g|webp|gif|mp4|webm|mov)"
 MADE_PATH = PICTURE_PATH.replace("(?:", "(?:glb|gltf|blend|stl|")
 # AC1: how a run says which file is its result when it changed none. An agent
@@ -128,9 +130,17 @@ def first_lines(path: Path) -> list[str]:
 def choices(folder: Path, changed: list[str]) -> list[Output]:
     """IP2: what a check can pick one of, in the order shown (AC1: the main
     ones first): the run's pictures, its models that have a preview picture,
-    and its videos."""
+    and its videos. PS2: never a comparison sheet: the hub's own by its name,
+    another only if a picture that isn't one is there too."""
     main, rest = for_check(folder, changed)
-    return [o for o in main + rest.files if o.can_pick]
+    picks = [o for o in main + rest.files if o.can_pick and not is_sheet(o.path)]
+    single = [o for o in picks if o.kind != "image" or not OVERVIEWS[0].search(Path(o.path).stem.lower())]
+    return single if any(o.kind == "image" for o in single) else picks
+
+
+def is_sheet(path: str) -> bool:
+    """PS2: whether it is a comparison sheet the hub asked an agent for."""
+    return SHEET.fullmatch(Path(path.replace("\\", "/")).stem) is not None
 
 
 def for_check(folder: Path, changed: list[str]) -> tuple[list[Output], Outputs]:
