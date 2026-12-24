@@ -24,6 +24,7 @@ from app import limits
 from app.log import log
 from app.settings import SETTINGS_FILE, read_config
 from app.stopping import EXIT_STOPPED
+from app.tool_rewrite import NOT_DRAWN
 from app.tools.base import ParamError, parse_params
 
 FIX_PREFIX = "Fix: "
@@ -105,6 +106,8 @@ def why_not(run, is_tool: bool, chain: list[dict], max_attempts: int = MAX_ATTEM
         return "You stopped this run: there is nothing to fix. Start it again when you want it."
     if run["exit_code"] == HUB_ERROR:
         return "The hub itself failed here, not the project: an agent can't fix that from the project."
+    if (run["stderr"] or "").startswith(NOT_DRAWN):
+        return "Qwen couldn't use your words, so nothing was drawn. Press Retry on the plan's page, or edit the settings there."
     if attempts(chain) >= max_attempts:
         return f"This failure has had {max_attempts} fixes already. Look at the attempts, then fix it by hand."
     return None

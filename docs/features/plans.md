@@ -581,9 +581,9 @@ both together means the words go on top of the edited settings. The next try's
 runner is `plain_change.WithWords`: inside one run, under the GPU lock, Qwen
 rewrites the settings (only `prompt`, `seed`, `count`, `strength`: never the
 starting picture or where it saves), then ComfyUI draws. The page never waits,
-and the run's report shows what Qwen changed. The new settings are saved on the
+and the run's report and brief file show the settings really used. The new settings are saved on the
 step once the picture is made (`plans.save_input()`). If Qwen gives nothing
-usable the step fails and keeps his words for Retry; no agent tries to fix it,
+usable the step fails (nothing is drawn) and keeps his words for Retry; no agent tries to fix it,
 as its retry would draw without them. With Ollama down, words are refused at once.
 
 *(PS2)* Never start from a comparison sheet. `outputs.choices()` leaves out the
@@ -599,8 +599,8 @@ picture's pose, so a front view stays a front view. A ComfyUI step that starts
 from a picture or a look with a `z-image` workflow, and whose prompt asks for a
 side, back, three-quarter or other view, is `blocked` on the draft, with what to do
 instead; the same check runs before the step starts and when Dan changes it. It
-reads words, not the picture: a file, look or earlier step whose name says it shows
-that view passes, and so does a prompt that doesn't name a view. The planner is
+reads words, not the picture: the starting file's name decides if it names a view, else
+the look or the step that made it, and one that shows that view passes, and so does a prompt that doesn't name a view. The planner is
 told to ask for the missing view instead.
 
 *(IP4)* Starting from a picture. ComfyUI's `image=` is a picture in the

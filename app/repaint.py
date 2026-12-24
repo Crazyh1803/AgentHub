@@ -36,13 +36,21 @@ VIEWS = {
                r"\bturn[- ]?arounds?\b|\b(?:different|new|another|other) (?:view(?:ing)? ?)?(?:angle|view|direction)s?\b"
                r"|\b(?:four|eight|4|8) (?:directions|views|angles)\b",
                {"turnaround", "views", "directions", "sheet"}),
+    "front": ("from the front",
+              r"\bfront[- ]?(?:view|on|facing)s?\b|\bfrom (?:the )?front\b"
+              rf"|\bfac(?:e|es|ing){_WHO} (?:the )?(?:viewer|camera|front|forwards?)\b",
+              {"front"}),
 }
+VIEW_WORDS = set().union(*(words for _, _, words in VIEWS.values()))
 
 
-def problem(text: str, step: Mapping, steps: Sequence[Mapping], words: str = "") -> str:
+def problem(text: str, step: Mapping, steps: Sequence[Mapping], words: str = "",
+            source: str = "") -> str:
     """Why the hub won't run this ComfyUI step ("" if it will): its
     parameters `text`, or Dan's `words` on them, ask a repaint for a view its
-    starting picture doesn't say it has."""
+    starting picture doesn't say it has. `source` is the picture it will really
+    start from, once known: its name decides if it names a view; else the look
+    or the step that made it does."""
     if step.get("worker") != TOOL:
         return ""
     try:
@@ -54,21 +62,31 @@ def problem(text: str, step: Mapping, steps: Sequence[Mapping], words: str = "")
     image, workflow = params.get("image", ""), params.get("workflow", "").lower()
     if not (image or look) or (workflow and MODEL not in workflow):
         return ""
-    names, told = [look], ""
-    source = STEP.fullmatch(image)
-    if source:
-        made = next((s for s in steps if s.get("number") == int(source[1])), {})
-        names.append(Path(made.get("picked") or "").stem)
+    told, earlier = "", STEP.fullmatch(image)
+    if earlier:
+        made = next((s for s in steps if s.get("number") == int(earlier[1])), {})
+        source = source or made.get("picked") or ""
         told = f"{made.get('title') or ''}\n{made.get('input') or ''}"
     else:
-        names.append(Path(image).stem)
-    said = set(re.split(r"[^a-z0-9]+", " ".join(names).lower()))
-    for called, asks, name_words in VIEWS.values():
+        source = source or image
+    said = _words(Path(source).stem)
+    if said & VIEW_WORDS:
+        told = ""
+    else:
+        said |= _words(look)
+    for view, (called, asks, name_words) in VIEWS.items():
         asked = re.compile(asks, re.I)
-        if (asked.search(params.get("prompt", "")) or asked.search(words)) and not (
-                said & name_words or asked.search(told)):
+        if not (asked.search(params.get("prompt", "")) or asked.search(words)):
+            continue
+        if view == "front" and not said & VIEW_WORDS:
+            continue        # most pictures are from the front, and few names say so
+        if not (said & name_words or asked.search(told)):
             return (f"ComfyUI can't show a picture {called}: it paints over the one it starts from and keeps its pose. "
                     "Get that view drawn first (Gemini can, with your approved picture attached), lock it as an "
                     "approved look, and start from it. If the starting picture already shows that view, leave the "
                     "view out of the prompt")
     return ""
+
+
+def _words(name: str) -> set[str]:
+    return set(re.split(r"[^a-z0-9]+", name.lower()))

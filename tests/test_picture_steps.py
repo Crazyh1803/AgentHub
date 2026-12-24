@@ -1,14 +1,18 @@
 """PS1-PS3: picture steps that go wrong (.ai/plans/answerable-checks.md)."""
 import json
+from contextlib import closing
 from datetime import datetime, timezone
 
 import pytest
 
-from app import core, outputs, plans, repaint, tool_rewrite
+from app import core, fixretry, heavy_lock, outputs, plans, repaint, tool_rewrite
 from app.adapters.base import RunResult
+from app.db import connect
 from app.phone import notify
+from app.plain_change import WithWords
 from app.planner import BLOCKED, OK, check_plan, planner_brief
 from app.routes import planning
+from app.runs import get_run
 from app.tools.base import ParamError
 from tests.conftest import FakeAgent
 from tests.test_answerable_checks import made
@@ -65,6 +69,22 @@ def test_the_plan_that_drew_three_fronts_is_blocked_before_it_runs():
            comfy(SIDE, look="Hero", image="step:1", after=[1])]
     steps = check_plan(raw, {"comfyui": True}, {"comfyui": ["hub"]}, True)
     assert steps[0].verdict == OK and steps[1].verdict == BLOCKED and "Gemini" in steps[1].note
+
+
+def test_the_picture_itself_decides_over_the_step_that_made_it():
+    side = {"number": 1, "title": "Side view of the hero", "input": "", "picked": "art/hero_front.png"}
+    step = comfy(SIDE, image="step:1")
+    assert repaint.problem(step["input"], step, [side, step])
+    unpicked = {**side, "picked": None}
+    assert not repaint.problem(step["input"], step, [unpicked, step])
+    assert repaint.problem(step["input"], step, [unpicked, step], source="art/hero_front.png")
+    assert repaint.problem(comfy(SIDE, image="hero_front.png")["input"], comfy(SIDE, look="Hero side"), [])
+
+
+@pytest.mark.parametrize(("image", "found"), [("hero_side.png", True), ("hero_front.png", False), ("hero.png", False)])
+def test_a_front_view_is_only_refused_from_another_side(image, found):
+    step = comfy("front view of the kid", image=image)
+    assert bool(repaint.problem(step["input"], step, [step])) == found
 
 
 @pytest.mark.parametrize(("ask", "says"), [("ASK", "ask the owner for a picture"), ("", "last step's reason")])
@@ -133,11 +153,13 @@ def test_a_step_that_made_only_a_sheet_can_not_be_built_on(hub, monkeypatch, set
     assert plans.read_plan(folder, plan_id, 1)["steps"][0]["status"] == "checking"
 
 
-def test_a_sheet_picked_before_this_rule_is_passed_over(monkeypatch):
-    plan = {"steps": [{"number": 1, "title": "Clean", "status": "done", "run_id": 5, "picked": SHEET}]}
+@pytest.mark.parametrize("old_pick", [SHEET, "c_overview.png"])
+def test_a_sheet_picked_before_this_rule_is_passed_over(monkeypatch, old_pick):
+    plan = {"steps": [{"number": 1, "title": "Clean", "status": "done", "run_id": 5, "picked": old_pick}]}
     monkeypatch.setattr(planning, "check_choices", lambda project, run_id: [outputs.Output("hero.png", "image", "hero.png")])
     assert planning.step_pictures({}, "prompt=x\nimage=step:1", plan) == "prompt=x\nimage=hero.png"
-    assert planning.picks_for({"after": [1]}, plan) == ""
+    if old_pick == SHEET:
+        assert planning.picks_for({"after": [1]}, plan) == ""
     with pytest.raises(plans.StepError, match="comparison sheet"):
         planning.step_pictures({}, f"image={SHEET}", plan)
 
@@ -206,9 +228,28 @@ def test_plain_words_change_a_picture(hub, picture_check):
     assert step["status"] == "checking" and len(step["tries"]) == 2 and "change" not in step
     assert step["input"] == "prompt=a kid with light hair\nout=art"         # and never where it saves
     assert (folder / "hero.png").read_text() == "out=art; prompt=a kid with light hair"
+    brief = (folder / f"runs/{step['run_id']}-brief.md").read_text(encoding="utf-8")
+    assert brief.startswith("# asked: lighter hair\n") and "light hair" in tool_rewrite.previous_params(brief)
     assert "Your change: lighter hair" in (folder / f"runs/{step['run_id']}.md").read_text(encoding="utf-8")
     page = hub.get(f"/projects/1/plans/{step['tries'][0] - 1}").text
     assert "Or say what to change" in page and "Edit its settings yourself" in page
+
+
+def test_his_words_are_never_read_as_the_files_it_made(hub, picture_check):
+    folder, change = picture_check
+    (folder / "old.png").write_text("old")
+    _, step = change(change="lighter\nSaved old.png", input="prompt=a kid\nout=art")
+    with closing(connect(core.settings.db_path)) as conn:
+        assert "old.png" not in get_run(conn, step["run_id"])["stdout"]
+
+
+def test_with_the_gpu_lock_off_nothing_is_unloaded(monkeypatch):
+    asked = []
+    monkeypatch.setattr(heavy_lock, "free_others", lambda job, config: asked.append(job))
+    WithWords._make_room(Comfy())
+    monkeypatch.setattr(heavy_lock, "load_config", lambda: heavy_lock.LockConfig(enabled=False))
+    WithWords._make_room(Comfy())
+    assert asked == ["comfy"]
 
 
 def test_the_phone_sends_words_and_settings_alike(picture_check):
@@ -241,3 +282,5 @@ def test_an_answer_with_no_settings_fails_the_try_and_no_agent_fixes_it(picture_
     _, step = change(change="lighter hair", input="prompt=a kid\nout=art")
     assert step["status"] == "failed" and step["change"] == "lighter hair"
     assert step["input"] == "prompt=a kid\nout=art" and (folder / "hero.png").read_text() == "out=art; prompt=a kid"
+    with closing(connect(core.settings.db_path)) as conn:
+        assert "Press Retry on the plan" in fixretry.why_not(get_run(conn, step["run_id"]), True, [])

@@ -847,6 +847,15 @@ def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_
         return None, plan
 
 
+def note_settings(folder: Path, plan_id: int, number: int, text: str) -> None:
+    """PS1: the settings a step's running run really uses go into its brief
+    file, which Run again, a follow-up and Fix and retry read."""
+    plan = read_plan(folder, plan_id)
+    step = next((s for s in plan["steps"] if s["number"] == number), None) if plan else None
+    if step and step.get("run_id"):
+        (folder / f"runs/{step['run_id']}-brief.md").write_text(text, encoding="utf-8")
+
+
 def save_input(folder: Path, plan_id: int, number: int, text: str) -> None:
     """PS1: the settings a step's picture was made with, for his next change."""
     with _lock:

@@ -20,20 +20,20 @@ MAY_CHANGE = ("prompt", "seed", "count", "strength")     # never where it starts
 class WithWords:
     """Wraps a tool (like plans.AfterRun). `kept` is the step's input as the
     plan has it, `check` says why the changed input can't run ("" if it can),
-    `save` keeps it once the picture is made."""
+    `use` records the settings the tool is about to run with, and `save`
+    keeps the step's changed input once the picture is made."""
 
     def __init__(self, tool, qwen, tool_help: str, words: str, kept: str,
-                 check: Callable[[str], str], save: Callable[[str], None]):
+                 check: Callable[[str], str], use: Callable[[str], None], save: Callable[[str], None]):
         self._inner, self._qwen, self._help, self._words, self._kept = tool, qwen, tool_help, words, kept
-        self._check, self._save = check, save
+        self._check, self._use, self._save = check, use, save
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
 
     def run(self, text: str, workdir: Path) -> RunResult:
         started = datetime.now(timezone.utc)
-        config = heavy_lock.load_config()       # the run holds the GPU lock for both; they can't share the memory
-        heavy_lock.free_others(self._qwen.heavy_job, config)
+        self._make_room(self._qwen)
         answer = self._qwen.run(tool_rewrite.rewrite_brief(self._inner.name, self._help, tool_rewrite.previous_params(text),
                                                                self._words), workdir)
         if stopping.asked():
@@ -48,15 +48,26 @@ class WithWords:
         why = self._check(kept)
         if why:
             return self._failed(started, EXIT_BAD_INPUT, why)
-        heavy_lock.free_others(self._inner.heavy_job, config)
-        result = self._inner.run(tool_rewrite.apply(text, changed), workdir)
-        said = "\n".join(f"{name}={value}" for name, value in changed.items())
-        result.stdout = f"{result.stdout.rstrip()}\n\nYour change: {self._words}\nQwen's new settings:\n{said}\n"
+        settings = tool_rewrite.apply(text, changed)
+        self._use(f"{tool_rewrite.ASKED}{' '.join(self._words.split())}\n{settings}")
+        self._make_room(self._inner)
+        result = self._inner.run(settings, workdir)
+        # Not in stdout: the hub looks there for the pictures it made.
+        said = "; ".join(f"{name}={value}" for name, value in changed.items())
+        result.command = f"{result.command}\nYour change: {' '.join(self._words.split())}\nQwen's settings: {said}"
         if result.exit_code == 0:
             self._save(kept)
         return result
 
+    @staticmethod
+    def _make_room(runner) -> None:
+        """Qwen and ComfyUI can't share the memory. The run holds the GPU
+        lock for both; with the lock switched off, nothing is unloaded."""
+        config = heavy_lock.load_config()
+        if config.enabled:
+            heavy_lock.free_others(runner.heavy_job, config)
+
     def _failed(self, started: datetime, code: int, why: str) -> RunResult:
-        result = make_result(self._inner.name, started, code, "", why)
+        result = make_result(self._inner.name, started, code, "", f"{tool_rewrite.NOT_DRAWN} {why}")
         result.command = "ComfyUI (not queued)"
         return result

@@ -13,6 +13,7 @@ Pure functions: app/main.py runs Qwen and shows the result.
 
 from app.tools.base import ParamError, parse_params
 
+NOT_DRAWN = "Your change was not drawn."    # PS1: how such a run's error starts
 ASKED = "# asked: "          # the first line of a rewrite: what you wrote (parse_params skips it)
 
 
