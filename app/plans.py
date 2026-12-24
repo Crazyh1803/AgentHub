@@ -189,7 +189,7 @@ def raw_steps(plan: dict) -> list[dict]:
     checker numbers the kept steps 1, 2, ... again, so `after` is renumbered
     to match; a wait for a dropped step goes."""
     keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent", "needs",
-            "check", "look_for", "shows", "look")
+            "check", "look_for", "shows", "look", "draws")
     kept = [step for step in plan["steps"] if step["status"] != DROPPED]
     renumber = {step["number"]: index for index, step in enumerate(kept, 1)}
     raw = []
@@ -310,8 +310,8 @@ def mark_checks(steps: list[Step], looked_at: Callable[[str, str], bool]) -> Non
             step.check = True
         if step.worker and looked_at(step.worker, step.input):
             step.shows = PICTURE
-        elif (step.worker == "agent" and step.look and step.look.casefold() != look.NONE
-              and step.task_type not in ("code", "review")):
+        elif step.draws or (step.worker == "agent" and step.look and step.look.casefold() != look.NONE
+                            and step.task_type not in ("code", "review")):
             step.shows = PICTURE        # AC2: art that must match an approved look: Dan sees it before more is built on it
             step.check = step.check or step.number in used
         elif step.worker == "agent" and step.task_type in ("code", "review") and step.shows != PICTURE:
@@ -791,7 +791,7 @@ def set_agent(folder: Path, plan_id: int, number: int, agent: str) -> bool:
 
 
 TEXT_WORKERS = ("agent", "ollama")     # workers that read Dan's notes; a tool takes new input instead
-WORD_TOOLS = ("comfyui",)       # PS1: tools that take his words too, through Qwen (app/plain_change.py)
+WORD_TOOLS = ("comfyui",)       # PS1, PM3: tools that take his words too (app/plain_change.py)
 
 
 def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_run: int,

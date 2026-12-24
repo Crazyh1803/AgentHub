@@ -68,13 +68,13 @@ def changes(answer: str, previous: str, allowed: tuple[str, ...]) -> dict[str, s
     said = {name: value for name, value in said.items()
             if name in allowed and value and (name != "strength" or before.get("image"))}
     if not said or (before.get("seed") and all(before.get(name) == value for name, value in said.items())):
-        raise ParamError("Qwen found nothing to change")
+        raise ParamError("it found nothing to change")
     return said
 
 
-def apply(text: str, changed: dict[str, str]) -> str:
-    """The parameters with the changed ones replaced or added."""
-    return "\n".join(f"{name}={value}" for name, value in (parse_params(text) | changed).items())
+def apply(text: str, changed: dict[str, str], drop: tuple[str, ...] = ()) -> str:
+    """The parameters with the changed ones replaced or added, without `drop`."""
+    return "\n".join(f"{name}={value}" for name, value in (parse_params(text) | changed).items() if name not in drop)
 
 
 def merge(previous: str, answer: str, request: str) -> str:

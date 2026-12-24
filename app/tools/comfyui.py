@@ -9,8 +9,10 @@ when it isn't running the tool shows as unavailable.
 Parameters (one name=value per line):
   prompt=   required; goes into the text encoder feeding the sampler's
             "positive" input (the same rule as agent-kit's ak-comfy)
+            (for flux2-klein-edit: what to change in the image= picture)
   workflow= the workflow's name; the project's workflows/<name>.json first,
-            then the folders in capabilities.yaml. Default from there too
+            then the folders in capabilities.yaml. Defaults from there too:
+            one for text alone, one (`edit_workflow`) for a step with image=
   seed=     the sampler's seed; random if not given. With count, the
             images use seed, seed+1, ...
   count=    how many images, 1-16 (default 1)
@@ -19,7 +21,8 @@ Parameters (one name=value per line):
             count, name_1, name_2, ... Default: the prompt's words and the seed
   image=    (IP4) a picture in the project to start from: uploaded to
             ComfyUI and put into the workflow's LoadImage node. Needs a
-            workflow that has one (z-image-turbo-img2img, wan22-i2v). A plan
+            workflow that has one (flux2-klein-edit, z-image-turbo-img2img,
+            wan22-i2v). A plan
             step may write image=step:N, the picture Dan picked at step N's
             check; the hub swaps in the file before the step runs.
   strength= (IP4) with image=, how far the result may move from the
@@ -35,6 +38,7 @@ one name keep their own.
 """
 
 import copy
+import io
 import json
 import random
 import re
@@ -45,6 +49,8 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+from PIL import Image
 
 from app.settings import ROOT
 from app import stopping
@@ -58,6 +64,10 @@ MAX_COUNT = 16
 MODEL_INPUTS = ("ckpt_name", "unet_name")
 OUTPUT_KEYS = ("images", "gifs", "videos")     # where save nodes list their files in /history
 CANCEL_WAIT_S = 10      # after a stop: how long to see that ComfyUI let go of the job
+REFERENCE = "ReferenceLatent"    # PM1: an edit workflow: the prompt says what to change in the picture
+SEED_INPUTS = ("seed", "noise_seed")
+BACKING = (255, 0, 255)         # behind a cut-out picture: ComfyUI drops the transparency, showing what lay under it
+ON_BACKING = "Plain flat bright magenta background."
 EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mov")
 
 
@@ -72,6 +82,7 @@ class ComfyUI(Tool):
         self.url = "http://127.0.0.1:8188"
         self.workflow_dirs: list[Path] = []
         self.default_workflow = ""
+        self.edit_workflow = ""         # PM1: for a step that starts from a picture and names no workflow
         self.out_dir = "assets/generated"
         self.poll_s = 1.0
 
@@ -81,6 +92,7 @@ class ComfyUI(Tool):
         folders = entry.get("workflows") or []
         self.workflow_dirs = [_folder(str(f)) for f in folders if str(f).strip()]
         self.default_workflow = str(entry.get("workflow") or "")
+        self.edit_workflow = str(entry.get("edit_workflow") or "")
         self.out_dir = str(entry.get("out") or self.out_dir)
 
     def available(self) -> bool:
@@ -108,7 +120,7 @@ class ComfyUI(Tool):
         lines, exit_code, error = [], 0, ""
         if job["image"]:            # IP4: once, before the images that start from it
             try:
-                job["uploaded"] = self._upload(workdir / job["image"])
+                job["uploaded"] = self._upload(workdir / job["image"], job["backing"])
             except _Failed as exc:
                 result = make_result(self.name, started, exc.exit_code, "", str(exc))
                 result.command = "\n".join(_describe(self.url, job, seed) for seed in job["seeds"])
@@ -137,7 +149,7 @@ class ComfyUI(Tool):
         prompt = params.get("prompt", "").strip()
         if not prompt:
             raise ParamError("prompt= is required: what the image should show")
-        name = params.get("workflow", "").strip() or self.default_workflow
+        name = self._workflow_name(params, bool(params.get("image", "").strip()))
         if not name:
             raise ParamError("No workflow: set workflow= or `workflow` in config/capabilities.yaml")
         graph = _load_graph(self._workflow_file(name, workdir))
@@ -156,7 +168,8 @@ class ComfyUI(Tool):
         stems = {s: (f"{stem}_{i + 1}" if count > 1 else stem) if stem else f"{_slug(prompt)}_{s}"
                  for i, s in enumerate(seeds)}
         image, load, strength = _start_picture(dict(params), graph, name, sampler, workdir)
-        return {"name": name, "graph": graph, "sampler": sampler, "text_node": text_node,
+        backing = bool(image) and _edits(graph) and _see_through(workdir / image)
+        return {"name": name, "graph": graph, "backing": backing, "sampler": sampler, "text_node": text_node,
                 "prompt": prompt, "seeds": seeds, "stems": stems, "out": Path(out).as_posix(),
                 "image": image, "load": load, "strength": strength, "uploaded": None}
 
@@ -169,17 +182,23 @@ class ComfyUI(Tool):
         params = dict(parse_params(text))
         if params.get("image", "").strip():
             return text
-        name = params.get("workflow", "").strip() or self.default_workflow
+        name = self._workflow_name(params, True)
         graph = _load_graph(self._workflow_file(name, workdir))
         if not any(node.get("class_type") == LOAD_IMAGE for node in graph.values()):
             try:
                 self._workflow_file(f"{name}-img2img", workdir)
             except ParamError:
                 raise ParamError(f"the workflow {name} makes pictures from text only, so it can't match {picture}: "
-                                 "use z-image-turbo-img2img, or wan22-i2v for a video") from None
+                                 "use flux2-klein-edit, or wan22-i2v for a video") from None
             name = f"{name}-img2img"
-        given = [line for line in text.splitlines() if line.split("=", 1)[0].strip() not in ("workflow", "image")]
+        dropped = ("workflow", "image", *(("strength",) if _edits(graph) else ()))
+        given = [line for line in text.splitlines() if line.split("=", 1)[0].strip() not in dropped]
         return "\n".join([f"workflow={name}", f"image={picture}", *given])
+
+    def _workflow_name(self, params: dict, from_picture: bool) -> str:
+        """The workflow a job names, else the default for how it starts."""
+        default = (self.edit_workflow if from_picture else "") or self.default_workflow
+        return params.get("workflow", "").strip() or default
 
     def _workflow_file(self, name: str, workdir: Path) -> Path:
         for folder in [workdir / "workflows", *self.workflow_dirs]:
@@ -194,8 +213,8 @@ class ComfyUI(Tool):
     def _generate(self, job: dict, seed: int, out: Path, workdir: Path) -> list[str]:
         """Queue one image, wait, save it and its sidecar. Raises _Failed."""
         graph = copy.deepcopy(job["graph"])
-        graph[job["text_node"]]["inputs"]["text"] = job["prompt"]
-        graph[job["sampler"]]["inputs"]["seed"] = seed
+        graph[job["text_node"]]["inputs"]["text"] = _on_backing(job)
+        graph[job["sampler"]]["inputs"][_seed_input(graph[job["sampler"]])] = seed
         if job["uploaded"]:         # IP4: start from Dan's picture
             graph[job["load"]]["inputs"]["image"] = job["uploaded"]
             if job["strength"] is not None:
@@ -228,11 +247,13 @@ class ComfyUI(Tool):
         (out / sidecar_name(stem, saved)).write_text(json.dumps(sidecar, indent=2), encoding="utf-8")
         return saved
 
-    def _upload(self, image: Path) -> str:
-        """Send the image to ComfyUI's input folder; its name there."""
+    def _upload(self, image: Path, backing: bool = False) -> str:
+        """Send the image to ComfyUI's input folder; its name there. With
+        `backing`, a cut-out picture goes on plain magenta."""
+        data = _with_backing(image) if backing else image.read_bytes()
         boundary = uuid.uuid4().hex
         body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{image.name}\"\r\n"
-                "Content-Type: application/octet-stream\r\n\r\n").encode() + image.read_bytes() + (
+                "Content-Type: application/octet-stream\r\n\r\n").encode() + data + (
                 f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"subfolder\"\r\n\r\nhub"
                 f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue"
                 f"\r\n--{boundary}--\r\n").encode()
@@ -351,16 +372,56 @@ def _load_graph(path: Path) -> dict:
 
 
 def _prompt_targets(graph: dict) -> tuple[str, str]:
-    """(sampler node id, text node id): the first node with a seed and a
-    positive input, and the node feeding that input, which must take text."""
+    """(node with the seed, text node): the first node with a positive input
+    that a text encoder feeds, straight or through ReferenceLatent (PM1), and
+    the node with the seed, which may be one of its own (RandomNoise)."""
+    noise = next((node_id for node_id, node in graph.items() if "noise_seed" in node.get("inputs", {})
+                  and "positive" not in node["inputs"]), None)
     for node_id, node in graph.items():
         inputs = node.get("inputs", {})
-        if "seed" in inputs and isinstance(inputs.get("positive"), list):
-            text_node = str(inputs["positive"][0])
-            if "text" in graph.get(text_node, {}).get("inputs", {}):
-                return node_id, text_node
+        seeded = node_id if any(name in inputs for name in SEED_INPUTS) else noise
+        if seeded is None or not isinstance(inputs.get("positive"), list):
+            continue
+        text_node = str(inputs["positive"][0])
+        while graph.get(text_node, {}).get("class_type") == REFERENCE:
+            text_node = str((graph[text_node]["inputs"].get("conditioning") or [""])[0])
+        if "text" in graph.get(text_node, {}).get("inputs", {}):
+            return seeded, text_node
     raise ParamError("The workflow has no sampler with a seed whose positive input comes "
                      "from a text encoder, so the hub can't set the prompt")
+
+
+def _seed_input(node: dict) -> str:
+    return next((name for name in SEED_INPUTS if name in node["inputs"]), "seed")
+
+
+def _edits(graph: dict) -> bool:
+    """PM1: whether the workflow changes its picture as the prompt says."""
+    return any(node.get("class_type") == REFERENCE for node in graph.values())
+
+
+def _on_backing(job: dict) -> str:
+    if job["backing"] and "background" not in job["prompt"].lower():
+        return f"{job['prompt'].rstrip().rstrip('.')}. {ON_BACKING}"
+    return job["prompt"]
+
+
+def _see_through(image: Path) -> bool:
+    try:
+        with Image.open(image) as opened:
+            return opened.convert("RGBA").getchannel("A").getextrema()[0] < 255
+    except (OSError, ValueError):
+        return False            # ComfyUI says what is wrong with it
+
+
+def _with_backing(image: Path) -> bytes:
+    with Image.open(image) as opened:
+        picture = opened.convert("RGBA")
+    flat = Image.new("RGBA", picture.size, (*BACKING, 255))
+    flat.alpha_composite(picture)
+    data = io.BytesIO()
+    flat.convert("RGB").save(data, "PNG")
+    return data.getvalue()
 
 
 def _start_picture(params: dict[str, str], graph: dict, name: str, sampler: str,
@@ -381,7 +442,7 @@ def _start_picture(params: dict[str, str], graph: dict, name: str, sampler: str,
         raise ParamError(f"The workflow {name} has {len(loads)} LoadImage nodes; the hub fills one")
     if not loads:
         raise ParamError(f"The workflow {name} makes pictures from text only: for image= use "
-                         "z-image-turbo-img2img, or wan22-i2v for a video")
+                         "flux2-klein-edit or z-image-turbo-img2img, or wan22-i2v for a video")
     path = (workdir / image).resolve()
     if path.suffix.lower() not in IMAGE_TYPES or not path.is_relative_to(workdir.resolve()):
         raise ParamError(f"image={image} must be a {', '.join(IMAGE_TYPES)} file inside the project")
