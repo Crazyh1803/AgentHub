@@ -126,6 +126,10 @@
     </form>
     <div id="hub-tests-result" role="status" hx-get="/runs/{{ run.id }}/hub-tests" hx-trigger="load" hx-swap="innerHTML"></div>
     {% endif %}
+    {% for line in helped %}<p class="muted">{{ line }}</p>{% endfor %}
+    {% if check_plan %}
+    <p>This picture is waiting for your check: <a class="button" href="/projects/{{ run.project_uid }}/plans/{{ check_plan }}">Open plan #{{ check_plan }}</a></p>
+    {% endif %}
     {% if answered_by %}
     <p class="muted">You answered in <a href="/runs/{{ answered_by }}">run #{{ answered_by }}</a>.</p>
     {% elif next_runs %}
@@ -136,11 +140,12 @@
       hx-disabled-elt="find button" hx-sync="this:drop">
       <input type="hidden" name="project" value="{{ run.project_uid }}">
       <textarea id="reply-message" name="message" rows="1" required aria-label="Your reply"
-        placeholder="{{ 'Answer the questions…' if questions else 'Reply to ' ~ run.agent ~ '…' }}"></textarea>
+        placeholder="{{ 'What is wrong with it? Plain words are enough…' if redraws else 'Answer the questions…' if questions else 'Reply to ' ~ run.agent ~ '…' }}"></textarea>
       <button type="submit">{{ "Answer" if questions else "Send" }}</button>
-      {% if not questions %}{% include "_reply_art.html" %}{% endif %}
+      {% if redraws and sees %}<button type="submit" name="again" value="1" formnovalidate>Try again for me</button>{% endif %}
+      {% if not questions and not redraws %}{% include "_reply_art.html" %}{% endif %}
     </form>
-    <p class="muted chat-hint">{% if questions %}{{ "The plan is written" if is_planner else "The task runs again" }} with your answers. It won't ask a second time.{% else %}Starts a follow-up with {{ run.agent }}. Enter sends, Shift+Enter starts a new line.{% endif %}</p>
+    <p class="muted chat-hint">{% if redraws %}{{ "An agent looks at the picture and writes a better prompt (uses a few tokens)" if sees else "Qwen makes new settings of your words, but it can't see the picture" }}, then ComfyUI draws it again.{% if sees %} Try again for me needs no words.{% endif %}{% elif questions %}{{ "The plan is written" if is_planner else "The task runs again" }} with your answers. It won't ask a second time.{% else %}Starts a follow-up with {{ run.agent }}. Enter sends, Shift+Enter starts a new line.{% endif %}</p>
     <p id="reply-result" class="error" role="alert"></p>
     {% elif pipeline_running %}
     <p class="muted">The pipeline is still going: you can reply when it stops.</p>

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from app import core, fixretry, heavy_lock, outputs, plans, repaint, tool_rewrite
+from app import core, engine, fixretry, heavy_lock, outputs, plans, repaint, tool_rewrite
 from app.adapters.base import RunResult
 from app.db import connect
 from app.phone import notify
@@ -45,6 +45,8 @@ def test_a_repaint_that_asks_for_another_view_is_found(prompt):
     comfy(SIDE, image="assets/look/a.png", look="Hero side"),       # or the look does
     comfy(SIDE, image="", workflow=""),                             # from text only: nothing to turn
     comfy(SIDE, image="", workflow="", look="none"),
+    comfy(SIDE, workflow="flux2-klein-edit"),                       # PM1: an edit workflow can turn him
+    comfy(SIDE, look="Hero", image="", workflow=""),                # and it is the one a step gets
     comfy(SIDE, workflow="wan22-i2v"),                              # a video can turn him
     {**comfy(SIDE), "worker": "agent"},
 ])
@@ -53,7 +55,7 @@ def test_other_picture_steps_go_on(step):
 
 
 def test_a_look_with_no_image_is_a_repaint_too():
-    step = comfy(SIDE, look="Hero", image="", workflow="")          # the hub starts it from the look
+    step = comfy(SIDE, look="Hero", image="")                       # the hub starts it from the look
     assert repaint.problem(step["input"], step, [step])
 
 
@@ -68,7 +70,7 @@ def test_the_plan_that_drew_three_fronts_is_blocked_before_it_runs():
     raw = [{"title": "Clean game-size Hero copy", "worker": "agent", "input": "clean it", "look": "Hero"},
            comfy(SIDE, look="Hero", image="step:1", after=[1])]
     steps = check_plan(raw, {"comfyui": True}, {"comfyui": ["hub"]}, True)
-    assert steps[0].verdict == OK and steps[1].verdict == BLOCKED and "Gemini" in steps[1].note
+    assert steps[0].verdict == OK and steps[1].verdict == BLOCKED and "flux2-klein-edit" in steps[1].note
 
 
 def test_the_picture_itself_decides_over_the_step_that_made_it():
@@ -94,10 +96,13 @@ def test_a_front_view_is_only_refused_from_another_side(image, found):
     assert bool(repaint.problem(step["input"], step, [step])) == found
 
 
-@pytest.mark.parametrize(("ask", "says"), [("ASK", "ask the owner for a picture"), ("", "last step's reason")])
+@pytest.mark.parametrize(("ask", "says"), [("ASK", "Ask the owner for a picture"), ("", "last step's reason")])
 def test_the_planner_is_told(ask, says):
-    brief = " ".join(planner_brief("Hero", {"name": "Fight"}, {"comfyui": "images"}, (), 12, ask=ask).split())
-    assert "it can't turn a character" in brief and says in brief and "An agent recolours" in brief
+    def brief(**extra):
+        return " ".join(planner_brief("Hero", {"name": "Fight"}, {"comfyui": "images"}, (), 12, ask=ask, **extra).split())
+    assert "it can't turn a character" in brief() and says in brief() and "agent's script" in brief()
+    assert "flux2-klein-edit" in brief() and "## Drawing steps" not in brief()
+    assert "## Drawing steps" in brief(draws=True) and says not in brief(draws=True)      # PM2
 
 
 # -- PS2: never start from a comparison sheet ---------------------------------
@@ -228,6 +233,7 @@ def picture_check(hub, monkeypatch, settings):  # noqa: F811
     monkeypatch.setitem(core.tools, "comfyui", Comfy())
     monkeypatch.setitem(core.tool_health, "comfyui", True)
     monkeypatch.setitem(core.adapters, "ollama", Rewriter())
+    monkeypatch.setattr(engine, "picture_helpers", lambda: [])      # Qwen alone; tests/test_picture_makers.py has the rest
     monkeypatch.setattr(Planner, "answer", json.dumps([
         {"title": "Hero", "worker": "comfyui", "input": "prompt=a kid\nout=art", "check": True}]))
     plan_id = make_plan(hub)
@@ -252,7 +258,7 @@ def test_plain_words_change_a_picture(hub, picture_check):
     assert brief.startswith("# asked: lighter hair\n") and "light hair" in tool_rewrite.previous_params(brief)
     assert "Your change: lighter hair" in (folder / f"runs/{step['run_id']}.md").read_text(encoding="utf-8")
     page = hub.get(f"/projects/1/plans/{step['tries'][0] - 1}").text
-    assert "Or say what to change" in page and "Edit its settings yourself" in page
+    assert "Or say what is wrong with it" in page and "Edit its settings yourself" in page
 
 
 def test_his_words_are_never_read_as_the_files_it_made(hub, picture_check):
@@ -288,7 +294,7 @@ def test_settings_still_work_and_words_go_on_top_of_them(picture_check):
 
 def test_words_that_can_not_work_are_refused_at_once(picture_check, monkeypatch):
     _, change = picture_check
-    page, step = change(change="show him from the side", input="prompt=a kid\nimage=hero.png")
+    page, step = change(change="show him from the side", input="workflow=z-image-turbo-img2img\nprompt=a kid\nimage=hero.png")
     assert "keeps its pose" in page and step["status"] == "checking" and len(step["tries"]) == 1
     monkeypatch.setitem(core.health, "ollama", False)
     page, step = change(change="lighter hair", input="prompt=a kid\nout=art")

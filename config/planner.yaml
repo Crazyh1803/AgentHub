@@ -11,6 +11,16 @@ planner_task_type: docs
 planner_models:
   claude_code: haiku
 
+# Agents that can draw with their own picture tool (PM2), first choice first.
+# A plan's step with "draws" (a character in a new pose) only goes to these.
+# Tried 2026-12-24 on the GagaBall hero: both kept him; Gemini ran better.
+picture_agents: [gemini, codex]
+
+# Who looks at a ComfyUI picture you didn't like and writes better settings
+# (PM3), first choice first; the next one if it can't. Empty: only Qwen, which
+# is free but can't see pictures.
+picture_helpers: [gemini, codex, claude_code]
+
 # What only a tool can do (G1), and the tools that do it, first choice first.
 # A plan step may say `needs: <capability>` instead of a worker: it gets the
 # first tool here that is up and that this project may run. With none, the
