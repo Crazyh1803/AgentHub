@@ -595,7 +595,9 @@ picture's own page (`runs._redraw()`), the first of `picture_helpers` that is up
 copies of the picture, its start and the approved look in a folder of its own, with his
 words, the settings and the earlier tries (`app/picture_help.py`). It answers with what is
 wrong, what it changes, and new settings, which may name another workflow; those two
-sentences show with the picture. *Try again for me* sends no words. If it can't or its
+sentences show with the picture. *Try again for me* sends no words. A new try saves over the last one's pictures, so *Bring the last ones
+back* at the check takes them from that run's commit (`plans.last_try_back()`); a reply on a picture's
+own page saves under a new name instead. If it can't or its
 settings don't work, the next one tries, then Qwen from his words alone. If ComfyUI
 can't do it at all, the run says so. The tokens count on that run. A picture still waiting for a check
 is answered on its plan, not by a reply.

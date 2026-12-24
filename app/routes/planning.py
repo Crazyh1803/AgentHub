@@ -195,10 +195,12 @@ def plan_step(background, project, plan_id: int, number: int, action: str, form:
     if expect is not None and (action not in ("retry", "skip") or read_as != expect):
         return PLAN_CHANGED
     step = next((s for s in plan["steps"] if s["number"] == number), None)
-    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run", "pick", "ok", "change", "choose"):
+    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run", "pick", "ok", "change", "choose", "back"):
         raise HTTPException(status_code=404)
     if action in ("ok", "change", "choose"):      # CK2: Dan's check
         return _answer_check(background, project, plan_id, step, action, form, htmx)
+    if action == "back":        # PM3
+        return _try_back(project, plan_id, number, form.get("seen", ""))
     error = None
     picked = form.get("agent", form.get(f"agent_{number}", ""))
     if picked and picked not in engine._agents_up():
@@ -748,6 +750,34 @@ def _give_to_agent(step: dict) -> None:
         step["input"] = ("Make the picture that these ComfyUI settings describe; image= is the picture to start from, "
                          f"out= and name= say where to save it:\n{step['input']}")
     step["worker"] = "agent"
+
+
+def _try_back(project, plan_id: int, number: int, seen: str) -> str | None:
+    """PM3: bring back the pictures of the try before `seen`, from that run's commit."""
+    folder, revert = Path(project["path"]), core.optional("app.revert")
+    if not seen.isdecimal():
+        return "Which try did you look at? Reload the page."
+    if revert is None:
+        return "Bringing a try back needs the Revert module, which this hub doesn't have."
+
+    def restore(run_id: int) -> tuple[str | None, str]:
+        with closing(connect(core.settings.db_path)) as conn:
+            run = get_run(conn, run_id)
+        try:
+            commit = revert.find_commit(folder, run_id)
+            made = [name for name in json.loads((run and run["files_changed"]) or "[]")
+                    if Path(name).suffix.lower() in outputs.IMAGES | {".json"} and not name.startswith("runs/")]
+            if commit is None or not made:
+                return f"The pictures of run #{run_id} can't be found any more.", ""
+            there = revert.git(folder, "ls-tree", "-r", "--name-only", "-z", commit, "--", *made).split(chr(0))
+            if not any(there):
+                return f"The pictures of run #{run_id} can't be found any more.", ""
+            revert.git(folder, "restore", f"--source={commit}", "--worktree", "--", *filter(None, there))
+        except revert.GitError as exc:
+            return f"The pictures of run #{run_id} couldn't be brought back: {exc}", ""
+        return None, engine._saved_params(run) or ""
+
+    return plans.last_try_back(folder, plan_id, project["id"], number, int(seen), restore)
 
 
 def _answer_check(background, project, plan_id: int, step: dict, action: str, form: dict,

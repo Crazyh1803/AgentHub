@@ -860,6 +860,35 @@ def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_
         return None, plan
 
 
+def last_try_back(folder: Path, plan_id: int, project_id: int, number: int, seen_run: int,
+                  restore: Callable[[int], tuple[str | None, str]]) -> str | None:
+    """PM3: a new try can be worse, and saves over the last one's pictures: the
+    check goes back to the try before `seen_run`. `restore(run id)` puts its
+    files back and gives (why not or None, its settings). Why not, or None."""
+    with _lock:
+        plan = read_plan(folder, plan_id, project_id)
+        step = next((s for s in plan["steps"] if s["number"] == number), None) if plan else None
+        if step is None or step["status"] != CHECKING or plan["status"] == STOPPED or step["worker"] not in WORD_TOOLS:
+            return "That step isn't waiting for a check."
+        tries = step.get("tries") or []
+        if len(tries) < 2:
+            return "There is no earlier try."
+        if tries[-1] != seen_run:
+            return "That step ran again meanwhile. Look at its latest try."
+        if project_id in _active:       # what is put back would count as the running step's work
+            return "The plan is busy with a step; try again when it is done."
+        error, settings = restore(tries[-2])
+        if error:
+            return error
+        step["tries"], step["run_id"] = tries[:-1], tries[-2]
+        step["input"] = settings or step["input"]
+        if step.get("uses"):            # G3b: as in answer_check()
+            step["given_input"] = step["input"]
+        step["note"] = f"waiting for your check (run #{tries[-2]}, brought back)"
+        write_plan(folder, plan_id, plan)
+        return None
+
+
 def note_settings(folder: Path, plan_id: int, number: int, text: str) -> None:
     """PS1: the settings a step's running run really uses go into its brief
     file, which Run again, a follow-up and Fix and retry read."""

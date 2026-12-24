@@ -294,6 +294,25 @@ def test_try_again_for_me_needs_no_words(checked):
     assert "Try again for me" not in client.get(f"/projects/1/plans/{plan_id}").text
 
 
+def test_a_worse_try_gives_the_last_pictures_back(checked):
+    client, folder, plan_id, change = checked
+    where = f"/projects/1/plans/{plan_id}"
+    button = "Bring the last ones back"
+    assert button not in client.get(where).text                 # nothing before the first
+    first, kept = plans.read_plan(folder, plan_id, 1)["steps"][0], (folder / "hero.png").read_text()
+    Looker.answers += [(GOOD, 0)]
+    _, second = change(again="1")
+    assert (folder / "hero.png").read_text() != kept and button in client.get(where).text
+    assert "Look at its latest try" in client.post(f"{where}/steps/1/back", data={"seen": str(first["run_id"])}).text
+    client.post(f"{where}/steps/1/back", data={"seen": str(second["run_id"])})
+    step = plans.read_plan(folder, plan_id, 1)["steps"][0]
+    assert (folder / "hero.png").read_text() == kept
+    assert step["status"] == "checking" and step["run_id"] == first["run_id"] and step["tries"] == first["tries"]
+    assert step["input"] == first["input"]
+    client.post(f"{where}/steps/1/ok", data={"seen": str(first["run_id"])})
+    assert plans.read_plan(folder, plan_id, 1)["steps"][0]["status"] == "done"
+
+
 @pytest.mark.parametrize("answer", [("", 1), ("I can't say", 0)])
 def test_when_it_can_not_help_qwen_reads_his_words(checked, answer):
     *_, change = checked

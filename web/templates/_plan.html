@@ -361,6 +361,13 @@
           </div>
           {% if step.tries and step.tries|length > 1 %}
           <p class="muted">Earlier tries: {% for run in step.tries[:-1] %}<a href="/runs/{{ run }}">#{{ run }}</a>{{ ", " if not loop.last }}{% endfor %}</p>
+          {% if step.worker == "comfyui" %}
+          <div class="actions">
+            <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/back" hx-vals='{"seen": "{{ seen }}"}'
+                    hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Bring the last ones back</button>
+            <span class="muted">If you liked the try before this one better.</span>
+          </div>
+          {% endif %}
           {% endif %}
         </td>
       </tr>
