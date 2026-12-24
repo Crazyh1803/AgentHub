@@ -100,10 +100,10 @@ def step_pictures(project, text: str, plan: dict) -> str:
         if source is None or source["status"] != "done" or not source.get("run_id"):
             raise plans.StepError(f"image=step:{number}: step {number} hasn't made its picture yet")
         made = check_choices(project, source["run_id"])
+        if source.get("picked") and Path(source["picked"]).suffix.lower() in outputs.VIDEOS:
+            raise plans.StepError(f"image=step:{number}: {source['picked']}, picked at step {number}, is a "
+                                  "video, and image= needs a picture. Give it a picture in the project.")
         if source.get("picked") in [o.path for o in made]:      # PS2: an older plan's may be a sheet
-            if Path(source["picked"]).suffix.lower() in outputs.VIDEOS:
-                raise plans.StepError(f"image=step:{number}: {source['picked']}, picked at step {number}, is a "
-                                      "video, and image= needs a picture. Give it a picture in the project.")
             return match.group(1) + source["picked"]
         if source.get("picked") and not (outputs.is_sheet(source["picked"]) or outputs.like_a_sheet(source["picked"])):
             raise plans.StepError(f"image=step:{number}: {source['picked']}, which you picked at step {number}, isn't "
@@ -113,7 +113,7 @@ def step_pictures(project, text: str, plan: dict) -> str:
             raise plans.StepError(f"image=step:{number}: step {number} made video, not a picture, and image= "
                                   "needs a picture. Give it a picture in the project.")
         if len(found) != 1:
-            raise plans.StepError(f"image=step:{number}: step {number} made {len(found) or 'no'} pictures to start from "
+            raise plans.StepError(f"image=step:{number}: step {number} made {len(found) or 'no'} pictures "
                                   "and none was picked. Check it and press Use this one.")
         return match.group(1) + found[0]
 
