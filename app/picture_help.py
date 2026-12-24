@@ -51,6 +51,7 @@ class Pictures:
     start: Path | None = None
     looks: Sequence[Path] = ()
     tries: Sequence[str] = ()
+    root: Path | None = None        # the project: no link or ../ may show a file outside it
 
     def named(self) -> list[tuple[str, Path]]:
         """(name in the agent's folder, file), pictures that are there only."""
@@ -58,7 +59,8 @@ class Pictures:
         found += [("start", self.start)] if self.start else []
         found += [(f"look_{i}", path) for i, path in enumerate(self.looks[:MAX_LOOKS], 1)]
         return [(name + path.suffix.lower(), path) for name, path in found
-                if path.suffix.lower() in IMAGES and path.is_file()]
+                if path.suffix.lower() in IMAGES and path.is_file()
+                and (self.root is None or path.resolve().is_relative_to(self.root.resolve()))]
 
 
 def brief(words: str, settings: str, pictures: Pictures, names: Sequence[str]) -> str:

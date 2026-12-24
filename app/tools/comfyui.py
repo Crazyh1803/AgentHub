@@ -83,6 +83,7 @@ class ComfyUI(Tool):
         self.workflow_dirs: list[Path] = []
         self.default_workflow = ""
         self.edit_workflow = ""         # PM1: for a step that starts from a picture and names no workflow
+        self._edit_ready = True
         self.out_dir = "assets/generated"
         self.poll_s = 1.0
 
@@ -99,9 +100,22 @@ class ComfyUI(Tool):
         """True if the ComfyUI server answers."""
         try:
             with urllib.request.urlopen(f"{self.url}/system_stats", timeout=self.check_timeout_s) as response:
-                return response.status == 200
+                up = response.status == 200
         except (OSError, ValueError):
             return False
+        self._edit_ready = not up or self._has_edit_model()
+        return up
+
+    def _has_edit_model(self) -> bool:
+        """PM1: False if ComfyUI says the edit workflow's model isn't installed:
+        a step with a picture then gets the usual workflow, as before."""
+        try:
+            graph = _load_graph(self._workflow_file(self.edit_workflow, ROOT))
+            have = self._get_json("/models/diffusion_models")
+        except (ParamError, _Failed, ValueError):
+            return True             # can't tell: ComfyUI explains it when it draws
+        needs = [node["inputs"]["unet_name"] for node in graph.values() if "unet_name" in node.get("inputs", {})]
+        return not isinstance(have, list) or all(name in have for name in needs)
 
     def command_line(self, text: str, workdir: Path) -> str:
         job = self._job(parse_params(text), workdir)
@@ -197,7 +211,7 @@ class ComfyUI(Tool):
 
     def _workflow_name(self, params: dict, from_picture: bool) -> str:
         """The workflow a job names, else the default for how it starts."""
-        default = (self.edit_workflow if from_picture else "") or self.default_workflow
+        default = (self.edit_workflow if from_picture and self._edit_ready else "") or self.default_workflow
         return params.get("workflow", "").strip() or default
 
     def _workflow_file(self, name: str, workdir: Path) -> Path:
@@ -382,9 +396,11 @@ def _prompt_targets(graph: dict) -> tuple[str, str]:
         seeded = node_id if any(name in inputs for name in SEED_INPUTS) else noise
         if seeded is None or not isinstance(inputs.get("positive"), list):
             continue
-        text_node = str(inputs["positive"][0])
-        while graph.get(text_node, {}).get("class_type") == REFERENCE:
-            text_node = str((graph[text_node]["inputs"].get("conditioning") or [""])[0])
+        text_node, passed = str(inputs["positive"][0]), set()
+        while graph.get(text_node, {}).get("class_type") == REFERENCE and text_node not in passed:
+            passed.add(text_node)       # a workflow that links in a circle ends here
+            link = graph[text_node].get("inputs", {}).get("conditioning")
+            text_node = str(link[0]) if isinstance(link, list) and link else ""
         if "text" in graph.get(text_node, {}).get("inputs", {}):
             return seeded, text_node
     raise ParamError("The workflow has no sampler with a seed whose positive input comes "

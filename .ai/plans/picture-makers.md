@@ -21,5 +21,8 @@ better prompt."
   writes the next settings. In a plan's check and on a picture's own page; **Try again for me**
   needs no words. Qwen, which can't see, is the last resort.
 
+Found in the throwaway hub: Gemini's picture allowance ran out (4 hours) while the agent itself
+still worked and ended well, so the step now goes on to Codex by itself.
+
 Not in it: single tasks choosing a drawing agent by themselves (he picks Gemini), and cutting out
 the magenta without an agent.

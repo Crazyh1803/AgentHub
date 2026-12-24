@@ -1,7 +1,9 @@
 """PM1-PM3: who draws what, and a better try at a picture Dan doesn't like (.ai/plans/picture-makers.md)."""
+import io
 import json
 from contextlib import closing
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from PIL import Image
@@ -14,7 +16,8 @@ from app.routes import planning
 from app.routes.runs import _new_name
 from app.runs import get_run
 from app.settings import ROOT
-from app.tools.comfyui import ComfyUI
+from app.tools.comfyui import ComfyUI, _prompt_targets
+from app.tools.base import ParamError
 from tests.conftest import FakeAgent
 from tests.test_comfyui import comfy, project, tool, workflows  # noqa: F401
 from tests.test_picture_steps import Comfy, Rewriter
@@ -29,7 +32,9 @@ KLEIN = ROOT / "config" / "workflows" / "flux2-klein-edit.json"
 def klein(tool, workflows, project):  # noqa: F811
     (workflows / KLEIN.name).write_text(KLEIN.read_text(encoding="utf-8"), encoding="utf-8")
     tool.edit_workflow = "flux2-klein-edit"
-    Image.new("RGBA", (8, 8), (10, 20, 30, 0)).save(project / "cut.png")
+    cut = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
+    cut.paste((10, 20, 30, 255), (4, 4, 8, 8))
+    cut.save(project / "cut.png")
     Image.new("RGB", (8, 8), (10, 20, 30)).save(project / "full.png")
     return tool
 
@@ -44,17 +49,38 @@ def test_a_step_with_a_picture_gets_the_edit_workflow(klein, comfy, project):  #
 
 
 def test_a_cut_out_picture_goes_on_plain_magenta(klein, comfy, project):  # noqa: F811
-    sent = klein._upload.__func__
     klein.run("prompt=make his shirt green.\nimage=cut.png", project)
     assert comfy.queued[0]["8"]["inputs"]["text"] == "make his shirt green. Plain flat bright magenta background."
-    assert (project / "cut.png").read_bytes() not in comfy.uploads[0] and sent
+    assert (project / "cut.png").read_bytes() not in comfy.uploads[0]
+    body = comfy.uploads[0]         # the picture it got: magenta where it was see-through, itself elsewhere
+    sent = Image.open(io.BytesIO(body[body.index(b"\x89PNG"):body.index(b"IEND") + 8])).convert("RGBA")
+    assert sent.getpixel((0, 0)) == (255, 0, 255, 255) and sent.getpixel((5, 5)) == (10, 20, 30, 255)
     klein.run("prompt=him on a grass background\nimage=cut.png", project)
     assert "magenta" not in comfy.queued[1]["8"]["inputs"]["text"]
+
+
+def test_a_workflow_that_links_in_a_circle_is_refused():
+    graph = json.loads(KLEIN.read_text(encoding="utf-8"))
+    for node in graph.values():
+        if node["class_type"] == "ReferenceLatent":
+            node["inputs"]["conditioning"] = [next(i for i, n in graph.items() if n is node), 0]
+    with pytest.raises(ParamError, match="can't set the prompt"):
+        _prompt_targets(graph)
 
 
 def test_strength_is_not_for_an_edit(klein, project):  # noqa: F811
     assert "doesn't apply" in klein.run("prompt=x\nimage=full.png\nstrength=0.6", project).stderr
     assert klein.with_look("prompt=x\nstrength=0.6", "full.png", project) == "workflow=flux2-klein-edit\nimage=full.png\nprompt=x"
+
+
+def test_without_the_model_a_picture_step_works_as_before(klein, comfy, monkeypatch):  # noqa: F811
+    assert klein.available() and klein._workflow_name({}, True) == "flux2-klein-edit"       # it can't tell: stays
+    real = klein._get_json
+    have = ["z_image_turbo.safetensors"]
+    monkeypatch.setattr(klein, "_get_json", lambda path: have if path.startswith("/models") else real(path))
+    assert klein.available() and klein._workflow_name({}, True) == "turbo"
+    have.append("flux-2-klein-4b-fp8.safetensors")
+    assert klein.available() and klein._workflow_name({}, True) == "flux2-klein-edit"
 
 
 def test_the_hub_s_own_settings_name_it():
@@ -97,6 +123,64 @@ def test_a_drawing_step_s_brief_says_how(hub, monkeypatch, settings):  # noqa: F
     folder = next(settings.projects_root.glob("*"))
     step = plans.read_plan(folder, plan_id, 1)["steps"][0]
     assert "built-in image generation tool" in (folder / f"runs/{step['run_id']}-brief.md").read_text(encoding="utf-8")
+
+
+GONE = ("Could not complete the task: RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. "
+        "Your quota will reset after 4h9m14s.")
+
+
+def test_an_agent_out_of_pictures_rests_until_its_tool_is_back():
+    now = datetime(2026, 12, 24, 20, 0, tzinfo=timezone.utc)
+    assert limits.pictures_out(GONE) and not limits.pictures_out("Saved run.png", None)
+    assert limits.rest_pictures("gemini", GONE, now=now) == now + timedelta(hours=4, minutes=10)
+    assert limits.rest_pictures("gemini", "quota exhausted", 60, now=now) == now + timedelta(hours=1)
+    assert "gemini" in limits.no_pictures(now) and "gemini" not in limits.no_pictures(now + timedelta(hours=2))
+    assert limits.resting(now) == {}        # it still does other work
+
+
+def test_a_drawing_step_goes_to_the_next_agent_when_one_has_no_pictures_left(hub, monkeypatch, settings):  # noqa: F811
+    class Out(FakeAgent):
+        name = "gemini"
+        runs = 0
+
+        def run(self, brief, workdir):
+            Out.runs += 1
+            now = datetime.now(timezone.utc)
+            return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1, exit_code=0,
+                             stdout=GONE, stderr="", tokens_in=1, tokens_out=1)
+
+    class Draws(FakeAgent):
+        name = "codex"
+        works = True
+
+        def run(self, brief, workdir):
+            if self.works:
+                Image.new("RGB", (4, 4)).save(workdir / "run.png")
+            now = datetime.now(timezone.utc)
+            return RunResult(agent=self.name, started_at=now, finished_at=now, duration_s=1, exit_code=0,
+                             stdout="Drew it." if self.works else GONE, stderr="", tokens_in=1, tokens_out=1)
+
+    monkeypatch.setitem(core.adapters, "gemini", Out())
+    monkeypatch.setitem(core.adapters, "codex", Draws())
+    for name in ("gemini", "codex"):
+        monkeypatch.setitem(core.health, name, True)
+    monkeypatch.setattr(engine, "_quota", dict)
+    monkeypatch.setattr(planner, "load_config", lambda real=planner.load_config: replace(real(), picture_agents=("gemini", "codex")))
+    monkeypatch.setattr(Planner, "answer", json.dumps([{"title": "Run", "worker": "agent", "input": "poses", "draws": True}]))
+    folder = next(settings.projects_root.glob("*"))
+
+    def drawn():
+        plan_id = make_plan(hub)
+        hub.post(f"/projects/1/plans/{plan_id}/run")
+        return plans.read_plan(folder, plan_id, 1)["steps"][0]
+
+    step = drawn()
+    assert step["status"] == "checking" and Out.runs == 1
+    assert run_of(step["run_id"])["agent"] == "codex"
+    Draws.works = False
+    step = drawn()
+    assert step["status"] == "failed" and Out.runs == 1         # not asked again while it is out
+    assert "gemini has no pictures left until about" in step["note"]
 
 
 def test_a_picture_step_given_to_an_agent_is_drawn():
@@ -261,6 +345,7 @@ def test_a_reply_never_saves_over_the_picture_it_is_about(pictures):
     (folder / "art").mkdir()
     assert _new_name("prompt=x\nout=art", folder) == {}
     assert _new_name("name=kid\nout=art", folder) == {"name": "kid_try2"}
+    assert _new_name("prompt=a kid\nseed=5\nout=art", folder) == {"name": "a_kid_try2"}      # same seed, same name
     (folder / "art/kid_try2.png").write_text("x")
     (folder / "art/kid_try3_1.png").write_text("x")
     assert _new_name("name=kid_try2\nout=art", folder) == {"name": "kid_try4"}
@@ -280,5 +365,7 @@ def test_the_agent_only_gets_copies_that_are_there(tmp_path):
     pictures = picture_help.Pictures(made=[tmp_path / "a.png", tmp_path / "gone.png"], start=tmp_path / "clip.mp4",
                                      looks=[tmp_path / "a.png"])
     assert [name for name, _ in pictures.named()] == ["made_1.png", "look_1.png"]
+    pictures.root = tmp_path / "project"        # outside it: never shown
+    assert pictures.named() == []
     text = picture_help.brief("x", "prompt=y", pictures, ["made_1.png", "look_1.png"])
     assert "- look_1.png: an approved look" in text

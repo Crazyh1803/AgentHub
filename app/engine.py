@@ -499,7 +499,9 @@ def picture_helpers() -> list[str]:
 def drawer(chosen: str = "") -> str | None:
     """PM2: the agent that draws a step: the one Dan picked if it can, else
     the first in `picture_agents` that is up and not low on quota (else just up)."""
-    able = [name for name in planner.load_config().picture_agents if name in core.adapters and core.health.get(name)]
+    out = limits.no_pictures()
+    able = [name for name in planner.load_config().picture_agents
+            if name in core.adapters and core.health.get(name) and name not in out]
     if chosen in able:
         return chosen
     able = [name for name in able if name not in limits.resting()]
@@ -529,6 +531,7 @@ def with_words(tool: str, words: str, kept: str, folder: Path, text: str, last_r
     if looks is None:
         looks = look.for_step(folder, {"input": text, "title": run["title"] if run else ""})
     pictures = picture_help.Pictures(
+        root=folder,
         made=[folder / one.path for one in outputs.choices(folder, made) if one.kind == "image"],
         start=folder / start if start else None, looks=[folder / one.path for one in looks],
         tries=[_try_text(folder, number) for number in tries or ([one["id"] for one in reversed(_chain(run)[1:])

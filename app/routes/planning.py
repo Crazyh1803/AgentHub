@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-from app import chat, core, engine, fixretry, ideas, instance, look, mcp_config, outputs, picture_help, pipeline, planner, plans, proposals, quality, repaint, reports, research, stopping, tool_rewrite, toolfinder
+from app import chat, core, engine, fixretry, ideas, instance, limits, look, mcp_config, outputs, picture_help, pipeline, planner, plans, proposals, quality, repaint, reports, research, stopping, tool_rewrite, toolfinder
 from app.adapters import model_choices, run_model, run_timeout_s
 from app.assets import list_assets
 from app.db import connect, TASK_TYPES
@@ -1054,8 +1054,11 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
     if step.get("draws"):       # PM2: only one that can
         picked = engine.drawer(picked or "")
         if picked is None:
+            back = "; ".join(f"{name} has no pictures left until about {until.astimezone():%H:%M}"
+                             for name, until in limits.no_pictures().items())
             raise plans.StepError("No agent that can draw is available "
-                                  f"({' or '.join(planner.load_config().picture_agents) or 'none is set'}). Retry when one is")
+                                  f"({back or ' or '.join(planner.load_config().picture_agents) or 'none is set'}). "
+                                  "Retry when one is")
     route = _chosen_agent(picked) if picked else None
     if route is not None and route.agent is not None:
         authors = set()                 # you picked it, knowing who worked on the plan

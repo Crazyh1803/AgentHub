@@ -20,6 +20,7 @@ from app.router import AUTO
 from app.runs import get_run, judge, list_runs, recent_runs
 from app.tools import help_text
 from app.tools.base import ParamError
+from app.tools.comfyui import _slug
 
 router = APIRouter()
 
@@ -419,9 +420,9 @@ def reply_run(background, run_id: int, project_uid: str, message: str,
 def _new_name(settings: str, folder: Path) -> dict[str, str]:
     """A `name=` no file has yet, so the picture he replied to stays to compare with."""
     params = tool_rewrite.parse_params(settings)
-    if not params.get("name"):
-        return {}               # named after its prompt and seed
-    base = re.sub(r"_try\d+$", "", params["name"])[:50]
+    if not params.get("name") and not params.get("seed"):
+        return {}               # a new seed gives it a new name
+    base = re.sub(r"_try\d+$", "", params.get("name") or _slug(params.get("prompt", "")))[:50]
     out = folder / (params.get("out") or getattr(core.tools["comfyui"], "out_dir", "."))
     number = 2
     while any(out.glob(f"{base}_try{number}[._]*")):

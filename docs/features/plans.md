@@ -579,13 +579,17 @@ more fails before it runs.
 **The edit model.** `flux2-klein-edit` (FLUX.2 klein 4B) is ComfyUI's default for a
 step with `image=` (`edit_workflow` in `capabilities.yaml`): its prompt says what to
 change in the picture. The tool finds the prompt through the graph's ReferenceLatent
-nodes and the seed in RandomNoise, and puts a cut-out picture on plain magenta, as
+nodes and the seed in RandomNoise (without the model in ComfyUI, the usual workflow stays
+the default), and puts a cut-out picture on plain magenta, as
 ComfyUI drops transparency (`comfyui._with_backing()`).
 **Agents that draw.** An agent step with `draws` goes only to `picture_agents`
 (`config/planner.yaml`, first choice first; `engine.drawer()`), and its brief says how
 (`planning._draw_request()`): from the approved look each time, never by script, look at
 the result, then clean it. It always shows a picture. The planner is told about these steps
-while such an agent is up, for poses in motion. A ComfyUI step given to an agent becomes one.
+while such an agent is up, for poses in motion. An agent's picture tool has an allowance
+of its own: when a drawing step ends with no picture and says that is gone, the step goes to the
+next agent, and the first gets no drawing steps until its tool said it is back
+(`limits.rest_pictures()`). A ComfyUI step given to an agent becomes one.
 **A better try.** Dan never writes a prompt. At a ComfyUI check, or in a reply on a
 picture's own page (`runs._redraw()`), the first of `picture_helpers` that is up gets
 copies of the picture, its start and the approved look in a folder of its own, with his

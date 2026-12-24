@@ -573,6 +573,17 @@ def rest_if_limited(run, minutes: int = limits.DEFAULT_REST_MINUTES) -> bool:
     return True
 
 
+def _cannot_draw(step: dict, folder: Path, run, minutes: int) -> bool:
+    """PM2: whether a drawing step made no picture as its agent's picture tool
+    is out; that agent then draws nothing until it is back. The run itself may say it went well."""
+    if not step.get("draws") or not limits.pictures_out(run["stdout"], run["stderr"]):
+        return False
+    if any(Path(name).suffix.lower() in outputs.IMAGES for name in result_files(step, folder, run)):
+        return False
+    limits.rest_pictures(run["agent"], f"{run['stdout']}\n{run['stderr']}", minutes)
+    return True
+
+
 def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: Prepare,
            after_run: Callable[[], None], rest_minutes: int = limits.DEFAULT_REST_MINUTES,
            summarize: Callable[[dict], int | None] | None = None,
@@ -633,7 +644,8 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
             with _lock, closing(connect(db_path)) as conn:
                 run = get_run(conn, run_id)
                 ok = run["exit_code"] == 0
-                limited = step["worker"] == "agent" and rest_if_limited(run, rest_minutes)
+                undrawn = _cannot_draw(step, folder, run, rest_minutes)
+                limited = (step["worker"] == "agent" and rest_if_limited(run, rest_minutes)) or undrawn
                 plan = read_plan(folder, plan_id)
                 for saved in plan["steps"]:
                     if saved["number"] != step["number"]:
@@ -647,7 +659,7 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                             saved["note"] += "; the plan was stopped before the step ran"
                     elif limited:
                         saved["status"] = PENDING
-                        saved["note"] = (f"{run['agent']} hit its usage limit (run #{run_id}), "
+                        saved["note"] = (f"{run['agent']} hit its {'picture' if undrawn else 'usage'} limit (run #{run_id}), "
                                          "so another agent takes it")
                         if saved.get("agent") == run["agent"]:     # a pick that can't run now
                             saved["agent"] = ""

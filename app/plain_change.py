@@ -49,7 +49,7 @@ class WithWords:
                 problems.append(f"{by} couldn't look at it")
                 continue
             cannot = picture_help.said(answer.stdout).get("cannot")
-            if cannot:
+            if cannot:          # about ComfyUI, not this helper: asking the next one too only costs more
                 return self._failed(started, EXIT_BAD_INPUT, f"ComfyUI can't do this: {cannot} In a plan, Give to an "
                                     "agent has one that can draw try it.", answer)
             try:
