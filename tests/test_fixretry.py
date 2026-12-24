@@ -34,7 +34,7 @@ def test_attempts_count_fixes_back_to_the_first_plain_run():
 
 
 def run_row(**values):
-    return {"finished_at": "now", "exit_code": 1, "title": "B"} | values
+    return {"finished_at": "now", "exit_code": 1, "title": "B", "stderr": ""} | values
 
 
 def test_why_not():

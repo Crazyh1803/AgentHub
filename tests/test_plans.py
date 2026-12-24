@@ -865,7 +865,9 @@ def test_picks_for_includes_only_direct_and_indirect_dependencies():
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
-def test_step_pictures_uses_the_pick_and_preserves_surrounding_lines(newline):
+def test_step_pictures_uses_the_pick_and_preserves_surrounding_lines(newline, monkeypatch):
+    monkeypatch.setattr(planning_routes, "check_choices", lambda project, run_id: [
+        outputs.Output(f"out/{name}.png", "image", picture=f"out/{name}.png") for name in ("carrot", "turnip")])
     plan = {"steps": [{"number": 2, "status": "done", "run_id": 17, "picked": "out/turnip.png"}]}
     text = newline.join(["prompt=Draw image=step:2", "", "image=step:2", "", "strength=0.5", ""])
     expected = newline.join(["prompt=Draw image=step:2", "", "image=out/turnip.png", "", "strength=0.5", ""])

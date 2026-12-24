@@ -100,7 +100,10 @@ def _looks(data: dict) -> list[tuple[str, Path]]:
 def _numbered(data: dict) -> list[str]:
     """IP2: what replying 1, 2, ... to a check picks; none for one picture."""
     picks = [pick for _, pick in check_pictures(data)]
-    return picks if len(picks) > 1 else []
+    if len(picks) < 2:
+        return []
+    can = {o.path for o in outputs.choices(Path(data["folder"]).resolve(), [str(f) for f in data.get("files") or []])}
+    return picks if can.issuperset(picks) else []       # PS2: a comparison sheet is only to look at
 
 
 def check_pictures(data: dict) -> list[tuple[Path, str]]:

@@ -104,7 +104,7 @@ agent-hub/
     diagnostics.py   # (added, RV14) Settings > Diagnostics: a report to copy
     limits.py        # (added, v0.4) agents resting after an "out of usage" reply; in memory
     state.py         # (added, v0.4) STATE.md: the template and the hub's Recent runs section
-    tool_rewrite.py  # (added, v0.4) Qwen turns plain words into a tool's name=value parameters
+    tool_rewrite.py  # (added, v0.4) Qwen turns plain words into a tool's name=value parameters; plain_change.py: his words at a check, read and drawn in one run (PS1); repaint.py: what a repaint can't do (PS3)
     pipeline.py      # (added, v0.3 step 5) runs a project type's pipeline as chained tool runs
     planner.py       # (added, v0.4 steps 1-3) reads and checks a plan, keyword rules, the planner's brief; runs nothing
     toolfinder.py    # (added, 2026-12-03, G2) the tool catalog: installed, free to install, doesn't fit, paid

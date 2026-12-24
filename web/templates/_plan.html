@@ -334,6 +334,17 @@
             <label class="wide">Or say what to change <span class="muted">({{ "uses tokens: " if step.worker == "agent" }}it runs again with your notes, then waits for your check)</span>
               <textarea name="check_change_{{ n }}" data-keep="{{ n }}-{{ seen }}" rows="3" placeholder="e.g. make the walk cycle slower and the hat red"></textarea>
             </label>
+            {% elif step.worker == "comfyui" %}
+            <label class="wide">Or say what to change <span class="muted">(plain words, free: Qwen turns them into the picture's settings, it draws again, then waits for your check)</span>
+              <textarea name="check_change_{{ n }}" data-keep="{{ n }}-{{ seen }}" rows="3" placeholder="e.g. a stormier sky and a rougher wall"></textarea>
+            </label>
+            <p class="wide muted">It repaints the picture it started from, so a small change may not show, and a big one can turn a character into someone else. It can't change the side something is seen from. Exact colour changes are a job for an agent.</p>
+            <details class="wide">
+              <summary>Edit its settings yourself</summary>
+              <label class="wide">One name=value per line
+                <textarea name="check_input_{{ n }}" data-keep="{{ n }}-{{ seen }}-settings" rows="4">{{ step.input }}</textarea>
+              </label>
+            </details>
             {% else %}
             <label class="wide">Or change its input <span class="muted">({{ step.worker }} can't read notes: one name=value per line; it runs again, then waits for your check)</span>
               <textarea name="check_input_{{ n }}" data-keep="{{ n }}-{{ seen }}" rows="4">{{ step.input }}</textarea>

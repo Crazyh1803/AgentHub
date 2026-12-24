@@ -24,13 +24,14 @@ and an agent step that matches a free worker gets a hint on the plan page.
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 
 import yaml
 
 from app.db import TASK_TYPES
 from app.settings import ROOT
+from app import repaint
 from app.router import pick_tool
 from app.tools.base import ParamError, parse_params
 
@@ -204,7 +205,17 @@ def check_plan(raw: list[dict], tool_health: Mapping[str, bool], drivers: Mappin
     _final_review(steps)
     _clean_after(steps)
     _refuse_loops(steps)
+    _refuse_turning(steps)
     return steps
+
+
+def _refuse_turning(steps: list[Step]) -> None:
+    """PS3: a repaint asked for a view its picture doesn't show is blocked."""
+    rows = [asdict(step) for step in steps]
+    for step, row in zip(steps, rows):
+        why = repaint.problem(step.input, row, rows) if step.verdict in (OK, BLOCKED) else ""
+        if why:
+            step.verdict, step.note = BLOCKED, why
 
 
 def _final_review(steps: list[Step]) -> None:
@@ -527,7 +538,15 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
                   "the comfyui step image=<that picture in the project> with workflow=z-image-turbo-img2img",
                   "(a still; strength=0.5-0.8, higher moves further from it) or workflow=wan22-i2v (a video",
                   "that starts from it). For a picture an earlier step makes, write image=step:N (N in",
-                  "\"after\"): the hub uses the one the owner picks at step N's check."]
+                  "\"after\"): the hub uses the one the owner picks at step N's check.",
+                  "Repainting keeps the pose and the view: it can't turn a character. Never use it, or an",
+                  "agent, to get a side, back or other view from a front picture. If a view is needed that",
+                  "no picture in the project shows, " + (
+                      "ask the owner for a picture of it." if ask else
+                      "say so in the last step's reason and plan only what works without it."),
+                  "Nor for an exact change to finished art, such as a new shirt colour: it ignores it or redraws",
+                  "the character. An agent recolours the pixels with a script and leaves the drawing alone.",
+                  "When the starting picture already shows the view, leave the view out of the prompt."]
     if looks:                       # AC2: what Dan locked
         lines += ["", "## Approved looks (locked by the owner)", *(f"- {name}: {path}" for name, path in looks),
                   "Give every step that makes or changes a picture, sprite, video or model a \"look\": the",
