@@ -14,7 +14,8 @@ from pathlib import Path
 from fastapi import BackgroundTasks, HTTPException
 from fastapi.responses import HTMLResponse
 
-from app import access, art_reply, chat, core, fixretry, hub_project, hub_report, hub_tests, ideas, instance, inventory, limits, look, mcp_config, pipeline, planner, plans, quality, reports, stopping, tool_rewrite, toolfinder, watch
+from app import access, art_reply, chat, core, fixretry, hub_project, hub_report, hub_tests, ideas, instance, inventory, limits, look, mcp_config, outputs, picture_help, pipeline, planner, plans, quality, reports, stopping, tool_rewrite, toolfinder, watch
+from app.plain_change import WithWords
 from app.adapters import model_choices, run_model, run_timeout_s
 from app.assets import list_assets, scan_project
 from app.db import connect, TASK_TYPES
@@ -49,7 +50,7 @@ def _start_task(background: BackgroundTasks, project, form: dict,
     `plan_owned`: a running plan holds the project and starts this run itself
     (M2's fix of a failed step), so its busy state doesn't count."""
     project_id = project["id"]
-    description = form["description"]
+    description = form.get("words") or form["description"]      # PM3: what he said, not the settings it changes
     with closing(connect(core.settings.db_path)) as conn:
         plan = _plan_task(conn, project, form)
         if not plan["error"] and watch.is_watch_only(get_project(conn, project_id)):
@@ -78,6 +79,11 @@ def _start_task(background: BackgroundTasks, project, form: dict,
     note = "; ".join([route.reason, *route.skipped, *plan["model_notes"], f"quality: {plan['quality']}"])
     try:
         adapter = _prepared(runner, route.agent, plan["model"], project)
+        if form.get("words"):       # PM3: a reply to a picture: its settings are written first
+            text = f"{tool_rewrite.ASKED}{' '.join(form['words'].split())}\n{text}"
+            brief_file = Path(project["path"]) / f"runs/{run_id}-brief.md"
+            adapter = with_words(route.agent, form["words"], plan["params"], Path(project["path"]), plan["params"], follows,
+                                 use=lambda settings: brief_file.write_text(settings, encoding="utf-8"))
     except Exception as exc:        # the run is recorded: never leave the project busy
         with closing(connect(core.settings.db_path)) as conn:
             fail_run(conn, run_id, f"the run could not be set up ({exc})")
@@ -162,7 +168,7 @@ def start_planner(background, project, description: str,
             config.rules_for(project["type"]), config.max_steps,
             [asset["path"] for asset in list_assets(conn, project_id)][:60], list(config.capabilities),
             reports.PLAN_ASK_RULE if may_ask else "",
-            [(one.name, one.path) for one in look.looks(folder)])
+            [(one.name, one.path) for one in look.looks(folder)], draws=drawer() is not None)
         if core.adapters[route.agent].extra_rule:        # the planner's prompt skips the output rules
             brief = "\n\n".join([brief, core.adapters[route.agent].extra_rule])
         first_line = description.strip().splitlines()[0][:60]
@@ -483,6 +489,95 @@ def _ask_qwen(brief: str, folder: Path):
     return run_with_lock(qwen, brief, folder)
 
 
+def picture_helpers() -> list[str]:
+    """PM3: the agents that can look at a picture now, first choice first."""
+    resting = limits.resting()
+    return [name for name in planner.load_config().picture_helpers
+            if name in core.adapters and core.health.get(name) and name not in resting]
+
+
+def drawer(chosen: str = "") -> str | None:
+    """PM2: the agent that draws a step: the one Dan picked if it can, else
+    the first in `picture_agents` that is up and not low on quota (else just up)."""
+    out = limits.no_pictures()
+    able = [name for name in planner.load_config().picture_agents
+            if name in core.adapters and core.health.get(name) and name not in out]
+    if chosen in able:
+        return chosen
+    able = [name for name in able if name not in limits.resting()]
+    quota, most = _quota(), 1 - load_routing(core.ROUTING_FILE)["quota_reserve"]
+    return next((name for name in able if quota.get(name, ("", 0.0))[1] < most), able[0] if able else None)
+
+
+def with_words(tool: str, words: str, kept: str, folder: Path, text: str, last_run: int | None, use,
+               check=lambda text: "", save=lambda text: None, tries=(), looks=None) -> WithWords:
+    """PM3: `tool` (comfyui), run with the settings an agent that looks at run
+    `last_run`'s pictures makes of Dan's words, or Qwen makes of them unseen.
+    `text` is the input it would run with, `kept` the same as it is saved."""
+    helpers = {}
+    for name in picture_helpers():
+        helpers[name] = copy.copy(core.adapters[name])
+        helpers[name].model = run_model(name, core.CAPABILITIES_FILE)
+        helpers[name].run_timeout_s = picture_help.TIMEOUT_S
+    qwen = None
+    if _qwen_up():
+        qwen = copy.copy(core.adapters["ollama"])
+        qwen.model = run_model("ollama", core.CAPABILITIES_FILE)
+        qwen.run_timeout_s = run_timeout_s("ollama", core.CAPABILITIES_FILE)
+    with closing(connect(core.settings.db_path)) as conn:
+        run = get_run(conn, last_run) if last_run else None
+    made = outputs.check_files(folder, json.loads(run["files_changed"] or "[]"), run["stdout"], tool=True) if run else []
+    start = _param(text, "image")
+    if looks is None:
+        looks = look.for_step(folder, {"input": text, "title": run["title"] if run else ""})
+    pictures = picture_help.Pictures(
+        root=folder,
+        made=[folder / one.path for one in outputs.choices(folder, made) if one.kind == "image"],
+        start=folder / start if start else None, looks=[folder / one.path for one in looks],
+        tries=[_try_text(folder, number) for number in tries or ([one["id"] for one in reversed(_chain(run)[1:])
+                                                                   if _tool_brief(folder, one["id"])] if run else ())])
+    return WithWords(core.tool_for_run(tool), qwen, help_text(core.tools[tool]), words, kept, check, use, save,
+                     helpers, pictures)
+
+
+def _param(text: str, name: str) -> str:
+    try:
+        return parse_params(text).get(name, "")
+    except ParamError:
+        return ""
+
+
+def _tool_brief(folder: Path, run_id: int) -> str:
+    """A ComfyUI run's settings, with what Dan asked for on top; "" if it isn't one."""
+    try:
+        text = (folder / f"runs/{run_id}-brief.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    return text if _param(text, "prompt") else ""
+
+
+def _try_text(folder: Path, run_id: int) -> str:
+    return f"### Run {run_id}\n{_tool_brief(folder, run_id).strip()[:2000]}"
+
+
+def check_of(run) -> int | None:
+    """PM3: the plan waiting for Dan's check of this very run: he answers there, not in a reply."""
+    if run["agent"] not in plans.WORD_TOOLS or not run["project_path"] or run["finished_at"] is None:
+        return None
+    for plan_id, plan in plans.list_plans(Path(run["project_path"]), run["project_id"]):
+        if any(s["status"] == plans.CHECKING and (s.get("tries") or [None])[-1] == run["id"] for s in plan["steps"]):
+            return plan_id
+    return None
+
+
+def _can_reply(run, is_tool: bool) -> bool:
+    """W2: a captured idea goes to an agent only by the Ideas page's own
+    button; a tool run has no agent to talk to, except a picture's (PM3)."""
+    if run["agent"] in plans.WORD_TOOLS:
+        return bool(_saved_params(run)) and check_of(run) is None
+    return run["agent"] != ideas.NOTE_AGENT and not is_tool
+
+
 def _qwen_up() -> bool:
     return bool(core.health.get("ollama")) and "ollama" in core.adapters
 
@@ -591,9 +686,11 @@ def _run_context(run_id: int, with_thread: bool = True, with_diff: bool = False)
         **_reply_context(run if run["finished_at"] is not None else None),
         # AC3: this run answered a reply about looks: its page shows a before and after.
         "before_after": run["finished_at"] is not None and art_reply.HEADING in brief,
-        # W2: a captured idea goes to an agent only by the Ideas page's own button;
-        # a tool run (a sketch, a build) has its own buttons, and no agent to talk to.
-        "can_reply": run["agent"] != ideas.NOTE_AGENT and not is_tool,
+        "can_reply": _can_reply(run, is_tool),
+        "redraws": run["agent"] in plans.WORD_TOOLS,        # PM3: a reply draws it again
+        "sees": bool(run["agent"] in plans.WORD_TOOLS and picture_helpers()),
+        "check_plan": check_of(run),
+        "helped": picture_help.seen(run["command"]),
         "is_sketch": run["project_path"] is not None and _is_sketch(run),
         # M1: a failed tool run can go to an agent, then run again.
         "fix_why_not": fix_why_not,
@@ -629,7 +726,7 @@ def _decision_context(run_id: int) -> dict:
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     return {"run": run, "can_judge": _can_judge(run), **_revert_context(run),
-            "can_reply": run["agent"] != ideas.NOTE_AGENT and not _is_tool(run)}
+            "can_reply": _can_reply(run, _is_tool(run))}
 
 
 def _project_type(run) -> str | None:

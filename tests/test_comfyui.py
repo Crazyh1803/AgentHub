@@ -33,6 +33,7 @@ class FakeComfy:
         self.polls = {}                 # prompt id -> history calls so far
         self.fail_with = None           # an HTTP status to refuse /prompt with
         self.ext = ".png"               # what the save node names its file (".mp4" for SaveVideo)
+        self.models = {}                # folder -> the model files it has (none: 404, as an old ComfyUI)
         self.key = "images"             # where /history lists it (VideoHelperSuite uses "gifs")
         fake = self
 
@@ -51,6 +52,8 @@ class FakeComfy:
             def do_GET(self):
                 if self.path == "/system_stats":
                     return self._send(200, {"system": {}})
+                if self.path.startswith("/models/") and fake.models:
+                    return self._send(200, fake.models[self.path.rsplit("/", 1)[1]])
                 if self.path.startswith("/history/"):
                     prompt_id = self.path.rsplit("/", 1)[1]
                     fake.polls[prompt_id] = fake.polls.get(prompt_id, 0) + 1

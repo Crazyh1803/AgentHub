@@ -139,19 +139,24 @@ def test_params_and_prompt_parsing():
     assert sketchbook.title("x" * 80).endswith("...")
 
 
-def test_a_sketch_s_run_page_shows_the_picture_and_takes_no_chat_reply(client, settings, book):
+def test_a_sketch_s_run_page_shows_the_picture_and_draws_it_again_on_a_reply(client, settings, book, monkeypatch):
+    monkeypatch.setattr(engine, "picture_helpers", list)
+    monkeypatch.setattr(engine, "_qwen_up", lambda: False)
     response = client.post(f"/projects/{book}/sketches", data={"prompt": "a red fox", "count": "1"})
     run_page = response.headers["HX-Redirect"]
     page = client.get(run_page).text
     assert f'<img src="{link(book)}/play/sketches/pic_101.png"' in page
     assert f'href="{link(book)}#sketches">Open in Sketchbook</a>' in page
-    assert 'class="chat-bar"' not in page                     # a tool run: no agent to talk to
+    assert "What is wrong with it?" in page                   # PM3: he can say so, in plain words
     run_id = int(run_page.rsplit("/", 1)[1])
     refused = client.post(f"/runs/{run_id}/reply", data={"project": link(book).rsplit("/", 1)[1],
                                                          "message": "make it blue"})
-    assert "is a tool, not an agent" in refused.text
+    assert "nothing can read your words" in refused.text      # no agent that looks, no Qwen
     with closing(connect(settings.db_path)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+    again = client.post(f"/runs/{run_id}/reply", data={"project": link(book).rsplit("/", 1)[1],
+                                                       "message": "prompt=a blue fox"})
+    assert "a blue fox" in client.get(again.headers["HX-Redirect"]).text
 
 
 def test_delete_removes_the_picture_and_its_sidecar_and_the_gallery_forgets_it(client, settings, book):

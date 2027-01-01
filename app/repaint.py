@@ -14,7 +14,7 @@ from pathlib import Path
 from app.tools.base import ParamError, parse_params
 
 TOOL = "comfyui"
-MODEL = "z-image"           # the repainting workflows; another model or a video may turn things
+MODEL = "z-image"           # the repainting workflows; another model or a video may turn things (flux2-klein-edit does, PM1)
 NONE = "none"               # look.NONE: a step that must match no look
 STEP = re.compile(r"step:\s*(\d+)")
 _WHO = r"(?:\s+(?:him|her|it|them|the \w+))?"
@@ -62,7 +62,7 @@ def problem(text: str, step: Mapping, steps: Sequence[Mapping], words: str = "",
     look = (step.get("look") or "").strip()
     look = "" if look.casefold() == NONE else look
     image, workflow = params.get("image", ""), params.get("workflow", "").lower()
-    if not (image or look) or (workflow and MODEL not in workflow):
+    if not (image or look) or MODEL not in workflow:       # none named: the hub's edit workflow, which can
         return ""
     told, earlier = "", STEP.fullmatch(image)
     if earlier:
@@ -87,8 +87,8 @@ def problem(text: str, step: Mapping, steps: Sequence[Mapping], words: str = "",
             shown, called = False, "facing the other way"
         if not shown:
             return (f"ComfyUI can't show a picture {called}: it paints over the one it starts from and keeps its pose. "
-                    "Get that view drawn first (Gemini can, with your approved picture attached), lock it as an "
-                    "approved look, and start from it. If the starting picture already shows that view, leave the "
+                    "Set workflow=flux2-klein-edit, which can show a standing character from another side, with the "
+                    "prompt saying what to change. If the starting picture already shows that view, leave the "
                     "view out of the prompt")
     return ""
 

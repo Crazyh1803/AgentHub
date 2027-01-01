@@ -65,6 +65,8 @@ class PlannerConfig:
     models: dict[str, str] = field(default_factory=dict)    # agent -> model for planning
     rules: dict[str, list[Rule]] = field(default_factory=dict)  # project type (or default) -> rules
     capabilities: dict[str, tuple[str, ...]] = field(default_factory=dict)  # G1: what only tools do -> tools
+    picture_agents: tuple[str, ...] = ()        # PM2: agents that can draw, first choice first
+    picture_helpers: tuple[str, ...] = ()       # PM3: agents that look at a picture and write better settings
 
     def rules_for(self, project_type: str) -> list[Rule]:
         """The type's own rules first, then the default ones."""
@@ -87,6 +89,9 @@ def load_config(path: Path = CONFIG_FILE) -> PlannerConfig:
     models = raw.get("planner_models")
     if isinstance(models, dict):
         config.models = {str(agent): str(model) for agent, model in models.items() if model}
+    for key in ("picture_agents", "picture_helpers"):
+        if isinstance(raw.get(key), list):
+            setattr(config, key, tuple(str(name) for name in raw[key]))
     capabilities = raw.get("capabilities")
     if isinstance(capabilities, dict):
         config.capabilities = {
@@ -144,6 +149,7 @@ class Step:
     look_for: str = ""          # AC1: the one question his check asks
     shows: str = ""             # AC1: "picture" if his check needs one; "" = whatever it made
     look: str = ""              # AC2: the approved look its picture must match, or "none"; "" = not said
+    draws: bool = False         # PM2: an agent step that draws with the agent's own picture tool
 
 
 PICTURE = "picture"
@@ -283,13 +289,14 @@ def _step(number: int, data: dict, tool_health, drivers, ollama_available, rules
         look_for=" ".join(_text(data, "look_for").split())[:LOOK_FOR_CHARS],
         shows=PICTURE if _text(data, "shows").lower() == PICTURE else "",
         look=" ".join(_text(data, "look").split())[:LOOK_FOR_CHARS],
+        draws=data.get("draws") is True and worker == AGENT,
     )
     if not step.title:
         step.verdict, step.note = DROPPED, "no title"
     elif step.worker == NO_WORKER:
         step.verdict, step.note = NEEDS, _needs_note(needs, capabilities)
     elif step.worker == AGENT:
-        if suggested and suggested[0] != AGENT:
+        if suggested and suggested[0] != AGENT and not step.draws:
             step.hint = f"\"{suggested[1]}\" usually goes to {suggested[0]}, which costs no tokens"
     elif step.worker == OLLAMA:
         _check_ollama(step, ollama_available)
@@ -433,6 +440,7 @@ Reply with only a JSON list of steps, no other text. Each step is an object:
   "look_for":  with "check": one plain question the owner can answer by looking,
                e.g. "Do the shoulders and face match the approved hero?"
   "shows":     with "check": "picture" if the step must make a picture to look at
+  "draws":     for "agent" steps: true if the agent must draw a new picture itself
 Example:
 [{"title": "Crop sprites", "worker": "comfyui", "input": "prompt=five pixel-art crops, white background\ncount=5\nout=assets/sprites",
   "reason": "images are free in ComfyUI", "after": [], "check": true,
@@ -443,13 +451,15 @@ Example:
 
 def planner_brief(description: str, project: Mapping, workers: Mapping[str, str],
                   rules: Sequence[Rule], max_steps: int, files: Sequence[str] = (),
-                  capabilities: Sequence[str] = (), ask: str = "", looks: Sequence[tuple[str, str]] = ()) -> str:
+                  capabilities: Sequence[str] = (), ask: str = "", looks: Sequence[tuple[str, str]] = (),
+                  draws: bool = False) -> str:
     """The brief that asks an agent for a plan. `workers` is each free
     worker's name and what it does (a tool's docstring); `files` are paths
     already in the project, so the plan builds on them; `capabilities` the
     names a step with no worker may need (G1); `ask` the leave to ask
     questions instead of planning (R4), placed before the answer format;
-    `looks` the approved looks (AC2), as (name, path)."""
+    `looks` the approved looks (AC2), as (name, path); `draws` whether an
+    agent that can draw is there (PM2)."""
     lines = [
         f"{HEADING} \"{project.get('name', '')}\"",
         "",
@@ -533,20 +543,32 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
     if "comfyui" in workers:        # IP4: text alone draws a new character every time
         lines += ["", "## Pictures that must match existing art",
                   "ComfyUI never sees the project's art: from text alone it invents a new character",
-                  "(a fighter called Rex comes out as a dinosaur). When a picture or video must match",
-                  "an existing character, object or style (more poses, sprite sheets, animation), give",
-                  "the comfyui step image=<that picture in the project> with workflow=z-image-turbo-img2img",
-                  "(a still; strength=0.5-0.8, higher moves further from it) or workflow=wan22-i2v (a video",
-                  "that starts from it). For a picture an earlier step makes, write image=step:N (N in",
-                  "\"after\"): the hub uses the one the owner picks at step N's check.",
-                  "Repainting keeps the pose and the view: it can't turn a character. Never use it, or an",
-                  "agent, to get a side, back or other view from a front picture. If a view is needed that",
-                  "no picture in the project shows, " + (
-                      "ask the owner for a picture of it." if ask else
-                      "say so in the last step's reason and plan only what works without it."),
-                  "Nor for an exact change to finished art, such as a new shirt colour: it ignores it or redraws",
-                  "the character. An agent recolours the pixels with a script and leaves the drawing alone.",
-                  "When the starting picture already shows the view, leave the view out of the prompt."]
+                  "(a fighter called Rex comes out as a dinosaur). When a picture must match an existing",
+                  "character, object or style, give the comfyui step image=<that picture in the project>.",
+                  "For a picture an earlier step makes, write image=step:N (N in \"after\"): the hub uses",
+                  "the one the owner picks at step N's check. Choose the workflow by what is needed:",
+                  "- workflow=flux2-klein-edit: the same character with other hair, clothes, colours or build,",
+                  "  as a girl, or standing seen from the side or behind. The prompt is an instruction: what",
+                  "  to change, then \"keep everything else exactly the same\", naming the pose, the art style",
+                  "  and the outline, never the background: the hub puts it on plain magenta, to cut out",
+                  "  later. One change of look for each step.",
+                  "- workflow=z-image-turbo-img2img, strength=0.5-0.8: a rough idea or a background. It keeps",
+                  "  the pose and view, so it can't turn a character, and it ignores small colour changes.",
+                  "- workflow=wan22-i2v: a video that starts from the picture.",
+                  "None of them can draw a body in motion (running, jumping, throwing)" + (
+                      ": use a drawing step, below." if draws else ". " + (
+                          "Ask the owner for a picture of it." if ask else
+                          "Say so in the last step's reason and plan only what works without it.")),
+                  "After a flux2-klein-edit or drawing step, an agent step cleans the picked picture with a",
+                  "script when it is a game sprite: background removed, the look's exact colours and square size.",
+                  "An exact recolour of finished art, with nothing redrawn, is also a job for an agent's script."]
+    if draws:                       # PM2: an agent with a picture tool of its own
+        lines += ["", "## Drawing steps",
+                  "Some agents can draw from a picture with their own image tool. Give a new pose of an existing",
+                  "character, above all a body in motion, to an \"agent\" step with \"draws\": true and the",
+                  "\"look\" it must match; the hub picks an agent that can. It costs tokens, so don't use it for",
+                  "what comfyui does. In its input list each pose on its own line: which leg and arm are in front",
+                  "(near or far side), which way it faces. The poses of one animation go in one step, at most 6."]
     if looks:                       # AC2: what Dan locked
         lines += ["", "## Approved looks (locked by the owner)", *(f"- {name}: {path}" for name, path in looks),
                   "Give every step that makes or changes a picture, sprite, video or model a \"look\": the",
@@ -557,7 +579,8 @@ def planner_brief(description: str, project: Mapping, workers: Mapping[str, str]
                   "also stops for the owner's check before other steps build on it.",
                   *(["A comfyui step takes it as image=<its path>, as above."] if "comfyui" in workers else [])]
     lines += ["", "## What no agent can do",
-              "Agents and ollama write text and code only. They can't make images, speech, music,",
+              "Agents and ollama write text and code only" + (
+                  ", except in a drawing step." if draws else ".") + " They can't make other images, speech, music,",
               "sound or video themselves, and must not fake it (no placeholder files)."]
     if capabilities:
         lines += ["A step that needs one of these and that no worker above does: leave \"worker\"",

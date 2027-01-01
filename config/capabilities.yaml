@@ -163,7 +163,8 @@ comfyui:                        # v0.3: a tool the hub runs itself (app/tools/co
   # API-format workflows (Workflow > Export (API)). A project's own
   # workflows/ folder is searched first, then these.
   workflows: [~/agent-kit/workflows, config/workflows]   # config/workflows: the hub's own (video, G6)
-  workflow: z-image-turbo       # the default
+  workflow: z-image-turbo       # the default, from text alone
+  edit_workflow: flux2-klein-edit   # the default with image= (PM1): FLUX.2 klein 4B, Apache 2.0, 15 s a picture
   out: assets/generated         # where images go, inside the project
   good_for: [images, textures, concept_art]
 

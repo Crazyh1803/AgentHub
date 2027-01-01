@@ -189,7 +189,7 @@ def raw_steps(plan: dict) -> list[dict]:
     checker numbers the kept steps 1, 2, ... again, so `after` is renumbered
     to match; a wait for a dropped step goes."""
     keys = ("title", "worker", "input", "reason", "after", "file", "task_type", "final", "agent", "needs",
-            "check", "look_for", "shows", "look")
+            "check", "look_for", "shows", "look", "draws")
     kept = [step for step in plan["steps"] if step["status"] != DROPPED]
     renumber = {step["number"]: index for index, step in enumerate(kept, 1)}
     raw = []
@@ -310,8 +310,8 @@ def mark_checks(steps: list[Step], looked_at: Callable[[str, str], bool]) -> Non
             step.check = True
         if step.worker and looked_at(step.worker, step.input):
             step.shows = PICTURE
-        elif (step.worker == "agent" and step.look and step.look.casefold() != look.NONE
-              and step.task_type not in ("code", "review")):
+        elif step.draws or (step.worker == "agent" and step.look and step.look.casefold() != look.NONE
+                            and step.task_type not in ("code", "review")):
             step.shows = PICTURE        # AC2: art that must match an approved look: Dan sees it before more is built on it
             step.check = step.check or step.number in used
         elif step.worker == "agent" and step.task_type in ("code", "review") and step.shows != PICTURE:
@@ -573,6 +573,17 @@ def rest_if_limited(run, minutes: int = limits.DEFAULT_REST_MINUTES) -> bool:
     return True
 
 
+def _cannot_draw(step: dict, folder: Path, run, minutes: int) -> bool:
+    """PM2: whether a drawing step made no picture as its agent's picture tool
+    is out; that agent then draws nothing until it is back. The run itself may say it went well."""
+    if not step.get("draws") or run["exit_code"] == EXIT_STOPPED or not limits.pictures_out(run["stdout"], run["stderr"]):
+        return False
+    if any(Path(name).suffix.lower() in outputs.IMAGES and (folder / name).is_file() for name in result_files(step, folder, run)):
+        return False
+    limits.rest_pictures(run["agent"], f"{run['stdout']}\n{run['stderr']}", minutes)
+    return True
+
+
 def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: Prepare,
            after_run: Callable[[], None], rest_minutes: int = limits.DEFAULT_REST_MINUTES,
            summarize: Callable[[dict], int | None] | None = None,
@@ -633,7 +644,9 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
             with _lock, closing(connect(db_path)) as conn:
                 run = get_run(conn, run_id)
                 ok = run["exit_code"] == 0
-                limited = step["worker"] == "agent" and rest_if_limited(run, rest_minutes)
+                undrawn = _cannot_draw(step, folder, run, rest_minutes)
+                # Out of pictures only: the agent still gets other work, which says so if it is out of that too.
+                limited = undrawn or (step["worker"] == "agent" and rest_if_limited(run, rest_minutes))
                 plan = read_plan(folder, plan_id)
                 for saved in plan["steps"]:
                     if saved["number"] != step["number"]:
@@ -647,7 +660,7 @@ def finish(db_path: Path, project_id: int, folder: Path, plan_id: int, prepare: 
                             saved["note"] += "; the plan was stopped before the step ran"
                     elif limited:
                         saved["status"] = PENDING
-                        saved["note"] = (f"{run['agent']} hit its usage limit (run #{run_id}), "
+                        saved["note"] = (f"{run['agent']} hit its {'picture' if undrawn else 'usage'} limit (run #{run_id}), "
                                          "so another agent takes it")
                         if saved.get("agent") == run["agent"]:     # a pick that can't run now
                             saved["agent"] = ""
@@ -791,7 +804,7 @@ def set_agent(folder: Path, plan_id: int, number: int, agent: str) -> bool:
 
 
 TEXT_WORKERS = ("agent", "ollama")     # workers that read Dan's notes; a tool takes new input instead
-WORD_TOOLS = ("comfyui",)       # PS1: tools that take his words too, through Qwen (app/plain_change.py)
+WORD_TOOLS = ("comfyui",)       # PS1, PM3: tools that take his words too (app/plain_change.py)
 
 
 def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_run: int,
@@ -845,6 +858,35 @@ def answer_check(folder: Path, plan_id: int, project_id: int, number: int, seen_
             step["note"] = f"to run again with new input (after run #{seen_run})"
         write_plan(folder, plan_id, plan)
         return None, plan
+
+
+def last_try_back(folder: Path, plan_id: int, project_id: int, number: int, seen_run: int,
+                  restore: Callable[[int], tuple[str | None, str]]) -> str | None:
+    """PM3: a new try can be worse, and saves over the last one's pictures: the
+    check goes back to the try before `seen_run`. `restore(run id)` puts its
+    files back and gives (why not or None, its settings). Why not, or None."""
+    with _lock:
+        plan = read_plan(folder, plan_id, project_id)
+        step = next((s for s in plan["steps"] if s["number"] == number), None) if plan else None
+        if step is None or step["status"] != CHECKING or plan["status"] == STOPPED or step["worker"] not in WORD_TOOLS:
+            return "That step isn't waiting for a check."
+        tries = step.get("tries") or []
+        if len(tries) < 2:
+            return "There is no earlier try."
+        if tries[-1] != seen_run:
+            return "That step ran again meanwhile. Look at its latest try."
+        if project_id in _active:       # what is put back would count as the running step's work
+            return "The plan is busy with a step; try again when it is done."
+        error, settings = restore(tries[-2])
+        if error:
+            return error
+        step["tries"], step["run_id"] = tries[:-1], tries[-2]
+        step["input"] = settings or step["input"]
+        if step.get("uses"):            # G3b: as in answer_check()
+            step["given_input"] = step["input"]
+        step["note"] = f"waiting for your check (run #{tries[-2]}, brought back)"
+        write_plan(folder, plan_id, plan)
+        return None
 
 
 def note_settings(folder: Path, plan_id: int, number: int, text: str) -> None:

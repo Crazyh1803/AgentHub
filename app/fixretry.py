@@ -108,7 +108,7 @@ def why_not(run, is_tool: bool, chain: list[dict], max_attempts: int = MAX_ATTEM
     if run["exit_code"] == HUB_ERROR:
         return "The hub itself failed here, not the project: an agent can't fix that from the project."
     if (run["stderr"] or "").startswith(NOT_DRAWN):
-        return "Qwen couldn't use your words, so nothing was drawn. Press Retry on the plan's page, or edit the settings there."
+        return "Nothing was drawn, because your words couldn't be turned into settings. Press Retry on the plan's page, or say it another way."
     if run["exit_code"] == EXIT_LOCK_TIMEOUT and LOCK_BUSY in (run["stderr"] or ""):
         return "It never started: another local job kept the graphics card busy. There is nothing to fix; run it again."
     if attempts(chain) >= max_attempts:

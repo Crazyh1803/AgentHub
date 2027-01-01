@@ -262,7 +262,7 @@
           <div class="actions">
             <label class="inline"><input type="checkbox" name="check_{{ n }}" value="1" {% if step.check %}checked{% endif %}> Stop for my check <span class="muted">(after it runs, the steps that need it wait for your OK or changes)</span></label>
             <label class="inline"><input type="checkbox" name="delete_{{ n }}" value="1"> Delete this step</label>
-            <input type="hidden" name="shows_{{ n }}" value="{{ step.shows or '' }}">
+            <input type="hidden" name="shows_{{ n }}" value="{{ step.shows or '' }}">{% if step.draws %}<input type="hidden" name="draws_{{ n }}" value="1">{% endif %}
             {% if step.worker != "agent" %}
             <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/agent" hx-target="#plan" hx-swap="outerHTML">Give to an agent (uses tokens)</button>
             {% endif %}
@@ -280,7 +280,7 @@
           {% if step.check %}<input type="hidden" name="check_{{ n }}" value="1">{% endif %}
           <input type="hidden" name="look_for_{{ n }}" value="{{ step.look_for or '' }}">
           <input type="hidden" name="look_{{ n }}" value="{{ step.look or '' }}">
-          <input type="hidden" name="shows_{{ n }}" value="{{ step.shows or '' }}">
+          <input type="hidden" name="shows_{{ n }}" value="{{ step.shows or '' }}">{% if step.draws %}<input type="hidden" name="draws_{{ n }}" value="1">{% endif %}
           <p class="muted">{{ "Waiting for your check" if step.status == "checking" else "Done" }}, so it can't be edited. Its run has what it changed.</p>
           {% endif %}
           {% if not draft %}<div class="plan-fields">{{ agent_picker(step, true) }}</div>{% endif %}
@@ -335,10 +335,9 @@
               <textarea name="check_change_{{ n }}" data-keep="{{ n }}-{{ seen }}" rows="3" placeholder="e.g. make the walk cycle slower and the hat red"></textarea>
             </label>
             {% elif step.worker == "comfyui" %}
-            <label class="wide">Or say what to change <span class="muted">(plain words, free: Qwen turns them into the picture's settings, it draws again, then waits for your check)</span>
-              <textarea name="check_change_{{ n }}" data-keep="{{ n }}-{{ seen }}" rows="3" placeholder="e.g. a stormier sky and a rougher wall"></textarea>
+            <label class="wide">Or say what is wrong with it <span class="muted">({% if picture_helper %}plain words are enough: {{ picture_helper }} looks at the picture, writes a better prompt (uses a few tokens), and ComfyUI draws it again{% else %}plain words, free: Qwen turns them into the picture's settings, but it can't see the picture{% endif %}; then it waits for your check)</span>
+              <textarea name="check_change_{{ n }}" data-keep="{{ n }}-{{ seen }}" rows="3" placeholder="e.g. his belly is too big, and he looks angry"></textarea>
             </label>
-            <p class="wide muted">It repaints the picture it started from, so a small change may not show, and a big one can turn a character into someone else. It can't change the side something is seen from. Exact colour changes are a job for an agent.</p>
             <details class="wide">
               <summary>Edit its settings yourself</summary>
               <label class="wide">One name=value per line
@@ -354,9 +353,21 @@
           <div class="actions">
             <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/change" hx-vals='{"seen": "{{ seen }}"}'
                     hx-include="#plan-change-{{ n }}" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Change it</button>
+            {% if step.worker == "comfyui" and picture_helper %}
+            <button type="button" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/change" hx-vals='{"seen": "{{ seen }}", "again": "1"}'
+                    hx-include="#plan-change-{{ n }}" hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Try again for me</button>
+            <span class="muted">No idea what to say? {{ picture_helper }} works out what is wrong by itself.</span>
+            {% endif %}
           </div>
           {% if step.tries and step.tries|length > 1 %}
           <p class="muted">Earlier tries: {% for run in step.tries[:-1] %}<a href="/runs/{{ run }}">#{{ run }}</a>{{ ", " if not loop.last }}{% endfor %}</p>
+          {% if step.worker == "comfyui" %}
+          <div class="actions">
+            <button type="button" class="quiet" hx-post="/projects/{{ project.uid }}/plans/{{ plan_id }}/steps/{{ n }}/back" hx-vals='{"seen": "{{ seen }}"}'
+                    hx-target="#plan" hx-swap="outerHTML" hx-disabled-elt="this">Bring the last ones back</button>
+            <span class="muted">If you liked the try before this one better.</span>
+          </div>
+          {% endif %}
           {% endif %}
         </td>
       </tr>

@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
-from app import art_reply, core, engine, hub_project, ideas, limits, look, outputs, plans, reports, tool_rewrite
+from app import art_reply, core, engine, hub_project, ideas, limits, look, outputs, picture_help, plans, reports, tool_rewrite
 from app.adapters import model_choices
 from app.db import connect
 from app.projects import get_project, list_projects
@@ -20,6 +20,7 @@ from app.router import AUTO
 from app.runs import get_run, judge, list_runs, recent_runs
 from app.tools import help_text
 from app.tools.base import ParamError
+from app.tools.comfyui import _slug
 
 router = APIRouter()
 
@@ -193,7 +194,7 @@ def run_outputs(request: Request, run_id: int, plan: int | None = None, step: in
                "approved": approved, "earlier_run": earlier[0],
                # beside a Before, the After is this try's own too, whatever changed the file since
                "saved": art_reply.saved(folder, run_id, [o.path for o in main_files]) if earlier[1] else (),
-               "earlier": earlier[1], "look_types": look.TYPES, "project": {"uid": run["project_uid"]}}
+               "earlier": earlier[1], "helped": picture_help.seen(run["command"]), "look_types": look.TYPES, "project": {"uid": run["project_uid"]}}
     return core.templates.TemplateResponse(request, "_outputs.html", context)
 
 
@@ -366,10 +367,12 @@ def run_text(run_id: int, part: str) -> PlainTextResponse:
 
 @router.post("/runs/{run_id}/reply", response_class=HTMLResponse)
 def reply(background: BackgroundTasks, run_id: int, message: str = Form(""),
-          project: str = Form(""), art: str = Form(""), art_shown: str = Form("")) -> Response:
+          project: str = Form(""), art: str = Form(""), art_shown: str = Form(""), again: str = Form("")) -> Response:
     """The run page's chat bar (C1): the answers if the run asked, else a
     follow-up started at once. `project` is the page's project uid; `art` its
-    tick for a reply about looks (AC3), if the bar had one (`art_shown`)."""
+    tick for a reply about looks (AC3), if the bar had one (`art_shown`).
+    `again` (PM3): Try again for me, on a picture, with or without words."""
+    message = message if message.strip() or not again else picture_help.BETTER
     new_id, error = reply_run(background, run_id, project, message, bool(art) if art_shown else None)
     if new_id is None:
         return HTMLResponse(escape(error))
@@ -390,6 +393,8 @@ def reply_run(background, run_id: int, project_uid: str, message: str,
         return None, "This page is out of date: open the run again."
     if run["agent"] == ideas.NOTE_AGENT:
         return None, "This is a captured idea: use Give to agent on the Ideas page."
+    if context["redraws"]:
+        return _redraw(background, context, message)
     if context["is_tool"]:
         return None, f"{run['agent']} is a tool, not an agent: start it again from its own page."
     if context["questions"]:
@@ -409,6 +414,47 @@ def reply_run(background, run_id: int, project_uid: str, message: str,
     engine._about_looks(form, run_id, art)
     # The bar names the agent: never send it to another one quietly.
     new_id, plan = engine._start_task(background, row, form, expect_agent=None if agent == AUTO else agent)
+    return new_id, plan["error"]
+
+
+def _new_name(settings: str, folder: Path) -> dict[str, str]:
+    """A `name=` no file has yet, so the picture he replied to stays to compare with."""
+    params = tool_rewrite.parse_params(settings)
+    if not params.get("name") and not params.get("seed"):
+        return {}               # a new seed gives it a new name
+    base = re.sub(r"_try\d+$", "", params.get("name") or _slug(params.get("prompt", "")))[:50]
+    out = folder / (params.get("out") or getattr(core.tools["comfyui"], "out_dir", "."))
+    number = 2
+    while any(out.glob(f"{base}_try{number}[._]*")):
+        number += 1
+    return {"name": f"{base}_try{number}"}
+
+
+def _redraw(background, context: dict, words: str) -> tuple[int | None, str | None]:
+    """PM3: a reply to a ComfyUI picture draws it again with settings made of
+    his words, or changes just the settings if that is what he wrote."""
+    run, settings = context["run"], engine._saved_params(context["run"])
+    if run["finished_at"] is None:
+        return None, "This picture is still being drawn: wait for it to finish."
+    if context["check_plan"]:
+        return None, f"This picture is waiting for your check: answer on plan {context['check_plan']}'s page."
+    if not settings:
+        return None, "This picture's settings can't be read any more: start a new one."
+    words = words.strip()
+    typed = tool_rewrite.is_params(words)
+    if not typed and not engine.picture_helpers():
+        if not engine._qwen_up():
+            return None, "No agent that can look at it is available, and Ollama isn't running, so nothing can read your words."
+        if words == picture_help.BETTER:
+            return None, "No agent that can look at it is available. Say what is wrong with it, and Qwen will try."
+    with closing(connect(core.settings.db_path)) as conn:
+        project = core.project_or_404(conn, run["project_id"])
+    given = tool_rewrite.parse_params(words) if typed else {}
+    settings = tool_rewrite.apply(settings, _new_name(settings, Path(project["path"])) | given)
+    form = engine.task_form("Follow-up: " + run["title"].removeprefix("Follow-up: "), settings,
+                            run["task_type"], run["agent"], "", str(run["id"]))
+    form |= {"exact_params": True, **({} if typed else {"words": words})}
+    new_id, plan = engine._start_task(background, project, form)
     return new_id, plan["error"]
 
 

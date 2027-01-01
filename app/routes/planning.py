@@ -12,17 +12,16 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-from app import chat, core, engine, fixretry, ideas, instance, look, mcp_config, outputs, pipeline, planner, plans, proposals, quality, repaint, reports, research, stopping, tool_rewrite, toolfinder
+from app import chat, core, engine, fixretry, ideas, instance, limits, look, mcp_config, outputs, picture_help, pipeline, planner, plans, proposals, quality, repaint, reports, research, stopping, tool_rewrite, toolfinder
 from app.adapters import model_choices, run_model, run_timeout_s
 from app.assets import list_assets
 from app.db import connect, TASK_TYPES
 from app.log import log
 from app.packer import budget_for, build_brief, OUTPUT_RULES
-from app.plain_change import WithWords
 from app.projects import get_project, load_types
 from app.router import AUTO, load_routing, pick_agent, pick_tool
 from app.runs import add_note, create_task, execute_run, fail_run, followed_by, get_run, judge, project_is_busy, run_in_progress, start_run, thread_for
-from app.tools import help_text, tool_guides
+from app.tools import tool_guides
 from app.tools.base import ParamError, parse_params
 
 router = APIRouter()
@@ -196,10 +195,12 @@ def plan_step(background, project, plan_id: int, number: int, action: str, form:
     if expect is not None and (action not in ("retry", "skip") or read_as != expect):
         return PLAN_CHANGED
     step = next((s for s in plan["steps"] if s["number"] == number), None)
-    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run", "pick", "ok", "change", "choose"):
+    if step is None or action not in ("agent", "retry", "skip", "reviewer", "run", "pick", "ok", "change", "choose", "back"):
         raise HTTPException(status_code=404)
     if action in ("ok", "change", "choose"):      # CK2: Dan's check
         return _answer_check(background, project, plan_id, step, action, form, htmx)
+    if action == "back":        # PM3
+        return _try_back(project, plan_id, number, form.get("seen", ""))
     error = None
     picked = form.get("agent", form.get(f"agent_{number}", ""))
     if picked and picked not in engine._agents_up():
@@ -220,7 +221,7 @@ def plan_step(background, project, plan_id: int, number: int, action: str, form:
             error = _start_plan(background, project, plan_id, plan, htmx=htmx, read_as=read_as)
     elif plan["status"] == plans.DRAFT and action == "agent":
         plans.unroute(step)
-        step["worker"] = "agent"
+        _give_to_agent(step)
         try:
             plans.recheck(plan, plans.raw_steps(plan), engine._plan_checker(project))
             for saved in plan["steps"]:
@@ -233,7 +234,8 @@ def plan_step(background, project, plan_id: int, number: int, action: str, form:
     elif plan["status"] == plans.ATTENTION and step["status"] == plans.FAILED:
         if action == "agent":
             plans.unroute(step)
-            step["worker"], step["verdict"] = "agent", planner.OK
+            _give_to_agent(step)
+            step["verdict"] = planner.OK
             step["note"] = "given to an agent after it failed (uses tokens)"
         if action == "retry" and picked:
             step["agent"] = picked
@@ -735,9 +737,72 @@ def _rows_from_form(form: dict) -> list[dict]:
             "look_for": form.get(f"look_for_{key}", ""),    # AC1: what his check asks
             "shows": form.get(f"shows_{key}", ""),
             "look": form.get(f"look_{key}", ""),            # AC2: the approved look it must match
+            "draws": form.get(f"draws_{key}") == "1",       # PM2: the agent draws it itself
             "delete": bool(form.get(f"delete_{key}")),
         })
     return rows
+
+
+def _give_to_agent(step: dict) -> None:
+    """PM2: a picture step goes to an agent that can draw, if there is one."""
+    if step["worker"] in plans.WORD_TOOLS and planner.load_config().picture_agents:
+        step["draws"], step["shows"] = True, planner.PICTURE
+        step["input"] = ("Make the picture that these ComfyUI settings describe; image= is the picture to start from, "
+                         f"out= and name= say where to save it:\n{step['input']}")
+    step["worker"] = "agent"
+
+
+def _try_back(project, plan_id: int, number: int, seen: str) -> str | None:
+    """PM3: bring back what the try before `seen` made, from that run's
+    commit. Claimed as Revert is (runs.revert_run): no run or git action meanwhile."""
+    folder, revert = Path(project["path"]), core.optional("app.revert")
+    if not seen.isdecimal():
+        return "Which try did you look at? Reload the page."
+    if revert is None:
+        return "Bringing a try back needs the Revert module, which this hub doesn't have."
+    with core.admission, closing(connect(core.settings.db_path)) as conn:
+        if core.busy(conn, project["id"]):
+            return "A run, plan, pipeline or git action is in progress. Try again when it is done."
+        core.claimed.add(project["id"])
+    try:
+        return plans.last_try_back(folder, plan_id, project["id"], number, int(seen),
+                                   lambda run_id: _restore_try(folder, revert, run_id, int(seen)))
+    finally:
+        with core.admission:
+            core.claimed.discard(project["id"])
+
+
+def _restore_try(folder: Path, revert, run_id: int, latest: int) -> tuple[str | None, str]:
+    """Put back the pictures and videos of run `run_id`, with the .json beside
+    each, if they are still as run `latest` left them. (Why not or None, its settings.)"""
+    gone = f"What run #{run_id} made can't be found any more."
+    with closing(connect(core.settings.db_path)) as conn:
+        run = get_run(conn, run_id)
+    settings = engine._saved_params(run) if run else None
+    if not settings:
+        return gone, ""
+    changed = json.loads(run["files_changed"] or "[]")
+    made = [Path(name) for name in outputs.check_files(folder, changed, run["stdout"], tool=True)
+            if Path(name).suffix.lower() in outputs.IMAGES | outputs.VIDEOS]
+    names = sorted({path.as_posix() for one in made for path in (one, one.with_suffix(".json"), Path(f"{one}.json"))}
+                   | {name for name in changed if name.endswith(".json") and not name.startswith("runs/")})   # one for several
+    try:
+        commit, now = revert.find_commit(folder, run_id), revert.find_commit(folder, latest)
+        if not made or commit is None or now is None:
+            return gone, ""
+        there, left = ([name for name in revert.git(folder, "ls-tree", "-r", "--name-only", "-z", tree, "--", *names)
+                        .split(chr(0)) if name] for tree in (commit, now))
+        if not {one.as_posix() for one in made} <= set(there):
+            return gone, ""
+        if not revert.git(folder, "diff", "--name-only", commit, "--", *there).strip():
+            return None, settings       # they are back already (the plan couldn't be saved then)
+        new = [name for name in there if name not in left and (folder / name).exists()]     # git's diff doesn't show these
+        if new or revert.git(folder, "diff", "--name-only", now, "--", *there).strip():
+            return "Those files changed after the latest try, so nothing was brought back.", ""
+        revert.git(folder, "restore", f"--source={commit}", "--worktree", "--", *there)
+    except revert.GitError as exc:
+        return f"What run #{run_id} made couldn't be brought back: {exc}", ""
+    return None, settings
 
 
 def _answer_check(background, project, plan_id: int, step: dict, action: str, form: dict,
@@ -773,7 +838,8 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
         else:
             new_input = form.get(f"check_input_{number}", form.get("input", ""))
             if step["worker"] in plans.WORD_TOOLS:      # PS1
-                error, change, new_input = _words_or_input(step, form.get(f"check_change_{number}", ""), new_input)
+                error, change, new_input = _words_or_input(step, form.get(f"check_change_{number}", ""), new_input,
+                                                          bool(form.get("again")))
                 if error:
                     return error
             try:
@@ -782,7 +848,7 @@ def _answer_check(background, project, plan_id: int, step: dict, action: str, fo
                 return str(exc)
             steps = (plans.read_plan(Path(project["path"]), plan_id) or {"steps": []})["steps"]
             why = repaint.problem(new_input, step, steps, change or "")
-            if why:         # PS3
+            if why and not (change and engine.picture_helpers()):      # PS3; PM3: one that can look picks another workflow
                 return f"{why}."
     error, plan = plans.answer_check(Path(project["path"]), plan_id, project["id"], step["number"],
                                      int(seen), change, new_input, picked)
@@ -817,18 +883,24 @@ def _judge_at_check(project_id: int, run_id: int, accepted: bool, reason: str) -
         log.warning(f"the answer at the check was not kept on run {run_id}: {exc}")
 
 
-def _words_or_input(step: dict, words: str, typed: str) -> tuple[str | None, str | None, str]:
+def _words_or_input(step: dict, words: str, typed: str, again: bool = False) -> tuple[str | None, str | None, str]:
     """PS1: what Dan wrote at a ComfyUI step's check: (why not, his plain words
-    for Qwen or None, the settings). The phone sends one text as both."""
+    or None, the settings). The phone sends one text as both. `again` (PM3):
+    Try again for me, so no words means he just doesn't like it."""
     words, typed = words.strip(), typed.strip()
+    if again and not words:
+        words = picture_help.BETTER
     if not words:
         return None, None, typed
     if tool_rewrite.is_params(words):       # settings, not words: the phone's replace, the page's go on top
         both = words != typed and tool_rewrite.is_params(typed)
         return None, None, tool_rewrite.apply(typed, parse_params(words)) if both else words
-    if not engine._qwen_up():
-        return ("Ollama is not running, so Qwen can't read plain words. Start Ollama and try again, "
-                "or edit the settings (one name=value per line)."), None, typed
+    if not engine.picture_helpers():
+        if not engine._qwen_up():
+            return ("Ollama is not running, so Qwen can't read plain words, and no agent that can look is available. "
+                    "Start Ollama and try again, or edit the settings (one name=value per line)."), None, typed
+        if words == picture_help.BETTER:
+            return "No agent that can look at it is available. Say what is wrong with it, and Qwen will try.", None, typed
     return None, words, step["input"] if typed in ("", words) else typed
 
 
@@ -998,7 +1070,7 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
         step["matched"] = [(one.name, one.path) for one in look.for_step(folder, step)]
         text = look.with_current(folder, step_pictures(project, step["input"], plan), approved)
         why = repaint.problem(step["input"], step, plan["steps"], step.get("change") or "", _start_image(text))
-        if why:         # PS3: with the picture it really starts from; also a plan approved before the hub checked
+        if why and not (step.get("change") and engine.picture_helpers()):         # PS3: with the picture it really starts from; also a plan approved before the hub checked
             raise plans.StepError(why)
         params = settings_quality.tool_params(worker, text, position)
         note = f"{route.reason}; quality: {position}"
@@ -1012,7 +1084,8 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
             note += f"; starts from your approved look {approved.name}" if params != asked else ""
         if step.get("change") and worker in plans.WORD_TOOLS:
             asked = f"{tool_rewrite.ASKED}{' '.join(step['change'].split())}\n{params}"
-            return _with_words(step, plan, plan_id, folder, _start_image(text)), asked, worker, worker, None, f"{note}; your words, read by Qwen"
+            return (_with_words(step, plan, plan_id, folder, params), asked, worker, worker, None,
+                    f"{note}; your words, read by {next(iter(engine.picture_helpers()), 'Qwen')}")
         return core.tool_for_run(worker), params, worker, worker, None, note
     with closing(connect(core.settings.db_path)) as conn:
         assets = list_assets(conn, project["id"])
@@ -1033,6 +1106,14 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
                     if run is not None:
                         authors.add(run["agent"])
     picked = step.get("agent") or (step.get("reviewer") if step.get("final") else None)
+    if step.get("draws"):       # PM2: only one that can
+        picked = engine.drawer(picked or "")
+        if picked is None:
+            back = "; ".join(f"{name} has no pictures left until about {until.astimezone():%H:%M}"
+                             for name, until in limits.no_pictures().items())
+            raise plans.StepError("No agent that can draw is available "
+                                  f"({back or ' or '.join(planner.load_config().picture_agents) or 'none is set'}). "
+                                  "Retry when one is")
     route = _chosen_agent(picked) if picked else None
     if route is not None and route.agent is not None:
         authors = set()                 # you picked it, knowing who worked on the plan
@@ -1051,7 +1132,7 @@ def _prepare_step(project, step: dict, plan: dict, plan_id: int = 0):
     model = _step_model(step, route.agent, position)
     step["matched"] = [(one.name, one.path) for one in look.for_step(folder, step)]      # AC2: what its check compares with
     text = _final_review_input(step, plan, given) if step.get("final") else step["input"]
-    text += _change_request(step) + picks_for(step, plan) + _look_request(step, folder) + _overview_request(step, plan_id, folder)
+    text += _draw_request(step, folder) + _change_request(step) + picks_for(step, plan) + _look_request(step, folder) + _overview_request(step, plan_id, folder)
     # The plan's last runs: what came just before; for a change (CK2), the try Dan checked and its own thread.
     follows = step.get("redo_of") or plan.get("last_run_id")
     with closing(connect(core.settings.db_path)) as conn:
@@ -1206,17 +1287,35 @@ def _change_request(step: dict, with_answer: bool = False) -> str:
                "see, and nothing else worse." if _art_change(step) else ""))
 
 
-def _with_words(step: dict, plan: dict, plan_id: int, folder: Path, source: str):
-    """PS1: the step's tool, run with the settings Qwen makes of Dan's words."""
-    if not engine._qwen_up():
+def _with_words(step: dict, plan: dict, plan_id: int, folder: Path, params: str):
+    """PS1, PM3: the step's tool, run with the settings made of Dan's words."""
+    if not engine.picture_helpers() and not engine._qwen_up():
         raise plans.StepError("Ollama is not running, so Qwen can't read your change; start it, then Retry")
-    qwen = copy.copy(core.adapters["ollama"])
-    qwen.model = run_model("ollama", core.CAPABILITIES_FILE)
-    qwen.run_timeout_s = run_timeout_s("ollama", core.CAPABILITIES_FILE)
-    return WithWords(core.tool_for_run(step["worker"]), qwen, help_text(core.tools[step["worker"]]), step["change"],
-                     step["input"], check=lambda text: repaint.problem(text, step, plan["steps"], source=source),
-                     use=lambda text: plans.note_settings(folder, plan_id, step["number"], text),
-                     save=lambda text: plans.save_input(folder, plan_id, step["number"], text))
+    source = _start_image(params)
+    return engine.with_words(step["worker"], step["change"], step["input"], folder, params, step.get("redo_of"),
+                             use=lambda text: plans.note_settings(folder, plan_id, step["number"], text),
+                             check=lambda text: repaint.problem(text, step, plan["steps"], source=source),
+                             save=lambda text: plans.save_input(folder, plan_id, step["number"], text),
+                             tries=[run_id for run_id in step.get("tries") or () if run_id != step.get("redo_of")],
+                             looks=look.for_step(folder, step))
+
+
+def _draw_request(step: dict, folder: Path) -> str:
+    """PM2: how an agent draws with its own picture tool (the wording that kept the GagaBall hero himself)."""
+    if not step.get("draws"):
+        return ""
+    approved = look.for_step(folder, step)
+    reference = f"the approved look ({', '.join(one.path for one in approved)})" if approved else "the picture it must match"
+    return (f"\n\nDraw this with your built-in image generation tool. Give the tool {reference} as the reference picture "
+            "every time, never one of your own earlier results. Don't draw it, or patch it together, with a script. If you "
+            "have no image tool, or it can't take a reference picture, say so and stop: never a placeholder.\n"
+            "In every prompt say: one character, the whole body, nothing cut off; the same head size, face, hair, build, "
+            "clothes, colours, outline and art style as the reference; only what this step asks for changes; the arm and "
+            "leg on the far side slightly darker; a plain flat bright magenta background with no shadow or motion lines.\n"
+            "Look at each picture yourself. If the wrong arm or leg is in front, or it doesn't look like the same "
+            "character, draw it again, up to 3 tries, and name any that are still wrong. Then use a script to remove the "
+            "magenta and match the approved look's exact colours, square size and scale, with the head and eyes the same "
+            "in every picture. For an animation, also save a looping GIF.")
 
 
 def _prepare_qwen_step(step: dict, folder: Path, assets, plan: dict):
@@ -1264,6 +1363,11 @@ def _plan_page_context(project, plan_id: int) -> dict:
         # What the router would pick now, counting earlier steps' picks,
         # so the page shows how the plan spreads.
         picked = step.get("agent") or (step.get("reviewer") if step.get("final") else None)
+        if step.get("draws"):       # PM2
+            picked = engine.drawer(picked or "")
+            if picked is None:
+                costs[step["number"]] = "uses tokens: no agent that can draw is available now"
+                continue
         route = _chosen_agent(picked) if picked else None
         if route is None or route.agent is None:        # not picked, or the pick is down
             final = step.get("final")
@@ -1302,6 +1406,7 @@ def _plan_page_context(project, plan_id: int) -> dict:
         "research": _research_offers(plan) if plan["status"] == plans.DRAFT else {},
         "proposals": _proposal_offers(project, plan) if plan["status"] == plans.DRAFT else {},
         "agents_up": engine._agents_up(),
+        "picture_helper": next(iter(engine.picture_helpers()), ""),     # PM3: who looks at a picture he doesn't like
         "no_reviewer": NO_REVIEWER,
         "review_warning": (finals and plan["status"] == plans.DRAFT and len(engine._agents_up()) < 2),
         "waiting": {s["number"]: plans.waiting_on(plan, s) for s in plan["steps"]
